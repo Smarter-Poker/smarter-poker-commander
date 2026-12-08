@@ -424,7 +424,7 @@ export default function WaitlistStatus() {
         setPassRequested(true);
         setNotice({
           type: 'success',
-          text: 'Seat Passed — You Remain Active On The Waitlist For The Next Opening.',
+          text: 'Seat Passed - You Remain Active On The Waitlist For The Next Opening.',
         });
         await fetchStatus();
         return;
@@ -574,7 +574,7 @@ export default function WaitlistStatus() {
   return (
     <>
       <SEOHead
-        title={`Waitlist Status — ${gameHeader} | Club Commander`}
+        title={`Waitlist Status - ${gameHeader} | Club Commander`}
         description="Live Poker Room Waitlist Position And Seat-Ready Alerts."
         noindex={true}
       />
@@ -794,7 +794,7 @@ export default function WaitlistStatus() {
                   className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold active:bg-[#07377E] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {actionBusy === 'arrive' ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-5 h-5" />}
-                  {t(lang, 'imHereCheckIn', "I'm Here — Check In")}
+                  {t(lang, 'imHereCheckIn', "I'm Here - Check In")}
                 </button>
               )}
 

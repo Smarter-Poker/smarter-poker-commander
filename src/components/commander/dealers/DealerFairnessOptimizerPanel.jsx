@@ -609,7 +609,7 @@ export default function DealerFairnessOptimizerPanel({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-[#FFFFFF] truncate">
-                          Table {item.table_number} — {item.dealer_name}
+                          Table {item.table_number} - {item.dealer_name}
                         </span>
                         <span
                           className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase"

@@ -589,7 +589,7 @@ export default function SystemInfoPage() {
                             {hardwareCheckup.status === 'ready'
                               ? 'Room Ready'
                               : hardwareCheckup.status === 'degraded'
-                                ? 'Degraded — Review Notes'
+                                ? 'Degraded - Review Notes'
                                 : 'Action Required'}
                           </span>
                         ) : (

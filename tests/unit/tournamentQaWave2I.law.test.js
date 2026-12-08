@@ -191,7 +191,9 @@ describe('B-29 the cashier pays prizes from Results', () => {
 describe('wave 2 live findings: event end and cancel', () => {
   it('the last bust finds a survivor still registered (no seat draw) and closes the event', () => {
     const src = read('pages/api/tournaments/[id]/eliminate.js');
-    expect(src).toMatch(/\.in\('status', \['registered', 'seated', 'active', 'bagged'\]\)\s*\n\s*\.neq\('id', entry_id\)/);
+    // Since 2026-12-08 the list is the shared LIVE_ENTRY_STATUSES (registered,
+    // seated, active, bagged): tests/unit/pageAudit20261208.law.test.js.
+    expect(src).toMatch(/\.in\('status', LIVE_ENTRY_STATUSES\)\s*\n\s*\.neq\('id', entry_id\)/);
   });
 
   it('every way an event ends gives its tables back', () => {

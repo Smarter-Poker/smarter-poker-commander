@@ -32,7 +32,7 @@ const GUIDE_SECTIONS = [
         steps: [
           'Sign In At /commander/login With Owner Email, Google, Or Smarter.Poker SSO',
           'Open Settings At /commander/settings And Complete Room Profile & Operating Hours',
-          'Upload Your Club Logo (PNG, JPG, WebP, Or SVG — Recommended 200x200px)',
+          'Upload Your Club Logo (PNG, JPG, WebP, Or SVG - Recommended 200x200px)',
           'Set Your IANA Timezone And Business-Day Rollover Hour (Default 4:00 AM)',
           'Configure Overnight Hard-Stop Timer Or Manage Saved Room Presets At /commander/room-presets',
           'Click Save Changes To Broadcast Updates Across All Connected Floor Devices',
@@ -201,7 +201,7 @@ const GUIDE_SECTIONS = [
         steps: [
           'Go To Admin At /commander/admin > Settings > Manage API Keys',
           'Select The Target Venue, Enter Key Name, Rate Limit, Optional Expiration Date, And Scoped Permissions',
-          'Copy The Generated Key Immediately — Only The SHA-256 Hash Is Stored Server-Side',
+          'Copy The Generated Key Immediately - Only The SHA-256 Hash Is Stored Server-Side',
           'Revoke Any Compromised Or Unused Key Instantly',
         ],
       },

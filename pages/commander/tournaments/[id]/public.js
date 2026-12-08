@@ -159,7 +159,7 @@ export function resolveTournamentStageBadge(tournament, remainingCount, paidPlac
     return { key: 'itm', label: 'In The Money', color: '#10B981' };
   }
   if (t.status === 'hand_for_hand' || (paid > 0 && remaining > 0 && remaining <= paid + 1)) {
-    return { key: 'bubble', label: 'Money Bubble — Hand-For-Hand', color: '#EF4444' };
+    return { key: 'bubble', label: 'Money Bubble - Hand-For-Hand', color: '#EF4444' };
   }
   if (['scheduled', 'registration', 'registering'].includes(t.status)) {
     return { key: 'registration', label: 'Registration Open', color: '#22D3EE' };

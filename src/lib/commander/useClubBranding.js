@@ -20,30 +20,45 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 
-const CACHE_KEY = 'commander_branding';
-const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+/**
+ * 2026-12-08: the room name was ALWAYS the 'Poker Room' placeholder. This hook
+ * read `staff.venue_name` (the signed staff session carries no venue name) and
+ * `settings.venue_name` (settings returns it as `venue_profile.name`), so every
+ * TV, the cage monitor, the kiosk, the lobby and the dealer tablet showed
+ * "Poker Room" in every room. The name now comes from where it actually lives,
+ * and it is cached with the logo so a warm cache shows it too.
+ */
+export const PLACEHOLDER_CLUB_NAME = 'Poker Room';
 
-/** Safely read the cached staff session without throwing. */
-function readStaff() {
+/** The room name from a settings payload or the cached venue, else null. */
+export function resolveClubName(settingsData, cachedVenue) {
+  const fromSettings = settingsData && settingsData.venue_profile && settingsData.venue_profile.name;
+  const fromVenue = cachedVenue && cachedVenue.name;
+  const name = String(fromSettings || fromVenue || '').trim();
+  return name || null;
+}
+
+function readCachedVenue() {
   try {
-    return JSON.parse(localStorage.getItem('commander_staff') || '{}');
+    return JSON.parse(localStorage.getItem('commander_venue') || 'null');
   } catch {
-    return {};
+    return null;
   }
 }
 
+const CACHE_KEY = 'commander_branding';
+const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+
 export default function useClubBranding() {
   const [logoUrl, setLogoUrl] = useState(null);
-  const [clubName, setClubName] = useState('Poker Room');
+  const [clubName, setClubName] = useState(PLACEHOLDER_CLUB_NAME);
   const [isLoading, setIsLoading] = useState(true);
 
   // Read cached data instantly
   useEffect(() => {
     try {
-      const staff = readStaff();
-      setClubName(staff.venue_name || 'Poker Room');
-
       const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+      setClubName(cached.club_name || resolveClubName(null, readCachedVenue()) || PLACEHOLDER_CLUB_NAME);
       if (cached.logo_url !== undefined) {
         setLogoUrl(cached.logo_url || null);
       }
@@ -57,7 +72,7 @@ export default function useClubBranding() {
       const now = Date.now();
 
       // Skip if cached recently
-      if (cached.fetched_at && (now - cached.fetched_at) < CACHE_TTL) {
+      if (cached.fetched_at && (now - cached.fetched_at) < CACHE_TTL && cached.club_name) {
         if (cached.logo_url !== undefined) {
           setLogoUrl(cached.logo_url || null);
           setIsLoading(false);
@@ -68,10 +83,6 @@ export default function useClubBranding() {
       const staffSession = localStorage.getItem('commander_staff') || '';
       if (!staffSession) { setIsLoading(false); return; }
 
-      // 2026-07-26 audit fix: `staff` is now resolved in this scope. It used to
-      // be read from an outer effect's local, which threw here.
-      const staff = readStaff();
-
       const res = await fetch('/api/commander/settings', {
         headers: { 'x-staff-session': staffSession }
       });
@@ -80,11 +91,12 @@ export default function useClubBranding() {
       if (json.success && json.data) {
         const url = json.data.club_logo_url || null;
         setLogoUrl(url);
-        setClubName(staff.venue_name || json.data.venue_name || 'Poker Room');
+        const name = resolveClubName(json.data, readCachedVenue()) || PLACEHOLDER_CLUB_NAME;
+        setClubName(name);
 
-        // Cache it - previously unreachable because the line above threw.
         localStorage.setItem(CACHE_KEY, JSON.stringify({
           logo_url: url,
+          club_name: name === PLACEHOLDER_CLUB_NAME ? null : name,
           fetched_at: now
         }));
       }

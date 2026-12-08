@@ -65,7 +65,7 @@ export default async function handler(req, res) {
         .limit(500),
       supabase
         .from('commander_tables')
-        .select('id, venue_id, table_number, table_name, status, max_seats, occupied_seats, player_count, current_game_id, mode, table_purpose, tournament_id, game_type, stakes')
+        .select('id, venue_id, table_number, table_name, status, max_seats, current_game_id, mode, table_purpose, tournament_id, game_type, stakes')
         .eq('venue_id', venueId)
         .order('table_number', { ascending: true })
         .limit(200),

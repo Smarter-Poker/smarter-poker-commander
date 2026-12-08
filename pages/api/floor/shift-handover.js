@@ -142,10 +142,13 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-      const [tablesRes, waitlistRes, callsRes, taxRes, hhRes, incidentsRes] = await Promise.all([
+      // Seated counts come from the seat rows. commander_tables.player_count is a
+      // dead column nothing maintains (see pages/api/tables/index.js); the brief
+      // read it and showed 0 seated at every table (2026-12-08).
+      const [tablesRes, waitlistRes, callsRes, taxRes, hhRes, incidentsRes, seatsRes] = await Promise.all([
         supabase
           .from('commander_tables')
-          .select('id, table_number, game_type, stakes, status, player_count, max_seats')
+          .select('id, table_number, game_type, stakes, status, max_seats')
           .eq('venue_id', venueId)
           .eq('status', 'in_use')
           .order('table_number', { ascending: true })
@@ -184,6 +187,11 @@ export default async function handler(req, res) {
           .eq('target_type', 'shift_incident')
           .order('created_at', { ascending: false })
           .limit(25),
+        supabase
+          .from('commander_table_seats')
+          .select('table_number')
+          .eq('venue_id', venueId)
+          .eq('status', 'occupied'),
       ]);
 
       if (tablesRes.error) {
@@ -199,9 +207,14 @@ export default async function handler(req, res) {
       if (taxRes.error) console.warn('[floor/shift-handover] Tax warning:', taxRes.error.message);
       if (hhRes.error) console.warn('[floor/shift-handover] High hand warning:', hhRes.error.message);
       if (incidentsRes.error) console.warn('[floor/shift-handover] Incidents warning:', incidentsRes.error.message);
+      if (seatsRes.error) console.warn('[floor/shift-handover] Seats warning:', seatsRes.error.message);
+      const seatedByTable = {};
+      for (const seat of seatsRes.data || []) {
+        seatedByTable[seat.table_number] = (seatedByTable[seat.table_number] || 0) + 1;
+      }
 
       const brief = buildShiftHandoverBrief({
-        tables: tablesRes.data || [],
+        tables: (tablesRes.data || []).map((t) => ({ ...t, player_count: seatedByTable[t.table_number] || 0 })),
         waitlist: waitlistRes.data || [],
         floorCalls: callsRes.data || [],
         taxEvents: taxRes.data || [],

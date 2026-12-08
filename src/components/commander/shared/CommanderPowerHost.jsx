@@ -61,6 +61,7 @@ import {
   SANDBOX_MODE_EVENT,
 } from '../../../lib/commander/sandboxMode';
 import { splitUrgentCalls } from '../../../lib/commander/floorCallAlert';
+import { tableDisplayName } from '../../../lib/commander/tableLabel';
 
 export const COMMANDER_ROUTE_CATALOG = [
   // Floor & Waitlist Operations
@@ -212,7 +213,7 @@ function formatFloorCallDescription(raw) {
     if (payload?.seat_number != null) parts.push(`Seat ${payload.seat_number}`);
     if (payload?.stage && payload.stage !== 'requested') parts.push(String(payload.stage));
     const summary = parts.length ? `Chip Pre-Order: ${parts.join(' · ')}` : 'Chip Pre-Order';
-    return payload?.notes ? `${summary} — ${payload.notes}` : summary;
+    return payload?.notes ? `${summary} - ${payload.notes}` : summary;
   } catch {
     return 'Chip Pre-Order';
   }
@@ -367,7 +368,7 @@ export default function CommanderPowerHost() {
         if (flushed > 0) {
           playSuccess();
           setReconnectToast(
-            `Reconnected — Synced ${flushed} Queued ${flushed === 1 ? 'Action' : 'Actions'}`
+            `Reconnected - Synced ${flushed} Queued ${flushed === 1 ? 'Action' : 'Actions'}`
           );
         }
       } catch {
@@ -668,7 +669,7 @@ export default function CommanderPowerHost() {
       items.push({
         key: `tda-${rule.id}`,
         kind: 'tda_rule',
-        label: `${rule.source === 'House' ? `Cash Rule ${rule.number}` : `Rule ${rule.number}`} — ${rule.title}`,
+        label: `${rule.source === 'House' ? `Cash Rule ${rule.number}` : `Rule ${rule.number}`} - ${rule.title}`,
         sub: `${rule.edition} · ${rule.category}`,
         rule,
       });
@@ -688,7 +689,7 @@ export default function CommanderPowerHost() {
       items.push({
         key: `table-${t.id}`,
         kind: 'table',
-        label: `Table ${t.table_number}${t.table_name ? ` — ${t.table_name}` : ''}`,
+        label: tableDisplayName(t.table_number, t.table_name),
         sub: [t.game_type, t.stakes].filter(Boolean).join(' ') || 'Active Table',
         href: `/commander/table/${t.id}`,
       });
@@ -835,7 +836,7 @@ export default function CommanderPowerHost() {
     setBannerToast({
       type: 'success',
       text: next
-        ? 'Training Sandbox Mode Active — Simulated Practice Session'
+        ? 'Training Sandbox Mode Active - Simulated Practice Session'
         : 'Exited Training Sandbox Mode',
     });
   };
@@ -852,7 +853,7 @@ export default function CommanderPowerHost() {
           className="fixed top-3 left-3 z-[74] max-w-[92vw] px-4 py-2 rounded-xl bg-[#0C55C0] border-2 border-[#22D3EE] text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-3 print:hidden"
         >
           <FlaskConical className="w-4 h-4 text-[#22D3EE] shrink-0" aria-hidden="true" />
-          <span>Training Sandbox Mode Active — Simulated Practice Session</span>
+          <span>Training Sandbox Mode Active - Simulated Practice Session</span>
           <button
             type="button"
             onClick={handleToggleSandbox}
@@ -871,7 +872,7 @@ export default function CommanderPowerHost() {
         >
           <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>
-            Offline — Entries Queue And Send On Reconnect
+            Offline - Entries Queue And Send On Reconnect
             {queuedCount > 0 ? ` (${queuedCount} Queued)` : ''}
           </span>
         </div>
@@ -976,7 +977,7 @@ export default function CommanderPowerHost() {
                   <span className="text-[#9FB3C8] font-mono">· {formatAgeShort(call.created_at)}</span>
                 </div>
                 <p className="text-sm font-bold text-[#F2F7FF] truncate mt-0.5">
-                  {call.table_number ? `Table ${call.table_number} — ` : ''}
+                  {call.table_number ? `Table ${call.table_number} - ` : ''}
                   {String(call.reason || 'Floor Assistance').replace(/_/g, ' ')}
                 </p>
                 {call.description && (

@@ -7,7 +7,7 @@
  * - Lockout after 10 consecutive failures (5 min cooldown)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { DEFAULT_PERMISSIONS, signStaffSession, STAFF_SESSION_TTLS } from '../../../src/lib/commander/auth';
+import { DEFAULT_PERMISSIONS, signStaffSession, sessionVenueName, STAFF_SESSION_TTLS } from '../../../src/lib/commander/auth';
 import { OVERRIDE_TTL_MS } from '../../../src/lib/commander/staffOverride';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -232,6 +232,7 @@ export default async function handler(req, res) {
             avatar_url: staff.profiles?.avatar_url || null,
             auth_type: 'pin',
             pin_verified: true,
+            venue_name: sessionVenueName(venueRes.error ? null : venueRes.data),
             ...(isOverride ? overrideSessionFields() : {}),
           }),
           permissions,

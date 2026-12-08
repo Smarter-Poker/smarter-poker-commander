@@ -17,6 +17,7 @@ import {
   zonedParts,
 } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { gamesAsTableIntervals } from '../../../src/lib/commander/periodMetrics';
 
 let _supabase = null;
 function getSupabase() {
@@ -245,6 +246,8 @@ async function calculateDailyAnalytics(req, res, staff) {
       awardsRes,
       waitlistRes,
       incidentsRes,
+      gamesRes,
+      tablesRes,
     ] = await Promise.all([
       sb.from('commander_player_sessions')
         .select('player_id, check_in_at, total_time_minutes, total_buyin, games_played')
@@ -288,6 +291,18 @@ async function calculateDailyAnalytics(req, res, staff) {
         .gte('created_at', day.start)
         .lt('created_at', day.end)
         .limit(5000),
+      // Untimed (desk-seated) cash play has no table session; the games that
+      // ran are the table-open time (2026-12-08, periodMetrics.gamesAsTableIntervals).
+      sb.from('commander_games')
+        .select('id, table_id, status, started_at, created_at, closed_at')
+        .eq('venue_id', venue_id)
+        .lt('created_at', day.end)
+        .or(`closed_at.is.null,closed_at.gte.${day.start}`)
+        .limit(5000),
+      sb.from('commander_tables')
+        .select('id, table_number')
+        .eq('venue_id', venue_id)
+        .limit(1000),
     ]);
 
     // Never swallow source query errors before upserting (would overwrite historical day with zeros)
@@ -299,6 +314,8 @@ async function calculateDailyAnalytics(req, res, staff) {
       ['promotion_awards', awardsRes],
       ['waitlist', waitlistRes],
       ['incidents', incidentsRes],
+      ['games', gamesRes],
+      ['tables', tablesRes],
     ]) {
       if (qRes?.error) {
         console.warn(`[analytics/daily] ${label} query error:`, qRes.error.message || qRes.error);
@@ -364,7 +381,10 @@ async function calculateDailyAnalytics(req, res, staff) {
 
     const totalSessions = playerSessions.length > 0 ? playerSessions.length : tableSessions.length;
     const effectiveMinutes = playerSessions.length > 0 ? totalMinutes : tableSessionMinutes;
-    const tableHours = computeMergedTableHours(tableSessions, dayEndMs);
+    const tableHours = computeMergedTableHours(
+      [...tableSessions, ...gamesAsTableIntervals(gamesRes.data, tablesRes.data, new Date(day.start).getTime(), dayEndMs)],
+      dayEndMs
+    );
 
     // Peak hour in venue timezone (null when no activity)
     let peakHour = null;

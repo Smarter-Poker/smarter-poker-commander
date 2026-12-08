@@ -185,7 +185,7 @@ export default function TabletFloorToolsBar({
         >
           <div className="w-full max-w-sm rounded-xl bg-[#0A1829] border border-[#445E77] p-4 space-y-3">
             <h3 className="text-sm font-bold text-[#F2F7FF]">
-              Table {tableNumber} — Seat / Table Change
+              Table {tableNumber} - Seat / Table Change
             </h3>
 
             <div>
@@ -197,7 +197,7 @@ export default function TabletFloorToolsBar({
               >
                 {sessions.map((s) => (
                   <option key={s.id || s.seat_number} value={String(s.id || '')}>
-                    Seat {s.seat_number ?? '?'} — {s.player_name || 'Player'}
+                    Seat {s.seat_number ?? '?'} - {s.player_name || 'Player'}
                   </option>
                 ))}
               </select>

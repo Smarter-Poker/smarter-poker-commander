@@ -192,6 +192,7 @@ export default function TDChipCounts() {
         last_chip_correction: e.last_chip_correction || null
       }));
   }, [floor, seatedPlayers]);
+  const baggedCount = unseatedLivePlayers.filter((p) => p.status === 'bagged').length;
 
   const allPlayers = useMemo(
     () => [...seatedPlayers, ...unseatedLivePlayers],
@@ -504,7 +505,7 @@ ${unseatedBlock}
         <PageBar
           title="Chip Counts"
           summary="Enter Each Player's Chip Count, Table By Table. Supports Shorthand Such As 45k Or 1.2m. The Panel Below Checks Seated And Bagged Chips Against Chips In Play."
-          status={`${allPlayers.length} Player${allPlayers.length === 1 ? '' : 's'} Across ${tables.length} Table${tables.length === 1 ? '' : 's'}${unseatedLivePlayers.length > 0 ? `, ${unseatedLivePlayers.length} Bagged` : ''}${changedCount > 0 ? `, ${changedCount} Unsaved` : ''}`}
+          status={`${allPlayers.length} Player${allPlayers.length === 1 ? '' : 's'} Across ${tables.length} Table${tables.length === 1 ? '' : 's'}${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}${unseatedLivePlayers.length - baggedCount > 0 ? `, ${unseatedLivePlayers.length - baggedCount} Not Seated` : ''}${changedCount > 0 ? `, ${changedCount} Unsaved` : ''}`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <div className="flex items-center gap-2 ml-auto">

@@ -418,7 +418,7 @@ export default function DailyPresetsPage() {
     const diff = computePreLaunchDiff(preset);
     let diffSummary = '';
     if (tableCount > 0 && venueTables.length > 0) {
-      diffSummary = ` Live Floor: ${diff.availableTotal} Available, ${diff.occupiedTotal} Occupied — Will Open ${diff.willOpen} Of ${diff.requested} Requested Tables.`;
+      diffSummary = ` Live Floor: ${diff.availableTotal} Available, ${diff.occupiedTotal} Occupied - Will Open ${diff.willOpen} Of ${diff.requested} Requested Tables.`;
       if (diff.conflicts.length > 0) {
         diffSummary += ` Pinned Conflicts: ${diff.conflicts.join(', ')}.`;
       }
@@ -827,7 +827,7 @@ export default function DailyPresetsPage() {
                     {launchNotice.warnings.length > 0 && launchNotice.gamesOpened === 0
                       ? <AlertTriangle className="w-4 h-4 flex-shrink-0" />
                       : <CheckCircle className="w-4 h-4 flex-shrink-0" />}
-                    <span>&ldquo;{launchNotice.presetName}&rdquo; — {launchNotice.summary}</span>
+                    <span>&ldquo;{launchNotice.presetName}&rdquo; - {launchNotice.summary}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -1157,7 +1157,7 @@ export default function DailyPresetsPage() {
                                 {venueTables.length > 0 && (
                                   <div className="pt-1 border-t border-[#2A4560]">
                                     <p className="text-xs text-[#9FB3C8] mb-1.5">
-                                      Pin Physical Tables (Optional — Leave Unselected To Auto-Assign Available):
+                                      Pin Physical Tables (Optional - Leave Unselected To Auto-Assign Available):
                                     </p>
                                     <div className="flex flex-wrap gap-1.5">
                                       {venueTables.map((vt) => {

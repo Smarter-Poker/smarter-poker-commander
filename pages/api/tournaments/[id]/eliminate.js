@@ -27,6 +27,7 @@ import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, aw
 import { applyKnockoutBounty } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 
 
 let _supabase = null;
@@ -358,7 +359,7 @@ export default async function handler(req, res) {
           // counts a registered entry in the field, so an event played without
           // a seat draw reached its last bust with the survivor still
           // 'registered'; the lookup found nobody and the event never ended.
-          .in('status', ['registered', 'seated', 'active', 'bagged'])
+          .in('status', LIVE_ENTRY_STATUSES)
           .neq('id', entry_id)
           .maybeSingle();
 

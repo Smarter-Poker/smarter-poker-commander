@@ -378,7 +378,7 @@ export default function VisualFiveCardPicker({
                 Verified 5-Card Hand Rank
               </p>
               <p className="text-sm font-extrabold text-[#F2F7FF]">
-                {evaluation.rankName} — {evaluation.description}
+                {evaluation.rankName} - {evaluation.description}
               </p>
             </div>
           </div>

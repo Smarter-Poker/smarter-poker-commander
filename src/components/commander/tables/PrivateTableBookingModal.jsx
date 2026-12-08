@@ -6,6 +6,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { X, ShieldCheck, Lock, Loader2, CheckCircle2, Ban, CalendarClock } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
+import { tableDisplayName } from '../../../lib/commander/tableLabel';
 
 const STATUS_BADGE = {
   reserved: { bg: 'rgba(34, 211, 238, 0.14)', border: '#22D3EE', text: '#22D3EE', label: 'Escrow Held' },
@@ -322,7 +323,7 @@ export default function PrivateTableBookingModal({
                     >
                       {tables.map((t) => (
                         <option key={t.id || t.table_number} value={t.table_number}>
-                          Table {t.table_number}{t.table_name ? ` - ${t.table_name}` : ''}
+                          {tableDisplayName(t.table_number, t.table_name)}
                         </option>
                       ))}
                     </select>
