@@ -10,7 +10,7 @@
     }
   },
   "ignoreCommand": "bash scripts/vercel-should-build.sh",
-  "buildCommand": "node scripts/copy-zxing-wasm.mjs && node scripts/copy-tesseract-assets.mjs && NODE_OPTIONS='--max-old-space-size=7168' next build",
+  "buildCommand": "node scripts/copy-zxing-wasm.mjs && node scripts/copy-tesseract-assets.mjs && NODE_OPTIONS='--max-old-space-size=7168' next build --webpack",
   "installCommand": "npm install --legacy-peer-deps",
   "headers": [
     {

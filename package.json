@@ -4,11 +4,12 @@
   "private": true,
   "description": "Commander \u2014 poker venue/club operator dashboard. Extracted from Smarter-Poker-World-Hub per Phase 3 of the optimization plan. Hosted on Vercel as a separate project; URL preserved via Vercel rewrites at smarter.poker/commander/*.",
   "scripts": {
-    "dev": "next dev -p 3001",
+    "dev": "next dev --webpack -p 3001",
     "prebuild": "node scripts/copy-zxing-wasm.mjs && node scripts/copy-tesseract-assets.mjs",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
-    "test": "npm run lint:undef && vitest run && npm run test:auth",
+    "test": "npm run lint:undef && vitest run && npm run test:auth && npm run test:security-floor",
+    "test:security-floor": "node --test tests/integrity/next-security-floor.test.mjs tests/integrity/zap-gate.test.mjs",
     "test:auth": "node --test tests/integrity/jwt-verification-contract.test.mjs tests/integrity/sign-out-contract.test.mjs tests/integrity/an-ipad-reads-the-barcode.test.mjs tests/integrity/api-error-handler.test.mjs tests/integrity/error-reporting-removal.test.mjs",
     "test:global-header": "node --test tests/integrity/global-header.test.mjs",
     "test:e2e": "playwright test",
@@ -20,7 +21,7 @@
     "check:migration-safety": "node scripts/ci/check-migration-column-safety.mjs"
   },
   "engines": {
-    "node": ">=18.18.0"
+    "node": ">=20.9.0"
   },
   "dependencies": {
     "@smarter-poker/commander-shared": "file:vendor/commander-shared",
@@ -30,7 +31,7 @@
     "@vercel/og": "^0.8.6",
     "libphonenumber-js": "^1.13.11",
     "lucide-react": "^0.562.0",
-    "next": "^14.2.35",
+    "next": "^16.5.1",
     "openai": "^6.34.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
@@ -48,7 +49,7 @@
     "autoprefixer": "^10.5.0",
     "bwip-js": "^4.11.4",
     "eslint": "^9.15.0",
-    "eslint-config-next": "^14.2.35",
+    "eslint-config-next": "^16.5.1",
     "globals": "^14.0.0",
     "postcss": "^8.5.14",
     "tailwindcss": "^3.4.19",
