@@ -4,7 +4,8 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
-import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -35,14 +36,18 @@ export default async function handler(req, res) {
       // request body and was never compared to the caller. It now comes from
       // the caller: a staff session, or a device credential paired with the
       // room (a table tablet may assign the dealer at its own table only).
-      const caller = await resolveFloorCaller(req, getSupabase());
-      if (caller.kind === 'error') {
-          return res.status(caller.error.status).json({ success: false, error: caller.error });
-      }
-      if (caller.kind === 'none') {
-          const authError = caller.staffError
-              || { status: 401, code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' };
-          return res.status(authError.status || 401).json({ success: false, error: authError });
+      let caller;
+      if (req.headers[DEVICE_CREDENTIAL_HEADER] && !req.headers['x-staff-session']) {
+          caller = await resolveFloorCaller(req, getSupabase());
+          if (caller.kind !== 'device') {
+              const refusal = caller.error
+                  || { status: 401, code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' };
+              return res.status(refusal.status || 401).json({ success: false, error: refusal });
+          }
+      } else {
+          const staff = await guardStaff(req, res);
+          if (!staff) return;
+          caller = { kind: 'staff', staff, venue_id: staff.venue_id };
       }
 
       try {
