@@ -6,6 +6,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { publicVenueRow } from '../../../src/lib/commander/publicVenue';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -128,7 +129,10 @@ export default async function handler(req, res) {
         const stakes = [...new Set(venueGames.map(g => g.stakes).filter(Boolean))];
 
         return {
-          ...venue,
+          // 2026-12-08: the public projection, not the whole row (see
+          // src/lib/commander/publicVenue.js). `select('*')` shipped the
+          // owner's account id and the room's internal settings to anyone.
+          ...publicVenueRow(venue),
           active_games: runningGames.length,
           waitlist_count: waitlistByVenue[venue.id] || 0,
           stakes_spread: stakes,

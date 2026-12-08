@@ -7,6 +7,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { publicVenueRow, publicGameRow } from '../../../src/lib/commander/publicVenue';
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
 import { businessDayStartISO, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -170,9 +171,11 @@ async function handleGet(req, res, venueId) {
     return res.status(200).json({
       success: true,
       data: {
-        venue,
+        // 2026-12-08: public projections, not whole rows. The venue row held
+        // the owner's account id; a game row held the dealer's staff id.
+        venue: publicVenueRow(venue),
         settings: settings || null,
-        currentGames: currentGames || [],
+        currentGames: (currentGames || []).map(publicGameRow),
         waitlists: Object.values(waitlistSummary || {}),
         todaysTournaments: todaysTournaments || [],
         activePromotions: activePromotions || []
