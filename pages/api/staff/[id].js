@@ -11,12 +11,14 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isSettableStaffPin, STAFF_PIN_SET_MESSAGE } from '../../../src/lib/commander/staffPinRules';
+import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('staff/[id]');
         _supabase = createClient(url, key);
     }
     return _supabase;
@@ -94,7 +96,7 @@ async function handlePatch(req, res, id) {
 
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
-      .select('id, venue_id, role')
+      .select('id, venue_id, role, permissions, user_id, linked_user_id')
       .eq('id', id)
       .maybeSingle();
 
@@ -143,6 +145,21 @@ async function handlePatch(req, res, id) {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'Only Owners Can Modify Or Assign Owner Accounts' }
+      });
+    }
+
+    // 2026-12-08: a manager could switch any permission on for any row,
+    // their own included. See staffPermissionRules.js for the rule.
+    const permissionRefusal = permissionChangeRefusal({
+      caller: authResult.staff,
+      target,
+      nextRole: role,
+      nextPermissions: permissions,
+    });
+    if (permissionRefusal) {
+      return res.status(permissionRefusal.status).json({
+        success: false,
+        error: { code: permissionRefusal.code, message: permissionRefusal.message }
       });
     }
 

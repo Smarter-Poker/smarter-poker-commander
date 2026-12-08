@@ -8,14 +8,17 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { signupNetworkRefusal } from '../../src/lib/commander/signupNetwork';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
 import { callBilling } from '../../src/lib/commander/billingRelay';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
+// What it may NOT do is attach a room that already has an owner to the caller:
+// see resolveVenueClaim below (2026-12-08).
 
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('create-subscription');
         _supabase = createClient(url, key);
     }
     return _supabase;
@@ -113,6 +116,86 @@ async function findUserByEmail(email) {
   }
 
   return null;
+}
+
+const VENUE_TAKEN_MESSAGE = 'This Venue Is Already Registered On Club Commander. Sign In As Its Owner, Or Contact Support At admin@smarter.poker.';
+
+/**
+ * Decide whether the room named in a registration may be attached to the
+ * caller (2026-12-08).
+ *
+ * Registration finds an existing `poker_venues` row by exact name + street
+ * address. Until this date a hit was simply taken over: `claimed_by`, the
+ * subscription's `owner_id` and billing fields were rewritten and an owner
+ * staff row was inserted for whoever sent the request, signed in or not. The
+ * only refusal in front of it matched the address narrowed by the caller's own
+ * city and state, so a wrong city skipped it.
+ *
+ * The decision is now made here, on the SAME rows the lookup returns, so no
+ * other input can route around it:
+ *   - no row            -> a new room (the caller creates it);
+ *   - an unclaimed row  -> a directory listing nobody runs yet: no
+ *                          `claimed_by`, not flagged `is_claimed`, no
+ *                          subscription row and no staff rows. It may be
+ *                          claimed, and the claim itself is a conditional
+ *                          update (`claimed_by IS NULL`) so two racing
+ *                          registrations cannot both win;
+ *   - a claimed row     -> only its current owner, signed in (callerId comes
+ *                          from a verified bearer token, never the body), may
+ *                          re-run registration for it. Everyone else gets 409.
+ * A read that fails, or more than one matching row, refuses: "could not tell"
+ * is never "allowed".
+ *
+ * Returns { venue: null } | { venue, owned: boolean } | { refuse: { status, body } }.
+ */
+export async function resolveVenueClaim(sb, { name, address, callerId }) {
+  const dbError = { refuse: { status: 500, body: { error: 'Database Error' } } };
+  const taken = { refuse: { status: 409, body: { error: VENUE_TAKEN_MESSAGE, code: 'VENUE_ALREADY_CLAIMED' } } };
+  if (!address) return { venue: null };
+
+  const { data: rows, error } = await sb
+    .from('poker_venues')
+    .select('id, claimed_by, is_claimed')
+    .eq('name', name)
+    .eq('address', address)
+    .limit(5);
+  if (error) {
+    console.error('[create-subscription] Venue lookup error:', error.message || error);
+    return dbError;
+  }
+  if (!rows || rows.length === 0) return { venue: null };
+  if (rows.length > 1) return taken;
+  const venue = rows[0];
+
+  const [subsRes, staffRes] = await Promise.all([
+    sb.from('commander_subscriptions').select('id, owner_id').eq('venue_id', venue.id).limit(20),
+    sb.from('commander_staff').select('id, user_id, linked_user_id, role, is_active').eq('venue_id', venue.id).limit(1000),
+  ]);
+  if (subsRes.error || staffRes.error) {
+    console.error('[create-subscription] Venue ownership lookup error:', (subsRes.error || staffRes.error).message || subsRes.error || staffRes.error);
+    return dbError;
+  }
+  const subs = subsRes.data || [];
+  const staff = staffRes.data || [];
+
+  const claimed = Boolean(venue.claimed_by) || venue.is_claimed === true || subs.length > 0 || staff.length > 0;
+  if (!claimed) return { venue, owned: false };
+
+  // Claimed: the caller must be signed in and must be the owner by EVERY
+  // marker the room carries. A subscription with no owner, or a room that is
+  // only flagged claimed, belongs to nobody this route can identify: refuse.
+  if (!callerId) return taken;
+  const markers = [];
+  if (venue.claimed_by) markers.push(venue.claimed_by);
+  for (const sub of subs) markers.push(sub.owner_id || null);
+  if (markers.length > 0) {
+    if (!markers.every((m) => m && String(m) === String(callerId))) return taken;
+    return { venue, owned: true };
+  }
+  const holdsOwnerRow = staff.some((row) => row.role === 'owner' && row.is_active === true
+    && (String(row.user_id || '') === String(callerId) || String(row.linked_user_id || '') === String(callerId)));
+  if (!holdsOwnerRow) return taken;
+  return { venue, owned: true };
 }
 
 export default async function handler(req, res) {
@@ -261,6 +344,24 @@ export default async function handler(req, res) {
           });
         }
         userId = authedUser.id;
+      }
+
+      // ─── Room ownership gate (before ANY write, including account creation) ──
+      // userId is set here only on the signed-in path; a new-account caller is
+      // anonymous and can never be the owner of a room that already has one.
+      const venueAddress = clubInfo.address?.trim() || null;
+      const venueCity = clubInfo.city?.trim() || null;
+      const venueState = clubInfo.state?.trim() || null;
+      const venueZip = clubInfo.zip?.trim() || null;
+      const claim = await resolveVenueClaim(getSupabase(), {
+        name: clubInfo.name,
+        address: venueAddress,
+        callerId: existingAccount ? userId : null,
+      });
+      if (claim.refuse) return res.status(claim.refuse.status).json(claim.refuse.body);
+      const existingVenue = claim.venue;
+
+      if (existingAccount) {
         // Update their metadata to include venue_owner role
         try {
           await getSupabase().auth.admin.updateUserById(userId, {
@@ -317,51 +418,47 @@ export default async function handler(req, res) {
         }
       }
 
-      // ─── 2. Create or find the venue (handle optional address) ─────
-      const venueAddress = clubInfo.address?.trim() || null;
-      const venueCity = clubInfo.city?.trim() || null;
-      const venueState = clubInfo.state?.trim() || null;
-      const venueZip = clubInfo.zip?.trim() || null;
-
-      // Try to find existing venue by name + address (only if address provided)
-      let existingVenue = null;
-      if (venueAddress) {
-        const { data: foundVenue, error: foundVenueErr } = await getSupabase()
-          .from('poker_venues')
-          .select('id')
-          .eq('name', clubInfo.name)
-          .eq('address', venueAddress)
-          .maybeSingle();
-        if (foundVenueErr) {
-          console.error('[create-subscription] Venue lookup error:', foundVenueErr.message || foundVenueErr);
-          await doRollback();
-          return res.status(500).json({ error: 'Database Error' });
-        }
-        existingVenue = foundVenue;
-      }
-
+      // ─── 2. Create or claim the venue ──────────────────────────────
+      // existingVenue was resolved, and its ownership decided, above.
       if (existingVenue) {
         venueId = existingVenue.id;
-
-        noteWrite(await getSupabase()
-          .from('poker_venues')
-          .update({
-            claimed_by: userId,
-            claimed_at: new Date().toISOString(),
-            is_claimed: true,
-            commander_enabled: true,
-            commander_tier: tier,
-            commander_activated_at: new Date().toISOString(),
-            phone: clubInfo.phone,
-            email: clubInfo.email || email,
-            website: clubInfo.website || null,
-            poker_tables: parseInt(clubInfo.tables) || null,
-            games_offered: clubInfo.gamesOffered,
-            registration_completed_at: new Date().toISOString(),
-            onboarding_step: 5,
-            ...(venueZip ? { zip: venueZip } : {}),
-          })
-          .eq('id', venueId), 'create-subscription:poker_venues.update');
+        const nowIso = new Date().toISOString();
+        const venuePatch = {
+          is_claimed: true,
+          commander_enabled: true,
+          commander_tier: tier,
+          commander_activated_at: nowIso,
+          phone: clubInfo.phone,
+          email: clubInfo.email || email,
+          website: clubInfo.website || null,
+          poker_tables: parseInt(clubInfo.tables) || null,
+          games_offered: clubInfo.gamesOffered,
+          registration_completed_at: nowIso,
+          onboarding_step: 5,
+          ...(venueZip ? { zip: venueZip } : {}),
+        };
+        if (claim.owned) {
+          // The caller already owns this room: refresh its details, never
+          // its owner.
+          noteWrite(await getSupabase()
+            .from('poker_venues')
+            .update(venuePatch)
+            .eq('id', venueId), 'create-subscription:poker_venues.update');
+        } else {
+          // Unclaimed directory listing: the claim is one conditional update,
+          // so a second registration racing this one finds nothing to take.
+          const { data: claimedRows, error: claimErr } = await getSupabase()
+            .from('poker_venues')
+            .update({ ...venuePatch, claimed_by: userId, claimed_at: nowIso })
+            .eq('id', venueId)
+            .is('claimed_by', null)
+            .select('id');
+          if (claimErr || !claimedRows || claimedRows.length !== 1) {
+            if (claimErr) console.error('[create-subscription] Venue claim error:', claimErr.message || claimErr);
+            await doRollback();
+            return res.status(409).json({ error: VENUE_TAKEN_MESSAGE, code: 'VENUE_ALREADY_CLAIMED' });
+          }
+        }
       } else {
         const venueInsert = {
           name: clubInfo.name,
@@ -495,7 +592,7 @@ export default async function handler(req, res) {
       // ─── 4. Commander subscription record ────────────────────────────
       const { data: existingSub, error: existingSubErr } = await getSupabase()
         .from('commander_subscriptions')
-        .select('id')
+        .select('id, owner_id')
         .eq('venue_id', venueId)
         .maybeSingle();
 
@@ -508,20 +605,28 @@ export default async function handler(req, res) {
       let subscriptionData;
 
       if (existingSub) {
+        // Never rewrite the owner of an existing subscription from this route.
+        // resolveVenueClaim already required owner_id === userId; a row that
+        // appeared since then with another owner is a takeover attempt or a
+        // race, and is refused.
+        if (!existingSub.owner_id || String(existingSub.owner_id) !== String(userId)) {
+          await doRollback();
+          return res.status(409).json({ error: VENUE_TAKEN_MESSAGE, code: 'VENUE_ALREADY_CLAIMED' });
+        }
         const { data: updatedSub, error: updatedSubErr } = await getSupabase()
           .from('commander_subscriptions')
           .update({
-            owner_id: userId,
             tier,
             status: 'trialing',
-            stripe_customer_id: stripeCustomerId,
-            stripe_subscription_id: stripeSubscriptionId,
+            ...(stripeCustomerId ? { stripe_customer_id: stripeCustomerId } : {}),
+            ...(stripeSubscriptionId ? { stripe_subscription_id: stripeSubscriptionId } : {}),
             monthly_price: TIER_PRICES[tier].price,
             billing_email: email,
             billing_name: ownerInfo.name,
             trial_ends_at: new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString(),
           })
           .eq('id', existingSub.id)
+          .eq('owner_id', userId)
           .select()
           .maybeSingle();
         if (updatedSubErr) {

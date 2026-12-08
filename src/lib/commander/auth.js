@@ -24,6 +24,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { requireServiceRoleKey } from './serviceRoleKey';
 
 // Constants + pure helpers come from the shared package's client-safe module.
 export {
@@ -40,8 +41,7 @@ let _admin;
 function getAdminClient() {
   if (!_admin) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-             || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('commander-auth');
     _admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   }
   return _admin;
@@ -267,6 +267,55 @@ export function deriveSessionSubkey(label) {
   if (typeof label !== 'string' || !label) throw new Error('[commander-auth] subkey label required');
   return crypto.createHmac('sha256', sessionSecret()).update(`subkey|${label}`).digest();
 }
+
+/**
+ * PIN-device token (2026-12-08).
+ *
+ * Quick-PIN login, the table tablets and the PIN unlock send no session, so a
+ * terminal the room uses every day and a stranger on the internet looked the
+ * same to /api/staff/verify-pin. A terminal that has signed a staff member in
+ * with a correct PIN is now handed this token in an HttpOnly cookie. It proves
+ * one thing: a correct PIN for this venue was entered on this browser before.
+ * verify-pin uses it only to choose which failure budget an attempt draws on;
+ * it is never a credential and never replaces the PIN. Derived from the one
+ * staff-session secret, like the waitlist capability above.
+ */
+const PIN_DEVICE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+export function signPinDeviceToken(venueId, deviceId = crypto.randomBytes(12).toString('base64url'), issuedAt = Date.now()) {
+  let secret;
+  try {
+    secret = sessionSecret();
+  } catch {
+    return '';
+  }
+  const body = `${String(venueId)}.${deviceId}.${issuedAt}`;
+  const mac = crypto.createHmac('sha256', secret).update(`pin-device|${body}`).digest('base64url');
+  return `${deviceId}.${issuedAt}.${mac}`;
+}
+
+/** Returns the device id when `token` is a live token for `venueId`, else null. */
+export function verifyPinDeviceToken(venueId, token, now = Date.now()) {
+  if (venueId === undefined || venueId === null || typeof token !== 'string' || token.length > 200) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [deviceId, issuedRaw, mac] = parts;
+  const issuedAt = Number(issuedRaw);
+  if (!/^[A-Za-z0-9_-]{8,40}$/.test(deviceId) || !Number.isFinite(issuedAt)) return null;
+  if (issuedAt > now + 60_000 || now - issuedAt > PIN_DEVICE_TTL_MS) return null;
+  try {
+    const expected = Buffer.from(
+      crypto.createHmac('sha256', sessionSecret()).update(`pin-device|${String(venueId)}.${deviceId}.${issuedAt}`).digest('base64url')
+    );
+    const given = Buffer.from(mac);
+    if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
+    return deviceId;
+  } catch {
+    return null;
+  }
+}
+
+export const PIN_DEVICE_TTL_SECONDS = PIN_DEVICE_TTL_MS / 1000;
 
 /**
  * Re-sign an OWNER session without touching the database.

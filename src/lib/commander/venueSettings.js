@@ -6,6 +6,7 @@
  * values from here. A stored null means "not set" and takes the default.
  */
 import { createClient } from '../supabaseServerClient';
+import { requireServiceRoleKey } from './serviceRoleKey';
 
 export const SETTING_DEFAULTS = Object.freeze({
   default_wait_time_per_player: 15,
@@ -134,7 +135,7 @@ let _sb = null;
 function sb() {
   if (!_sb) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('venueSettings');
     _sb = createClient(url, key);
   }
   return _sb;
