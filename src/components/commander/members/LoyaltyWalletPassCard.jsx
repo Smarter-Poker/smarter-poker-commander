@@ -5,7 +5,10 @@
  * Loads unified Live + Club Arena loyalty tier and standards-structured
  * Apple Wallet / Google Wallet pass payload via /api/commander/members/loyalty-sync,
  * supports 1-click Club Arena loyalty sync, and downloads a non-PII `.json`
- * digital wallet pass card.
+ * pass record. That file is NOT a phone wallet pass: Apple Wallet needs a
+ * .pkpass signed with a Pass Type ID certificate and Google Wallet needs an
+ * issuer account, and neither exists yet (2026-12-08). The screen says so
+ * instead of claiming an Apple/Google format.
  */
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
@@ -195,7 +198,7 @@ export default function LoyaltyWalletPassCard({
       if (d.walletPass) {
         triggerPassDownload(d.walletPass);
       }
-      const successMsg = `Issued And Downloaded Wallet Pass For ${memberName}`;
+      const successMsg = `Issued Pass Record For ${memberName}`;
       setFeedback({ type: 'success', text: successMsg });
       if (typeof onSynced === 'function') {
         onSynced({ message: successMsg, data: d });
@@ -434,7 +437,7 @@ export default function LoyaltyWalletPassCard({
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#BDD0E2]">
                 <span className="inline-flex items-center gap-1 text-[#31A24C] font-semibold">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  Zero-PII Apple & Google Wallet Format
+                  Phone Wallet Signing Not Set Up
                 </span>
                 {loyaltyData?.last_pass_issued_at && (
                   <span className="text-[#7F97B0]">
@@ -451,7 +454,7 @@ export default function LoyaltyWalletPassCard({
                   className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl bg-[#31A24C] hover:bg-[#0A3D0A] text-[#FFFFFF] text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                 >
                   {issuingPass ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wallet className="w-4 h-4" />}
-                  <span>{issuingPass ? 'Issuing Wallet Pass...' : 'Issue & Download Wallet Pass'}</span>
+                  <span>{issuingPass ? 'Issuing Wallet Pass...' : 'Issue Pass Record'}</span>
                 </button>
                 <button
                   type="button"
