@@ -1,0 +1,37 @@
+# OWASP ZAP automation plan for the build gate (added 2026-12-08).
+#
+# Passive only: the spider reads pages and the passive rules (retire.js
+# included) inspect what came back. Nothing is attacked and no form is
+# submitted, so this is safe to point at the build the pull request just made.
+# ZAP_TARGET and ZAP_REPORT_DIR come from the workflow step.
+env:
+  contexts:
+    - name: build
+      urls:
+        - "${ZAP_TARGET}"
+      includePaths:
+        - "${ZAP_TARGET}.*"
+  parameters:
+    failOnError: true
+    progressToStdout: true
+jobs:
+  - type: passiveScan-config
+    parameters:
+      maxAlertsPerRule: 10
+      scanOnlyInScope: true
+  - type: spider
+    parameters:
+      context: build
+      maxDuration: 1
+      maxDepth: 3
+      threadCount: 2
+      postForm: false
+      processForm: false
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: "${ZAP_REPORT_DIR}"
+      reportFile: zap-report.json

@@ -152,3 +152,36 @@ Run against the pre-upgrade tree it fails with
    login-bridge probe on the exact final tree.
 5. Raise the floor in `tests/integrity/next-security-floor.test.mjs` in the
    same change.
+
+## The Scan Is Now Part Of The Required Check
+
+The finding above was made by pointing OWASP ZAP at production by hand. The
+required `build` job in `.github/workflows/ci.yml` now runs the same passive
+scan against the build it has just started on port 3199, after the login-bridge
+probe and the API resilience check:
+
+- `scripts/security/zap-plan.yaml` is the ZAP automation plan: spider, passive
+  rules, JSON report. Nothing is attacked and no form is submitted.
+- `scripts/security/zap-gate.mjs` reads the report. Exit 0 means no High
+  alert, exit 1 means at least one High alert, exit 3 means it could not tell
+  (missing, unreadable or empty report). Mediums and lows are printed and do
+  not fail the job.
+- `tests/integrity/zap-gate.test.mjs` pins those three outcomes and runs in
+  `npm test` through `test:security-floor`.
+- ZAP itself exits non-zero when a page it was told to scan does not answer
+  200, so a build that did not start cannot be reported clean.
+
+Measured on this branch: against production (Next 14.2.35) the gate exits 1
+naming rule 10003, Vulnerable JS Library. Against the local 16.5.1 build the
+spider reached 84 URLs and the gate exits 0. The job timeout went from 15 to 20
+minutes to make room for the scan.
+
+The retire.js advisory list is refreshed on every run. When a new advisory is
+published for a library this app ships, the next pull request goes red and
+names the library. The fix is to upgrade the library, never to relax the gate.
+
+Mediums the scan prints today and that are left as they are: the Content
+Security Policy still allows inline and eval script and inline style, and
+static assets are served with `Access-Control-Allow-Origin: *` (required while
+the World Hub proxies Commander pages). Tightening the policy is its own piece
+of work.

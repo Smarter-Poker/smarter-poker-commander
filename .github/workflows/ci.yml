@@ -14,7 +14,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     outputs:
       driftlog: ${{ steps.drift.outputs.log }}
     steps:
@@ -178,6 +178,29 @@ jobs:
             echo "Prioritizing PR-changed Commander routes first: $PRIORITY_ROUTES"
           fi
           RESILIENCE_PRIORITY_ROUTES="$PRIORITY_ROUTES" CHROME_PATH="$CHROME_PATH" node scripts/check-api-resilience.mjs
+      # 2026-12-08: scan yourself before someone else does. The first OWASP
+      # ZAP scan of production found the shipped Next.js runtime inside a
+      # published advisory range (rule 10003, Vulnerable JS Library, High).
+      # The same passive scan now runs against the build this job just made
+      # (still on :3199): the spider reads pages, nothing is attacked and no
+      # form is submitted. A High alert fails the job; a report that is
+      # missing or empty fails it too (exit 3, "could not tell"), because an
+      # unscanned build is not a clean build. Mediums and lows are printed.
+      # The retire.js advisory list is refreshed on every run, so a newly
+      # published advisory for a library this app ships turns the next pull
+      # request red and names the library: bump it, never relax the gate.
+      - name: OWASP ZAP passive scan of the build (High alerts block)
+        env:
+          ZAP_TARGET: http://127.0.0.1:3199
+          ZAP_REPORT_DIR: /zap/wrk/zap-out
+        run: |
+          mkdir -p zap-out && chmod 777 zap-out
+          docker run --rm --network host -v "$PWD:/zap/wrk:rw" \
+            -e ZAP_TARGET -e ZAP_REPORT_DIR \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap.sh -cmd -addonupdate -addoninstall retire -addoninstall pscanrulesBeta \
+            -autorun /zap/wrk/scripts/security/zap-plan.yaml
+          node scripts/security/zap-gate.mjs zap-out/zap-report.json
 
   # Auto-file (or refresh) a GitHub Issue when CI fails on main — ported from
   # World Hub's Build Safety Gate. Private-repo Actions results are otherwise

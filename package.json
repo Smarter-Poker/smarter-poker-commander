@@ -9,7 +9,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "test": "npm run lint:undef && vitest run && npm run test:auth && npm run test:security-floor",
-    "test:security-floor": "node --test tests/integrity/next-security-floor.test.mjs",
+    "test:security-floor": "node --test tests/integrity/next-security-floor.test.mjs tests/integrity/zap-gate.test.mjs",
     "test:auth": "node --test tests/integrity/jwt-verification-contract.test.mjs tests/integrity/sign-out-contract.test.mjs tests/integrity/an-ipad-reads-the-barcode.test.mjs tests/integrity/api-error-handler.test.mjs tests/integrity/error-reporting-removal.test.mjs",
     "test:global-header": "node --test tests/integrity/global-header.test.mjs",
     "test:e2e": "playwright test",

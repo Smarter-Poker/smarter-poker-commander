@@ -35,3 +35,6 @@ public/tesseract/
 # tracked copy is modified by whichever ran last. The Next 16 TypeScript docs
 # say to ignore it and remove it from Git. Untracked 2026-12-08.
 next-env.d.ts
+
+# OWASP ZAP report written by the CI gate (scripts/security/zap-plan.yaml).
+zap-out/
