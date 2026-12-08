@@ -28,7 +28,7 @@
  * Called via /api/commander/my-commander-accounts (next.config rewrite).
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { signStaffSession, sessionVenueName, DEFAULT_PERMISSIONS } from '../../src/lib/commander/auth';
+import { signStaffSession, sessionVenueName, DEFAULT_PERMISSIONS, tokenSessionId } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -51,6 +51,12 @@ async function getAuthedUser(req) {
     const { data, error } = await getSupabase().auth.getUser(token);
     if (error || !data?.user) return null;
     return data.user;
+}
+
+// 2026-12-08 (F2.8): the session id of the sign-in getAuthedUser just verified.
+// Sessions minted here are bound to it (see PLATFORM-SESSION BINDING in auth.js).
+function verifiedSessionId(req) {
+    return tokenSessionId(req.headers.authorization?.replace('Bearer ', ''));
 }
 
 // Owner permissions - mirrors the map login.js has always written for owners.
@@ -220,6 +226,7 @@ export default async function handler(req, res) {
         if (ownSubs?.length) {
             const subscription = ownSubs[0];
             const staff_session = signStaffSession({
+                sid: verifiedSessionId(req),
                 user_id: user.id,
                 venue_id: subscription.venue_id,
                 role: 'owner',
@@ -284,6 +291,7 @@ export default async function handler(req, res) {
             (staffRow.role.charAt(0).toUpperCase() + staffRow.role.slice(1));
         const permissions = { ...(DEFAULT_PERMISSIONS[staffRow.role] || {}), ...(staffRow.permissions || {}) };
         const staff_session = signStaffSession({
+                sid: verifiedSessionId(req),
             id: staffRow.id,
             user_id: user.id,
             venue_id: staffRow.venue_id,

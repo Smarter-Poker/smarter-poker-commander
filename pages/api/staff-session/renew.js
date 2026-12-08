@@ -35,7 +35,8 @@ export default async function handler(req, res) {
     if (!payload?.sub) return res.status(401).json({ error: 'Invalid Token' });
 
     const session = req.body?.session;
-    const renewed = renewOwnerSession(session, payload.sub);
+    // The renewed session is bound to the platform session renewing it (F2.8).
+    const renewed = renewOwnerSession(session, payload.sub, payload.session_id);
     if (renewed.error) {
       return res.status(renewed.error.status || 401).json({ error: renewed.error.message, code: renewed.error.code });
     }

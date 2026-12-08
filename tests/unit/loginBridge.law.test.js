@@ -459,7 +459,8 @@ describe('owner sessions are short-lived and renewed cheaply (pin 14)', () => {
   it('the renew endpoint verifies the JWT locally and delegates to renewOwnerSession', () => {
     const ep = code(read('pages/api/staff-session/renew.js'));
     expect(ep).toMatch(/verifySupabaseJwt\(/);
-    expect(ep).toMatch(/renewOwnerSession\(session, payload\.sub\)/);
+    // 2026-12-08 (F2.8): the renewal is also bound to the platform session that asked for it.
+    expect(ep).toMatch(/renewOwnerSession\(session, payload\.sub, payload\.session_id\)/);
     expect(ep, 'renew must never touch the database').not.toMatch(/createClient|\.from\(/);
   });
 
