@@ -41,6 +41,32 @@ export function mergeIntervalsMs(intervals) {
   return totalMs;
 }
 
+/**
+ * Games that ran, as table-open intervals clipped to a window (2026-12-08).
+ * A rake room seats from the desk with no timed session, so table-open time
+ * has to come from the games themselves. Used by Reports, the weekly owner
+ * email and the daily analytics rollup (pages/api/analytics/daily.js).
+ * Returns [{ table_number, started_at, ended_at }] in ISO, the same shape as a
+ * table session, so callers merge it with their session intervals.
+ */
+export function gamesAsTableIntervals(games, tables, windowStartMs, windowEndMs) {
+  const tableNumberById = new Map((tables || []).map((t) => [String(t.id), t.table_number]));
+  const out = [];
+  for (const g of games || []) {
+    // A game marked closed without a closed_at has no knowable end; skip it
+    // rather than count it open forever.
+    if (!g || (g.status === 'closed' && !g.closed_at)) continue;
+    const startRaw = g.started_at || g.created_at;
+    if (!startRaw) continue;
+    const sMs = Math.max(windowStartMs, new Date(startRaw).getTime());
+    const eMs = Math.min(g.closed_at ? new Date(g.closed_at).getTime() : windowEndMs, windowEndMs);
+    if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || eMs <= sMs) continue;
+    const tNum = g.table_id ? tableNumberById.get(String(g.table_id)) : null;
+    out.push({ table_number: tNum ?? `game:${g.id}`, started_at: new Date(sMs).toISOString(), ended_at: new Date(eMs).toISOString() });
+  }
+  return out;
+}
+
 export function pctDelta(current, previous) {
   const c = Number(current) || 0;
   const p = Number(previous) || 0;
@@ -52,7 +78,13 @@ export async function computePeriodMetrics(supabase, venueId, startIso, endIso) 
   const windowStartMs = new Date(startIso).getTime();
   const windowEndMs = Math.min(Date.now(), new Date(endIso).getTime());
 
-  const [tournamentsRes, sessionsRes, cashierRes] = await Promise.all([
+  // 2026-12-08: cash play used to be read from commander_table_sessions only,
+  // which hold TIMED (seat-rental) seats. A rake room seats from the waitlist
+  // desk with no session, so its Reports and weekly owner email showed 0 cash
+  // players and 0 table-open hours. Table hours now also come from the games
+  // that ran (open time per table, merged), and cash players also from desk
+  // seatings in the window. Seat hours stay billed seat time.
+  const [tournamentsRes, sessionsRes, cashierRes, gamesRes, tablesRes, seatedRes] = await Promise.all([
     supabase
       .from('commander_tournaments')
       .select(`${TOURNAMENT_MONEY_COLUMNS}, actual_prizepool, guaranteed_pool`)
@@ -74,11 +106,33 @@ export async function computePeriodMetrics(supabase, venueId, startIso, endIso) 
       .gte('created_at', startIso)
       .lte('created_at', endIso)
       .limit(5000),
+    supabase
+      .from('commander_games')
+      .select('id, table_id, status, started_at, created_at, closed_at')
+      .eq('venue_id', venueId)
+      .lte('created_at', endIso)
+      .or(`closed_at.is.null,closed_at.gte.${startIso}`)
+      .limit(5000),
+    supabase
+      .from('commander_tables')
+      .select('id, table_number')
+      .eq('venue_id', venueId)
+      .limit(1000),
+    supabase
+      .from('commander_waitlist')
+      .select('id, player_id, player_name, seated_at')
+      .eq('venue_id', venueId)
+      .gte('seated_at', startIso)
+      .lte('seated_at', endIso)
+      .limit(5000),
   ]);
 
   if (tournamentsRes.error) throw tournamentsRes.error;
   if (sessionsRes.error) throw sessionsRes.error;
   if (cashierRes.error) throw cashierRes.error;
+  if (gamesRes.error) throw gamesRes.error;
+  if (tablesRes.error) throw tablesRes.error;
+  if (seatedRes.error) throw seatedRes.error;
 
   const tournaments = tournamentsRes.data || [];
   const sessions = sessionsRes.data || [];
@@ -116,8 +170,10 @@ export async function computePeriodMetrics(supabase, venueId, startIso, endIso) 
   const cashPlayerKeys = new Set();
 
   sessions.forEach((s) => {
-    if (s.member_id) cashPlayerKeys.add(`m:${s.member_id}`);
-    else if (s.player_name) cashPlayerKeys.add(`n:${String(s.player_name).toLowerCase()}`);
+    // Keyed by name first so a timed seat and a desk seating of the same
+    // player count once.
+    if (s.player_name) cashPlayerKeys.add(`n:${String(s.player_name).toLowerCase()}`);
+    else if (s.member_id) cashPlayerKeys.add(`m:${s.member_id}`);
     else cashPlayerKeys.add(`s:${s.id}`);
 
     if (!s.started_at) return;
@@ -131,6 +187,19 @@ export async function computePeriodMetrics(supabase, venueId, startIso, endIso) 
     if (!intervalsByTable.has(tKey)) intervalsByTable.set(tKey, []);
     intervalsByTable.get(tKey).push([sMs, eMs]);
   });
+
+  // Desk seatings (untimed seats) count as cash players.
+  (seatedRes.data || []).forEach((w) => {
+    if (w.player_name) cashPlayerKeys.add(`n:${String(w.player_name).toLowerCase()}`);
+    else if (w.player_id) cashPlayerKeys.add(`u:${w.player_id}`);
+  });
+
+  // Games that ran count as table-open time, merged with timed sessions.
+  for (const iv of gamesAsTableIntervals(gamesRes.data, tablesRes.data, windowStartMs, windowEndMs)) {
+    const tKey = String(iv.table_number);
+    if (!intervalsByTable.has(tKey)) intervalsByTable.set(tKey, []);
+    intervalsByTable.get(tKey).push([new Date(iv.started_at).getTime(), new Date(iv.ended_at).getTime()]);
+  }
 
   let totalTableMs = 0;
   for (const intervals of intervalsByTable.values()) {

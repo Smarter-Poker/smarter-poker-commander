@@ -85,6 +85,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
         gte(col, val) { filters.push(['gte', col, val]); return q; },
         lte(col, val) { filters.push(['lte', col, val]); return q; },
         lt(col, val) { filters.push(['lt', col, val]); return q; },
+        or(expr) { filters.push(['or', expr]); return q; },
         order(col, opts) { state.orders.push({ table, col, opts }); return q; },
         limit(n) { limitVal = n; return q; },
         range() { return q; },

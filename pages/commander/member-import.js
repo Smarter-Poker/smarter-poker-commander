@@ -767,7 +767,7 @@ export default function MemberImport() {
                         <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg p-2.5 max-h-28 overflow-y-auto space-y-1">
                           {asArray(dryRunData.errors).slice(0, 10).map((e, i) => (
                             <p key={i} className="text-xs text-[#EF4444]">
-                              Row {e.row}: {e.name} — {e.reason}
+                              Row {e.row}: {e.name} - {e.reason}
                             </p>
                           ))}
                         </div>
@@ -859,12 +859,12 @@ export default function MemberImport() {
                       <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-3 max-h-44 overflow-y-auto space-y-1">
                         {results.errors.slice(0, 30).map((e, i) => (
                           <p key={i} className="text-xs text-[#EF4444]">
-                            Row {e.row}: {e.name} — {e.reason}
+                            Row {e.row}: {e.name} - {e.reason}
                           </p>
                         ))}
                         {results.errors.length > 30 && (
                           <p className="text-xs text-[#BDD0E2] pt-1">
-                            And {results.errors.length - 30} More Errors — Download CSV Report For Full List
+                            And {results.errors.length - 30} More Errors - Download CSV Report For Full List
                           </p>
                         )}
                       </div>

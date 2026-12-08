@@ -516,7 +516,7 @@ export default function WaitlistDesk() {
     if (!entry.player_phone) {
       setToast({
         type: 'error',
-        text: `${titleCase(entry.player_name || 'Player')} Has No Phone On File — Page Verbally`
+        text: `${titleCase(entry.player_name || 'Player')} Has No Phone On File - Page Verbally`
       });
     }
     setActionLock(entry.id);
@@ -544,7 +544,7 @@ export default function WaitlistDesk() {
       if (notifCount > 0) {
         showBanner('sent', `${titleCase(entry.player_name)} ${isRecall ? 'Re-Called' : 'Called'} (${nextCount}x)`);
       } else if (!entry.player_phone) {
-        showBanner('none', `${titleCase(entry.player_name)} Marked Called — Verbal Page Only`);
+        showBanner('none', `${titleCase(entry.player_name)} Marked Called - Verbal Page Only`);
       } else {
         showBanner('sent', `${titleCase(entry.player_name)} Marked Called (${nextCount}x)`);
       }

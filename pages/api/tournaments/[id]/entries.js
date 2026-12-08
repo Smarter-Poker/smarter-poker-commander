@@ -19,6 +19,7 @@ import { businessDayStartISO } from '../../../../src/lib/commander/businessDate'
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { isPreStart, refundTournamentMoney } from '../../../../src/lib/commander/tournamentRefunds';
+import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 
 function publicAlias(name) {
   const n = (name || '').trim();
@@ -289,7 +290,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
         .eq('tournament_id', tournamentId)
         // Field size against max_entries, same rule as register.js: a 'bagged'
         // player still holds an entry in the event and must count.
-        .in('status', ['registered', 'seated', 'active', 'bagged']);
+        .in('status', LIVE_ENTRY_STATUSES);
 
       if (countErr) {
         console.error('[entries.js] Capacity count error:', countErr.message || countErr);

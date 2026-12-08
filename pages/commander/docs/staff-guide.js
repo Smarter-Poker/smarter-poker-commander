@@ -61,7 +61,7 @@ const GUIDE_SECTIONS = [
           'Open Waitlist Desk At /commander/waitlist/desk And Click "Add Walk-In"',
           'Enter The Player Name And Phone Number (Required For SMS Seat Calls)',
           'Select One Or More Game Types And Stakes (NLH, PLO, 1/3, 2/5)',
-          'Click "Add To Waitlist" — App And Kiosk Signups Appear Automatically',
+          'Click "Add To Waitlist" - App And Kiosk Signups Appear Automatically',
         ],
         note: 'Players With Smarter.Poker Accounts Can Join From Their Phone Or Self-Service Check-In Kiosk At /commander/kiosk.',
       },

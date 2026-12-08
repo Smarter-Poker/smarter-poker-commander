@@ -389,7 +389,7 @@ export default function FlightMergeModal({
     const assignments = asArray(mergeResult?.assignments);
     if (assignments.length === 0) return;
     const printed = openPrintReport({
-      title: `Day 2 Seat Assignments — ${tournament?.name || 'Tournament'}`,
+      title: `Day 2 Seat Assignments - ${tournament?.name || 'Tournament'}`,
       subtitle: `${mergeMode === 'cumulative' ? 'Cumulative Stack' : 'Best Stack Forward'} | ${assignments.length} Players Seated`,
       venueName,
       summaryPairs: [
@@ -498,7 +498,7 @@ export default function FlightMergeModal({
   const handlePrintVoucher = (ticket) => {
     if (!ticket) return;
     const printed = openPrintReport({
-      title: `Satellite Seat Voucher — ${ticket.voucher_code}`,
+      title: `Satellite Seat Voucher - ${ticket.voucher_code}`,
       subtitle: `Issued From ${tournament?.name || 'Satellite Event'}`,
       venueName,
       summaryPairs: [
@@ -618,7 +618,7 @@ export default function FlightMergeModal({
     const importedAssignments = asArray(onlineResult?.assignments);
     if (importedAssignments.length === 0) return;
     const printed = openPrintReport({
-      title: `Club Arena Online Qualifiers Day 2 Seating — ${tournament?.name || 'Tournament'}`,
+      title: `Club Arena Online Qualifiers Day 2 Seating - ${tournament?.name || 'Tournament'}`,
       subtitle: `${onlineMode === 'cumulative' ? 'Cumulative Stacks' : 'Best Stack Forward'} | ${importedAssignments.length} Online Qualifiers Seated`,
       venueName,
       summaryPairs: [

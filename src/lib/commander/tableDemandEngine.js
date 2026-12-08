@@ -180,7 +180,7 @@ export function analyzeRoomDemand({
       Number(g.max_players ?? linkedTable?.max_seats ?? cfg.defaultMaxSeats) || cfg.defaultMaxSeats
     );
     const rawSeated = Number(
-      g.current_players ?? g.seated_players ?? linkedTable?.occupied_seats ?? linkedTable?.player_count ?? 0
+      g.current_players ?? g.seated_players ?? 0
     );
     const seated = Number.isFinite(rawSeated) && rawSeated > 0 ? Math.round(rawSeated) : 0;
 

@@ -27,6 +27,7 @@ import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone'
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 
 function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
   const rows = parseBlindStructure(blindStructure);
@@ -329,7 +330,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         // Field size against max_entries. A 'bagged' player still occupies an
         // entry in the event, so they count: without this a multi-day field
         // would appear to have room and the room could oversell Day 2.
-        .in('status', ['registered', 'seated', 'active', 'bagged'])
+        .in('status', LIVE_ENTRY_STATUSES)
         .limit(100),
       player_id
         ? getSupabase()

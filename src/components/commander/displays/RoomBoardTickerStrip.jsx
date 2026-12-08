@@ -72,7 +72,7 @@ export default function RoomBoardTickerStrip({ venueId }) {
           <Trophy className="w-3.5 h-3.5 text-[#10B981]" />
           High Hand: {board.high_hand_leader.hand_label || board.high_hand_leader.hand_rank || 'Active'}
           {board.high_hand_leader.prize_amount ? ` ($${Number(board.high_hand_leader.prize_amount).toLocaleString()})` : ''}
-          {board.high_hand_leader.player_display ? ` — ${board.high_hand_leader.player_display}` : ''}
+          {board.high_hand_leader.player_display ? ` - ${board.high_hand_leader.player_display}` : ''}
         </span>
       )}
 

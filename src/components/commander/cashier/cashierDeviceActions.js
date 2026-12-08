@@ -16,12 +16,12 @@ export async function toggleNfcTap({ nfcListening, stopNfcRef, setNfcListening, 
   try {
     const { isWebNfcSupported, startNfcScan, parseCardPayload } = await import('../../../lib/commander/nfcReader');
     if (!isWebNfcSupported()) {
-      setMessage({ type: 'warning', text: 'Web NFC Unsupported — Use USB RFID Reader Or QR Search' });
+      setMessage({ type: 'warning', text: 'Web NFC Unsupported - Use USB RFID Reader Or QR Search' });
       setShowPlayerSearch(true);
       return;
     }
     setNfcListening(true);
-    setMessage({ type: 'success', text: 'NFC Reader Ready — Tap Member Card' });
+    setMessage({ type: 'success', text: 'NFC Reader Ready - Tap Member Card' });
     stopNfcRef.current = startNfcScan(
       (code) => {
         if (stopNfcRef.current) {
@@ -94,7 +94,7 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
       setMessage({ type: 'success', text: 'Thermal Receipt Printed' });
     } else {
       setThermalConnected(false);
-      setMessage({ type: 'warning', text: res.error || 'Thermal Print Failed — Reconnect Printer' });
+      setMessage({ type: 'warning', text: res.error || 'Thermal Print Failed - Reconnect Printer' });
     }
   } catch {
     setMessage({ type: 'error', text: 'Thermal Printer Error' });

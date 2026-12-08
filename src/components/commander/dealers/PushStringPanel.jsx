@@ -373,7 +373,7 @@ export default function PushStringPanel({
             <Bell className="w-4 h-4 shrink-0" />
             <span>Push Due Now</span>
             <span className="font-semibold normal-case text-[#F2F7FF]">
-              · {intervalMinutes} Min Down Complete — Ready To Advance String
+              · {intervalMinutes} Min Down Complete - Ready To Advance String
             </span>
           </div>
           <button

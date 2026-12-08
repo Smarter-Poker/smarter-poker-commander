@@ -102,7 +102,7 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
           onClick={onBack}
           className="w-full py-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#166FE5] text-base font-bold text-white"
         >
-          Done — Return To Kiosk Home
+          Done - Return To Kiosk Home
         </button>
       </div>
     );

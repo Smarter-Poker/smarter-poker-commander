@@ -34,6 +34,7 @@ import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { entrySource } from '../../../src/lib/commander/remoteHold';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
+import { groupWaitMinutes } from '../../../src/lib/commander/waitEstimate';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -55,7 +56,6 @@ const DEFAULT_CUSTOM = {
   tickerMessage: '',
   gameTypes: [],
   playerFontSize: 28,
-  estWaitMinutesPerPlayer: 12,
 };
 
 export default function WaitlistDisplay() {
@@ -525,7 +525,8 @@ export default function WaitlistDisplay() {
             {visibleGames.map(([gameLabel, entries]) => {
               const tableNums = getTableNums(gameLabel);
               const waitingCount = entries.filter(e => e.status === 'waiting').length;
-              const estWaitMin = waitingCount > 0 ? waitingCount * (Number(c.estWaitMinutesPerPlayer) || 12) : 0;
+              // The room's measured pace, the same figure players see (waitEstimate.withLiveWaits).
+              const estWaitMin = waitingCount > 0 ? groupWaitMinutes(entries.filter(e => e.status === 'waiting')) : 0;
               return (
                 <div key={gameLabel} style={{ flex: '1 1 25%', maxWidth: 'calc(25% - 4px)', minWidth: '140px', border: `3px solid ${c.borderColor}`, borderRadius: '6px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
                   {/* Header */}

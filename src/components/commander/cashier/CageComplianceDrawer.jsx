@@ -559,7 +559,7 @@ export default function CageComplianceDrawer({
       h.note || '',
     ]);
     const opened = openPrintReport({
-      title: `Player Chip Vault Custody Receipt — Box #${box.box_number}`,
+      title: `Player Chip Vault Custody Receipt - Box #${box.box_number}`,
       subtitle: `Player: ${box.player_name}`,
       venueName: venueName || 'Club Commander Cage',
       summaryPairs: [

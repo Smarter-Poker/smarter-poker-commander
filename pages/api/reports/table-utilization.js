@@ -19,6 +19,7 @@ import {
   zonedParts,
 } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { gamesAsTableIntervals } from '../../../src/lib/commander/periodMetrics';
 
 let _supabase = null;
 function getSupabase() {
@@ -101,7 +102,7 @@ export default async function handler(req, res) {
     const windowEndMs = Math.min(Date.now(), new Date(end).getTime());
     const rangeDays = Math.max(1, Math.ceil((new Date(end).getTime() - windowStartMs) / (1000 * 60 * 60 * 24)));
 
-    const [tablesRes, sessionsRes, timeRevRes] = await Promise.all([
+    const [tablesRes, sessionsRes, timeRevRes, gamesRes] = await Promise.all([
       getSupabase()
         .from('commander_tables')
         .select('id, table_number, table_name, max_seats, mode, status')
@@ -123,6 +124,15 @@ export default async function handler(req, res) {
         .gte('created_at', start)
         .lte('created_at', end)
         .limit(5000),
+      // Untimed (desk-seated) play has no table session; the games that ran are
+      // the table-open time (2026-12-08, periodMetrics.gamesAsTableIntervals).
+      getSupabase()
+        .from('commander_games')
+        .select('id, table_id, status, started_at, created_at, closed_at')
+        .eq('venue_id', venueId)
+        .lte('created_at', end)
+        .or(`closed_at.is.null,closed_at.gte.${start}`)
+        .limit(5000),
     ]);
 
     if (tablesRes.error) throw tablesRes.error;
@@ -135,6 +145,8 @@ export default async function handler(req, res) {
       throw sessionsRes.error;
     }
     if (timeRevRes.error) throw timeRevRes.error;
+    if (gamesRes.error) throw gamesRes.error;
+    const gameIntervals = gamesAsTableIntervals(gamesRes.data, tablesRes.data, windowStartMs, windowEndMs);
 
     const allTables = tablesRes.data || [];
     const tables = mode === 'cash'
@@ -190,6 +202,9 @@ export default async function handler(req, res) {
         }
       });
 
+      for (const g of gameIntervals) {
+        if (g.table_number === table.table_number) intervals.push([new Date(g.started_at).getTime(), new Date(g.ended_at).getTime()]);
+      }
       const mergedTableMs = mergeTimeIntervals(intervals);
       const tableHours = round1(mergedTableMs / 3600000);
       const seatHours = round1(rawSeatMs / 3600000);
@@ -236,7 +251,7 @@ export default async function handler(req, res) {
     const totalTableHours = round1(tableStats.reduce((s, t) => s + t.total_hours, 0));
     const totalSeatHours = round1(tableStats.reduce((s, t) => s + t.seat_hours, 0));
     const totalSessions = tableStats.reduce((s, t) => s + t.session_count, 0);
-    const activeTableStats = tableStats.filter((t) => t.session_count > 0);
+    const activeTableStats = tableStats.filter((t) => t.session_count > 0 || t.total_hours > 0);
     const avgUptime = tableStats.length > 0
       ? Math.round(tableStats.reduce((s, t) => s + t.uptime_percent, 0) / tableStats.length)
       : 0;

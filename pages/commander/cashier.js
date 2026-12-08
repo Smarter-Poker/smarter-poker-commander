@@ -953,7 +953,7 @@ export default function Cashier() {
       );
       if (wr.queuedOffline) {
         setShowBuyIn(false);
-        setMessage({ type: 'warning', text: `Offline — Buy-In (${formatCurrency(amt)}, ${playerName}) Queued For Auto-Sync` });
+        setMessage({ type: 'warning', text: `Offline - Buy-In (${formatCurrency(amt)}, ${playerName}) Queued For Auto-Sync` });
         return;
       }
       const res = wr.res;
@@ -1175,7 +1175,7 @@ export default function Cashier() {
         type: txLogged ? 'success' : 'warning',
         text: txLogged
           ? `Added ${timeLabel}, ${formatCurrency(price)}, ${selectedPlayer.player_name}`
-          : `Time Added To Balance, Cashier Receipt Failed To Log — Check Log Before Retrying`,
+          : `Time Added To Balance, Cashier Receipt Failed To Log - Check Log Before Retrying`,
       });
       fetchData();
       broadcastChange('members');
@@ -1291,7 +1291,7 @@ export default function Cashier() {
         type: txLogged ? 'success' : 'warning',
         text: txLogged
           ? `${tierInfo?.label || selectedTier} Membership, ${formatCurrency(price)}, ${selectedPlayer.player_name}`
-          : `Membership Updated, Cashier Receipt Failed To Log — Check Log Before Retrying`,
+          : `Membership Updated, Cashier Receipt Failed To Log - Check Log Before Retrying`,
       });
       fetchData();
       broadcastChange('members');
@@ -1699,7 +1699,7 @@ export default function Cashier() {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs text-[#BDD0E2]">
                     <Users className="w-4 h-4 text-[#7F97B0]" aria-hidden="true" />
-                    <span>No Player Selected — Walk-Up Mode Active</span>
+                    <span>No Player Selected - Walk-Up Mode Active</span>
                   </div>
                   <button
                     type="button"

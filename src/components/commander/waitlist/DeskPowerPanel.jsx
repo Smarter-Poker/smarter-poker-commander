@@ -131,9 +131,12 @@ export default function DeskPowerPanel({
           stakes: stRaw,
           label: stRaw ? `${gtRaw} ${stRaw}` : gtRaw,
           count: 0,
+          liveEta: 0,
         });
       }
       map.get(key).count += 1;
+      const live = Number(w.live_wait_minutes);
+      if (Number.isFinite(live) && live > map.get(key).liveEta) map.get(key).liveEta = live;
     });
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
   }, [waitlists]);
@@ -157,15 +160,18 @@ export default function DeskPowerPanel({
 
     waitingGroups.forEach((group) => {
       seen.add(group.key);
+      // The room's measured pace from the list API, the same figure the TV
+      // board and the player's own page show (2026-12-08). The AI figure only
+      // fills in when the list carries no live wait.
+      const liveEta = group.liveEta;
       const aiEta = aiWaitMap.get(group.key);
-      const fallbackEta = Math.max(12, group.count * 12);
-      const etaMinutes = typeof aiEta === 'number' && aiEta > 0 ? aiEta : fallbackEta;
+      const etaMinutes = liveEta > 0 ? liveEta : (typeof aiEta === 'number' && aiEta > 0 ? aiEta : Math.max(12, group.count * 12));
       pills.push({
         key: group.key,
         label: group.label,
         waitingCount: group.count,
         etaMinutes,
-        source: typeof aiEta === 'number' && aiEta > 0 ? 'AI' : 'Est',
+        source: liveEta > 0 ? 'Est' : (typeof aiEta === 'number' && aiEta > 0 ? 'AI' : 'Est'),
       });
     });
 

@@ -21,6 +21,7 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { tableDisplayName } from '../../src/lib/commander/tableLabel';
 
 const Pagination = dynamic(() => import('../../src/components/commander/shared/Pagination'), { ssr: false });
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
@@ -827,7 +828,7 @@ export default function CommanderTablesPage() {
                                       {(game.game_type || table.game_type || 'NLH').toUpperCase()} {game.stakes || table.stakes || ''}
                                     </div>
                                     <div style={{ fontSize: 13, opacity: 0.92 }}>
-                                      Table {tNum}{table.table_name ? ` · ${table.table_name}` : ''} · {maxSeats}-Max
+                                      {tableDisplayName(tNum, table.table_name)} · {maxSeats}-Max
                                     </div>
                                   </div>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

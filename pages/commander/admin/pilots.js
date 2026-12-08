@@ -353,7 +353,7 @@ export default function PilotVenuesPage() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <MetricCard
                 label="Uptime"
-                value={avgUptime !== null ? avgUptime.toFixed(1) : '—'}
+                value={avgUptime !== null ? avgUptime.toFixed(1) : '-'}
                 unit={avgUptime !== null ? '%' : ''}
                 target={SUCCESS_CRITERIA.uptime.target}
                 targetUnit="%"
@@ -361,7 +361,7 @@ export default function PilotVenuesPage() {
               />
               <MetricCard
                 label="Tickets/Week"
-                value={avgTickets !== null ? avgTickets.toFixed(1) : '—'}
+                value={avgTickets !== null ? avgTickets.toFixed(1) : '-'}
                 unit=""
                 target={`<= ${SUCCESS_CRITERIA.tickets.target}`}
                 targetUnit=""
@@ -369,7 +369,7 @@ export default function PilotVenuesPage() {
               />
               <MetricCard
                 label="Staff Satisfaction"
-                value={avgSatisfaction !== null ? avgSatisfaction.toFixed(1) : '—'}
+                value={avgSatisfaction !== null ? avgSatisfaction.toFixed(1) : '-'}
                 unit={avgSatisfaction !== null ? '/5' : ''}
                 target={SUCCESS_CRITERIA.staffSatisfaction.target}
                 targetUnit="/5"
@@ -377,7 +377,7 @@ export default function PilotVenuesPage() {
               />
               <MetricCard
                 label="Player Adoption"
-                value={avgAdoption !== null ? avgAdoption.toFixed(0) : '—'}
+                value={avgAdoption !== null ? avgAdoption.toFixed(0) : '-'}
                 unit={avgAdoption !== null ? '%' : ''}
                 target={SUCCESS_CRITERIA.playerAdoption.target}
                 targetUnit="%"
@@ -629,7 +629,7 @@ function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
 
   if (!pilot) return null;
 
-  const fmtDate = (d) => (d ? formatDateKey(d, { month: 'numeric', day: 'numeric', year: 'numeric' }) : '—');
+  const fmtDate = (d) => (d ? formatDateKey(d, { month: 'numeric', day: 'numeric', year: 'numeric' }) : '-');
 
   async function handleSave(e) {
     e.preventDefault();

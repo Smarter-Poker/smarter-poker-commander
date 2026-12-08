@@ -14,7 +14,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { planTimeoutSms } from '../../../src/lib/commander/seatCallNotify';
 import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
-import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
+import { estimateWaitMinutes, venueMinutesPerPosition, normalizeWaitStakes } from '../../../src/lib/commander/waitEstimate';
 import { HOLD_EXPIRED_NOTE, expireRemoteHolds, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
 
 let _supabase = null;
@@ -42,9 +42,8 @@ export function storedWaitlistStatus(status) {
   return WAITLIST_STATUS_STORAGE[s] || s;
 }
 
-function normalizeStakes(stakes) {
-  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
-}
+// The same rule as the list's live waits (waitEstimate.withLiveWaits).
+const normalizeStakes = normalizeWaitStakes;
 
 export default async function handler(req, res) {
   try {
