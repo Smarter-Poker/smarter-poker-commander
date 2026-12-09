@@ -130,9 +130,16 @@ no longer offers mark-read on person-addressed rows in the room view.
 `wave4-comms-streaming.test.js`: the "owner marks venue notification read" case
 used a row addressed to another player; it now uses a room-addressed row.
 
+## 8. Notification read_at (follow-up)
+
+`PATCH /api/notifications/[id]` stored the caller's `read_at` as sent. The
+server now sets it: now() to mark read, null to mark unread (`read: false` or
+an explicit `read_at: null`). Addressee-only rule unchanged. Two more cases in
+`w5c-notification-unread-scope.test.js` (both failed on the 471b68e code).
+
 ## Verified
 
-`npm test` (lint:undef, 176 vitest files / 1,976 tests, test:auth,
+`npm test` (lint:undef, 176 vitest files / 1,978 tests, test:auth,
 test:security-floor): all pass. Not run: `next build` (container rule),
 `scripts/check-vendor-upstream-sync.mjs` (vendor/ not touched; it needs an
 upstream clone). Nothing was sent to production.
@@ -143,4 +150,3 @@ upstream clone). Nothing was sent to production.
 - A marker's credit limit still comes from the request (now bounded); a stored
   per-member limit needs a column and a product rule (wave 2 open item 2).
 - A cashier may void their own transaction (wave 2 open item 4, product rule).
-- `PATCH /api/notifications/[id]` stores a caller-chosen `read_at` value.
