@@ -1,0 +1,84 @@
+/**
+ * Security wave 5 (2026-12-09): GET /api/tournaments/[id]/clock?include=chips
+ * is public (the room TV, the stream overlay and the World Hub clock page read
+ * it), and it handed every caller each entrant's full name with table, seat and
+ * stack. The entries list and the chip history give a stranger the "First L."
+ * alias; the clock now does the same. Full names stay for the room's own staff
+ * session or paired floor device.
+ * Real handler, real auth.js and deviceCredential.js, in-memory database.
+ * Pre-fix run: W5C_CLOCK=<path to the origin/main copy> npx vitest run <this file>
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
+
+vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
+vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
+vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
+vi.mock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+
+const { signDeviceCredential } = await import('../../src/lib/commander/deviceCredential');
+const { default: clock } = await import(process.env.W5C_CLOCK || '../../pages/api/tournaments/[id]/clock.js');
+
+const TD_A = staffRow('td-a', 12, 'manager');
+const TD_B = staffRow('td-b', 34, 'manager');
+const device = (venue_id, table_number) => ({ 'x-device-credential': signDeviceCredential({ kind: 'tablet', venue_id, table_number, version: 0 }) });
+
+beforeEach(() => {
+  harness.reset({
+    commander_staff: [TD_A, TD_B],
+    commander_venue_settings: [],
+    commander_tournaments: [{
+      id: 't-1', venue_id: 12, name: 'Friday Deepstack', status: 'registering', current_level: 0,
+      current_entries: 2, players_remaining: 2, blind_structure: [{ small_blind: 100, big_blind: 200, duration: 20 }],
+      settings: {}, updated_at: '2026-12-09T01:00:00Z',
+    }],
+    commander_tournament_entries: [
+      { id: 'e-1', tournament_id: 't-1', player_name: 'Patricia Longname', status: 'seated', table_number: 1, seat_number: 4, current_chips: 52000, rebuy_count: 0, addon_taken: false },
+      { id: 'e-2', tournament_id: 't-1', player_name: 'Robert Quinn', status: 'active', table_number: 2, seat_number: 7, current_chips: 31000, rebuy_count: 0, addon_taken: false },
+    ],
+  });
+});
+
+const names = (res) => (res.body?.data?.chips?.players || []).map((p) => p.player_name);
+const get = (headers = {}) => call(clock, { method: 'GET', query: { id: 't-1', include: 'chips,payouts' }, headers });
+
+describe('GET /api/tournaments/[id]/clock?include=chips', () => {
+  it('restricted: an anonymous caller gets aliases, never full names', async () => {
+    const res = await get();
+    expect(res.statusCode).toBe(200);
+    expect(names(res)).toEqual(['Patricia L.', 'Robert Q.']);
+    expect(JSON.stringify(res.body)).not.toContain('Longname');
+    // The public board keeps what a public board needs.
+    expect(res.body.data.chips.players[0]).toMatchObject({ table_number: 1, seat_number: 4, chips: 52000 });
+  });
+
+  it('restricted: staff of another room get aliases', async () => {
+    const res = await get(await staffHeader(TD_B));
+    expect(res.statusCode).toBe(200);
+    expect(names(res)).toEqual(['Patricia L.', 'Robert Q.']);
+  });
+
+  it('restricted: a device paired to another room, or a forged credential, gets aliases', async () => {
+    expect(names(await get(device(34, 1)))).toEqual(['Patricia L.', 'Robert Q.']);
+    expect(names(await get({ 'x-device-credential': 'abc.def' }))).toEqual(['Patricia L.', 'Robert Q.']);
+  });
+
+  it('legitimate: the room\'s own staff session sees full names', async () => {
+    const res = await get(await staffHeader(TD_A));
+    expect(res.statusCode).toBe(200);
+    expect(names(res)).toEqual(['Patricia Longname', 'Robert Quinn']);
+  });
+
+  it('legitimate: a tablet paired to the room sees full names', async () => {
+    const res = await get(device(12, 1));
+    expect(names(res)).toEqual(['Patricia Longname', 'Robert Quinn']);
+  });
+
+  it('legitimate: without include=chips nothing changes and the clock still answers', async () => {
+    const res = await call(clock, { method: 'GET', query: { id: 't-1' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.chips).toBeUndefined();
+    expect(res.body.data.currentBlind).toMatchObject({ smallBlind: 100, bigBlind: 200 });
+  });
+});
