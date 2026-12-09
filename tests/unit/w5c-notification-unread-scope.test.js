@@ -102,3 +102,30 @@ describe('PATCH /api/notifications/[id]', () => {
     expect(row('n-player')).toBeUndefined();
   });
 });
+
+describe('PATCH /api/notifications/[id] read_at is set by the server', () => {
+  it('restricted: a caller-supplied read_at is never stored', async () => {
+    const before = Date.now();
+    const res = await call(byId, { method: 'PATCH', query: { id: 'n-room' }, body: { read_at: '1999-01-01T00:00:00Z' }, headers: await staffHeader(MANAGER_A) });
+    expect(res.statusCode).toBe(200);
+    const stored = row('n-room').read_at;
+    expect(stored).not.toBe('1999-01-01T00:00:00Z');
+    expect(new Date(stored).getTime()).toBeGreaterThanOrEqual(before - 1000);
+    const junk = await call(byId, { method: 'PATCH', query: { id: 'n-room' }, body: { read_at: 'not-a-date' }, headers: await staffHeader(MANAGER_A) });
+    expect(junk.statusCode).toBe(200);
+    expect(row('n-room').read_at).not.toBe('not-a-date');
+  });
+
+  it('legitimate: marking unread sets null, for the addressee only', async () => {
+    await call(byId, { method: 'PATCH', query: { id: 'n-player' }, body: {}, headers: { authorization: 'Bearer player-token' } });
+    expect(row('n-player').read_at).toBeTruthy();
+    const res = await call(byId, { method: 'PATCH', query: { id: 'n-player' }, body: { read: false }, headers: { authorization: 'Bearer player-token' } });
+    expect(res.statusCode).toBe(200);
+    expect(row('n-player').read_at).toBeNull();
+    await call(byId, { method: 'PATCH', query: { id: 'n-player' }, body: {}, headers: { authorization: 'Bearer player-token' } });
+    await call(byId, { method: 'PATCH', query: { id: 'n-player' }, body: { read_at: null }, headers: { authorization: 'Bearer player-token' } });
+    expect(row('n-player').read_at).toBeNull();
+    const staffTry = await call(byId, { method: 'PATCH', query: { id: 'n-player' }, body: { read: false }, headers: await staffHeader(MANAGER_A) });
+    expect(staffTry.statusCode).toBe(403);
+  });
+});

@@ -94,12 +94,17 @@ export default async function handler(req, res) {
       if (!ownedByUser && !roomMayMarkRead) {
         return res.status(403).json({ success: false, error: 'Only The Addressee Can Mark This Notification Read' });
       }
-      const { read_at } = req.body || {};
+      // 2026-12-09: the server sets read_at. A caller-supplied timestamp was
+      // stored as sent (any value, any date). `read: false` or an explicit
+      // `read_at: null` marks unread; anything else marks read now.
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const markUnread = body.read === false
+        || (Object.prototype.hasOwnProperty.call(body, 'read_at') && body.read_at === null);
 
       const { data, error } = await getSupabase()
         .from('commander_notifications')
         .update({
-          read_at: read_at || new Date().toISOString()
+          read_at: markUnread ? null : new Date().toISOString()
         })
         .eq('id', id)
         .select()
