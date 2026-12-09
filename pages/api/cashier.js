@@ -51,6 +51,34 @@ function getSupabase() {
   return _supabase;
 }
 
+// Idempotency (2026-12-09). Every cashier write carries a client key
+// (X-Idempotency-Key header, or idempotency_key in the body). The key is
+// stored room-scoped in commander_cash_transactions.idempotency_key, which has
+// a partial unique index (20260728180053_commander_money_idempotency_keys), so
+// the database itself refuses a second row for the same key: a double tap, a
+// network retry or an offline-queue replay records one transaction. A repeat
+// with the same key returns the original row; a key reused for a different
+// transaction is refused.
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_.:-]{8,200}$/;
+
+export function readCashierIdempotencyKey(req) {
+  const raw = req?.headers?.['x-idempotency-key'] ?? req?.headers?.['idempotency-key'] ?? req?.body?.idempotency_key;
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return IDEMPOTENCY_KEY_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+export function storedCashierIdempotencyKey(venueId, clientKey) {
+  return `cashier:${venueId}:${clientKey}`;
+}
+
+function isUniqueViolation(error) {
+  return Boolean(error) && String(error.code) === '23505';
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export const VALID_TYPES = [
   'buy_in',
   'cash_out',
@@ -345,6 +373,40 @@ async function handlePost(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Valid Table Number Required' });
     }
 
+    const clientIdempotencyKey = readCashierIdempotencyKey(req);
+    if (!clientIdempotencyKey) {
+      return res.status(400).json({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_REQUIRED',
+        error: 'Idempotency Key Is Required',
+      });
+    }
+    const idempotencyKey = storedCashierIdempotencyKey(venue_id, clientIdempotencyKey);
+
+    // 2026-12-09: a session id is stored on the row and later totals are read
+    // by it, so it must name a table session of this room. Unreadable is a
+    // refusal, never a pass.
+    let boundSessionId = null;
+    if (session_id !== undefined && session_id !== null && session_id !== '') {
+      if (typeof session_id !== 'string' || !UUID_PATTERN.test(session_id)) {
+        return res.status(400).json({ success: false, code: 'INVALID_SESSION', error: 'Invalid Session ID' });
+      }
+      const { data: sessionRow, error: sessionErr } = await getSupabase()
+        .from('commander_table_sessions')
+        .select('id, venue_id')
+        .eq('id', session_id)
+        .maybeSingle();
+      if (sessionErr) {
+        console.error('[cashier] session lookup error:', sessionErr.message || sessionErr);
+        return res.status(503).json({ success: false, code: 'SESSION_CHECK_UNAVAILABLE', error: 'Could Not Verify The Session, Try Again' });
+      }
+      if (!sessionRow || sessionRow.venue_id === null || sessionRow.venue_id === undefined
+        || String(sessionRow.venue_id) !== String(venue_id)) {
+        return res.status(404).json({ success: false, code: 'SESSION_NOT_FOUND', error: 'Session Not Found For This Room' });
+      }
+      boundSessionId = sessionRow.id;
+    }
+
     const amountProvided = amount !== undefined && amount !== null && amount !== '';
     const parsedAmount = amountProvided
       ? ((typeof amount === 'number' || typeof amount === 'string') ? Number(amount) : NaN)
@@ -376,7 +438,7 @@ async function handlePost(req, res, staff) {
 
     const baseRow = {
       venue_id,
-      session_id: session_id || null,
+      session_id: boundSessionId,
       player_name,
       table_number: Number.isInteger(parsedTableNumber) ? parsedTableNumber : null,
       seat_number: Number.isInteger(parsedSeatNumber) ? parsedSeatNumber : null,
@@ -388,6 +450,7 @@ async function handlePost(req, res, staff) {
       payment_method: normalizedMethod,
       processed_by: actorStaff.id,
       notes,
+      idempotency_key: idempotencyKey,
     };
 
     let insertResult = await getSupabase()
@@ -411,6 +474,16 @@ async function handlePost(req, res, staff) {
         })
         .select()
         .maybeSingle();
+    }
+
+    if (isUniqueViolation(insertResult.error)) {
+      return replayIdempotentCashierWrite(res, {
+        idempotencyKey,
+        venue_id,
+        type,
+        amount: roundMoney(parsedAmount),
+        player_name,
+      });
     }
 
     if (insertResult.error) throw insertResult.error;
@@ -437,11 +510,11 @@ async function handlePost(req, res, staff) {
 
     // Updated player totals for this session - EXCLUDE voided and table-chip rows
     let playerTotals = null;
-    if (session_id) {
+    if (boundSessionId) {
       const { data: txns, error: txnsErr } = await getSupabase()
         .from('commander_cash_transactions')
         .select('type, amount, voided_at, notes')
-        .eq('session_id', session_id)
+        .eq('session_id', boundSessionId)
         .eq('venue_id', venue_id);
 
       if (txnsErr) {
@@ -467,6 +540,41 @@ async function handlePost(req, res, staff) {
     console.warn('Cashier POST error:', err);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
+}
+
+/**
+ * A second write with a key the room already used. Same transaction: answer
+ * with the original row (200, replayed) and write nothing. Different
+ * transaction under the same key: refuse. The original cannot be read back:
+ * refuse rather than pretend.
+ */
+async function replayIdempotentCashierWrite(res, { idempotencyKey, venue_id, type, amount, player_name }) {
+  const { data: original, error } = await getSupabase()
+    .from('commander_cash_transactions')
+    .select('*')
+    .eq('idempotency_key', idempotencyKey)
+    .eq('venue_id', venue_id)
+    .maybeSingle();
+  if (error || !original) {
+    if (error) console.error('[cashier] idempotent replay lookup error:', error.message || error);
+    return res.status(409).json({
+      success: false,
+      code: 'IDEMPOTENCY_KEY_CONFLICT',
+      error: 'This Transaction Was Already Submitted',
+    });
+  }
+  const saved = normalizeRow(original);
+  const sameTransaction = saved.type === type
+    && roundMoney(original.amount) === amount
+    && String(original.player_name || '') === String(player_name || '');
+  if (!sameTransaction) {
+    return res.status(409).json({
+      success: false,
+      code: 'IDEMPOTENCY_KEY_REUSED',
+      error: 'Idempotency Key Was Already Used For A Different Transaction',
+    });
+  }
+  return res.status(200).json({ success: true, data: saved, replayed: true, player_totals: null });
 }
 
 // PATCH - Mark transaction as voided (atomic conditional update prevents double-void)
