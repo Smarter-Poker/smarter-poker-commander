@@ -111,10 +111,14 @@ function extractLastOpenDay(settingsRow) {
 
 function resolveRoomStatus(settingsRow) {
   if (!settingsRow || typeof settingsRow !== 'object') return 'closed';
+  // Close/reopen and the room toggle update this column, so a stale legacy
+  // alias must never override an explicit false (or true).
+  if (typeof settingsRow.room_open === 'boolean') {
+    return settingsRow.room_open ? 'open' : 'closed';
+  }
   if (typeof settingsRow.room_status === 'string' && settingsRow.room_status.trim()) {
     return settingsRow.room_status.trim().toLowerCase();
   }
-  if (settingsRow.room_open === true) return 'open';
   const tcStatus = settingsRow.desk_customization?.tc_config?.room_status;
   if (typeof tcStatus === 'string' && tcStatus.trim()) {
     return tcStatus.trim().toLowerCase();
@@ -426,7 +430,7 @@ async function handleGet(req, res, staff) {
   const settingsRow = settingsRes.error ? null : settingsRes.data;
   const lastOpenDay = extractLastOpenDay(settingsRow);
   const roomStatus = resolveRoomStatus(settingsRow);
-  const roomOpen = Boolean(settingsRow?.room_open || roomStatus === 'open');
+  const roomOpen = roomStatus === 'open';
   const alreadyOpenedToday = Boolean(
     lastOpenDay?.business_date && String(lastOpenDay.business_date) === String(businessDate)
   );
