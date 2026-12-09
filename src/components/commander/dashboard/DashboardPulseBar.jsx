@@ -4,28 +4,26 @@
  * the First Load JS budget (195.2 kB + 5%).
  * NO EMOJIS - Lucide icons only. #SMARTERDESIGN compliant.
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useId } from 'react';
 import { roomDayStatus } from '../../../lib/commander/roomDayStatus';
 import { useRouter } from 'next/router';
 import {
   Activity,
   BellRing,
+  ChevronDown,
   ClipboardList,
   Clock,
-  DollarSign,
-  LayoutGrid,
   PlusCircle,
   RefreshCw,
   Repeat,
   Search,
-  Trophy,
-  Users,
   X,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { apiData, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
+import styles from './DashboardPulseBar.module.css';
 
 const ACTIVE_TOURNAMENT_STATUSES = new Set([
   'registration',
@@ -60,9 +58,13 @@ export default function DashboardPulseBar({
   matchCount = 0,
   topMatchLabel = '',
   onPulseUpdate,
+  hardStop = null,
+  roomControls = null,
 }) {
   const router = useRouter();
   const searchInputRef = useRef(null);
+  const disclosureId = useId();
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [pulse, setPulse] = useState({
     roomOpen: null,
@@ -196,12 +198,16 @@ export default function DashboardPulseBar({
     { entities: ['tables', 'games', 'waitlist', 'floor_calls', 'tournaments', 'settings', 'staff'] }
   );
 
-  // Keyboard shortcut: '/' or Cmd/Ctrl+K focuses Quick-Jump Feature Search
+  useEffect(() => {
+    setMoreActionsOpen(false);
+  }, [venueId, staffRole]);
+
+  // '/' focuses dashboard search. Global shortcuts belong to CommanderPowerHost.
   useEffect(() => {
     const handleKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
       const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
-      if ((e.key === '/' && !isEditable && !e.metaKey && !e.ctrlKey && !e.altKey) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
+      if (e.key === '/' && !isEditable && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
@@ -217,8 +223,6 @@ export default function DashboardPulseBar({
       label: 'Open Tables',
       value: pulse.openTables !== null ? String(pulse.openTables) : '--',
       href: '/commander/tables',
-      Icon: LayoutGrid,
-      accent: '#86DAFF',
       alert: false,
     },
     {
@@ -226,8 +230,6 @@ export default function DashboardPulseBar({
       label: 'Seated Players',
       value: pulse.seatedPlayers !== null ? String(pulse.seatedPlayers) : '--',
       href: '/commander/floor',
-      Icon: Users,
-      accent: '#10B981',
       alert: false,
     },
     {
@@ -235,8 +237,6 @@ export default function DashboardPulseBar({
       label: 'Waitlist Depth',
       value: pulse.waitlistDepth !== null ? String(pulse.waitlistDepth) : '--',
       href: '/commander/waitlist/desk',
-      Icon: ClipboardList,
-      accent: '#22D3EE',
       alert: false,
     },
     {
@@ -244,8 +244,6 @@ export default function DashboardPulseBar({
       label: 'Active Floor Calls',
       value: pulse.activeFloorCalls !== null ? String(pulse.activeFloorCalls) : '--',
       href: '/commander/floor-calls',
-      Icon: BellRing,
-      accent: (pulse.activeFloorCalls || 0) > 0 ? '#EF4444' : '#86DAFF',
       alert: (pulse.activeFloorCalls || 0) > 0,
     },
     {
@@ -253,8 +251,6 @@ export default function DashboardPulseBar({
       label: 'Active Tournaments',
       value: pulse.activeTournaments !== null ? String(pulse.activeTournaments) : '--',
       href: '/commander/tournaments',
-      Icon: Trophy,
-      accent: '#38BDF8',
       alert: false,
     },
     {
@@ -262,9 +258,8 @@ export default function DashboardPulseBar({
       label: 'Daily Cage Net',
       value: formatCurrency(pulse.dailyCageNet),
       href: '/commander/cashier',
-      Icon: DollarSign,
-      accent: pulse.dailyCageNet !== null && pulse.dailyCageNet < 0 ? '#EF4444' : '#31A24C',
       alert: false,
+      negative: pulse.dailyCageNet !== null && pulse.dailyCageNet < 0,
     },
   ];
 
@@ -277,44 +272,60 @@ export default function DashboardPulseBar({
   };
 
   const dayStatus = roomDayStatus(pulse);
+  const primaryActions = allowedQuickActions.slice(0, 2);
+  const additionalActions = allowedQuickActions.slice(2);
+  const hasRoomControls = Boolean(venueId && roomControls);
+  const hasMoreActions = additionalActions.length > 0 || hasRoomControls;
+  const additionalActionsId = `${disclosureId}-actions`;
+  const roomControlsId = `${disclosureId}-room-controls`;
+  const disclosedIds = [
+    additionalActions.length > 0 ? additionalActionsId : null,
+    hasRoomControls ? roomControlsId : null,
+  ].filter(Boolean).join(' ');
+  const showHardStop = Boolean(hardStop && hardStop.enabled !== false && hardStop.timeFormatted);
+  const hardStopWarning = showHardStop && Number.isFinite(hardStop.minutesLeft) && hardStop.minutesLeft <= 30;
+  const hardStopUrgent = hardStopWarning && hardStop.minutesLeft <= 15;
+  const roomStatusClass = dayStatus?.tone === 'is-open'
+    ? styles.roomOpen
+    : dayStatus?.tone === 'is-warning'
+      ? styles.roomWarning
+      : styles.roomClosed;
+
+  const renderAction = (act, primary = false) => {
+    const { Icon } = act;
+    return (
+      <button key={act.href} type="button" className={`${styles.quickAction} ${primary ? styles.primaryAction : ''}`} onClick={() => navigateIfAllowed(act.href)}>
+        <Icon size={17} aria-hidden="true" /><span>{act.label}</span>
+      </button>
+    );
+  };
 
   return (
-    <div className="sd-panel cmd-pulse-wrap" aria-label="Live Room Pulse And Quick Search">
-      {/* Row 1: Room Status Pill + Live 6-Metric Pulse Strip */}
+    <section className={styles.pulse} aria-label="Live Room Pulse And Quick Search">
       {venueId ? (
-        <div className="cmd-pulse-top">
-          <div className="cmd-pulse-head">
-            <span className="cmd-pulse-title">
-              <Activity size={15} aria-hidden="true" />
-              <span>Live Room Pulse</span>
-            </span>
-            <div className="cmd-pulse-status-group">
-              {dayStatus && (
-                <span
-                  className={`cmd-room-pill ${dayStatus.tone}`}
-                  title={dayStatus.hint || undefined}
-                  style={dayStatus.tone === 'is-warning' ? { background: '#22D3EE1f', borderColor: '#22D3EE77', color: '#67E8F9' } : undefined}
-                >
-                  <span className="cmd-room-dot" aria-hidden="true" />
-                  {dayStatus.label}
+        <>
+          <header className={styles.header}>
+            <h2 className={styles.title}><Activity size={24} aria-hidden="true" />Live Room Pulse</h2>
+            {dayStatus && (
+              <span className={`${styles.roomStatus} ${roomStatusClass}`} title={dayStatus.hint || undefined}>
+                <span className={styles.roomDot} aria-hidden="true" />{dayStatus.label}
+              </span>
+            )}
+            {showHardStop && (
+              <span className={`${styles.hardStop} ${hardStopWarning ? styles.hardStopWarning : ''} ${hardStopUrgent ? styles.hardStopUrgent : ''}`} role="status" title={`All Games Close At ${hardStop.timeFormatted}`}>
+                <Clock size={14} aria-hidden="true" />
+                <span>
+                  {hardStopWarning ? `Hard Stop In ${hardStop.minutesLeft} Min. (${hardStop.timeFormatted})` : `Hard Stop ${hardStop.timeFormatted}`}
                 </span>
-              )}
-              <button
-                type="button"
-                className="cmd-pulse-refresh"
-                onClick={() => fetchPulse()}
-                disabled={loading}
-                aria-label="Refresh Room Pulse"
-                title="Refresh Room Pulse"
-              >
-                <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
+              </span>
+            )}
+            <button type="button" className={styles.refresh} onClick={() => fetchPulse()} disabled={loading} aria-label="Refresh Room Pulse" title="Refresh Room Pulse">
+              <RefreshCw size={15} className={loading ? styles.spinning : ''} aria-hidden="true" /><span>{loading ? 'Refreshing' : 'Refresh'}</span>
+            </button>
+          </header>
 
-          <div className="cmd-pulse-grid">
+          <div className={styles.metrics} aria-busy={loading}>
             {metrics.map((m) => {
-              const { Icon } = m;
               const accessible = canRoleAccessRoute(staffRole, m.href);
               return (
                 <button
@@ -322,46 +333,44 @@ export default function DashboardPulseBar({
                   type="button"
                   onClick={() => navigateIfAllowed(m.href)}
                   disabled={!accessible}
-                  className={`cmd-pulse-card ${m.alert ? 'is-alert' : ''}`}
+                  className={`${styles.metric} ${m.alert ? styles.metricAlert : ''}`}
                   aria-label={`${m.label}: ${m.value}`}
                 >
-                  <span className="cmd-pulse-card__label">
-                    <Icon size={14} style={{ color: m.accent }} aria-hidden="true" />
-                    <span>{m.label}</span>
-                  </span>
-                  <span className="cmd-pulse-card__val" style={{ color: m.alert ? '#FCA5A5' : '#F2F7FF' }}>
+                  <span className={styles.metricLabel}>{m.label}</span>
+                  <span className={`${styles.metricValue} ${m.alert || m.negative ? styles.negativeValue : ''}`}>
                     {m.value}
                   </span>
                 </button>
               );
             })}
           </div>
-        </div>
+        </>
       ) : null}
 
-      {/* Row 2: Quick-Launch Strip + Keyboard '/' Feature Search */}
-      <div className="cmd-pulse-toolbar">
-        {allowedQuickActions.length > 0 && (
-          <div className="cmd-quick-strip" role="group" aria-label="Quick Launch Actions">
-            {allowedQuickActions.map((act) => {
-              const { Icon } = act;
-              return (
-                <button
-                  key={act.href}
-                  type="button"
-                  className="sd-button cmd-quick-btn"
-                  onClick={() => router.push(act.href).catch(() => {})}
-                >
-                  <Icon size={14} aria-hidden="true" />
-                  <span>{act.label}</span>
-                </button>
-              );
-            })}
+      <div className={styles.toolbar}>
+        {(allowedQuickActions.length > 0 || hasMoreActions) && (
+          <div className={styles.actions}>
+            {primaryActions.length > 0 && (
+              <div className={styles.primaryActions} role="group" aria-label="Quick Launch Actions">
+                {primaryActions.map((act, index) => renderAction(act, index === 0))}
+              </div>
+            )}
+            {hasMoreActions && (
+              <button type="button" className={styles.moreToggle} aria-expanded={moreActionsOpen} aria-controls={disclosedIds} onClick={() => setMoreActionsOpen((open) => !open)}>
+                {moreActionsOpen ? 'Fewer Actions' : 'More Actions'}
+                <ChevronDown size={15} className={moreActionsOpen ? styles.chevronOpen : ''} aria-hidden="true" />
+              </button>
+            )}
+            {additionalActions.length > 0 && (
+              <div id={additionalActionsId} className={`${styles.additionalActions} ${moreActionsOpen ? styles.actionsExpanded : ''}`} role="group" aria-label="More Quick Launch Actions">
+                {additionalActions.map((act) => renderAction(act))}
+              </div>
+            )}
           </div>
         )}
 
-        <div className="cmd-jump-search">
-          <Search size={15} className="cmd-jump-search__icon" aria-hidden="true" />
+        <div className={styles.search}>
+          <Search size={17} className={styles.searchIcon} aria-hidden="true" />
           <input
             ref={searchInputRef}
             type="text"
@@ -378,25 +387,31 @@ export default function DashboardPulseBar({
             }}
             placeholder="Quick-Jump Features (Press /)"
             aria-label="Quick-Jump Features"
-            className="cmd-jump-search__input"
+            className={styles.searchInput}
           />
           {searchQuery ? (
             <button
               type="button"
-              className="cmd-jump-search__clear"
+              className={styles.searchClear}
               onClick={() => onSearchChange?.('')}
               aria-label="Clear Search"
             >
               <X size={14} aria-hidden="true" />
             </button>
           ) : (
-            <kbd className="cmd-jump-search__kbd" aria-hidden="true">/</kbd>
+            <kbd className={styles.searchKey} aria-hidden="true">/</kbd>
           )}
         </div>
       </div>
 
+      {hasRoomControls && (
+        <div id={roomControlsId} className={`${styles.roomControls} ${moreActionsOpen ? styles.controlsExpanded : ''}`} role="group" aria-label="Room Controls">
+          {roomControls}
+        </div>
+      )}
+
       {searchQuery.trim() ? (
-        <div className="cmd-jump-hint" role="status">
+        <div className={styles.searchHint} role="status">
           {matchCount > 0 ? (
             <span>
               Showing {matchCount} Matching Feature{matchCount === 1 ? '' : 's'}. Press Enter To Open <strong>{topMatchLabel}</strong>.
@@ -406,6 +421,6 @@ export default function DashboardPulseBar({
           )}
         </div>
       ) : null}
-    </div>
+    </section>
   );
 }

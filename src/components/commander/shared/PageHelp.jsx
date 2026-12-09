@@ -23,7 +23,7 @@
  *
  * Copy rules: Title Case on every word, no em dashes, no emoji.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/router';
 import { usePageHelpHost } from './PageHelpHost';
@@ -35,6 +35,16 @@ const MAX_SECTION_STEPS = 6;
 const DONE_STEP = {
   title: 'You Are All Set',
   body: 'Tap The Question Mark In The Top Right Any Time To See This Again.',
+};
+
+const PageHelpDialogBody = lazy(() => import('./PageHelpDialogBody'));
+const TUTORIAL_LABELS = {
+  back: 'Back',
+  dismiss: 'Got It',
+  start: 'Start Tutorial',
+  next: 'Next',
+  done: 'Done',
+  close: 'Close Help',
 };
 
 /** House capitalisation: every word starts with a capital, no em dashes. */
@@ -119,13 +129,13 @@ export function clearTutorialFocus() {
   document.querySelectorAll(`[${FOCUS_ATTR}]`).forEach((el) => el.removeAttribute(FOCUS_ATTR));
 }
 
-export default function PageHelp({ title, summary, steps, className = '', embedded = false }) {
+export default function PageHelp({ title, summary, steps, className = '', embedded = false, inline = false, Icon = null }) {
   const router = useRouter();
   // #SMARTERDESIGN (2026-11-27): when the page has an image header, its painted
   // "?" is the page's one help control. This instance hands its content to the
   // header (PageHelpHost) and draws nothing.
   const host = usePageHelpHost();
-  const delegate = !embedded && !!(host && host.hasHeader);
+  const delegate = !embedded && !inline && !!(host && host.hasHeader);
   const register = host && host.register;
   useEffect(() => {
     if (delegate && register) register({ title, summary, steps });
@@ -234,7 +244,7 @@ export default function PageHelp({ title, summary, steps, className = '', embedd
         onClick={() => (open ? close() : openHelp())}
         data-page-help=""
       >
-        <img src={SD_HEADER_HELP_ICON} alt="" width="36" height="37" draggable={false} />
+        <>{Icon ? <Icon size={25} aria-hidden="true" /> : <img src={SD_HEADER_HELP_ICON} alt="" width="36" height="37" draggable={false} />}</>
       </button>
       {open &&
         step &&
@@ -243,13 +253,9 @@ export default function PageHelp({ title, summary, steps, className = '', embedd
           <div
             id={panelId}
             ref={panelRef}
-            className="cmd-tutorial-panel sd-panel fixed mx-auto max-w-[560px] rounded-2xl border border-[#445E77] bg-[#0A1829] text-[#F2F7FF] shadow-2xl outline-none font-['Inter']"
+            className="cmd-tutorial-panel sd-panel max-w-[560px]"
             style={{
-              left: 'max(12px, env(safe-area-inset-left))',
-              right: 'max(12px, env(safe-area-inset-right))',
               bottom: 'max(12px, env(safe-area-inset-bottom))',
-              zIndex: 10050,
-              padding: '16px 18px 17px',
             }}
             role="dialog"
             aria-modal="false"
@@ -257,67 +263,19 @@ export default function PageHelp({ title, summary, steps, className = '', embedd
             tabIndex={-1}
             data-page-help=""
           >
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#86DAFF]">
-                {index === 0 ? 'About This Page' : `Step ${index} Of ${tour.length - 1}`}
-              </span>
-              <button
-                type="button"
-                className="min-h-[32px] rounded-lg px-3 text-xs font-semibold text-[#BDD0E2] hover:text-white active:bg-[#132A42]"
-                aria-label="Close Help"
-                onClick={close}
-              >
-                Close
-              </button>
-            </div>
-            <h2 id={titleId} className="mt-2 text-lg font-extrabold leading-tight text-[#F2F7FF]">
-              {step.title}
-            </h2>
-            <p className="mt-1.5 text-sm leading-relaxed text-[#BDD0E2]">{step.body}</p>
-            <div className="mt-3.5 flex flex-wrap gap-1.5" aria-hidden="true">
-              {tour.map((s, i) => (
-                <span
-                  key={`${s.title}-${i}`}
-                  className={`h-1.5 w-1.5 rounded-full ${i === index ? 'bg-[#0C55C0]' : 'bg-[#BDD0E2] opacity-40'}`}
-                />
-              ))}
-            </div>
-            <div className="mt-3.5 grid grid-cols-2 gap-2.5">
-              {index > 0 ? (
-                <button
-                  type="button"
-                  className="min-h-[44px] rounded-xl bg-[#132A42] text-sm font-semibold text-[#F2F7FF] active:bg-[#1B3753]"
-                  onClick={() => setIndex((i) => Math.max(0, i - 1))}
-                >
-                  Back
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="min-h-[44px] rounded-xl bg-[#132A42] text-sm font-semibold text-[#F2F7FF] active:bg-[#1B3753]"
-                  onClick={close}
-                >
-                  Got It
-                </button>
-              )}
-              {last ? (
-                <button
-                  type="button"
-                  className="min-h-[44px] rounded-xl bg-[#0C55C0] text-sm font-semibold text-white active:bg-[#0A4AA8]"
-                  onClick={close}
-                >
-                  Done
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="min-h-[44px] rounded-xl bg-[#0C55C0] text-sm font-semibold text-white active:bg-[#0A4AA8]"
-                  onClick={() => setIndex((i) => Math.min(tour.length - 1, i + 1))}
-                >
-                  {index === 0 ? 'Start Tutorial' : 'Next'}
-                </button>
-              )}
-            </div>
+            <Suspense fallback={<><h2 id={titleId}>{step.title}</h2><p>{step.body}</p><button type="button" aria-label={TUTORIAL_LABELS.close} onClick={close}>Close</button></>}>
+              <PageHelpDialogBody
+                titleId={titleId}
+                step={step}
+                index={index}
+                tour={tour}
+                last={last}
+                close={close}
+                setIndex={setIndex}
+                labels={TUTORIAL_LABELS}
+                caption={index === 0 ? 'About This Page' : `Step ${index} Of ${tour.length - 1}`}
+              />
+            </Suspense>
           </div>,
           document.body
         )}

@@ -8,6 +8,7 @@
  * Props:
  *   title       - page title for <Head> tag
  *   children    - page content
+ *   renderGlobalHeader - optional renderer receiving { profileAvatar, onOpenMenu }
  */
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
@@ -82,7 +83,7 @@ function shouldOfferClubPageReminder({ role, pathname, lastDismissed, now }) {
 }
 // club-page-reminder:end
 
-export default function CommanderLayout({ children, title }) {
+export default function CommanderLayout({ children, title, renderGlobalHeader }) {
   // ── Cross-tab EventBus bridge ──
   useBusBridge();
   const router = useRouter();
@@ -1264,6 +1265,10 @@ export default function CommanderLayout({ children, title }) {
 
       <CommanderErrorBoundary>
 
+        {typeof renderGlobalHeader === 'function' ? renderGlobalHeader({
+          profileAvatar,
+          onOpenMenu: () => setMenuOpen(true),
+        }) : (
         <header className="cmd-approved-header" data-artwork="approved-global-header">
         {/* 2026-11-28: the same approved artwork as WebP (41 KB at 1648w, 16 KB at 824w,
             against 302 KB of PNG); the PNG stays as the fallback source. */}
@@ -1291,6 +1296,7 @@ export default function CommanderLayout({ children, title }) {
             <button type="button" className="cmd-approved-header__button cmd-approved-header__notifications" onClick={() => router.push('/hub/notifications')} aria-label="Notifications" />
           </div>
         </header>
+        )}
 
         {/* ── GLOBAL HEADER BAR ── */}
         {/* ── OFFLINE DETECTION BANNER ── */}

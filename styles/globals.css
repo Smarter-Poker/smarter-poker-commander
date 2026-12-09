@@ -138,3 +138,24 @@ body {
   outline-offset: 4px;
   scroll-margin: 96px 0 240px;
 }
+
+/* Cobalt Edge is the dashboard's page theme; other Commander pages retain theirs. */
+body.cmd-cobalt-dashboard { background: #050a10; }
+
+/* Keep static help-panel presentation in CSS, outside the initial JS payload. */
+.cmd-tutorial-panel.sd-panel {
+  position: fixed;
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 10050;
+  margin-inline: auto;
+  max-width: 560px;
+  padding: 16px 18px 17px;
+  border: 1px solid #445e77;
+  border-radius: 1rem;
+  background: #0a1829;
+  color: #f2f7ff;
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 25%);
+  outline: none;
+  font-family: 'Inter', sans-serif;
+}

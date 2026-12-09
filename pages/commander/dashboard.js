@@ -1,8 +1,8 @@
 /**
  * Commander Staff Dashboard - /commander/dashboard
  *
- * #SMARTERDESIGN (Dan, 2026-11-27): six steel-rimmed section panels, each
- * with its seal, a live title and its feature buttons, all on one screen.
+ * Cobalt Edge: image-led room categories, with Live Room Pulse first.
+ * The complete existing tool catalog and permission gates are retained.
  * Wave 5A: Fixed upgrade tier modal & free-mode pricing, deduplicated feature
  * links, venue-timezone Hard Stop countdown, and lazy-loaded Live Room Pulse
  * Bar + '/' Quick-Jump Feature Search (keeping First Load JS under budget).
@@ -13,7 +13,7 @@ import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Lock, StopCircle, Activity, Award, BadgeCheck, BarChart3, Bell, BellRing, Building2, CalendarClock, CalendarDays, ClipboardList, Clock, DollarSign, Download, FileBarChart, FileText, Gauge, Gavel, Gift, HardDriveDownload, HeartHandshake, Hourglass, Info, Landmark, LayoutDashboard, LayoutGrid, LayoutTemplate, LineChart, ListOrdered, Map, Medal, Megaphone, Monitor, Moon, MoveRight, PieChart, PlusCircle, Receipt, Repeat, RotateCw, Rss, Settings, ShieldAlert, Shuffle, SlidersHorizontal, Spade, Sparkles, Star, Store, Tablet, Tag, Ticket, Timer, TrendingDown, Trophy, Tv, Upload, UserCheck, UserCog, UserSquare, Users, Video, Wrench } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleHelp, Lock, StopCircle, Activity, Award, BadgeCheck, BarChart3, Bell, BellRing, Building2, CalendarClock, CalendarDays, ClipboardList, Clock, DollarSign, Download, FileBarChart, FileText, Gauge, Gavel, Gift, HardDriveDownload, HeartHandshake, Hourglass, Info, Landmark, LayoutDashboard, LayoutGrid, LayoutTemplate, LineChart, ListOrdered, Map, Medal, Megaphone, Monitor, Moon, MoveRight, PieChart, PlusCircle, Receipt, Repeat, RotateCw, Rss, Settings, ShieldAlert, Shuffle, SlidersHorizontal, Spade, Sparkles, Star, Store, Tablet, Tag, Ticket, Timer, TrendingDown, Trophy, Tv, Upload, UserCheck, UserCog, UserSquare, Users, Video, Wrench } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { supabase } from '../../src/lib/supabase';
@@ -31,7 +31,8 @@ import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
+import styles from '../../src/components/commander/dashboard/CobaltDashboard.module.css';
+import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import { browserTimeZone, zonedParts } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
@@ -55,6 +56,14 @@ const DashboardUpgradeModal = dynamic(
   () => import('../../src/components/commander/dashboard/DashboardUpgradeModal'),
   { ssr: false }
 );
+
+const DashboardToolsDialog = dynamic(() => import('../../src/components/commander/dashboard/DashboardToolsDialog'), { ssr: false });
+const CobaltDashboardHeader = dynamic(() => import('../../src/components/commander/dashboard/CobaltDashboardHeader'), {
+  ssr: false,
+  loading: () => <div className={styles.headerLoading} role="status" aria-label="Loading Navigation">Smarter<span>.Poker</span></div>,
+});
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+const noImageHeader = () => null;
 
 const PIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -133,6 +142,8 @@ export function resolveUpgradeInfo(featHref, featLabel) {
 export const CARDS = [
   {
     id: 'waitlist',
+    image: 'waitlist',
+    featuredHrefs: ['/commander/waitlist/desk', '/commander/members'],
     title: 'Waitlist',
     subtitle: 'Players, Memberships, Kiosk',
     seal: '/images/smarterdesign/headers/players-seal.webp',
@@ -146,6 +157,8 @@ export const CARDS = [
     ] },
   {
     id: 'tournaments',
+    image: 'tournaments',
+    featuredHrefs: ['/commander/tournaments', '/commander/displays?filter=clock'],
     title: 'Tournaments & Events',
     subtitle: 'Tournaments, Leagues & Free Rolls, Clock',
     seal: '/images/smarterdesign/headers/poker_mtt-seal.webp',
@@ -161,6 +174,8 @@ export const CARDS = [
     ] },
   {
     id: 'floor',
+    image: 'floor',
+    featuredHrefs: ['/commander/floor', '/commander/table-assignments'],
     title: 'Tables & Floor',
     subtitle: 'Tables, Dealers, Floor Ops',
     seal: '/images/smarterdesign/headers/commander-tables-seal.webp',
@@ -176,6 +191,8 @@ export const CARDS = [
     ] },
   {
     id: 'staff',
+    image: 'operations',
+    featuredHrefs: ['/commander/cashier', '/commander/staff'],
     title: 'Staff & Operations',
     subtitle: 'Employees, Schedule, Config',
     seal: '/images/smarterdesign/headers/pnm-more-seal.webp',
@@ -192,6 +209,8 @@ export const CARDS = [
     ] },
   {
     id: 'displays',
+    image: 'displays',
+    featuredHrefs: ['/commander/displays', '/commander/comps'],
     title: 'Promotions & Displays',
     subtitle: 'TV Screens, Streaming, Alerts',
     seal: '/images/smarterdesign/headers/training-scenario-demo-seal.webp',
@@ -211,6 +230,8 @@ export const CARDS = [
     ] },
   {
     id: 'reports',
+    image: 'reports',
+    featuredHrefs: ['/commander/reports', '/commander/reports/daily-summary'],
     title: 'Reports & System',
     subtitle: 'Analytics, Configuration, Data',
     seal: '/images/smarterdesign/headers/reports-seal.webp',
@@ -243,9 +264,14 @@ export default function CommanderDashboard() {
   const router = useRouter();
   const venueTimeZone = useVenueTimeZone();
 
-  useEffect(() => { busEmit.sessionStart('commander-dashboard'); }, []);
+  useEffect(() => {
+    busEmit.sessionStart('commander-dashboard');
+    document.body.classList.add('cmd-cobalt-dashboard');
+    return () => document.body.classList.remove('cmd-cobalt-dashboard');
+  }, []);
   const [staff, setStaff] = useState(null);
-  const [activeCard, setActiveCard] = useState(null);
+  const [venueName, setVenueName] = useState('Club Commander');
+  const activeCard = typeof router.query.card === 'string' && CARDS.some(card => card.id === router.query.card) ? router.query.card : null;
   const [currentTier, setCurrentTier] = useState('home_game');
   const [showUpgradeModal, setShowUpgradeModal] = useState(null);
   const [hardStop, setHardStop] = useState(null);
@@ -261,15 +287,21 @@ export default function CommanderDashboard() {
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start' });
   }, [activeCard, staff]);
 
-  // Auto-open card from ?card= query param (for back navigation)
-  useEffect(() => {
-    if (router.isReady && router.query.card) {
-      const cardId = router.query.card;
-      if (CARDS.find(c => c.id === cardId)) {
-        setActiveCard(cardId);
-      }
+  // A single query source keeps bookmarks, repeated opens and browser Back coherent.
+  const openTools = useCallback((cardId) => {
+    router.push({ pathname: router.pathname, query: { ...router.query, card: cardId } }, undefined, { shallow: true, scroll: false })
+      .catch(error => console.warn('[Dashboard] Tool navigation failed:', error?.message || error));
+  }, [router]);
+  const closeTools = useCallback(async () => {
+    const { card, ...query } = router.query;
+    if (card === undefined) return true;
+    try {
+      return await router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
+    } catch (error) {
+      console.warn('[Dashboard] Closing tools failed:', error?.message || error);
+      return false;
     }
-  }, [router.isReady, router.query.card]);
+  }, [router]);
 
   // Auth guard - validate localStorage AND Supabase session
   useEffect(() => {
@@ -289,6 +321,10 @@ export default function CommanderDashboard() {
         }
         parsedStaff = data;
         setStaff(data);
+        try {
+          const venue = JSON.parse(localStorage.getItem('commander_venue') || '{}');
+          setVenueName(venue.name || venue.venue_name || data.venue_name || 'Club Commander');
+        } catch { setVenueName(data.venue_name || 'Club Commander'); }
       } catch {
         if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
         return;
@@ -402,223 +438,77 @@ export default function CommanderDashboard() {
     }
   }, [flatMatches, handleFeatureClick]);
 
-  if (!staff) return (
-    <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div style={{ color: '#BDD0E2', fontSize: 14 }} role="status">Loading Dashboard...</div>
-    </div>
-  );
+  const availableCardIds = useMemo(() => CARDS.filter(card => card.features.some(feature => canRoleAccessRoute(staffRole, stripQuery(feature.href)))).map(card => card.id), [staffRole]);
+  const selectedCard = useMemo(() => {
+    const card = CARDS.find(item => item.id === activeCard);
+    if (!card) return null;
+    const features = card.features.filter(feature => canRoleAccessRoute(staffRole, stripQuery(feature.href)));
+    return features.length ? { ...card, features } : null;
+  }, [activeCard, staffRole]);
+  const featureIsLocked = feature => !canAccessRoute(currentTier, stripQuery(feature.href));
+  const renderFeature = (feature, extraClass = '') => {
+    const { Icon } = feature;
+    const locked = featureIsLocked(feature);
+    const count = tileBadges[stripQuery(feature.href)] || 0;
+    return (
+      <button key={feature.href} type="button" className={`${styles.feature} ${extraClass}`} onClick={() => handleFeatureClick(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
+        <Icon size={18} aria-hidden="true" /><span className={styles.featureLabel}>{feature.label}</span>
+        {locked ? <Lock size={14} aria-hidden="true" /> : count > 0 ? <span className={styles.badge} aria-label={`${count} Active`}>{count > 99 ? '99+' : count}</span> : <ChevronRight size={16} aria-hidden="true" />}
+      </button>
+    );
+  };
+
+  if (!staff) return <div className={styles.loading} role="status">Loading Dashboard...</div>;
 
   return (
-    <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true}>
-      <PageHelp
-        title="Dashboard"
-        summary="The Room At A Glance: Open Tables, Seated Players, The Waitlist And The Business Day. Day Not Opened Means Games Are Running Before The Day Was Opened."
-      />
-      <SEOHead
-        title="Commander Dashboard - Room Overview"
-        description="Club Commander Poker Room Management Tool."
-        noindex={true}
-      />
-      <div className="cmd-dashboard">
-        {/* No-venue onboarding prompt for brand new owners */}
-        {!staff.venue_id && (
-          <div className="cmd-hardstop" role="status">
-            <Info size={16} aria-hidden="true" />
-            <span>No Venue Assigned Yet. Complete Venue Setup To Unlock Live Floor Tools.</span>
-            <button
-              type="button"
-              className="sd-button sd-primary"
-              style={{ minHeight: 34, padding: '4px 12px', fontSize: 12 }}
-              onClick={() => router.push('/commander/onboarding')}
-            >
-              Set Up Venue
-            </button>
+    <PageHeaderSlotContext.Provider value={noImageHeader}>
+      <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} renderGlobalHeader={props => <CobaltDashboardHeader {...props} availableCardIds={availableCardIds} />}>
+        <SEOHead title="Commander Dashboard - Room Overview" description="Club Commander Poker Room Management Tool." noindex={true} />
+        <div className={styles.dashboard} data-cobalt-dashboard="">
+          <div className={styles.pageHeading} data-cobalt-page-header="">
+            <div><p>{venueName}</p><h1>Dashboard</h1></div>
+            <PageHelp title="Dashboard" inline Icon={CircleHelp} className={styles.help} summary="The Room At A Glance: Open Tables, Seated Players, The Waitlist And The Business Day. Open A Room Card To Access All Its Tools. Day Not Opened Means Games Are Running Before The Day Was Opened." />
           </div>
-        )}
-
-        {/* Hard Stop Countdown / Armed Banner */}
-        {hardStop && hardStop.minutesLeft <= 30 ? (
-          <div className={`cmd-hardstop ${hardStop.minutesLeft <= 15 ? 'is-urgent' : ''} ${hardStop.minutesLeft <= 5 ? 'is-pulsing' : ''}`} role="status">
-            <StopCircle size={16} aria-hidden="true" />
-            <span>Hard Stop In {hardStop.minutesLeft} Min. All Games Close At {hardStop.timeFormatted}</span>
-          </div>
-        ) : hardStop ? (
-          <div className="cmd-hardstop is-armed" role="status">
-            <StopCircle size={15} aria-hidden="true" />
-            <span>Hard Stop Armed: {hardStop.timeFormatted}</span>
-          </div>
-        ) : null}
-
-        {/* Compact Morning Pre-Flight & Anomaly Radar Action Triggers */}
-        {staff.venue_id && canOpenRoom && (
-          <div className="cmd-ops-bar">
-            <button
-              type="button"
-              className="sd-button cmd-open-wizard-btn"
-              aria-expanded={showAnomalyRadar}
-              onClick={() => setShowAnomalyRadar((v) => !v)}
-            >
-              <ShieldAlert size={14} aria-hidden="true" />
-              <span>Anomaly Radar</span>
-            </button>
-            <button
-              type="button"
-              className="sd-button cmd-open-wizard-btn"
-              onClick={() => setShowOpenRoomWizard(true)}
-            >
-              <Sparkles size={14} aria-hidden="true" />
-              <span>Open Room Wizard</span>
-            </button>
-          </div>
-        )}
-
-        {/* Lazy-loaded AI Floor & Cage Anomaly Radar */}
-        {staff.venue_id && showAnomalyRadar && (
-          <div style={{ margin: '0 0 14px' }}>
-            <AnomalyRadarPanel venueId={staff.venue_id} compact />
-          </div>
-        )}
-
-        {/* Lazy-loaded Live Room Pulse Bar, Quick-Launch Console & '/' Feature Search */}
-        <DashboardPulseBar
-          venueId={staff.venue_id || null}
-          staffRole={staffRole}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          onQuickJump={handleQuickJump}
-          matchCount={flatMatches.length}
-          topMatchLabel={flatMatches[0]?.label || ''}
-          onPulseUpdate={setTileBadges}
-        />
-
-        <div className="cmd-sections">
-          {filteredCards.map((card) => (
-            <section
-              key={card.id}
-              id={`dashboard-${card.id}`}
-              className={`sd-panel cmd-section ${activeCard === card.id ? 'is-target' : ''}`}
-              aria-labelledby={`dashboard-${card.id}-title`}
-            >
-              <div className="cmd-section__head">
-                <span className="cmd-section__seal" aria-hidden="true"><img src={card.seal} alt="" width="176" height="176" loading="lazy" decoding="async" /></span>
-                <div className="cmd-section__copy">
-                  <h2 id={`dashboard-${card.id}-title`} className="sd-section-title cmd-section__title">{card.title}</h2>
-                  <p className="cmd-section__sub">{card.subtitle}</p>
-                </div>
-              </div>
-              <div className="cmd-section__grid">
-                {card.features.map((feat) => {
-                  const baseHref = stripQuery(feat.href);
-                  const isLocked = !canAccessRoute(currentTier, baseHref);
-                  const { Icon } = feat;
-                  const badgeCount = tileBadges[baseHref] || 0;
-                  const isAlertBadge = baseHref === '/commander/floor-calls' || baseHref === '/commander/incidents';
-                  return (
-                    <button
-                      key={`${feat.label}-${feat.href}`}
-                      type="button"
-                      className={`sd-button cmd-feature ${isLocked ? 'is-locked' : ''}`}
-                      onClick={() => handleFeatureClick(feat)}
-                      aria-label={isLocked ? `${feat.label} (Upgrade Required)` : feat.label}
-                    >
-                      <span className="cmd-feature__icon" aria-hidden="true"><Icon size={20} /></span>
-                      <span className="cmd-feature__label">{feat.label}</span>
-                      {badgeCount > 0 && !isLocked ? (
-                        <span
-                          className={`cmd-feature__badge ${isAlertBadge ? 'is-alert' : ''}`}
-                          aria-label={`${badgeCount} Active`}
-                        >
-                          {badgeCount > 99 ? '99+' : badgeCount}
-                        </span>
-                      ) : null}
-                      {isLocked ? <span className="cmd-feature__lock"><Lock size={12} aria-hidden="true" /> Upgrade</span> : null}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-        </div>
-
-        {/* ── UPGRADE DIALOG (LAZY) ── */}
-        {showUpgradeModal && (
-          <DashboardUpgradeModal
-            modalInfo={showUpgradeModal}
-            onClose={() => setShowUpgradeModal(null)}
-            onViewPlans={() => {
-              setShowUpgradeModal(null);
-              router.push('/commander/settings?tab=subscription');
-            }}
-          />
-        )}
-        {/* ── OPEN ROOM PRE-FLIGHT WIZARD (LAZY) ── */}
-        {showOpenRoomWizard && (
-          <OpenRoomWizardModal
+          {!staff.venue_id && <div className={styles.onboarding} role="status"><Info size={17} aria-hidden="true" /><span>No Venue Assigned Yet. Complete Venue Setup To Unlock Live Floor Tools.</span><button type="button" onClick={() => router.push('/commander/onboarding')}>Set Up Venue</button></div>}
+          <DashboardPulseBar
             venueId={staff.venue_id || null}
-            onClose={() => setShowOpenRoomWizard(false)}
-            onOpened={() => fetchHardStop()}
+            staffRole={staffRole}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            onQuickJump={handleQuickJump}
+            matchCount={flatMatches.length}
+            topMatchLabel={flatMatches[0]?.label || ''}
+            onPulseUpdate={setTileBadges}
+            hardStop={hardStop}
+            roomControls={staff.venue_id && canOpenRoom ? <><button type="button" aria-expanded={showAnomalyRadar} onClick={() => setShowAnomalyRadar(value => !value)}><ShieldAlert size={16} aria-hidden="true" /><span>Anomaly Radar</span></button><button type="button" onClick={() => setShowOpenRoomWizard(true)}><Sparkles size={16} aria-hidden="true" /><span>Open Room Wizard</span></button></> : null}
           />
-        )}
-      </div>
-      <InlineStyle css={`
-        .cmd-dashboard { max-width: 1600px; margin: 0 auto; padding: 0 clamp(8px, 2vw, 24px) 96px; }
-        .cmd-ops-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0 0 10px; }
-        .cmd-open-wizard-btn.sd-button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 5px 12px; font-size: 12px; font-weight: 700; border-color: #22D3EE66; background: #0D192E; color: #86DAFF; }
-        .cmd-open-wizard-btn.sd-button:hover { border-color: #22D3EE; background: #132240; color: #F2F7FF; }
-        .cmd-hardstop { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; margin: 0 0 10px; padding: 10px 16px; border: 1px solid #22D3EE55; border-radius: 10px; background: #22D3EE14; color: #86DAFF; font-weight: 700; font-size: 13px; }
-        .cmd-hardstop.is-armed { border-color: #445E77; background: #0A1829; color: #BDD0E2; font-weight: 600; padding: 7px 14px; }
-        .cmd-hardstop.is-urgent { border-color: #EF444466; background: #EF44441a; color: #FCA5A5; }
-        .cmd-hardstop.is-pulsing { animation: cmdPulse 2s infinite; }
-        @keyframes cmdPulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
-        .cmd-pulse-wrap { margin: 0 0 14px; display: grid; gap: 10px; padding: 12px 14px; }
-        .cmd-pulse-top { display: grid; gap: 10px; }
-        .cmd-pulse-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-        .cmd-pulse-title { display: inline-flex; align-items: center; gap: 7px; color: #86DAFF; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
-        .cmd-pulse-status-group { display: inline-flex; align-items: center; gap: 8px; }
-        .cmd-room-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid #445E77; }
-        .cmd-room-pill.is-open { background: #10B9811a; border-color: #10B98155; color: #10B981; }
-        .cmd-room-pill.is-closed { background: #EF44441a; border-color: #EF444455; color: #FCA5A5; }
-        .cmd-room-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-        .cmd-pulse-refresh { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 1px solid #445E77; background: #040D18; color: #BDD0E2; cursor: pointer; }
-        .cmd-pulse-refresh:hover { border-color: #86DAFF; color: #86DAFF; }
-        .cmd-pulse-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
-        .cmd-pulse-card { display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px; border: 1px solid #2A4560; background: #040D18; text-align: left; cursor: pointer; transition: border-color .15s ease; }
-        .cmd-pulse-card:hover:not(:disabled) { border-color: #86DAFF88; }
-        .cmd-pulse-card:disabled { cursor: default; opacity: .75; }
-        .cmd-pulse-card.is-alert { border-color: #EF444488; background: #EF444418; animation: cmdPulse 2s infinite; }
-        .cmd-pulse-card__label { display: inline-flex; align-items: center; gap: 6px; color: #BDD0E2; font-size: 12px; font-weight: 600; }
-        .cmd-pulse-card__val { font-size: 20px; font-weight: 800; line-height: 1.1; }
-        .cmd-pulse-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid #2A4560; }
-        .cmd-quick-strip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-        .cmd-quick-btn.sd-button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 5px 11px; font-size: 12px; font-weight: 600; }
-        .cmd-jump-search { position: relative; display: flex; align-items: center; flex: 1 1 240px; max-width: 340px; }
-        .cmd-jump-search__icon { position: absolute; left: 10px; color: #9FB3C8; pointer-events: none; }
-        .cmd-jump-search__input { width: 100%; height: 38px; padding: 0 36px 0 32px; border-radius: 8px; border: 1px solid #445E77; background: #040D18; color: #F2F7FF; font-size: 13px; outline: none; }
-        .cmd-jump-search__input:focus { border-color: #86DAFF; box-shadow: 0 0 0 2px #86DAFF33; }
-        .cmd-jump-search__input::placeholder { color: #9FB3C8; }
-        .cmd-jump-search__kbd { position: absolute; right: 9px; padding: 1px 6px; border-radius: 4px; border: 1px solid #445E77; background: #0A1829; color: #9FB3C8; font-size: 12px; font-family: monospace; pointer-events: none; }
-        .cmd-jump-search__clear { position: absolute; right: 6px; width: 26px; height: 26px; display: grid; place-items: center; border: none; background: transparent; color: #BDD0E2; cursor: pointer; border-radius: 6px; }
-        .cmd-jump-search__clear:hover { color: #F2F7FF; background: #132A42; }
-        .cmd-jump-hint { font-size: 12px; color: #BDD0E2; }
-        .cmd-jump-hint strong { color: #86DAFF; }
-        .cmd-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: clamp(10px, 1.6vw, 18px); }
-        .cmd-section { display: grid; align-content: start; gap: 12px; scroll-margin-top: 90px; }
-        .cmd-section.is-target { box-shadow: 0 0 0 2px #86DAFF66; }
-        .cmd-section__head { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 12px; }
-        .cmd-section__seal { display: grid; place-items: center; width: 52px; height: 52px; padding: 3px; box-sizing: border-box; border-radius: 50%; background: conic-gradient(from 25deg, #6d94b1, #d8e7f3 12%, #3c5369 23%, #0d263b 35%, #a6c8e0 50%, #465d72 64%, #f4f9ff 78%, #234968 90%, #6d94b1); box-shadow: 0 0 0 1px #09121c, 0 0 0 2px #92aac0; }
-        .cmd-section__seal img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; background: #06101b; }
-        .cmd-section__title.sd-section-title { margin: 0; }
-        .cmd-section__sub { margin: 2px 0 0; color: #BDD0E2; font-size: .82rem; }
-        .cmd-section__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-        .cmd-feature.sd-button { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 52px; padding: 6px 10px; text-align: left; font-size: .98rem; }
-        .cmd-feature__icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: #E9F6FF; background: radial-gradient(circle at 35% 30%, #2e5a85, #0b2238 70%); box-shadow: 0 0 0 1px #09121c, 0 0 0 1.5px #7f9bb4; }
-        .cmd-feature__label { min-width: 0; overflow-wrap: anywhere; }
-        .cmd-feature__badge { position: absolute; top: -6px; right: -6px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; background: #0C55C0; color: #F2F7FF; border: 2px solid #040D18; }
-        .cmd-feature__badge.is-alert { background: #EF4444; color: #FFFFFF; }
-        .cmd-feature.is-locked { opacity: .62; }
-        .cmd-feature__lock { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 1px 7px; border: 1px solid #22D3EE66; border-radius: 999px; color: #86DAFF; font-size: 12px; letter-spacing: .04em; }
-        @media (prefers-reduced-motion: reduce) { .cmd-hardstop.is-pulsing, .cmd-pulse-card.is-alert { animation: none; } }
-      `} />
-    </CommanderLayout>
+          {staff.venue_id && showAnomalyRadar && <div className={styles.radar}><AnomalyRadarPanel venueId={staff.venue_id} compact /></div>}
+          <h2 className={styles.sectionHeading}>{normalizedQuery ? 'Search Results' : 'Explore Your Room'}</h2>
+          {normalizedQuery ? (
+            <div className={styles.searchResults}>{flatMatches.length ? flatMatches.map(feature => renderFeature(feature, styles.searchFeature)) : <p className={styles.empty}>No Tools Match Your Search.</p>}</div>
+          ) : (
+            <div className={styles.cards}>
+              {filteredCards.map((card, index) => {
+                const selected = card.featuredHrefs.map(href => card.features.find(feature => feature.href === href)).filter(Boolean);
+                const featured = [...selected, ...card.features.filter(feature => !selected.includes(feature))].slice(0, 2);
+                return (
+                  <section key={card.id} id={`dashboard-${card.id}`} className={`${styles.card} ${activeCard === card.id ? styles.target : ''}`} aria-labelledby={`dashboard-${card.id}-title`} data-room-card={card.id}>
+                    <button type="button" className={styles.cardCover} aria-label={`Open ${card.title} Tools`} onClick={() => openTools(card.id)}>
+                      <picture className={styles.artwork}><source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp 960w`} sizes="(min-width: 1600px) 500px, (min-width: 1100px) 31vw, (min-width: 768px) 47vw, (max-width: 359px) 94vw, 47vw" /><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp`} alt="" width="960" height="400" loading={index < 2 ? 'eager' : 'lazy'} decoding="async" /></picture>
+                      <h3 id={`dashboard-${card.id}-title`} className={styles.cardTitle} data-room-card-title="">{card.title}</h3>
+                    </button>
+                    <div className={styles.featurePreview}>{featured.map(feature => renderFeature(feature))}</div>
+                    <button type="button" className={styles.allTools} onClick={() => openTools(card.id)} aria-label={`All ${card.title} Tools`}>All Tools<ArrowRight size={17} aria-hidden="true" /></button>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+          {selectedCard && <DashboardToolsDialog card={selectedCard} onClose={closeTools} onSelect={async feature => { if (await closeTools()) handleFeatureClick(feature); }} isLocked={featureIsLocked} badges={tileBadges} />}
+          {showUpgradeModal && <DashboardUpgradeModal modalInfo={showUpgradeModal} onClose={() => setShowUpgradeModal(null)} onViewPlans={() => { setShowUpgradeModal(null); router.push('/commander/settings?tab=subscription'); }} />}
+          {showOpenRoomWizard && <OpenRoomWizardModal venueId={staff.venue_id || null} onClose={() => setShowOpenRoomWizard(false)} onOpened={() => fetchHardStop()} />}
+        </div>
+      </CommanderLayout>
+    </PageHeaderSlotContext.Provider>
   );
 }

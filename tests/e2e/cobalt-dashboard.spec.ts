@@ -1,0 +1,576 @@
+/**
+ * Isolated Cobalt Edge dashboard acceptance checks.
+ *
+ * Run only against a local app with CI=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3199
+ * and --project=chromium --workers=1. CHROME_PATH may select an installed browser.
+ * Every API and Supabase request is fulfilled here. The synthetic PIN session
+ * has the client shape only; its signature is deliberately invalid on a server.
+ * No real account, credential, venue, or financial operation is used.
+ *
+ * The independent inventory below preserves all 64 pre-redesign destinations.
+ * Destination tests exercise real rendered controls up to Next's push boundary;
+ * category/query/history tests use the real local router. This proves dashboard
+ * wiring and role presentation, not destination-page or backend authorization.
+ */
+import { test as base, expect, type Page } from '@playwright/test';
+
+type Feature = readonly [label: string, href: string];
+type Card = { id: string; title: string; features: readonly Feature[] };
+
+const EXPECTED_CARDS: readonly Card[] = [
+  {
+    id: 'waitlist', title: 'Waitlist', features: [
+      ['Desk View', '/commander/waitlist/desk'],
+      ['Player Maintenance', '/commander/members'],
+      ['Player Kiosk', '/commander/kiosk'],
+      ['Member Import', '/commander/member-import'],
+      ['Membership Plans', '/commander/membership-plans'],
+      ['Player Display', '/commander/displays/waitlist'],
+    ],
+  },
+  {
+    id: 'tournaments', title: 'Tournaments & Events', features: [
+      ['Tournament Manager', '/commander/tournaments'],
+      ['Tournament Templates', '/commander/tournament-settings'],
+      ['Tournament Clocks', '/commander/displays?filter=clock'],
+      ['Leagues', '/commander/leagues'],
+      ['Clock Setup', '/commander/clock-setup'],
+      ['Free Rolls', '/commander/leagues?tab=freerolls'],
+      ['Tournament Calendar', '/commander/tournament-maintenance'],
+      ['Tournament Director', '/commander/tournament-controls'],
+    ],
+  },
+  {
+    id: 'floor', title: 'Tables & Floor', features: [
+      ['Tables & Floor', '/commander/tables'],
+      ['Table Assignments', '/commander/table-assignments'],
+      ['Floor Map', '/commander/floor'],
+      ['Open Cash Game', '/commander/open-game'],
+      ['Must-Move Games', '/commander/must-move'],
+      ['Floor Calls', '/commander/floor-calls'],
+      ['Dealer Rotation', '/commander/dealer-rotation'],
+      ['Table Tablets', '/commander/table-tablets'],
+    ],
+  },
+  {
+    id: 'staff', title: 'Staff & Operations', features: [
+      ['Cashier', '/commander/cashier'],
+      ['Employee Maintenance', '/commander/staff'],
+      ['Clock-In / Out', '/commander/time-clock'],
+      ['Poker Room Functions', '/commander/poker-room'],
+      ['Staff Schedule', '/commander/schedule'],
+      ['Shift Handoff', '/commander/shift-handoff'],
+      ['Time Billing', '/commander/time-billing'],
+      ['Incidents', '/commander/incidents'],
+      ['Daily Presets', '/commander/room-presets'],
+    ],
+  },
+  {
+    id: 'displays', title: 'Promotions & Displays', features: [
+      ['TV Displays', '/commander/displays'],
+      ['Comps', '/commander/comps'],
+      ['Display: Announcements', '/commander/displays/announcements'],
+      ['Display: Promotions', '/commander/displays/promotions'],
+      ['Display: Leaderboard', '/commander/displays/leaderboard'],
+      ['Leaderboard Builder', '/commander/leaderboard-builder'],
+      ['Display: Combined', '/commander/displays/combined'],
+      ['Streaming', '/commander/streaming'],
+      ['Notifications', '/commander/notifications'],
+      ['Promotions', '/commander/promotions'],
+      ['Display: Dealers', '/commander/displays/dealers'],
+      ['High Hands', '/commander/high-hands'],
+    ],
+  },
+  {
+    id: 'reports', title: 'Reports & System', features: [
+      ['Reports Hub', '/commander/reports'],
+      ['Tournament Results', '/commander/reports/tournament-results'],
+      ['Daily Summary', '/commander/reports/daily-summary'],
+      ['Revenue Report', '/commander/reports/revenue'],
+      ['Staff Activity', '/commander/reports/staff-activity'],
+      ['Player Activity', '/commander/reports/player-activity'],
+      ['Analytics', '/commander/analytics'],
+      ['Analytics Daily', '/commander/reports/analytics-daily'],
+      ['Table Utilization', '/commander/reports/table-utilization'],
+      ['Waitlist Metrics', '/commander/reports/waitlist-metrics'],
+      ['Tax / W-2G', '/commander/reports/tax-compliance'],
+      ['Activity Feed', '/commander/activity'],
+      ['Churn Prediction', '/commander/churn-prediction'],
+      ['Configuration', '/commander/settings'],
+      ['System Info', '/commander/system-info'],
+      ['Close Day', '/commander/close-day'],
+      ['Exports', '/commander/exports'],
+      ['Downloads', '/commander/downloads'],
+      ['Responsible Gaming', '/commander/responsible-gaming'],
+      ['Marketplace', '/commander/marketplace'],
+      ['Reputation', '/commander/reputation'],
+    ],
+  },
+];
+
+const QUICK_ACTIONS: readonly Feature[] = [
+  ['Open Cash Game', '/commander/open-game'],
+  ['Add Walk-In', '/commander/waitlist/desk'],
+  ['Floor Calls', '/commander/floor-calls'],
+  ['Clock-In / Out', '/commander/time-clock'],
+  ['Shift Handoff', '/commander/shift-handoff'],
+];
+
+// Deliberately different from the design mockup's 19 / 96 / 11 / 10 values.
+const API_FIXTURES: Record<string, unknown> = {
+  '/tables': { tables: [
+    { id: 'fixture-table-1', status: 'in_use', seated_count: 4, seats: [] },
+    { id: 'fixture-table-2', status: 'in_use', seated_count: 3, seats: [] },
+    { id: 'fixture-table-3', status: 'available', seated_count: 0, seats: [] },
+  ] },
+  '/waitlist': { entries: [{ id: 'fixture-wait-1' }, { id: 'fixture-wait-2' }, { id: 'fixture-wait-3' }] },
+  '/floor-calls': { calls: [] },
+  '/tournaments': { tournaments: [
+    { id: 'fixture-event-1', status: 'running' },
+    { id: 'fixture-event-2', status: 'running' },
+    { id: 'fixture-event-3', status: 'completed' },
+  ] },
+  '/cashier': { summary: { net_drop: 1250 } },
+  '/incidents': { incidents: [] },
+  '/shift-handoff': { handoffs: [] },
+  '/settings': {
+    room_open: true, hard_stop_enabled: true, hard_stop_time: '02:00', security_gate_enabled: true,
+  },
+};
+
+function localOrigin(value: string | undefined): string {
+  if (!value) throw new Error('Cobalt dashboard tests require a local Playwright baseURL.');
+  const url = new URL(value);
+  if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname) || url.username || url.password) {
+    throw new Error('Refusing non-local Cobalt dashboard test target. Production and preview hosts are forbidden.');
+  }
+  return url.origin;
+}
+
+// Reject an explicitly hosted target during collection, before browser launch.
+if (process.env.PLAYWRIGHT_BASE_URL) localOrigin(process.env.PLAYWRIGHT_BASE_URL);
+
+type DashboardHarness = { open: (path?: string) => Promise<void> };
+const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
+  staffRole: ['owner', { option: true }],
+  dashboard: async ({ page, context, baseURL, staffRole }, use) => {
+    const origin = localOrigin(baseURL);
+    const localUrl = new URL(origin);
+    const uncaught: string[] = [];
+    page.on('pageerror', error => uncaught.push(error.message));
+
+    // Local Next dev HMR is the only socket allowed to leave this context.
+    await context.routeWebSocket('**/*', socket => {
+      const url = new URL(socket.url());
+      if (url.hostname === localUrl.hostname && url.port === localUrl.port && url.pathname.startsWith('/_next/')) {
+        socket.connectToServer();
+      } else {
+        socket.close();
+      }
+    });
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const headers = {
+        'access-control-allow-origin': origin,
+        'access-control-allow-headers': '*',
+        'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+      };
+      if (request.method() === 'OPTIONS') {
+        await route.fulfill({ status: 204, headers });
+        return;
+      }
+      // Match APIs on every origin, including the app's proxied API prefix.
+      if (url.pathname.startsWith('/api/')) {
+        const key = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+        const json = key === '/social/pages'
+          ? { success: true, data: [], pages: [] }
+          : { success: true, ok: true, data: API_FIXTURES[key] ?? {} };
+        await route.fulfill({ status: 200, headers, json });
+        return;
+      }
+      if (url.pathname.startsWith('/rest/v1/')) {
+        const json = url.pathname.endsWith('/poker_venues') ? { timezone: 'America/Chicago', state: 'IL' } : [];
+        await route.fulfill({ status: 200, headers, json });
+        return;
+      }
+      if (url.pathname.startsWith('/auth/v1/')) {
+        await route.fulfill({ status: 200, headers, json: { user: null, session: null } });
+        return;
+      }
+      if (url.origin !== origin) {
+        // External avatars are irrelevant to this test; never fetch production.
+        if (request.resourceType() === 'image') {
+          await route.fulfill({
+            status: 200, contentType: 'image/png',
+            body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7n8AAAAASUVORK5CYII=', 'base64'),
+          });
+        } else {
+          await route.abort('blockedbyclient');
+        }
+        return;
+      }
+      await route.continue(); // Local application HTML, JS, CSS, fonts and artwork only.
+    });
+
+    await page.clock.setFixedTime(new Date('2026-12-09T18:00:00Z'));
+    await context.addInitScript(({ role, fixtureOrigin }) => {
+      if (window.location.origin !== fixtureOrigin) return;
+      const now = Date.now();
+      localStorage.setItem('commander_staff', JSON.stringify({
+        id: `local-fixture-${role}`, venue_id: 990001, role,
+        display_name: 'Local Fixture Staff', venue_name: 'Cobalt Fixture Room',
+        auth_type: 'pin', pin_verified: true,
+        sig: 'local-fixture-signature-never-valid-on-a-server',
+        session_ts: now, expires_at: new Date(now + 7 * 864e5).toISOString(),
+      }));
+      localStorage.setItem('commander_subscription', JSON.stringify({
+        tier: 'enterprise', status: 'active', created_at: new Date(now).toISOString(),
+      }));
+      localStorage.setItem('commander_venue', JSON.stringify({
+        id: 990001, name: 'Cobalt Fixture Room', timezone: 'America/Chicago',
+      }));
+      localStorage.setItem('commander_venue_timezone', JSON.stringify({
+        venue_id: 990001, time_zone: 'America/Chicago',
+      }));
+      sessionStorage.removeItem('commander_explicit_logout');
+    }, { role: staffRole, fixtureOrigin: origin });
+
+    await use({
+      open: async (path = '/commander/dashboard') => {
+        const target = new URL(path, origin);
+        if (target.origin !== origin) throw new Error('Fixture navigation must stay on the local app.');
+        await page.goto(target.href, { waitUntil: 'domcontentloaded' });
+        await expect(page.locator('[data-cobalt-dashboard]')).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByRole('heading', { name: 'Live Room Pulse', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Open Tables: 2', exact: true })).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+      },
+    });
+    expect(uncaught, 'dashboard must not throw uncaught browser errors').toEqual([]);
+  },
+});
+
+test.use({
+  serviceWorkers: 'block', video: 'off', timezoneId: 'America/Chicago',
+  ...(process.env.CHROME_PATH ? { launchOptions: { executablePath: process.env.CHROME_PATH } } : {}),
+});
+test.describe.configure({ timeout: 90_000, retries: 0 });
+
+type RouterTarget = string | { pathname?: string; query?: Record<string, unknown> };
+type RecorderWindow = Window & {
+  next: { router: { push: (href: RouterTarget, as?: string, options?: Record<string, unknown>) => Promise<boolean> } };
+  __cobaltNavigation: string[];
+};
+
+async function recordNavigation(page: Page) {
+  await page.evaluate(() => {
+    const target = window as unknown as RecorderWindow;
+    if (!target.next?.router) throw new Error('The local Next router was not mounted.');
+    target.__cobaltNavigation = [];
+    const originalPush = target.next.router.push.bind(target.next.router);
+    target.next.router.push = async (href, as, options) => {
+      // Category dialogs use real shallow object/query routing and history.
+      if (typeof href !== 'string') return originalPush(href, as, options);
+      target.__cobaltNavigation.push(href);
+      return true;
+    };
+  });
+}
+
+async function expectNavigation(page: Page, href: string, act: () => Promise<unknown>) {
+  await page.evaluate(() => { (window as unknown as RecorderWindow).__cobaltNavigation = []; });
+  await act();
+  await expect.poll(() => page.evaluate(() => (window as unknown as RecorderWindow).__cobaltNavigation)).toEqual([href]);
+}
+
+const roomDialog = (page: Page, title: string) => page.getByRole('dialog', { name: title, exact: true });
+const roomTrigger = (page: Page, title: string) => page.getByRole('button', { name: `Open ${title} Tools`, exact: true });
+const dashboardUrl = /\/commander\/dashboard$/;
+
+for (const width of [320, 375, 393, 430, 1440]) {
+  test(`responsive dashboard at ${width}px keeps full titles, six artworks and Pulse first`, async ({ page, dashboard }, info) => {
+    await page.setViewportSize({ width, height: width === 1440 ? 1100 : 900 });
+    await dashboard.open();
+    await expect(page.locator('[data-cobalt-page-header]')).toHaveCount(1);
+    await expect(page.locator('[data-page-help]')).toHaveCount(1);
+    await expect(page.locator('[data-room-card]')).toHaveCount(6);
+    await expect(page.locator('[data-room-card-title]')).toHaveText(EXPECTED_CARDS.map(card => card.title));
+    for (const label of ['Seated Players: 7', 'Waitlist Depth: 3', 'Active Floor Calls: 0', 'Active Tournaments: 2', 'Daily Cage Net: $1,250']) {
+      await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
+    }
+    await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toBeVisible();
+
+    for (const card of EXPECTED_CARDS) {
+      const artwork = page.locator(`[data-room-card="${card.id}"] img`);
+      await artwork.scrollIntoViewIfNeeded();
+      const assetName = card.id === 'staff' ? 'operations' : card.id;
+      await expect.poll(() => artwork.evaluate((image: HTMLImageElement) => ({
+        // srcset width descriptors make naturalWidth density-corrected, so it
+        // need not equal the file's physical 480/960 pixel width on mobile.
+        loaded: image.complete && image.naturalWidth > 0 && image.naturalHeight > 0,
+        local: new URL(image.currentSrc || image.src).origin === window.location.origin,
+        path: new URL(image.currentSrc || image.src).pathname,
+      })), { message: `${card.title} must load its local production artwork` }).toEqual({
+        loaded: true, local: true,
+        path: expect.stringMatching(new RegExp(`/images/commander/cobalt-edge/${assetName}-(480|960)\\.webp$`)),
+      });
+    }
+    await page.evaluate(() => window.scrollTo(0, 0));
+
+    const layout = await page.evaluate(() => {
+      const titles = [...document.querySelectorAll<HTMLElement>('[data-room-card-title]')].map(title => {
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        const text = range.getBoundingClientRect();
+        const box = title.getBoundingClientRect();
+        return {
+          title: title.textContent,
+          lines: [...range.getClientRects()].filter(rect => rect.width > 0).length,
+          centerError: Math.abs((text.left + text.right) / 2 - (box.left + box.right) / 2),
+          leftOverflow: box.left - text.left,
+          rightOverflow: text.right - box.right,
+          scrollOverflow: title.scrollWidth - title.clientWidth,
+          fontSize: getComputedStyle(title).fontSize,
+        };
+      });
+      const cards = [...document.querySelectorAll<HTMLElement>('[data-room-card]')].map(card => card.getBoundingClientRect());
+      const pulse = document.querySelector('[aria-label="Live Room Pulse And Quick Search"]')!.getBoundingClientRect();
+      return {
+        titles, pulseBottom: pulse.bottom, firstCardTop: cards[0].top,
+        columns: cards.filter(card => Math.abs(card.top - cards[0].top) <= 1).length,
+        overflow: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth,
+      };
+    });
+    expect(layout.overflow, 'the whole page must fit the viewport horizontally').toBeLessThanOrEqual(1);
+    expect(layout.pulseBottom, 'Live Room Pulse must precede the room cards').toBeLessThan(layout.firstCardTop);
+    expect(layout.columns).toBe(width === 320 ? 1 : width === 1440 ? 3 : 2);
+    for (const title of layout.titles) {
+      expect(title.lines, `${title.title} must stay on one line`).toBe(1);
+      expect(title.leftOverflow, `${title.title} left edge must be fully visible`).toBeLessThanOrEqual(0.5);
+      expect(title.rightOverflow, `${title.title} right edge must be fully visible`).toBeLessThanOrEqual(0.5);
+      expect(title.scrollOverflow, `${title.title} must not clip or truncate`).toBeLessThanOrEqual(1);
+      if (width <= 430) expect(title.centerError, `${title.title} must be centered on mobile`).toBeLessThanOrEqual(2);
+    }
+    expect(new Set(layout.titles.map(title => title.fontSize)).size, 'all six titles use the same readable size').toBe(1);
+    await page.screenshot({ path: info.outputPath(`cobalt-dashboard-${width}.png`), fullPage: true });
+  });
+}
+
+test('every one of the 64 preserved tools is reachable through its category dialog', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await dashboard.open();
+  await recordNavigation(page);
+  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(64);
+  for (const card of EXPECTED_CARDS) {
+    await test.step(`${card.title}: all ${card.features.length} destinations`, async () => {
+      await roomTrigger(page, card.title).click();
+      const dialog = roomDialog(page, card.title);
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('button')).toHaveCount(card.features.length + 1);
+      for (const [label] of card.features) await expect(dialog.getByRole('button', { name: label, exact: true })).toBeVisible();
+      await dialog.getByRole('button', { name: 'Close Tools', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+
+      for (const [label, href] of card.features) {
+        await roomTrigger(page, card.title).click();
+        await expectNavigation(page, href, () => dialog.getByRole('button', { name: label, exact: true }).click());
+        await expect(dialog).toHaveCount(0);
+        await expect(page).toHaveURL(dashboardUrl);
+      }
+    });
+  }
+});
+
+test('native tools dialog traps keyboard focus and restores its opener after Escape or Close', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 393, height: 900 });
+  await dashboard.open();
+  const trigger = roomTrigger(page, 'Waitlist');
+  const originalOverflow = await page.evaluate(() => document.body.style.overflow);
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  const dialog = roomDialog(page, 'Waitlist');
+  const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog.getByRole('button', { name: 'Player Display', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Desk View', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page).toHaveURL(dashboardUrl);
+  await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe(originalOverflow);
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await close.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page).toHaveURL(dashboardUrl);
+});
+
+test('mobile category shortcuts and direct bookmarks open the correct full tool list', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 393, height: 900 });
+  await dashboard.open();
+  const nav = page.getByRole('navigation', { name: 'Mobile Commander Navigation', exact: true });
+  await nav.getByRole('link', { name: 'Floor', exact: true }).click();
+  await expect(page).toHaveURL(/\/commander\/dashboard\?card=floor$/);
+  await expect(roomDialog(page, 'Tables & Floor')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await nav.getByRole('link', { name: 'Waitlist', exact: true }).click();
+  await expect(page).toHaveURL(/\/commander\/dashboard\?card=waitlist$/);
+  await expect(roomDialog(page, 'Waitlist')).toBeVisible();
+  await dashboard.open('/commander/dashboard?card=reports');
+  await expect(roomDialog(page, 'Reports & System')).toBeVisible();
+  await expect(roomDialog(page, 'Reports & System').getByRole('button')).toHaveCount(22);
+});
+
+test('the same category reopens after closing and browser Back closes an open category', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 393, height: 900 });
+  await dashboard.open();
+  const nav = page.getByRole('navigation', { name: 'Mobile Commander Navigation', exact: true });
+  const floor = nav.getByRole('link', { name: 'Floor', exact: true });
+  for (let opening = 0; opening < 2; opening += 1) {
+    await floor.click();
+    const dialog = roomDialog(page, 'Tables & Floor');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close Tools', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(dashboardUrl);
+    await expect(floor).toBeFocused();
+  }
+  const trigger = roomTrigger(page, 'Tournaments & Events');
+  await trigger.click();
+  await expect(roomDialog(page, 'Tournaments & Events')).toBeVisible();
+  await expect(page).toHaveURL(/\/commander\/dashboard\?card=tournaments$/);
+  await page.goBack();
+  await expect(page).toHaveURL(dashboardUrl);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const reports = page.getByRole('navigation', { name: 'Commander Navigation', exact: true }).getByRole('link', { name: 'Reports', exact: true });
+  for (let opening = 0; opening < 2; opening += 1) {
+    await reports.click();
+    await expect(roomDialog(page, 'Reports & System')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page).toHaveURL(dashboardUrl);
+    await expect(reports).toBeFocused();
+  }
+});
+
+test('keyboard feature search and all five quick actions dispatch their preserved routes', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 393, height: 900 });
+  await dashboard.open();
+  await recordNavigation(page);
+  const search = page.getByRole('textbox', { name: 'Quick-Jump Features', exact: true });
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
+  await search.fill('Revenue Report');
+  await expect(page.getByRole('heading', { name: 'Search Results', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(1);
+  await expect(page.locator('[data-room-card]')).toHaveCount(0);
+  await expectNavigation(page, '/commander/reports/revenue', () => search.press('Enter'));
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(search).not.toBeFocused();
+  await expect(page.locator('[data-room-card]')).toHaveCount(6);
+
+  const more = page.getByRole('button', { name: 'More Actions', exact: true });
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('group', { name: 'More Quick Launch Actions', exact: true, includeHidden: true })).toBeHidden();
+  await more.click();
+  await expect(page.getByRole('button', { name: 'Fewer Actions', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search', exact: true });
+  for (const [label, href] of QUICK_ACTIONS) {
+    await expectNavigation(page, href, () => pulse.getByRole('button', { name: label, exact: true }).click());
+  }
+});
+
+test('page help loads its tutorial and preserves Back, repeated Start, Escape and opener focus', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 393, height: 900 });
+  await dashboard.open();
+  const help = page.getByRole('button', { name: 'Help For Dashboard', exact: true });
+  await help.click();
+  await expect(help).toHaveAttribute('aria-expanded', 'true');
+  const dialog = page.getByRole('dialog', { name: 'Dashboard', exact: true });
+  const intro = 'The Room At A Glance: Open Tables, Seated Players, The Waitlist And The Business Day.';
+  const firstStep = 'Open A Room Card To Access All Its Tools.';
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('About This Page', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(intro, { exact: true })).toBeVisible();
+  const start = dialog.getByRole('button', { name: 'Start Tutorial', exact: true });
+  // The deferred dialog body has loaded only when its real tutorial control is usable.
+  await expect(start).toBeVisible();
+  await start.click();
+  await expect(dialog.getByText(/^Step 1 Of [1-9]\d*$/)).toBeVisible();
+  await expect(dialog.getByText(firstStep, { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(dialog.getByText('About This Page', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(intro, { exact: true })).toBeVisible();
+  await start.click();
+  await expect(dialog.getByText(/^Step 1 Of [1-9]\d*$/)).toBeVisible();
+  await expect(dialog.getByText(firstStep, { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(help).toHaveAttribute('aria-expanded', 'false');
+  await expect(help).toBeFocused();
+  await expect(page.locator('[data-tutorial-focus]')).toHaveCount(0);
+});
+
+test.describe('dealer permissions', () => {
+  test.use({ staffRole: 'dealer' });
+
+  test('cards, dialogs, search and quick actions expose only permitted tools', async ({ page, dashboard }) => {
+    await page.setViewportSize({ width: 393, height: 900 });
+    await dashboard.open();
+    await expect(page.locator('[data-room-card-title]')).toHaveText(['Tables & Floor', 'Staff & Operations']);
+    await expect(page.getByRole('button', { name: 'Open Cash Game', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add Walk-In', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Clock-In / Out', exact: true })).toBeVisible();
+    await roomTrigger(page, 'Tables & Floor').click();
+    const floor = roomDialog(page, 'Tables & Floor');
+    await expect(floor.getByRole('button')).toHaveCount(2);
+    await expect(floor.getByRole('button', { name: 'Table Tablets', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(floor).toHaveCount(0);
+    await roomTrigger(page, 'Staff & Operations').click();
+    const staff = roomDialog(page, 'Staff & Operations');
+    await expect(staff.getByRole('button')).toHaveCount(2);
+    await expect(staff.getByRole('button', { name: 'Clock-In / Out', exact: true })).toBeVisible();
+    await expect(staff.getByRole('button', { name: 'Cashier', exact: true })).toHaveCount(0);
+    await expect(staff.getByRole('button', { name: 'Employee Maintenance', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(staff).toHaveCount(0);
+    await page.getByRole('textbox', { name: 'Quick-Jump Features', exact: true }).fill('Revenue Report');
+    await expect(page.getByText('No Tools Match Your Search.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(0);
+  });
+
+  test('desktop and mobile header shortcuts respect available categories, including direct forbidden bookmarks', async ({ page, dashboard }) => {
+    await page.setViewportSize({ width: 393, height: 900 });
+    await dashboard.open();
+    const mobile = page.getByRole('navigation', { name: 'Mobile Commander Navigation', exact: true });
+    await expect(mobile.getByRole('link', { name: 'Waitlist', exact: true })).toHaveCount(0);
+    await expect(mobile.getByRole('link', { name: 'Dashboard', exact: true })).toBeVisible();
+    await mobile.getByRole('link', { name: 'Floor', exact: true }).click();
+    const floor = roomDialog(page, 'Tables & Floor');
+    await expect(floor.getByRole('button')).toHaveCount(2);
+    await expect(floor.getByRole('button', { name: 'Table Tablets', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(floor).toHaveCount(0);
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const desktop = page.getByRole('navigation', { name: 'Commander Navigation', exact: true });
+    await expect(desktop).toBeVisible();
+    await expect(desktop.getByRole('link', { name: 'Reports', exact: true })).toHaveCount(0);
+    await dashboard.open('/commander/dashboard?card=reports');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(0);
+    await expect(page.locator('[data-room-card-title]')).toHaveText(['Tables & Floor', 'Staff & Operations']);
+  });
+});
