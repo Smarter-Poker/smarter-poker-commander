@@ -5,13 +5,21 @@
  *   - pages/api/staff-session/verify.js (dedicated auth-only guarded endpoint)
  *   - pages/api/internal/login-bridge-probe.js (failed_checks in first 120 bytes of 500 JSON)
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const MANIFEST = JSON.parse(
   readFileSync(join(__dirname, '..', '..', 'scripts/ci/commander-schema-manifest.json'), 'utf8')
 ).tables;
+
+const { auditLogAction } = vi.hoisted(() => ({ auditLogAction: vi.fn(async () => null) }));
+// The audit writer owns a separate vendored SDK client. Mock that boundary,
+// preserve its constants, and assert the audit payload along with the save.
+vi.mock('../../src/lib/commander/audit', async (importOriginal) => ({
+  ...await importOriginal(),
+  logAction: auditLogAction,
+}));
 
 const mockState = {
   settingsRow: null,
@@ -165,7 +173,15 @@ let settingsHandler;
 let systemInfoHandler;
 let verifyHandler;
 
+afterEach(() => {
+  const unexpectedFetch = globalThis.fetch;
+  vi.unstubAllGlobals();
+  expect(unexpectedFetch, 'settings handler tests must not send external HTTP').not.toHaveBeenCalled();
+});
+
 beforeEach(async () => {
+  auditLogAction.mockClear();
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected external HTTP in handler test'); }));
   vi.resetModules();
   mockState.settingsRow = {
     venue_id: 1996,
@@ -259,6 +275,14 @@ describe('/api/commander/settings (pages/api/settings.js)', () => {
       hours: 'Daily 11:00 AM - 3:00 AM',
     });
     expect(mockState.lastVenueUpdate).not.toHaveProperty('hours_of_operation');
+    expect(auditLogAction).toHaveBeenCalledTimes(1);
+    expect(auditLogAction).toHaveBeenCalledWith(
+      { action: 'update', category: 'settings' },
+      expect.objectContaining({
+        venueId: 1996, staffId: 'staff-1', targetType: 'commander_venue_settings', targetId: 1996,
+        changes: { venue_profile: { name: '  Club JAQK  ', hours_of_operation: '  Daily 11:00 AM - 3:00 AM  ' } },
+      }),
+    );
   });
 
   it('PUT rejects overly long hours / hours_weekday / hours_weekend with 400 before hitting Postgres VARCHAR(50)', async () => {

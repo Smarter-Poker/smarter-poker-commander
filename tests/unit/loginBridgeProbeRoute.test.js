@@ -4,12 +4,13 @@
  * dispatcher relies on: bearer auth, loud 503 when unconfigured, 200/500 by
  * probe outcome, and retained local diagnostics on failure.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mintProbeTicket, verifyProbeTicket } from '../../src/lib/probe/ticket.js';
 
 const probeResult = { current: null };
 
-vi.mock('../../src/lib/probe/loginBridgeProbe.mjs', () => ({
+vi.mock('../../src/lib/probe/loginBridgeProbe.mjs', async (importOriginal) => ({
+  ...await importOriginal(),
   runLoginBridgeProbe: vi.fn(async (opts) => {
     probeResult.opts = opts;
     return probeResult.current;
@@ -45,12 +46,18 @@ beforeEach(async () => {
   process.env.SUPABASE_JWT_SECRET = 'jwt-secret';
   process.env.PROBE_LOGIN_EMAIL = 'probe@example.com';
   process.env.PROBE_LOGIN_PASSWORD = 'pw';
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+    objectClassName: 'domain', ldhName: 'smarter.poker',
+    events: [{ eventAction: 'registrar expiration', eventDate: new Date(Date.now() + 90 * 86400000).toISOString() }],
+    nameservers: [{ ldhName: 'ns1.vercel-dns.com' }, { ldhName: 'ns2.vercel-dns.com' }],
+  }), { status: 200 })));
   probeResult.current = {
     ok: true, results: [{ leg: 'structural', name: 'a', ok: true, detail: '', warnOnly: false }],
     failures: [], warnings: [], markdown: '## ok',
   };
   handler = (await import('../../pages/api/internal/login-bridge-probe.js')).default;
 });
+afterEach(() => vi.unstubAllGlobals());
 
 describe('/api/internal/login-bridge-probe', () => {
   it('rejects non-GET', async () => {
@@ -109,7 +116,7 @@ describe('/api/internal/login-bridge-probe', () => {
     r.headers['x-request-id'] = 'probe-req-42';
     await handler(r, res);
     expect(res.statusCode).toBe(200);
-    expect(res.body).toMatchObject({ ok: true, passed: 1, failed: 0, request_id: 'probe-req-42', check_latencies_ms: { commander_auth_verify: 42 } });
+    expect(res.body).toMatchObject({ ok: true, passed: 3, failed: 0, incident_kind: 'healthy', request_id: 'probe-req-42', check_latencies_ms: { commander_auth_verify: 42 } });
     expect(probeResult.opts).toMatchObject({ email: 'probe@example.com', password: 'pw', requestId: 'probe-req-42' });
     expect(res.headers['Cache-Control']).toBe('no-store');
     expect(res.headers['x-request-id']).toBe('probe-req-42');
@@ -127,6 +134,39 @@ describe('/api/internal/login-bridge-probe', () => {
     await handler(req('Bearer nope'), res);
     expect(res.statusCode).toBe(401);
     expect(db.inserts).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('reports registrar expiry through the existing failure log and withholds signed-in credentials', async () => {
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      objectClassName: 'domain', ldhName: 'smarter.poker',
+      events: [{ eventAction: 'registrar expiration', eventDate: '2020-12-09T15:58:59Z' }],
+      nameservers: [{ ldhName: 'dns101.registrar-servers.com' }, { ldhName: 'dns102.registrar-servers.com' }],
+    })));
+    const res = mockRes();
+    await handler(req('Bearer top-secret'), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body.failure_code).toBe('domain_registration_expired');
+    expect(res.body.failure_codes).toContain('domain_registrar_delegation');
+    expect(res.body.incident_kind).toBe('domain-outage');
+    expect(res.body.signed_in_leg).toBe(false);
+    expect(probeResult.opts.email).toBeUndefined();
+    expect(probeResult.opts.password).toBeUndefined();
+    expect(db.inserts[0].row.result.failure_codes).toContain('domain_registration_expired');
+    expect(db.inserts[0].row.result.incident_kind).toBe('domain-outage');
+    expect(JSON.stringify(res.body)).not.toContain('pw');
+  });
+
+  it('keeps application evidence when registrar lookup is unavailable', async () => {
+    fetch.mockRejectedValueOnce(new Error('private remote error text'));
+    const res = mockRes();
+    await handler(req('Bearer top-secret'), res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.warnings).toHaveLength(1);
+    expect(res.body.incident_kind).toBe('domain-unknown');
+    expect(res.body.registrar_recovery_verified).toBe(false);
+    expect(probeResult.opts).toMatchObject({ email: 'probe@example.com', password: 'pw' });
+    expect(JSON.stringify(res.body)).not.toContain('private remote error text');
   });
 
   it('returns 500 with the failing rows and records failure in the existing health log', async () => {

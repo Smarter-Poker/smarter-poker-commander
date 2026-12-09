@@ -23,6 +23,87 @@ export const DEFAULTS = {
   timeoutMs: 20000,
 };
 
+// Fetch hides DNS/TLS/socket errors behind `TypeError: fetch failed`. Keep only
+// known error codes, never a nested message/stack: those can contain request
+// URLs, headers, passwords or the one-time SSO token.
+const TRANSPORT_CODES = new Map([
+  ...['ENOTFOUND', 'EAI_AGAIN', 'EAI_FAIL'].map((code) => [code, 'dns']),
+  ...[
+    'ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID',
+    'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN',
+    'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'UNABLE_TO_GET_ISSUER_CERT',
+    'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'ERR_SSL_WRONG_VERSION_NUMBER',
+    'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR', 'ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE',
+  ].map((code) => [code, 'tls']),
+  ...[
+    'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
+    'UND_ERR_BODY_TIMEOUT', 'ERR_TLS_HANDSHAKE_TIMEOUT',
+  ].map((code) => [code, 'timeout']),
+  ...[
+    'ECONNRESET', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_SOCKET',
+  ].map((code) => [code, 'connection']),
+]);
+
+function transportFailure(error, timedOut) {
+  const pending = [error];
+  const visited = new Set();
+  const codes = [];
+  let aborted = timedOut;
+  // Undici can nest AggregateError.errors under cause. Bound both traversal
+  // and output, including cyclic causes from a custom fetch implementation.
+  while (pending.length && visited.size < 16) {
+    const current = pending.shift();
+    if (!current || typeof current !== 'object' || visited.has(current)) continue;
+    visited.add(current);
+    if (TRANSPORT_CODES.has(current.code) && !codes.includes(current.code)) codes.push(current.code);
+    if (current.name === 'AbortError' || current.name === 'TimeoutError') aborted = true;
+    if (current.cause) pending.push(current.cause);
+    if (Array.isArray(current.errors)) pending.push(...current.errors.slice(0, 16));
+  }
+  const phase = aborted ? 'timeout' : TRANSPORT_CODES.get(codes[0]) || 'network';
+  return { phase, codes: codes.slice(0, 4).join(',') || (aborted ? 'REQUEST_TIMEOUT' : 'FETCH_FAILED') };
+}
+
+function safeRequestTarget(value) {
+  try {
+    const url = new URL(value);
+    // origin excludes userinfo; search/hash may contain the SSO token.
+    return `${url.origin}${url.pathname}`.slice(0, 240);
+  } catch {
+    return '[invalid request URL]';
+  }
+}
+
+class ProbeRequestError extends Error {
+  constructor(url, error, durationMs, timedOut) {
+    const failure = transportFailure(error, timedOut);
+    super(`${safeRequestTarget(url)} ${failure.phase} failure (${failure.codes}) after ${durationMs}ms`.slice(0, 480));
+    this.phase = failure.phase;
+    this.target = safeRequestTarget(url);
+    this.durationMs = durationMs;
+  }
+}
+
+export function formatLoginBridgeReport({ results, hub, commander, check_latencies_ms = {}, title }) {
+  const failed = results.filter((row) => !row.ok && !row.warnOnly);
+  const warned = results.filter((row) => !row.ok && row.warnOnly);
+  const summary = title || `${failed.length ? `${failed.length} FAILED` : 'all passed'}${warned.length ? ` (${warned.length} config warning${warned.length > 1 ? 's' : ''})` : ''}`;
+  const lines = [
+    `## Login-bridge probe - ${summary}`,
+    '',
+    `Hub: ${hub}  Commander: ${commander}  At: ${new Date().toISOString()}`,
+    '',
+    '| Leg | Check | Result | Detail |',
+    '|---|---|---|---|',
+    ...results.map((row) => `| ${row.leg} | ${row.name} | ${row.ok ? 'PASS' : row.warnOnly ? 'WARN' : '**FAIL**'} | ${String(row.detail).replace(/\|/g, '\\|')} |`),
+  ];
+  const latencyEntries = Object.entries(check_latencies_ms).sort(([a], [b]) => a.localeCompare(b));
+  if (latencyEntries.length > 0) {
+    lines.push('', `Latencies (ms): ${latencyEntries.map(([key, value]) => `${key}=${value}ms`).join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
 /**
  * @param {object} [opts]
  * @param {string} [opts.hub]
@@ -57,8 +138,8 @@ export async function runLoginBridgeProbe(opts = {}) {
   const checkLatenciesMs = {};
   function record(leg, name, ok, detail = '', { warnOnly = false, code = null, durationMs = null } = {}) {
     // warnOnly: reported in the table, never counted as a failure. Reserved for
-    // configuration the platform CAN run without (it just runs blind) - a probe
-    // that is permanently red for a config item stops being read.
+    // optional configuration, or a skipped leg whose prerequisite already
+    // failed. Neither warning can turn the failed prerequisite green.
     const row = {
       leg,
       name,
@@ -93,6 +174,8 @@ export async function runLoginBridgeProbe(opts = {}) {
       let json = null;
       try { json = JSON.parse(text); } catch { /* not json */ }
       return { status: res.status, headers: res.headers, text, json, url: res.url, durationMs: Date.now() - started };
+    } catch (error) {
+      throw new ProbeRequestError(url, error, Date.now() - started, ctl.signal.aborted);
     } finally {
       clearTimeout(t);
     }
@@ -122,7 +205,7 @@ export async function runLoginBridgeProbe(opts = {}) {
     if (mustPointAt) {
       const wrong = chunks.filter((s) => !s.startsWith(mustPointAt));
       record(leg, `every _next asset on ${pageUrl} points at ${mustPointAt}`, wrong.length === 0,
-        wrong.length ? `first offender: ${wrong[0]}` : 'assetPrefix in effect');
+        wrong.length ? `first offender: ${safeRequestTarget(absolutize(wrong[0], pageOrigin))}` : 'assetPrefix in effect');
     }
 
     // Load every chunk. A 404 or a text/plain body is exactly the failure that
@@ -131,7 +214,7 @@ export async function runLoginBridgeProbe(opts = {}) {
     for (const s of chunks) {
       const r = await http(absolutize(s, pageOrigin));
       const ct = r.headers.get('content-type') || '';
-      if (r.status !== 200 || !/javascript/.test(ct)) bad.push(`${s} -> ${r.status} ${ct}`);
+      if (r.status !== 200 || !/javascript/.test(ct)) bad.push(`${safeRequestTarget(absolutize(s, pageOrigin))} -> ${r.status} ${ct}`);
     }
     record(leg, `all ${chunks.length} chunks on ${pageUrl} load as JavaScript`, bad.length === 0, bad[0] || '');
     return { page, srcs };
@@ -146,7 +229,7 @@ export async function runLoginBridgeProbe(opts = {}) {
     const cmdLogin = await checkPageAndAssets(leg, `${CMD}/commander/login`, CMD, { mustPointAt: LOCAL ? '/_next/' : `${CMD}/_next/` });
     if (cmdLogin) {
       const loginChunk = cmdLogin.srcs.find((s) => /pages\/commander\/login-[a-z0-9]+\.js/.test(s));
-      if (record(leg, 'login page chunk is present', !!loginChunk, loginChunk || '')) {
+      if (record(leg, 'login page chunk is present', !!loginChunk, loginChunk ? safeRequestTarget(absolutize(loginChunk, CMD)) : '')) {
         const js = (await http(absolutize(loginChunk, CMD))).text;
         // The 2026-09-03 outage, in one regex: a call to a bare global named
         // completeLogin. The fixed code binds it locally (minified to a short
@@ -163,10 +246,6 @@ export async function runLoginBridgeProbe(opts = {}) {
         record(leg, 'login bundle talks to check-subscription (staff session issuer)', all.includes('check-subscription'));
       }
     }
-
-    // 2. Hub-origin proxy of the same page (production only: a local build is
-    //    not behind the hub rewrite)
-    if (!LOCAL) await checkPageAndAssets(leg, `${HUB}/commander/login`, HUB, { mustPointAt: `${CMD}/_next/` });
 
     // 3. SSO landing page renders
     const sso = await http(`${CMD}/auth/sso`);
@@ -194,11 +273,6 @@ export async function runLoginBridgeProbe(opts = {}) {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
     });
     record(leg, 'check-subscription requires auth (401 JSON)', cs.status === 401 && !!cs.json?.error, `status=${cs.status}`);
-
-    if (!LOCAL) {
-      const hubSso = await http(`${HUB}/api/auth/commander-sso`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-      record(leg, 'hub commander-sso requires auth (401)', hubSso.status === 401, `status=${hubSso.status}`);
-    }
 
     const guarded = await http(`${CMD}/api/commander/settings`, { headers: { 'x-staff-session': JSON.stringify({ user_id: 'x', venue_id: 1, role: 'owner', session_ts: Date.now() }) } });
     record(leg, 'guarded API rejects an UNSIGNED staff session (401)', guarded.status === 401, `status=${guarded.status}`);
@@ -251,6 +325,16 @@ export async function runLoginBridgeProbe(opts = {}) {
       record(leg, 'health exposes auth booleans', false, 'deploy predates this probe - redeploy');
     }
 
+  }
+
+  async function hubStructuralLeg() {
+    // Check the second origin even when the first one cannot connect. During
+    // the 2026-12-09 parent-domain parking outage the old single catch hid
+    // every check after Commander's first fetch behind one "fetch failed".
+    const leg = 'structural';
+    await checkPageAndAssets(leg, `${HUB}/commander/login`, HUB, { mustPointAt: `${CMD}/_next/` });
+    const hubSso = await http(`${HUB}/api/auth/commander-sso`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    record(leg, 'hub commander-sso requires auth (401)', hubSso.status === 401, `status=${hubSso.status}`);
   }
 
   async function signedInLeg() {
@@ -433,30 +517,32 @@ export async function runLoginBridgeProbe(opts = {}) {
     }
   }
 
-  function markdownReport() {
-    const failed = failures();
-    const warned = results.filter((r) => !r.ok && r.warnOnly);
-    const lines = [
-      `## Login-bridge probe - ${failed.length ? `${failed.length} FAILED` : 'all passed'}${warned.length ? ` (${warned.length} config warning${warned.length > 1 ? 's' : ''})` : ''}`,
-      '',
-      `Hub: ${HUB}  Commander: ${CMD}  At: ${new Date().toISOString()}`,
-      '',
-      '| Leg | Check | Result | Detail |',
-      '|---|---|---|---|',
-      ...results.map((r) => `| ${r.leg} | ${r.name} | ${r.ok ? 'PASS' : r.warnOnly ? 'WARN' : '**FAIL**'} | ${String(r.detail).replace(/\|/g, '\\|')} |`),
-    ];
-    const latencyEntries = Object.entries(checkLatenciesMs).sort(([a], [b]) => a.localeCompare(b));
-    if (latencyEntries.length > 0) {
-      lines.push('', `Latencies (ms): ${latencyEntries.map(([k, v]) => `${k}=${v}ms`).join(', ')}`);
+  async function runLeg(name, run) {
+    try {
+      await run();
+    } catch (error) {
+      if (error instanceof ProbeRequestError) {
+        record(name, 'request reached its intended endpoint', false, error.message, {
+          code: `${name}_transport_${error.phase}`,
+          durationMs: error.durationMs,
+        });
+      } else {
+        // Unexpected exceptions must fail the probe without reflecting raw
+        // fetch implementations, credentials or response bodies into alerts.
+        record(name, 'probe checks completed', false, 'Unexpected probe error', { code: `${name}_probe_error` });
+      }
     }
-    return lines.join('\n');
   }
 
-  try {
-    await structuralLeg();
-    await signedInLeg();
-  } catch (err) {
-    record('probe', 'probe itself completed without throwing', false, err?.message || String(err));
+  await runLeg('commander', structuralLeg);
+  if (!LOCAL) await runLeg('hub', hubStructuralLeg);
+  if (failures().length === 0) {
+    await runLeg('signed-in', signedInLeg);
+  } else if (opts.email && opts.password) {
+    // Never send credentials/JWTs to origins that have just failed their
+    // application checks (for example, an expired domain serving parking).
+    record('prerequisite', 'signed-in leg was not attempted', false,
+      'Structural checks failed; no sign-in credentials or bridge tokens were sent', { warnOnly: true });
   }
   const failed = failures();
   return {
@@ -465,7 +551,7 @@ export async function runLoginBridgeProbe(opts = {}) {
     failures: failed,
     warnings: results.filter((r) => !r.ok && r.warnOnly),
     check_latencies_ms: checkLatenciesMs,
-    markdown: markdownReport(),
+    markdown: formatLoginBridgeReport({ results, hub: HUB, commander: CMD, check_latencies_ms: checkLatenciesMs }),
     hub: HUB,
     commander: CMD,
   };
