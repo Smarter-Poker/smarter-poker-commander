@@ -82,6 +82,9 @@ export default async function handler(req, res) {
 
       if (unread_only === 'true') {
         query = query.is('read_at', null);
+        // 2026-12-09: a row addressed to one player is that player's to read;
+        // the room's unread view holds only room-addressed rows.
+        if (staff) query = query.is('player_id', null);
       }
       if (channel && channel !== 'all') {
         query = query.eq('channel', channel);
@@ -102,11 +105,16 @@ export default async function handler(req, res) {
         .select('id', { count: 'exact', head: true })
         .is('read_at', null);
       if (staff) {
-        countQuery = countQuery.eq('venue_id', staff.venue_id);
+        // 2026-12-09: the room's count is the room's own unread rows. Rows
+        // addressed to one player (a waitlist call, a booking request, a
+        // composer message) count for that player, never for every staff
+        // member of the room that sent them.
+        countQuery = countQuery.eq('venue_id', staff.venue_id).is('player_id', null);
       } else {
         countQuery = countQuery.eq('player_id', user.id);
       }
-      const { count: unreadCount } = await countQuery;
+      const { count: unreadCount, error: countError } = await countQuery;
+      if (countError) throw countError;
 
       return res.status(200).json({
         success: true,

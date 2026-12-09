@@ -72,6 +72,10 @@ export default async function handler(req, res) {
     }
 
     const ownedByVenue = staff ? isSameVenue(staff, notification) : false;
+    // 2026-12-09: a row addressed to one player carries that player's read
+    // state. Room staff may still retract (DELETE) a message the room sent,
+    // but only the addressee marks it read.
+    const roomMayMarkRead = ownedByVenue && !notification.player_id;
     let ownedByUser = user && notification.player_id && String(notification.player_id) === String(user.id);
 
     // If staff session is present for a different venue, still allow mutating own personal row if Bearer matches
@@ -87,6 +91,9 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'PATCH') {
+      if (!ownedByUser && !roomMayMarkRead) {
+        return res.status(403).json({ success: false, error: 'Only The Addressee Can Mark This Notification Read' });
+      }
       const { read_at } = req.body || {};
 
       const { data, error } = await getSupabase()
