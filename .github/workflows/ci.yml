@@ -155,6 +155,14 @@ jobs:
             echo "::error::next start did not answer /api/health in 30s"; cat /tmp/next-start.log; exit 1
           fi
           node scripts/probe-login-bridge.mjs
+      - name: Cobalt dashboard keeps mobile layout and tool access
+        env:
+          CI: '1'
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3199
+        run: |
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the Cobalt dashboard check"; exit 1; fi
+          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts --project=chromium --reporter=line
       # 2026-11-28: no staff page white-screens on a bad API answer. The same
       # `next start` build (still running from the step above) opens every
       # route in the header registry with every /api answer replaced by an

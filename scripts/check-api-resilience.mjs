@@ -12,7 +12,7 @@
  *   http-500      500 {"error":"x"}
  *   http-401      401 {"error":"x"}
  * A page passes when the browser raised no uncaught page error and the page
- * drew its #SMARTERDESIGN image header ([data-page-image-header]), or the PIN
+ * drew its approved header (Cobalt on the dashboard, the page image elsewhere), or the PIN
  * gate, or (401 only) left for sign-in. Before this check nine staff pages
  * crashed to "Application error" on at least one of these, because they read
  * `x.y.z` straight off the response, and four Tournament Director screens
@@ -87,11 +87,14 @@ async function visit(ctx, route, mode) {
     errors.push(`navigation: ${e.message.split('\n')[0]}`);
   }
   // A page settles when it draws its header, the PIN gate, or sign-in.
-  const settled = page.locator('[data-page-image-header], [data-pin-gate], input[type="password"]');
+  const headerSelector = route === '/commander/dashboard'
+    ? '[data-cobalt-page-header]'
+    : '[data-page-image-header]';
+  const settled = page.locator(`${headerSelector}, [data-pin-gate], input[type="password"]`);
   await settled.first().waitFor({ state: 'attached', timeout: 12000 }).catch(() => {});
   await page.waitForTimeout(1500); // late fetches that throw after first paint
   const url = page.url();
-  const header = await page.locator('[data-page-image-header]').count();
+  const header = await page.locator(headerSelector).count();
   const pinGate = /\/commander\/admin\/pin-entry/.test(url) || (await page.getByText(/Enter An Authorized PIN/i).count()) > 0;
   const signIn = mode === 'http-401' && /\/commander\/login/.test(url);
   const crashed = (await page.getByText(/Application error: a client-side exception/i).count()) > 0;

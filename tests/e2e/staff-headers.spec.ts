@@ -10,7 +10,8 @@
  * stores it, lets /commander/login mint the signed staff session silently,
  * then visits EVERY non-redirect route in
  * src/components/commander/shared/pageHeaders.js (85/85 routes):
- *   - 66 unlocked staff routes: asserts 1 visible [data-page-image-header],
+ *   - 66 unlocked staff routes: asserts 1 visible approved header (the Cobalt
+ *     header on the dashboard, [data-page-image-header] on other routes),
  *     1 [data-page-help], 0 Next.js Application errors, 0 uncaught pageerror,
  *     and no invalid-session banner.
  *   - 19 PIN/Admin-gated routes (16 SENSITIVE_ROUTES from the shared role
@@ -167,7 +168,7 @@ test.describe('signed-in staff pages', () => {
   // One long census, not three: a retry would re-run every route.
   test.describe.configure({ timeout: 25 * 60_000, retries: 0 });
 
-  test('every staff page shows its image header and exactly one painted "?" (and all PIN/admin routes render cleanly)', async ({ page }, info) => {
+  test('every staff page shows its approved header and exactly one help control (and all PIN/admin routes render cleanly)', async ({ page }, info) => {
     mkdirSync(SHOTS, { recursive: true });
     await page.setViewportSize({ width: 1280, height: 900 });
     await signIn(page);
@@ -190,14 +191,16 @@ test.describe('signed-in staff pages', () => {
       if (reason) { info.annotations.push({ type: 'excluded', description: `${route}: ${reason}` }); continue; }
       const path = concretePath(route, ids);
       if (!path) { info.annotations.push({ type: 'skipped', description: `${route}: no id available for the probe venue` }); continue; }
+      const header = route === '/commander/dashboard'
+        ? page.locator('[data-cobalt-page-header]')
+        : page.locator('[data-page-image-header]');
 
       if (!gate) {
         await test.step(path, async () => {
           errors = [];
           await page.goto(path, { waitUntil: 'domcontentloaded' });
-          const header = page.locator('[data-page-image-header]');
-          await expect.soft(header, `${path}: image header`).toHaveCount(1, { timeout: 15_000 });
-          await expect.soft(header.first(), `${path}: image header visible`).toBeVisible({ timeout: 5_000 });
+          await expect.soft(header, `${path}: approved header`).toHaveCount(1, { timeout: 15_000 });
+          await expect.soft(header.first(), `${path}: approved header visible`).toBeVisible({ timeout: 5_000 });
           await expect.soft(page.locator('[data-page-help]'), `${path}: exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
           await expect.soft(page.getByText(/Application error/i), `${path}: Next.js application error`).toHaveCount(0);
           if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
@@ -212,7 +215,6 @@ test.describe('signed-in staff pages', () => {
           await page.goto(path, { waitUntil: 'domcontentloaded' });
           const staffPinGate = page.locator('.cmd-pin-gate-overlay');
           const adminPinGate = page.locator('main:has(h1):has(input[type="password"])');
-          const header = page.locator('[data-page-image-header]');
           const gateOrHeader = staffPinGate.or(adminPinGate).or(header);
 
           await expect.soft(gateOrHeader.first(), `${path}: PIN/Admin gate or image header visible`).toBeVisible({ timeout: 15_000 });
