@@ -98,6 +98,7 @@ const rajdhani = Rajdhani({ subsets: ['latin'], weight: ['600', '700'], variable
 const renderPageHeader = ({ title }) => <CommanderImageHeader title={title} />;
 
 const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
+  '/auth/sso',
   '/commander/admin/pin-entry',
   '/commander/check-in/[code]',
   '/commander/dealer/[tableNumber]',

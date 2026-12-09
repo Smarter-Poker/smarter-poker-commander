@@ -31,6 +31,10 @@ import { supabase } from '../../src/lib/supabase';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { completeCommanderLogin } from '../../src/lib/commander/staffSession';
 import { reportLoginFailure } from '../../src/lib/authFlowMonitor';
+import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
+import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
+
+const HUB_ORIGIN = process.env.NEXT_PUBLIC_MAIN_HUB_URL || 'https://smarter.poker';
 
 export default function SSOPage() {
   const router = useRouter();
@@ -132,57 +136,63 @@ export default function SSOPage() {
 
   // -- UI ----------------------------------------------------------------
   return (
-    <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-4">
+    <CommanderEntryShell variant="status">
       <SEOHead
         title="Club Commander - Signing In"
         description="Completing your Club Commander sign-in."
         noindex={true}
       />
 
-      <div className="max-w-sm w-full text-center">
-        {/* Logo */}
-        <img
-          src="/images/club-commander-logo.jpg"
-          alt="Club Commander"
-          className="w-48 mx-auto mb-8 rounded-lg"
-        />
-
-        {status === 'loading' && (
-          <div className="bg-[#0A1829] rounded-xl p-8 border border-[#445E77]">
-            <Loader2 className="w-10 h-10 animate-spin text-[#86DAFF] mx-auto mb-4" />
-            <p className="text-[#F2F7FF] font-semibold text-lg mb-2">Signing You In…</p>
-            <p className="text-[#BDD0E2] text-sm">
-              Completing Your Smarter.Poker Session Transfer.
-            </p>
+      {status === 'loading' && (
+        <section className={entryStyles.panel} role="status" aria-live="polite">
+          <div className={entryStyles.statusIcon} aria-hidden="true">
+            <Loader2 size={28} className={entryStyles.loadingIcon} />
           </div>
-        )}
+          <h2 className={entryStyles.panelHeading}>Signing You In…</h2>
+          <p className={entryStyles.statusMessage}>
+            Completing Your Smarter.Poker Session Transfer.
+          </p>
+        </section>
+      )}
 
-        {status === 'success' && (
-          <div className="bg-[#0A1829] rounded-xl p-8 border border-[#445E77]">
-            <ShieldCheck className="w-10 h-10 text-green-400 mx-auto mb-4" />
-            <p className="text-[#F2F7FF] font-semibold text-lg mb-2">Signed In!</p>
-            <p className="text-[#BDD0E2] text-sm">Redirecting To Your Dashboard…</p>
+      {status === 'success' && (
+        <section className={entryStyles.panel} role="status" aria-live="polite">
+          <div className={`${entryStyles.statusIcon} ${entryStyles.successIcon}`} aria-hidden="true">
+            <ShieldCheck size={28} />
           </div>
-        )}
+          <h2 className={entryStyles.panelHeading}>Signed In!</h2>
+          <p className={entryStyles.statusMessage}>Redirecting To Your Dashboard…</p>
+        </section>
+      )}
 
-        {status === 'error' && (
-          <div className="bg-[#0A1829] rounded-xl p-8 border border-[#445E77]">
-            <AlertTriangle className="w-10 h-10 text-red-400 mx-auto mb-4" />
-            <p className="text-[#F2F7FF] font-semibold text-lg mb-3">Sign-In Failed</p>
-            <p className="text-[#BDD0E2] text-sm mb-6">{error}</p>
+      {status === 'error' && (
+        <section className={entryStyles.panel} aria-labelledby="commander-sso-error">
+          <div className={`${entryStyles.statusIcon} ${entryStyles.errorIcon}`} aria-hidden="true">
+            <AlertTriangle size={28} />
+          </div>
+          <h2 id="commander-sso-error" className={entryStyles.panelHeading}>Sign-In Failed</h2>
+          <p className={entryStyles.statusMessage} role="alert">{error}</p>
+          <div className={entryStyles.actions}>
+            <a
+              href={`${HUB_ORIGIN}/commander/login?bridge=1`}
+              referrerPolicy="no-referrer"
+              className={entryStyles.primaryAction}
+            >
+              Continue As Smarter.Poker
+            </a>
             <a
               href="/commander/login"
-              className="block w-full bg-[#0C55C0] hover:bg-[#0A4AA8] text-white font-semibold py-3 px-6 rounded-lg text-center transition-colors"
+              referrerPolicy="no-referrer"
+              className={entryStyles.secondaryAction}
             >
               Sign In Manually
             </a>
           </div>
-        )}
-
-        <p className="text-center text-[#65676B] text-xs mt-6">
-          Powered By SMARTER.POKER
-        </p>
-      </div>
-    </div>
+          <p className={entryStyles.smallPrint}>
+            Continue With Your Smarter.Poker Account For A Fresh Sign-In Link.
+          </p>
+        </section>
+      )}
+    </CommanderEntryShell>
   );
 }

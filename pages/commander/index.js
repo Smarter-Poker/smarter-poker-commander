@@ -19,6 +19,8 @@ import {
   BarChart3, Bell, Gift, Home, X, DollarSign, Layout,
 } from 'lucide-react';
 import { COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE } from '../../src/lib/commander/tierConfig';
+import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
+import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
 
 const FEATURES = [
   { icon: Users, title: 'Digital Waitlist', description: 'Players Join From Their Phone. Staff Manage Everything From One Screen. No More Paper Lists.' },
@@ -322,39 +324,14 @@ export default function CommanderLanding() {
           </div>
         </nav>
 
-        {/* Hero */}
-        <section className="pt-16 pb-20 px-4 bg-[#040D18]">
-          <div className="max-w-7xl mx-auto text-center">
-            <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold text-white mb-6">
-              Poker Room Management
-              <br />
-              <span className="text-[#86DAFF]">Made Simple</span>
-            </h1>
-            <p className="text-lg sm:text-xl text-[#BDD0E2] max-w-2xl mx-auto mb-8">
-              Digital Waitlists, Tournament Clocks, Player Comps, And Analytics.
-              Everything You Need To Run A Modern Poker Room.
-            </p>
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-12">
-              <button
-                type="button"
-                onClick={handleGetStarted}
-                className="cmd-btn cmd-btn-primary px-8 py-4 text-lg flex items-center gap-2"
-              >
-                {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Get Started - First Month $1'}
-                <ArrowRight size={20} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowDemo(true)}
-                className="cmd-btn cmd-btn-secondary px-8 py-4 text-lg flex items-center gap-2"
-              >
-                <Play size={20} />
-                Interactive Walkthrough
-              </button>
-            </div>
-
-            {/* Hero Feature Showcase */}
-            <div className="max-w-5xl mx-auto rounded-2xl shadow-2xl overflow-hidden border border-[#445E77] bg-[#0F1D32]">
+        {/* The marketing, sign-in, and SSO routes share the same branded entry. */}
+        <CommanderEntryShell
+          variant="marketing"
+          description="Digital Waitlists, Tournament Clocks, Player Comps, And Analytics. Everything You Need To Run A Modern Poker Room."
+          footer={false}
+          belowHero={
+            <section aria-labelledby="commander-capabilities" className="max-w-5xl mx-auto rounded-2xl shadow-2xl overflow-hidden border border-[#445E77] bg-[#0F1D32]">
+              <h2 id="commander-capabilities" className="sr-only">Club Commander Capabilities</h2>
               <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#445E77]">
                 <div className="p-8 text-center">
                   <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4 bg-[#1981EC]/15">
@@ -384,9 +361,28 @@ export default function CommanderLanding() {
                   </p>
                 </div>
               </div>
-            </div>
+            </section>
+          }
+        >
+          <div className={entryStyles.actions}>
+            <button
+              type="button"
+              onClick={handleGetStarted}
+              className={entryStyles.primaryAction}
+            >
+              {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Get Started - First Month $1'}
+              <ArrowRight size={20} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDemo(true)}
+              className={entryStyles.secondaryAction}
+            >
+              <Play size={20} aria-hidden="true" />
+              Interactive Walkthrough
+            </button>
           </div>
-        </section>
+        </CommanderEntryShell>
 
         {/* Product Capabilities Strip */}
         <section className="py-12 border-y border-[#445E77] bg-[#0F1D32]">

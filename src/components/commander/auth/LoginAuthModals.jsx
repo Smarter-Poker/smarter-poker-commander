@@ -188,17 +188,17 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[1100] flex items-center justify-center overflow-y-auto bg-black/80 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'forgot' ? 'Reset Password' : 'Staff Quick-PIN Login'}
       onClick={() => onClose?.()}
     >
       <div
-        className="w-full max-w-md rounded-2xl bg-[#0A1829] border border-[#445E77] shadow-2xl overflow-hidden font-['Inter']"
+        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-2xl bg-[#0A1829] border border-[#445E77] shadow-2xl overflow-hidden font-['Inter']"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#445E77]">
+        <div className="flex shrink-0 items-center justify-between px-5 py-4 border-b border-[#445E77]">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 flex items-center justify-center">
               {mode === 'forgot' ? (
@@ -215,13 +215,13 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
             type="button"
             onClick={() => onClose?.()}
             aria-label="Close Modal"
-            className="p-2 rounded-lg text-[#BDD0E2] hover:text-white hover:bg-[#132A42] transition-colors"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center p-2 rounded-lg text-[#BDD0E2] hover:text-white hover:bg-[#132A42] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-5">
+        <div className="min-h-0 overflow-y-auto overscroll-contain p-5">
           {mode === 'forgot' ? (
             resetSent ? (
               <div className="text-center py-4 space-y-4">

@@ -26,6 +26,10 @@ on:
     branches: [main]
     paths:
       - 'pages/commander/login.js'
+      - 'pages/_app.js'
+      - 'src/components/commander/auth/CommanderEntryShell.*'
+      - 'public/images/commander/entry/**'
+      - 'playwright.config.ts'
       - 'pages/commander/admin/pin-entry.tsx'
       - 'pages/auth/**'
       - 'pages/api/auth/**'

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const appRoot = readFileSync(join(root, 'pages/_app.js'), 'utf8');
@@ -32,17 +33,39 @@ const pageRoute = (file) => {
   return route || '/';
 };
 
-test('all 109 Commander routes own the shared layout or the app-root global header', () => {
+test('all discovered Commander staff routes own the shared layout or the app-root global header', () => {
   const pages = walk(join(root, 'pages/commander'));
-  const fallbackRoutes = new Set(
-    [...appRoot.matchAll(/^  '([^']+)',$/gm)].map((match) => match[1])
+  assert.ok(pages.length > 0, 'the Commander route inventory must not be empty');
+
+  // The app owns both the standalone-header routes and intentional public
+  // screen exclusions. Read those exact declarations, not unrelated route
+  // strings in the power/language exclusions or a second hand-maintained list.
+  const routeSet = (name) => {
+    const match = appRoot.match(new RegExp(`^const ${name} = new Set\\(\\[[\\s\\S]*?\\]\\);$`, 'm'));
+    assert.ok(match, `${name} must be a declared route set in pages/_app.js`);
+    return match[0];
+  };
+  const publicPredicate = appRoot.match(/^export function isPublicScreenRoute\(pathname\) \{[\s\S]*?^\}/m);
+  assert.ok(publicPredicate, 'pages/_app.js must export its public-screen predicate');
+  const policy = runInNewContext(
+    `${routeSet('COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT')}\n${routeSet('PUBLIC_SCREEN_ROUTES')}\n`
+      + `${publicPredicate[0].replace(/^export /, '')}\n`
+      + '({ fallback: [...COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT], publicScreens: [...PUBLIC_SCREEN_ROUTES], publicFlags: routes.map(isPublicScreenRoute) })',
+    { routes: pages.map(pageRoute) },
+    { timeout: 1000 }
   );
+  for (const [name, routes] of Object.entries({ fallback: policy.fallback, publicScreens: policy.publicScreens })) {
+    assert.ok(Array.isArray(routes) && routes.length > 0, `${name} route set must not be empty`);
+    assert.ok(routes.every((route) => typeof route === 'string' && route.startsWith('/')), `${name} route set must contain absolute route paths`);
+  }
+  assert.ok(policy.publicFlags.every((flag) => typeof flag === 'boolean'), 'the public-screen predicate must return a boolean for every route');
+  const fallbackRoutes = new Set(policy.fallback);
   const uncovered = pages
-    .filter((file) => !/CommanderLayout|CommanderPageShell/.test(readFileSync(file, 'utf8')))
+    .filter((file, index) => !policy.publicFlags[index])
+    .filter((file) => !/<(?:CommanderLayout|CommanderPageShell)\b/.test(readFileSync(file, 'utf8')))
     .map(pageRoute)
     .filter((route) => !fallbackRoutes.has(route));
 
-  assert.equal(pages.length, 109);
   assert.deepEqual(uncovered, []);
 });
 
