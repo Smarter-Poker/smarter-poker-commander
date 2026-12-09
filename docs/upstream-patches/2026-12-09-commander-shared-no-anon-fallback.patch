@@ -1,0 +1,204 @@
+# Upstream patch for Smarter-Poker/commander-shared (2026-12-09, security wave 5)
+#
+# Removes the service-role -> anon key fallback from the five shared modules
+# that still had it. Club Commander does not edit vendor/commander-shared/src
+# (CLAUDE.md 3.5); until this lands upstream and is synced back with
+# scripts/sync-vendor-from-upstream.sh, the app's src/lib shims refuse the
+# fallback (tests/unit/w5c-vendor-anon-fallback-closed.test.js).
+#
+# Made against the vendored copy at Club Commander b11e79d. Four of the five
+# files match upstream main (they are not in vendor-upstream-divergence.json);
+# src/lib/supabaseServerClient.js is a listed divergence, so its hunk may need
+# rebasing onto upstream main.
+#
+# Apply in a commander-shared checkout: git apply <this file>
+#
+diff --git a/src/lib/commander/audit.js b/src/lib/commander/audit.js
+index b931527..e05ceb6 100644
+--- a/src/lib/commander/audit.js
++++ b/src/lib/commander/audit.js
+@@ -5,13 +5,29 @@
+  */
+ import { createClient } from '@supabase/supabase-js';
+ 
++// 2026-12-09: the service-role key, or a loud error. This module used to fall
++// back to NEXT_PUBLIC_SUPABASE_ANON_KEY, so with the service key missing every
++// query silently ran as the public anon role. Read at call time, never at
++// import, so a build with no secrets still imports this file.
++function requireServiceRoleKey(label) {
++  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
++  if (!key) {
++    const err = new Error(`[${label}] SUPABASE_SERVICE_ROLE_KEY is not configured. Refusing to fall back to the anon key.`);
++    err.name = 'ServiceRoleKeyMissingError';
++    err.code = 'SERVICE_ROLE_KEY_MISSING';
++    console.error(err.message);
++    throw err;
++  }
++  return key;
++}
++
+ // Lazy getter - prevents SSG/SSR crashes when env vars aren't available at module load time.
+ let _supabase;
+ function getSupabase() {
+   if (!_supabase) {
+     _supabase = createClient(
+       process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co',
+-      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key'
++      requireServiceRoleKey('audit')
+     );
+   }
+   return _supabase;
+diff --git a/src/lib/commander/auth.js b/src/lib/commander/auth.js
+index 9938572..976be05 100644
+--- a/src/lib/commander/auth.js
++++ b/src/lib/commander/auth.js
+@@ -8,12 +8,28 @@ import crypto from 'crypto';
+ 
+ // Lazy getter - prevents SSR crashes if client components import constants from this file.
+ // Server-only env vars like SUPABASE_SERVICE_ROLE_KEY are undefined in the browser.
++// 2026-12-09: the service-role key, or a loud error. This module used to fall
++// back to NEXT_PUBLIC_SUPABASE_ANON_KEY, so with the service key missing every
++// query silently ran as the public anon role. Read at call time, never at
++// import, so a build with no secrets still imports this file.
++function requireServiceRoleKey(label) {
++  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
++  if (!key) {
++    const err = new Error(`[${label}] SUPABASE_SERVICE_ROLE_KEY is not configured. Refusing to fall back to the anon key.`);
++    err.name = 'ServiceRoleKeyMissingError';
++    err.code = 'SERVICE_ROLE_KEY_MISSING';
++    console.error(err.message);
++    throw err;
++  }
++  return key;
++}
++
+ let _supabase;
+ function getSupabase() {
+   if (!_supabase) {
+     _supabase = createClient(
+       process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co',
+-      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key'
++      requireServiceRoleKey('commander/auth')
+     );
+   }
+   return _supabase;
+diff --git a/src/lib/commander/tournamentAutoBreak.js b/src/lib/commander/tournamentAutoBreak.js
+index c0ba247..591143a 100644
+--- a/src/lib/commander/tournamentAutoBreak.js
++++ b/src/lib/commander/tournamentAutoBreak.js
+@@ -12,6 +12,22 @@
+  */
+ import { createClient } from '@supabase/supabase-js';
+ 
++// 2026-12-09: the service-role key, or a loud error. This module used to fall
++// back to NEXT_PUBLIC_SUPABASE_ANON_KEY, so with the service key missing every
++// query silently ran as the public anon role. Read at call time, never at
++// import, so a build with no secrets still imports this file.
++function requireServiceRoleKey(label) {
++  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
++  if (!key) {
++    const err = new Error(`[${label}] SUPABASE_SERVICE_ROLE_KEY is not configured. Refusing to fall back to the anon key.`);
++    err.name = 'ServiceRoleKeyMissingError';
++    err.code = 'SERVICE_ROLE_KEY_MISSING';
++    console.error(err.message);
++    throw err;
++  }
++  return key;
++}
++
+ // Lazy getter - prevents SSG/SSR crashes when env vars aren't available at module load time.
+ // Missing env vars throw at FIRST USE (never at import) instead of silently
+ // building a client against a placeholder host that fails every query.
+@@ -19,9 +35,9 @@ let _supabase;
+ function getSupabase() {
+     if (!_supabase) {
+         const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+-        if (!url || !key) {
+-            throw new Error('[tournamentAutoBreak] Supabase env vars missing: NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY) are required');
++        const key = requireServiceRoleKey('tournamentAutoBreak');
++        if (!url) {
++            throw new Error('[tournamentAutoBreak] Supabase env var missing: NEXT_PUBLIC_SUPABASE_URL is required');
+         }
+         _supabase = createClient(url, key);
+     }
+diff --git a/src/lib/home-games/rpcBridge.js b/src/lib/home-games/rpcBridge.js
+index ec7c916..25da65a 100644
+--- a/src/lib/home-games/rpcBridge.js
++++ b/src/lib/home-games/rpcBridge.js
+@@ -27,13 +27,29 @@ import { createClient } from '@supabase/supabase-js';
+ import { applyRateLimit, LIMITS } from '../apiRateLimit';
+ import { getServerUserWithFallback } from '../serverAuth';
+ 
++// 2026-12-09: the service-role key, or a loud error. This module used to fall
++// back to NEXT_PUBLIC_SUPABASE_ANON_KEY, so with the service key missing every
++// query silently ran as the public anon role. Read at call time, never at
++// import, so a build with no secrets still imports this file.
++function requireServiceRoleKey(label) {
++  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
++  if (!key) {
++    const err = new Error(`[${label}] SUPABASE_SERVICE_ROLE_KEY is not configured. Refusing to fall back to the anon key.`);
++    err.name = 'ServiceRoleKeyMissingError';
++    err.code = 'SERVICE_ROLE_KEY_MISSING';
++    console.error(err.message);
++    throw err;
++  }
++  return key;
++}
++
+ // Lazy-initialised service-role client used ONLY for the initial JWT
+ // verification handshake when serverAuth falls back to supabase.auth.getUser.
+ let _serviceClient = null;
+ function getServiceClient() {
+   if (!_serviceClient) {
+     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
++    const key = requireServiceRoleKey('home-games/rpcBridge');
+     _serviceClient = createClient(url, key, { auth: { persistSession: false } });
+   }
+   return _serviceClient;
+diff --git a/src/lib/supabaseServerClient.js b/src/lib/supabaseServerClient.js
+index ac31ce3..9dd089c 100644
+--- a/src/lib/supabaseServerClient.js
++++ b/src/lib/supabaseServerClient.js
+@@ -74,6 +74,22 @@ async function decodeSupabaseJWT(token) {
+   }
+ }
+ 
++// 2026-12-09: the service-role key, or a loud error. This module used to fall
++// back to NEXT_PUBLIC_SUPABASE_ANON_KEY, so with the service key missing every
++// query silently ran as the public anon role. Read at call time, never at
++// import, so a build with no secrets still imports this file.
++function requireServiceRoleKey(label) {
++  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
++  if (!key) {
++    const err = new Error(`[${label}] SUPABASE_SERVICE_ROLE_KEY is not configured. Refusing to fall back to the anon key.`);
++    err.name = 'ServiceRoleKeyMissingError';
++    err.code = 'SERVICE_ROLE_KEY_MISSING';
++    console.error(err.message);
++    throw err;
++  }
++  return key;
++}
++
+ /**
+  * Patched createClient that wraps auth.getUser with local JWT fallback.
+  *
+@@ -82,13 +98,11 @@ async function decodeSupabaseJWT(token) {
+  */
+ export function createClient(url, key, options) {
+   const resolvedUrl = url || process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+-  const resolvedKey = key || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+-
+-  if (!resolvedKey) {
+-    console.warn('[FATAL] No Supabase key available - check SUPABASE_SERVICE_ROLE_KEY or NEXT_PUBLIC_SUPABASE_ANON_KEY');
+-  }
++  // A caller that names a key gets that key. No key means the service-role
++  // key or a loud error, never the public anon key (2026-12-09).
++  const resolvedKey = key || requireServiceRoleKey('supabaseServerClient');
+ 
+-  const client = originalCreateClient(resolvedUrl, resolvedKey || 'missing-key', options);
++  const client = originalCreateClient(resolvedUrl, resolvedKey, options);
+ 
+   // Reference original getUser
+   const originalGetUser = client.auth.getUser.bind(client.auth);

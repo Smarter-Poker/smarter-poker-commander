@@ -143,6 +143,9 @@ export default function NotificationCenter() {
   const [activeTab, setActiveTab] = useState('notifications');
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  // 'venue' when the list is the room's view: rows addressed to one player
+  // are that player's to read, so the room cannot mark them (2026-12-09).
+  const [notificationScope, setNotificationScope] = useState('venue');
   const [initialLoading, setInitialLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(null);
@@ -266,6 +269,7 @@ export default function NotificationCenter() {
       const payload = apiData(json);
       setNotifications(asArray(payload.notifications));
       setUnreadCount(asNumber(payload.unread_count, 0));
+      setNotificationScope(payload.scope === 'personal' ? 'personal' : 'venue');
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
@@ -358,7 +362,9 @@ export default function NotificationCenter() {
         return;
       }
       const nowIso = new Date().toISOString();
-      setNotifications(prev => prev.map(n => ({ ...n, read_at: n.read_at || nowIso })));
+      setNotifications(prev => prev.map(n => (
+        notificationScope === 'venue' && n.player_id ? n : { ...n, read_at: n.read_at || nowIso }
+      )));
       setUnreadCount(0);
       setToast({ type: 'success', text: 'All Notifications Marked Read' });
       broadcastChange('notifications');
@@ -382,7 +388,7 @@ export default function NotificationCenter() {
       }
       setNotifications(prev => prev.filter(n => n.id !== notification.id));
       // NT-P0-4: keep unreadCount in sync when deleting an unread notification
-      if (!notification.read_at) {
+      if (!notification.read_at && !(notificationScope === 'venue' && notification.player_id)) {
         setUnreadCount(prev => Math.max(0, prev - 1));
       }
       setToast({ type: 'success', text: 'Notification Deleted' });
@@ -902,7 +908,7 @@ export default function NotificationCenter() {
                     const nType = n.notification_type || n.type || 'custom';
                     const cfg = TYPE_CONFIG[nType] || TYPE_CONFIG.custom;
                     const Icon = cfg.icon;
-                    const isUnread = !n.read_at;
+                    const isUnread = !n.read_at && !(notificationScope === 'venue' && n.player_id);
                     const isFailed = n.status === 'failed';
                     const channelLabel = (n.channel || 'in_app').replace('_', '-').toUpperCase();
 

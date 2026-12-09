@@ -155,6 +155,31 @@ async function fetchLiveFloorSnapshot(supabase, venueId, timeZone) {
   };
 }
 
+/**
+ * The incoming staff member a caller names (2026-12-09). The id was stored as
+ * given, so a handoff could name a staff member of another room, a removed
+ * one, or anyone at all. It must be an active staff row of this room; the
+ * name is taken from that row. Returns { staff }, { refused } or { error }.
+ */
+async function resolveIncomingStaff(supabase, venueId, incomingStaffId) {
+  const id = String(incomingStaffId || '').trim();
+  if (!id || id.length > 64) return { refused: true };
+  const { data, error } = await supabase
+    .from('commander_staff')
+    .select('id, venue_id, is_active, display_name, role')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) return { error };
+  if (!data || data.is_active === false || data.venue_id === null || data.venue_id === undefined
+    || String(data.venue_id) !== String(venueId)) {
+    return { refused: true };
+  }
+  return { staff: data };
+}
+
+const INCOMING_REFUSED = { code: 'INVALID_INCOMING_STAFF', message: 'Incoming Staff Must Be Active Staff Of This Room' };
+const INCOMING_UNAVAILABLE = { code: 'STAFF_CHECK_UNAVAILABLE', message: 'Could Not Verify The Incoming Staff Member, Try Again' };
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -234,11 +259,24 @@ async function createHandoff(req, res, staff) {
       pending_floor_calls: live.pending_floor_calls,
     };
 
+    let incomingStaffRow = null;
+    if (incoming_staff_id !== undefined && incoming_staff_id !== null && incoming_staff_id !== '') {
+      const incoming = await resolveIncomingStaff(supabase, effectiveVenueId, incoming_staff_id);
+      if (incoming.error) {
+        console.error('[shift-handoff] incoming staff lookup error:', incoming.error.message || incoming.error);
+        return res.status(503).json({ success: false, error: INCOMING_UNAVAILABLE });
+      }
+      if (incoming.refused) return res.status(400).json({ success: false, error: INCOMING_REFUSED });
+      incomingStaffRow = incoming.staff;
+    }
+
     const insertRow = {
       venue_id: effectiveVenueId,
       outgoing_staff_id: outgoingStaffId,
       outgoing_staff_name: String(staff_name).trim(),
-      incoming_staff_name: incoming_staff_name ? String(incoming_staff_name).trim() : null,
+      incoming_staff_name: incomingStaffRow
+        ? (incomingStaffRow.display_name || 'Floor Staff')
+        : (incoming_staff_name ? String(incoming_staff_name).trim() : null),
       shift_date: businessDateKey(new Date(), handoffTimeZone),
       open_tables_count: live.tables_count,
       active_players_count: live.total_players,
@@ -250,7 +288,7 @@ async function createHandoff(req, res, staff) {
       pending_actions: pending_actions ? String(pending_actions).trim() : null,
       table_snapshot: packedSnapshot,
     };
-    if (incoming_staff_id) insertRow.incoming_staff_id = incoming_staff_id;
+    if (incomingStaffRow) insertRow.incoming_staff_id = incomingStaffRow.id;
 
     const { data: handoff, error } = await supabase
       .from('commander_shift_handoffs')
@@ -375,11 +413,25 @@ async function acknowledgeHandoff(req, res, staff) {
   }
 
   try {
-    // SH-P0-5 + SH-P1-2: Resolve verified incoming staff via PIN counter-signature if provided, else verified session
-    let verifiedIncomingId = incoming_staff_id || staff.id || staff.user_id || staff.linked_user_id || null;
-    let verifiedIncomingName = String(staff_name || staff.display_name || staff.name || '').trim();
+    // SH-P0-5 + SH-P1-2: the acknowledger is the PIN counter-signer when a PIN
+    // is given, else the verified session itself. 2026-12-09: the request may
+    // no longer name who acknowledged: without a PIN the id and the name come
+    // from the session, and naming a different staff member needs that
+    // member's PIN.
+    const sessionStaffId = staff.id || staff.user_id || staff.linked_user_id || null;
+    let verifiedIncomingId = sessionStaffId;
+    let verifiedIncomingName = String(staff.display_name || staff.name || staff_name || '').trim();
+    const hasPin = pin_code !== undefined && pin_code !== null && String(pin_code).trim() !== '';
 
-    if (pin_code !== undefined && pin_code !== null && String(pin_code).trim() !== '') {
+    if (!hasPin && incoming_staff_id !== undefined && incoming_staff_id !== null && incoming_staff_id !== ''
+      && String(incoming_staff_id) !== String(sessionStaffId)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'PIN_REQUIRED', message: 'Their PIN Is Required To Acknowledge For Another Staff Member' },
+      });
+    }
+
+    if (hasPin) {
       // 2026-12-08 (wave 2): wrong counter-sign PINs draw on the session's guess budget.
       const pinGate = await openPinGate(supabase, { staff, venueId: target.venue_id, tag: 'shift-handoff' });
       if (pinGate.refusal) return sendPinRefusal(res, pinGate.refusal);

@@ -33,6 +33,30 @@ import { publishVenueSocialEvent } from '../../../../src/lib/commander/socialAut
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
+import { publicAlias } from '../../../../src/lib/commander/publicAlias';
+
+/**
+ * Whether the caller of the public clock may see full player names on the
+ * chip board (2026-12-09). Only a staff session or a paired floor device of
+ * the tournament's own room may; everyone else, including staff of another
+ * room and a device credential that does not verify, gets the same
+ * "First L." alias the entries list and the chip history give a stranger.
+ * "Could not tell" (a refused or unverifiable credential) is a stranger.
+ */
+export async function clockCallerSeesFullNames(req, supabase, tournamentVenueId) {
+  if (tournamentVenueId === undefined || tournamentVenueId === null) return false;
+  let caller;
+  try {
+    caller = await resolveFloorCaller(req, supabase);
+  } catch (err) {
+    console.warn('[clock.js] caller check failed:', err?.message || err);
+    return false;
+  }
+  if (!caller || (caller.kind !== 'staff' && caller.kind !== 'device')) return false;
+  return caller.venue_id !== undefined && caller.venue_id !== null
+    && String(caller.venue_id) === String(tournamentVenueId);
+}
 
 // Inlined to avoid a broken CJS re-export shim (src/lib/parseBlindStructure ->
 // @smarter-poker/commander-shared) that resolved to undefined at runtime and
@@ -538,7 +562,8 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     // Optional public live-event data (TableCaptain live page parity):
     // ?include=chips,payouts adds per-player chip counts and the live payout
     // table. This is intentionally public display data, name, table, seat and
-    // stack only. No phones, ids, or metadata.
+    // stack only. No phones, ids, or metadata. The name is the public alias
+    // unless the caller is the room's own staff or paired device.
     let publicChips;
     let publicPayouts;
 
@@ -546,6 +571,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       const entries = entriesRes.data || [];
 
       if (include.includes('chips')) {
+        // 2026-12-09: full names only for the room's own staff or paired
+        // devices; everyone else gets the public alias (the clock GET is open).
+        const fullNames = await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id);
         publicChips = {
           updated_at: tournament.updated_at,
           // Public chip counts board. FIELD list, not seat occupancy: a
@@ -556,7 +584,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
             .filter(e => ['seated', 'active', 'bagged'].includes(e.status))
             .sort((a, b) => (b.current_chips || 0) - (a.current_chips || 0))
             .map(e => ({
-              player_name: e.player_name || 'Player',
+              player_name: fullNames ? (e.player_name || 'Player') : publicAlias(e.player_name),
               table_number: e.table_number,
               seat_number: e.seat_number,
               chips: e.current_chips || 0

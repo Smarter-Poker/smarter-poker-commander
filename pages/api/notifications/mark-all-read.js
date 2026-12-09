@@ -61,7 +61,10 @@ export default async function handler(req, res) {
       .is('read_at', null);
 
     if (staff) {
-      query = query.eq('venue_id', staff.venue_id);
+      // 2026-12-09: only the room's own rows. A row addressed to one player
+      // stays unread until that player reads it; marking the room read used
+      // to clear every player's unread badge for messages the room sent.
+      query = query.eq('venue_id', staff.venue_id).is('player_id', null);
     } else {
       query = query.eq('player_id', user.id);
     }

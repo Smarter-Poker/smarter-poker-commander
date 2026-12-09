@@ -23,6 +23,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, asArray, asObject, asNumber } from '../../../src/lib/commander/apiShape';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 
 const POLL_FAST_MS = 5000;
 const POLL_SLOW_MS = 15000;
@@ -210,7 +211,9 @@ export default function TournamentStreamOverlay() {
     const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
     try {
       const [clockRes, tourneyRes] = await Promise.all([
-        fetch(
+        // The room's own signed-in overlay keeps full names on the chip
+        // board; an overlay with no session gets the public alias.
+        commanderFetch(
           `/api/commander/tournaments/${encodeURIComponent(resolvedTournamentId)}/clock?include=chips,payouts`,
           fetchOpts
         ),

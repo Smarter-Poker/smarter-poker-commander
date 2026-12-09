@@ -36,6 +36,39 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 const MAX_DROP_RECONCILIATIONS = 200;
 const MAX_PLAYER_MARKERS = 500;
 const MAX_MONEY_USD = 50000000;
+// 2026-12-09: bounds on one marker request. A single marker may not exceed
+// the cashier's per-transaction ceiling (pages/api/cashier.js MAX_TXN_AMOUNT),
+// and the room may not carry more open markers than the ledger keeps: the
+// list used to be cut to its newest 500 entries, so the 501st marker silently
+// erased the oldest one, paid or not.
+export const MAX_MARKER_AMOUNT_USD = 1000000;
+export const MAX_OPEN_MARKERS = MAX_PLAYER_MARKERS;
+
+function isOpenMarker(m) {
+  if (!m || typeof m !== 'object') return false;
+  const status = String(m.status || 'active').trim().toLowerCase();
+  if (status === 'paid' || status === 'settled' || status === 'void' || status === 'cancelled') return false;
+  return roundMoney(Number(m.remaining_usd ?? 0)) > 0;
+}
+
+/**
+ * Keep the ledger within MAX_PLAYER_MARKERS without ever dropping an open
+ * marker: only the oldest settled ones make room. The list is newest first.
+ */
+export function trimMarkerLedger(markers) {
+  if (markers.length <= MAX_PLAYER_MARKERS) return markers;
+  let excess = markers.length - MAX_PLAYER_MARKERS;
+  const keep = new Array(markers.length).fill(true);
+  for (let i = markers.length - 1; i >= 0 && excess > 0; i -= 1) {
+    if (!isOpenMarker(markers[i])) { keep[i] = false; excess -= 1; }
+  }
+  return markers.filter((_, i) => keep[i]);
+}
+
+function boundedMoney(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 && n <= MAX_MONEY_USD;
+}
 const VALID_PAYMENT_METHODS = new Set(['cash', 'chips', 'wire', 'check']);
 const MANAGER_SIGNOFF_ROLES = new Set(['owner', 'manager', 'admin']);
 const VALID_DENOM_KEYS = new Set(DEFAULT_VAULT_DENOMINATIONS.map((d) => String(d.denom)));
@@ -456,6 +489,13 @@ export default async function handler(req, res) {
           error: 'Expected Drop And Counted Drop Must Be Valid Non-Negative Amounts',
         });
       }
+      if (![expectedTableDropUsd, countedDropUsd, tableOpenersUsd, tableClosersUsd, fillsUsd, creditsUsd].every(boundedMoney)) {
+        return res.status(400).json({
+          success: false,
+          code: 'AMOUNT_OUT_OF_RANGE',
+          error: 'Drop Amounts Must Be Between Zero And The Room Maximum',
+        });
+      }
 
       const calc = reconcileDropBox({
         expectedTableDropUsd,
@@ -582,6 +622,27 @@ export default async function handler(req, res) {
       const requestedAmountUsd = Number(
         body.requested_amount_usd ?? body.requestedAmountUsd ?? body.amount_usd ?? body.amount ?? 0
       );
+      if (!boundedMoney(memberLimitUsd)) {
+        return res.status(400).json({
+          success: false,
+          code: 'AMOUNT_OUT_OF_RANGE',
+          error: 'Credit Limit Must Be Between Zero And The Room Maximum',
+        });
+      }
+      if (Number.isFinite(requestedAmountUsd) && requestedAmountUsd > MAX_MARKER_AMOUNT_USD) {
+        return res.status(400).json({
+          success: false,
+          code: 'MARKER_AMOUNT_TOO_LARGE',
+          error: 'Marker Amount Exceeds The Per-Marker Maximum',
+        });
+      }
+      if (nextMarkers.filter(isOpenMarker).length >= MAX_OPEN_MARKERS) {
+        return res.status(409).json({
+          success: false,
+          code: 'OPEN_MARKER_LIMIT',
+          error: 'The Room Has Reached Its Open Marker Limit, Settle Markers Before Issuing More',
+        });
+      }
       // 2026-12-08 (wave 2): the amount above which a manager PIN is needed
       // came from the request, so it could be raised past any marker. A
       // request may only lower it below the platform threshold.
@@ -675,7 +736,7 @@ export default async function handler(req, res) {
         repayments: [],
       };
 
-      nextMarkers = [savedMarker, ...nextMarkers].slice(0, MAX_PLAYER_MARKERS);
+      nextMarkers = trimMarkerLedger([savedMarker, ...nextMarkers]);
 
       const markerAgeing = computeMarkerAgeing(nextMarkers);
       const vaultBalance = calculateVaultBalance({

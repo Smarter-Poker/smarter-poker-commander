@@ -72,6 +72,10 @@ export default async function handler(req, res) {
     }
 
     const ownedByVenue = staff ? isSameVenue(staff, notification) : false;
+    // 2026-12-09: a row addressed to one player carries that player's read
+    // state. Room staff may still retract (DELETE) a message the room sent,
+    // but only the addressee marks it read.
+    const roomMayMarkRead = ownedByVenue && !notification.player_id;
     let ownedByUser = user && notification.player_id && String(notification.player_id) === String(user.id);
 
     // If staff session is present for a different venue, still allow mutating own personal row if Bearer matches
@@ -87,12 +91,20 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'PATCH') {
-      const { read_at } = req.body || {};
+      if (!ownedByUser && !roomMayMarkRead) {
+        return res.status(403).json({ success: false, error: 'Only The Addressee Can Mark This Notification Read' });
+      }
+      // 2026-12-09: the server sets read_at. A caller-supplied timestamp was
+      // stored as sent (any value, any date). `read: false` or an explicit
+      // `read_at: null` marks unread; anything else marks read now.
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const markUnread = body.read === false
+        || (Object.prototype.hasOwnProperty.call(body, 'read_at') && body.read_at === null);
 
       const { data, error } = await getSupabase()
         .from('commander_notifications')
         .update({
-          read_at: read_at || new Date().toISOString()
+          read_at: markUnread ? null : new Date().toISOString()
         })
         .eq('id', id)
         .select()

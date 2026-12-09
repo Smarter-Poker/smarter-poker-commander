@@ -34,7 +34,7 @@ import useDebounce from '../../src/hooks/useDebounce';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { resilientWrite } from '../../src/lib/commander/resilientWrite';
+import { resilientWrite, createIdempotencyKey } from '../../src/lib/commander/resilientWrite';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { browserTimeZone, businessDateKey } from '../../src/lib/commander/businessDate';
 import { apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
@@ -1013,7 +1013,8 @@ export default function Cashier() {
     try {
       const res = await commanderFetch('/api/commander/cashier', {
         method: 'POST',
-        headers: buildStaffOverrideHeaders(staff),
+        // One key per submitted operation: a retry of this request is one row.
+        headers: { ...buildStaffOverrideHeaders(staff), 'X-Idempotency-Key': createIdempotencyKey('cashier_cage') },
         body: JSON.stringify({
           venue_id: venueId,
           player_name: payload.player_name,
@@ -1127,7 +1128,7 @@ export default function Cashier() {
       try {
         const txRes = await commanderFetch('/api/commander/cashier', {
           method: 'POST',
-          headers,
+          headers: { ...headers, 'X-Idempotency-Key': createIdempotencyKey('cashier_time') },
           body: JSON.stringify({
             venue_id: venueId,
             player_name: selectedPlayer.player_name,
@@ -1245,7 +1246,7 @@ export default function Cashier() {
       try {
         const txRes = await commanderFetch('/api/commander/cashier', {
           method: 'POST',
-          headers,
+          headers: { ...headers, 'X-Idempotency-Key': createIdempotencyKey('cashier_membership') },
           body: JSON.stringify({
             venue_id: venueId,
             player_name: selectedPlayer.player_name,
@@ -1374,7 +1375,8 @@ export default function Cashier() {
           // 2. ONLY AFTER PATCH succeeded: write the void audit record
           const voidRes = await commanderFetch('/api/commander/cashier', {
             method: 'POST',
-            headers,
+            // One void audit row per voided transaction, however often this runs.
+            headers: { ...headers, 'X-Idempotency-Key': `void_audit_${txId}` },
             body: JSON.stringify({
               venue_id: venueId,
               player_name: details.player_name || 'Unknown',

@@ -318,6 +318,8 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     const resFill = makeRes();
     await handler({
       method: 'POST',
+      // 2026-12-09: every cashier write carries an idempotency key.
+      headers: { 'x-idempotency-key': 'cashier_cage_fill-0001' },
       body: { venue_id: 101, type: 'chip_fill', table_number: 5, amount: 2500, notes: '100x $25' },
     }, resFill);
     expect(resFill.statusCode).toBe(201);
@@ -331,6 +333,7 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     const resMissingTable = makeRes();
     await handler({
       method: 'POST',
+      headers: { 'x-idempotency-key': 'cashier_cage_fill-0002' },
       body: { venue_id: 101, type: 'chip_fill', amount: 500 },
     }, resMissingTable);
     expect(resMissingTable.statusCode).toBe(400);

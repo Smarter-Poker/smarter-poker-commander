@@ -292,7 +292,10 @@ describe('Notifications APIs — NT-P0-1 staff session resolved before Bearer ge
     mockAuth.verifyStaffSession.mockResolvedValue({ staff: { id: 'owner-1', venue_id: 42, role: 'owner' } });
     mockAuth.getUser.mockResolvedValue({ id: 'user-owner-1' });
     mockSupabaseState.tables.commander_notifications = (ctx) => {
-      if (ctx.op === 'select') return { data: { id: 'n1', player_id: 'other-player-99', venue_id: 42 }, error: null };
+      // 2026-12-09 (w5c): a VENUE notification is a room-addressed row
+      // (player_id null). A row addressed to another player is that player's
+      // to mark read; tests/unit/w5c-notification-unread-scope.test.js pins it.
+      if (ctx.op === 'select') return { data: { id: 'n1', player_id: null, venue_id: 42 }, error: null };
       return { data: { id: 'n1', venue_id: 42, read_at: '2026-12-01T00:00:00Z' }, error: null };
     };
 
