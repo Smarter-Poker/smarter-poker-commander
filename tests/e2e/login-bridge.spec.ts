@@ -17,6 +17,8 @@
  *     smarter.poker, nothing on commander.smarter.poker, press "Continue As
  *     Smarter.Poker" - and land on the commander dashboard without ever
  *     typing a password. That is the path that was broken on 2026-09-03.
+ *   - both signed-in paths show the authenticated venue's actual name and
+ *     finish loading its personalized Waitlist desk raster.
  *
  * Runs in three browsers (playwright.config.ts): desktop Chromium, desktop
  * WebKit and an iPhone-sized mobile Safari, because the first report of the
@@ -64,6 +66,47 @@ function collectReferenceErrors(page: Page): string[] {
     if (msg.type() === 'error' && /is not defined/.test(msg.text())) errors.push(msg.text());
   });
   return errors;
+}
+
+type DashboardSettings = {
+  success?: boolean;
+  venueProfile?: { id?: string | number; name?: string };
+};
+
+function observeDashboardSettings(page: Page): Promise<DashboardSettings | null> {
+  // Install before the login action; observe the page's existing guarded GET.
+  // Attach the catch immediately so an earlier auth failure cannot leave an
+  // unhandled response-wait rejection during page teardown.
+  return page.waitForResponse(response => (
+    response.request().method() === 'GET'
+    && response.status() === 200
+    && new URL(response.url()).pathname === '/api/commander/settings'
+  ), { timeout: 45_000 }).then(async response => {
+    const body = await response.json();
+    return { success: body?.success, venueProfile: body?.data?.venue_profile };
+  }).catch(() => null);
+}
+
+async function expectAuthenticatedVenueDashboard(page: Page, observed: Promise<DashboardSettings | null>) {
+  const settings = await observed;
+  expect(settings?.success, 'the dashboard must receive its successful authenticated settings response').toBe(true);
+  const profile = settings?.venueProfile;
+  const venueId = await page.evaluate(() => (
+    JSON.parse(localStorage.getItem('commander_staff') || 'null')?.venue_id ?? null
+  ));
+  expect(venueId, 'the signed-in probe must have an active venue').not.toBeNull();
+  expect(String(profile?.id), 'the settings profile must belong to the current signed-in venue').toBe(String(venueId));
+  expect(typeof profile?.name, 'settings must provide the actual venue name').toBe('string');
+  const venueName = profile!.name!.trim();
+  expect(venueName.length, 'the probe venue must have a nonempty name').toBeGreaterThan(0);
+  await expect(page.locator('[data-cobalt-page-header] h1')).toHaveText(venueName);
+
+  const artwork = page.locator('[data-room-card="waitlist"] picture[data-venue-desk-artwork="personalized"] img');
+  await expect(artwork).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+  await expect.poll(() => artwork.evaluate(element => {
+    const image = element as HTMLImageElement;
+    return image.complete && image.naturalWidth === 960 && image.currentSrc.startsWith('blob:');
+  }), { timeout: 15_000, message: 'the personalized Waitlist desk raster must actually load' }).toBe(true);
 }
 
 test.describe('login page (signed out)', () => {
@@ -302,6 +345,7 @@ test.describe('signed-in flow', () => {
     await expect(page.getByRole('button', { name: /continue as/i })).toBeVisible({ timeout: 15_000 });
     await page.locator('input[type="email"]').fill(EMAIL!);
     await page.locator('input[type="password"]').fill(PASSWORD!);
+    const settings = observeDashboardSettings(page);
     await page.getByRole('button', { name: /^sign in$/i }).click();
 
     await page.waitForURL(/\/commander\/dashboard/, { timeout: 30_000 });
@@ -311,6 +355,7 @@ test.describe('signed-in flow', () => {
     const staff = await page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff') || 'null'));
     expect(staff?.sig, 'staff session must be server-signed').toBeTruthy();
     expect(staff?.session_ts).toBeTruthy();
+    await expectAuthenticatedVenueDashboard(page, settings);
 
     // Break the signature the way the old club switcher did, then reload.
     await page.evaluate(() => {
@@ -351,6 +396,7 @@ test.describe('signed-in flow', () => {
     page.on('request', (req) => {
       if (req.method() === 'POST' && /grant_type=password/.test(req.url())) typedPassword = true;
     });
+    const settings = observeDashboardSettings(page);
     await page.goto('/commander/login');
     await page.waitForURL((u) => u.origin === commanderOrigin && /\/commander\/dashboard/.test(u.pathname), { timeout: 45_000 });
 
@@ -361,6 +407,7 @@ test.describe('signed-in flow', () => {
     expect(staff?.sig, 'the commander origin must now hold a server-signed staff session').toBeTruthy();
     const copied = await page.evaluate(() => !!localStorage.getItem('smarter-poker-auth'));
     expect(copied, 'the platform session must have been copied to the commander origin').toBe(true);
+    await expectAuthenticatedVenueDashboard(page, settings);
     expect(refErrors).toEqual([]);
   });
 });

@@ -26,9 +26,12 @@ on:
     branches: [main]
     paths:
       - 'pages/commander/login.js'
+      - 'pages/commander/dashboard.js'
       - 'pages/_app.js'
       - 'src/components/commander/auth/CommanderEntryShell.*'
+      - 'src/components/commander/dashboard/**'
       - 'public/images/commander/entry/**'
+      - 'public/images/commander/cobalt-edge/**'
       - 'playwright.config.ts'
       - 'pages/commander/admin/pin-entry.tsx'
       - 'pages/auth/**'
@@ -40,6 +43,8 @@ on:
       - 'pages/api/staff-session/**'
       - 'pages/api/internal/login-bridge-probe.js'
       - 'src/lib/commander/auth.js'
+      - 'src/lib/commander/venueDisplayName.js'
+      - 'src/lib/commander/renderDeskArtwork.js'
       - 'src/lib/probe/**'
       - 'vendor/commander-shared/src/lib/commander/**'
       - 'next.config.js'

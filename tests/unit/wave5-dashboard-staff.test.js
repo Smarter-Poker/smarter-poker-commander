@@ -77,7 +77,10 @@ describe('Wave 5A - Dashboard (D-P0-1, D-P0-2, D-P0-3, D-P1)', () => {
 
   it('D-P1: dashboard lazy-loads DashboardPulseBar via next/dynamic and supports / Quick-Jump Search', () => {
     const src = read('pages/commander/dashboard.js');
-    expect(src).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(['"]\.\.\/\.\.\/src\/components\/commander\/dashboard\/DashboardPulseBar['"]\),\s*\{\s*ssr:\s*false\s*\}/);
+    expect(src).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(['"]\.\.\/\.\.\/src\/components\/commander\/dashboard\/DashboardLive['"]\)\.then\(module => module\.DashboardPulseBar\),\s*\{\s*ssr:\s*false\s*\}/);
+    const deferred = read('src/components/commander/dashboard/DashboardLive.jsx');
+    expect(deferred).toContain("export { default as DashboardPulseBar } from './DashboardPulseBar'");
+    expect(deferred).toContain("export { default as VenueDeskArtwork } from './VenueDeskArtwork'");
 
     const pulseSrc = read('src/components/commander/dashboard/DashboardPulseBar.jsx');
     expect(pulseSrc).toContain('Live Room Pulse');

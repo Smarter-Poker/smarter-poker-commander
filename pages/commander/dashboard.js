@@ -8,7 +8,7 @@
  * Bar + '/' Quick-Jump Feature Search (keeping First Load JS under budget).
  * NO EMOJIS - Lucide icons only.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
@@ -36,9 +36,14 @@ import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/component
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import { browserTimeZone, zonedParts } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
+import { scopedVenueName, venueKey } from '../../src/lib/commander/venueDisplayName';
+const VenueDeskArtwork = dynamic(() => import('../../src/components/commander/dashboard/DashboardLive').then(module => module.VenueDeskArtwork), {
+  ssr: false,
+  loading: () => <picture className={styles.artwork}><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/waitlist-480.webp?v=venue-20261209`} alt="" width="960" height="400" /></picture>,
+});
 
 const DashboardPulseBar = dynamic(
-  () => import('../../src/components/commander/dashboard/DashboardPulseBar'),
+  () => import('../../src/components/commander/dashboard/DashboardLive').then(module => module.DashboardPulseBar),
   { ssr: false }
 );
 
@@ -270,7 +275,12 @@ export default function CommanderDashboard() {
     return () => document.body.classList.remove('cmd-cobalt-dashboard');
   }, []);
   const [staff, setStaff] = useState(null);
-  const [venueName, setVenueName] = useState('Club Commander');
+  const [venueIdentity, setVenueIdentity] = useState({ id: '', name: '' });
+  const settingsRequest = useRef(0);
+  const activeVenueId = staff?.venue_id ?? null;
+  const activeVenueKey = venueKey(activeVenueId);
+  const resolvedVenueName = activeVenueKey && venueIdentity.id === activeVenueKey ? venueIdentity.name : '';
+  const venueName = resolvedVenueName || 'Club Commander';
   const activeCard = typeof router.query.card === 'string' && CARDS.some(card => card.id === router.query.card) ? router.query.card : null;
   const [currentTier, setCurrentTier] = useState('home_game');
   const [showUpgradeModal, setShowUpgradeModal] = useState(null);
@@ -321,10 +331,6 @@ export default function CommanderDashboard() {
         }
         parsedStaff = data;
         setStaff(data);
-        try {
-          const venue = JSON.parse(localStorage.getItem('commander_venue') || '{}');
-          setVenueName(venue.name || venue.venue_name || data.venue_name || 'Club Commander');
-        } catch { setVenueName(data.venue_name || 'Club Commander'); }
       } catch {
         if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
         return;
@@ -361,18 +367,59 @@ export default function CommanderDashboard() {
     return () => controller.abort();
   }, [router]);
 
+  // A cached display name is useful only for this session's actual venue.
+  useEffect(() => {
+    let cached = null;
+    try { cached = JSON.parse(localStorage.getItem('commander_venue') || 'null'); } catch { /* unavailable cache */ }
+    setVenueIdentity({ id: activeVenueKey, name: scopedVenueName(activeVenueKey, cached) });
+  }, [activeVenueKey]);
+
+  // Existing session refreshes and another tab's club switch can change the
+  // current venue. Read that authority; never mint or edit a session here.
+  useEffect(() => {
+    const onSessionChange = (event) => {
+      if (event.type === 'storage' && event.key !== null && event.key !== 'commander_staff') return;
+      settingsRequest.current += 1;
+      try {
+        const current = JSON.parse(getStaffSession() || 'null');
+        if (current && (current.id || current.user_id)) {
+          if (venueKey(current.venue_id) !== activeVenueKey) {
+            let subscription = {};
+            try { subscription = JSON.parse(localStorage.getItem('commander_subscription') || '{}') || {}; } catch { /* unavailable subscription cache */ }
+            setCurrentTier(venueKey(subscription.venue_id) === venueKey(current.venue_id) ? subscription.tier || 'home_game' : 'home_game');
+          }
+          setStaff(current);
+        }
+        else setVenueIdentity({ id: '', name: '' });
+      } catch { setVenueIdentity({ id: '', name: '' }); }
+    };
+    window.addEventListener('storage', onSessionChange);
+    window.addEventListener('commander:staff-session-refreshed', onSessionChange);
+    return () => {
+      window.removeEventListener('storage', onSessionChange);
+      window.removeEventListener('commander:staff-session-refreshed', onSessionChange);
+    };
+  }, [activeVenueKey]);
+
   // Hard Stop countdown logic (venue timezone aware)
   const fetchHardStop = useCallback(async (signal) => {
     const venueId = staff?.venue_id;
     if (!venueId) return;
+    const request = ++settingsRequest.current;
     try {
       const res = await commanderFetch(`/api/commander/settings?venue_id=${venueId}`, signal ? { signal } : {});
       if (!res.ok) return;
       const json = await readJson(res);
       if (!json || json.success === false) return;
+      const current = JSON.parse(getStaffSession() || 'null');
+      if (signal?.aborted || request !== settingsRequest.current || venueKey(current?.venue_id) !== venueKey(venueId)) return;
       const settings = apiData(json);
+      if (venueKey(settings.venue_profile?.id) === venueKey(venueId)) {
+        setVenueIdentity({ id: venueKey(venueId), name: scopedVenueName(venueId, settings.venue_profile) });
+      }
       if (settings.hard_stop_enabled && settings.hard_stop_time) {
-        setHardStop(computeHardStopCountdown(settings.hard_stop_time, venueTimeZone));
+        const countdown = computeHardStopCountdown(settings.hard_stop_time, venueTimeZone);
+        setHardStop(countdown ? { ...countdown, venueId: venueKey(venueId) } : null);
       } else {
         setHardStop(null);
       }
@@ -390,6 +437,7 @@ export default function CommanderDashboard() {
     fetchHardStop(ctrl.signal);
     const interval = setInterval(() => fetchHardStop(), 60000);
     return () => {
+      settingsRequest.current += 1;
       ctrl.abort();
       clearInterval(interval);
     };
@@ -466,7 +514,7 @@ export default function CommanderDashboard() {
         <SEOHead title="Commander Dashboard - Room Overview" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className={styles.dashboard} data-cobalt-dashboard="">
           <div className={styles.pageHeading} data-cobalt-page-header="">
-            <div><p>{venueName}</p><h1>Dashboard</h1></div>
+            <div><p>Club Commander</p><h1>{venueName}</h1></div>
             <PageHelp title="Dashboard" inline Icon={CircleHelp} className={styles.help} summary="The Room At A Glance: Open Tables, Seated Players, The Waitlist And The Business Day. Open A Room Card To Access All Its Tools. Day Not Opened Means Games Are Running Before The Day Was Opened." />
           </div>
           {!staff.venue_id && <div className={styles.onboarding} role="status"><Info size={17} aria-hidden="true" /><span>No Venue Assigned Yet. Complete Venue Setup To Unlock Live Floor Tools.</span><button type="button" onClick={() => router.push('/commander/onboarding')}>Set Up Venue</button></div>}
@@ -479,7 +527,7 @@ export default function CommanderDashboard() {
             matchCount={flatMatches.length}
             topMatchLabel={flatMatches[0]?.label || ''}
             onPulseUpdate={setTileBadges}
-            hardStop={hardStop}
+            hardStop={hardStop?.venueId === activeVenueKey ? hardStop : null}
             roomControls={staff.venue_id && canOpenRoom ? <><button type="button" aria-expanded={showAnomalyRadar} onClick={() => setShowAnomalyRadar(value => !value)}><ShieldAlert size={16} aria-hidden="true" /><span>Anomaly Radar</span></button><button type="button" onClick={() => setShowOpenRoomWizard(true)}><Sparkles size={16} aria-hidden="true" /><span>Open Room Wizard</span></button></> : null}
           />
           {staff.venue_id && showAnomalyRadar && <div className={styles.radar}><AnomalyRadarPanel venueId={staff.venue_id} compact /></div>}
@@ -494,7 +542,7 @@ export default function CommanderDashboard() {
                 return (
                   <section key={card.id} id={`dashboard-${card.id}`} className={`${styles.card} ${activeCard === card.id ? styles.target : ''}`} aria-labelledby={`dashboard-${card.id}-title`} data-room-card={card.id}>
                     <button type="button" className={styles.cardCover} aria-label={`Open ${card.title} Tools`} onClick={() => openTools(card.id)}>
-                      <picture className={styles.artwork}><source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp 960w`} sizes="(min-width: 1600px) 500px, (min-width: 1100px) 31vw, (min-width: 768px) 47vw, (max-width: 359px) 94vw, 47vw" /><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp`} alt="" width="960" height="400" loading={index < 2 ? 'eager' : 'lazy'} decoding="async" /></picture>
+                      {card.id === 'waitlist' ? <VenueDeskArtwork venueId={activeVenueId} venueName={resolvedVenueName} assetPrefix={ASSET_PREFIX} className={styles.artwork} artRevision="venue-20261209" /> : <picture className={styles.artwork}><source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp?v=venue-20261209 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp?v=venue-20261209 960w`} sizes="(min-width: 1600px) 500px, (min-width: 1100px) 31vw, (min-width: 768px) 47vw, (max-width: 359px) 94vw, 47vw" /><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp?v=venue-20261209`} alt="" width="960" height="400" loading={index < 2 ? 'eager' : 'lazy'} decoding="async" /></picture>}
                       <h3 id={`dashboard-${card.id}-title`} className={styles.cardTitle} data-room-card-title="">{card.title}</h3>
                     </button>
                     <div className={styles.featurePreview}>{featured.map(feature => renderFeature(feature))}</div>
