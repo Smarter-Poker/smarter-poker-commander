@@ -150,12 +150,16 @@ function localOrigin(value: string | undefined): string {
 // Reject an explicitly hosted target during collection, before browser launch.
 if (process.env.PLAYWRIGHT_BASE_URL) localOrigin(process.env.PLAYWRIGHT_BASE_URL);
 
-type DashboardHarness = { open: (path?: string) => Promise<void> };
+type DashboardHarness = {
+  open: (path?: string, options?: { waitForPulse?: boolean }) => Promise<void>;
+  updateProfile: (profile: unknown) => Promise<void>;
+};
 const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
   staffRole: ['owner', { option: true }],
   dashboard: async ({ page, context, baseURL, staffRole }, use) => {
     const origin = localOrigin(baseURL);
     const localUrl = new URL(origin);
+    let venueProfile: unknown = { id: 990001, name: 'Cobalt Verified Room' };
     const uncaught: string[] = [];
     page.on('pageerror', error => uncaught.push(error.message));
 
@@ -185,7 +189,9 @@ const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
         const key = url.pathname.replace(/^\/api(?:\/commander)?/, '');
         const json = key === '/social/pages'
           ? { success: true, data: [], pages: [] }
-          : { success: true, ok: true, data: API_FIXTURES[key] ?? {} };
+          : { success: true, ok: true, data: key === '/settings'
+            ? { ...(API_FIXTURES[key] as Record<string, unknown>), venue_profile: venueProfile }
+            : API_FIXTURES[key] ?? {} };
         await route.fulfill({ status: 200, headers, json });
         return;
       }
@@ -225,7 +231,7 @@ const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
         session_ts: now, expires_at: new Date(now + 7 * 864e5).toISOString(),
       }));
       localStorage.setItem('commander_subscription', JSON.stringify({
-        tier: 'enterprise', status: 'active', created_at: new Date(now).toISOString(),
+        venue_id: 990001, tier: 'enterprise', status: 'active', created_at: new Date(now).toISOString(),
       }));
       localStorage.setItem('commander_venue', JSON.stringify({
         id: 990001, name: 'Cobalt Fixture Room', timezone: 'America/Chicago',
@@ -237,13 +243,23 @@ const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
     }, { role: staffRole, fixtureOrigin: origin });
 
     await use({
-      open: async (path = '/commander/dashboard') => {
+      updateProfile: async profile => {
+        venueProfile = profile;
+        await page.evaluate(() => {
+          const channel = new BroadcastChannel('commander-sync');
+          channel.postMessage({ type: 'data-changed', entity: 'settings', tabId: 'isolated-settings-writer', ts: Date.now() });
+          channel.close();
+        });
+      },
+      open: async (path = '/commander/dashboard', options = {}) => {
         const target = new URL(path, origin);
         if (target.origin !== origin) throw new Error('Fixture navigation must stay on the local app.');
         await page.goto(target.href, { waitUntil: 'domcontentloaded' });
         await expect(page.locator('[data-cobalt-dashboard]')).toBeVisible({ timeout: 60_000 });
         await expect(page.getByRole('heading', { name: 'Live Room Pulse', exact: true })).toBeVisible();
-        await expect(page.getByRole('button', { name: 'Open Tables: 2', exact: true })).toBeVisible();
+        if (options.waitForPulse !== false) {
+          await expect(page.getByRole('button', { name: 'Open Tables: 2', exact: true })).toBeVisible();
+        }
         await page.evaluate(() => document.fonts.ready);
       },
     });
@@ -293,6 +309,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1100 : 900 });
     await dashboard.open();
     await expect(page.locator('[data-cobalt-page-header]')).toHaveCount(1);
+    await expect(page.locator('[data-cobalt-page-header] h1')).toHaveText('Cobalt Verified Room');
     await expect(page.locator('[data-page-help]')).toHaveCount(1);
     await expect(page.locator('[data-room-card]')).toHaveCount(6);
     await expect(page.locator('[data-room-card-title]')).toHaveText(EXPECTED_CARDS.map(card => card.title));
@@ -304,6 +321,13 @@ for (const width of [320, 375, 393, 430, 1440]) {
     for (const card of EXPECTED_CARDS) {
       const artwork = page.locator(`[data-room-card="${card.id}"] img`);
       await artwork.scrollIntoViewIfNeeded();
+      if (card.id === 'waitlist') {
+        await expect(page.locator('[data-venue-desk-artwork]')).toHaveAttribute('data-venue-desk-artwork', 'personalized');
+        await expect.poll(() => artwork.evaluate((image: HTMLImageElement) =>
+          image.complete && image.naturalWidth === 960 && image.naturalHeight === 400 && image.currentSrc.startsWith('blob:')
+        )).toBe(true);
+        continue;
+      }
       const assetName = card.id === 'staff' ? 'operations' : card.id;
       await expect.poll(() => artwork.evaluate((image: HTMLImageElement) => ({
         // srcset width descriptors make naturalWidth density-corrected, so it
@@ -573,4 +597,164 @@ test.describe('dealer permissions', () => {
     await expect(page.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(0);
     await expect(page.locator('[data-room-card-title]')).toHaveText(['Tables & Floor', 'Staff & Operations']);
   });
+});
+
+const venueHeading = (page: Page) => page.locator('[data-cobalt-page-header] h1');
+const deskArtwork = (page: Page) => page.locator('[data-venue-desk-artwork]');
+async function readyDesk(page: Page) {
+  await expect(deskArtwork(page)).toHaveAttribute('data-venue-desk-artwork', 'personalized');
+  const image = deskArtwork(page).locator('img');
+  await expect.poll(() => image.evaluate((node: HTMLImageElement) =>
+    node.complete && node.naturalWidth === 960 && node.naturalHeight === 400 && node.currentSrc.startsWith('blob:')
+  )).toBe(true);
+  return image;
+}
+
+const settingsPath = (url: URL) => /^\/api\/(?:commander\/)?settings$/.test(url.pathname);
+
+test('an unrelated cached venue never supplies the heading or desk while the active profile loads', async ({ page, dashboard }) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(settingsPath, async route => {
+    await gate;
+    await route.fulfill({ json: { success: true, data: {
+      ...(API_FIXTURES['/settings'] as Record<string, unknown>),
+      venue_profile: { id: 990001, name: 'Cobalt Verified Room' },
+    } } });
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem('commander_venue', JSON.stringify({ id: 990099, name: 'Another Venue Must Never Appear' }));
+  });
+  try {
+    // Pulse waits for settings as part of its snapshot. Assert this deliberate
+    // loading state before releasing settings, then check the finished Pulse.
+    await dashboard.open(undefined, { waitForPulse: false });
+    await expect(venueHeading(page)).toHaveText('Club Commander');
+    await expect(deskArtwork(page)).toHaveAttribute('data-venue-desk-artwork', 'neutral');
+    await expect(page.getByText('Another Venue Must Never Appear', { exact: true })).toHaveCount(0);
+    release();
+    await expect(venueHeading(page)).toHaveText('Cobalt Verified Room');
+    await expect(page.getByRole('button', { name: 'Open Tables: 2', exact: true })).toBeVisible();
+    await readyDesk(page);
+  } finally { release(); }
+});
+
+test('a settings rename updates the heading and raster and releases the previous private image', async ({ page, dashboard }) => {
+  await dashboard.open();
+  await expect(venueHeading(page)).toHaveText('Cobalt Verified Room');
+  const image = await readyDesk(page);
+  const oldImage = await image.getAttribute('src');
+  await dashboard.updateProfile({ id: 990001, name: 'Riverfront Charity Poker' });
+  await expect(venueHeading(page)).toHaveText('Riverfront Charity Poker');
+  await readyDesk(page);
+  await expect(image).not.toHaveAttribute('src', oldImage!);
+  expect(await page.evaluate(async url => {
+    try { await fetch(url!); return false; } catch { return true; }
+  }, oldImage), 'superseded private image must be revoked').toBe(true);
+
+  await dashboard.updateProfile({ id: 990002, name: 'Wrong Response Venue' });
+  await expect(venueHeading(page)).toHaveText('Riverfront Charity Poker');
+  await expect(page.getByText('Wrong Response Venue', { exact: true })).toHaveCount(0);
+});
+
+test('a venue switch rejects a delayed previous-venue settings response', async ({ page, dashboard }) => {
+  await dashboard.open();
+  await readyDesk(page);
+  let release!: () => void;
+  let started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const oldRequest = new Promise<void>(resolve => { started = resolve; });
+  await page.route(settingsPath, async route => {
+    const id = new URL(route.request().url()).searchParams.get('venue_id');
+    if (id === '990001') {
+      started();
+      await gate;
+      await route.fulfill({ json: { success: true, data: { venue_profile: { id: 990001, name: 'Late Previous Venue' } } } }).catch(() => {});
+    } else {
+      await route.fulfill({ json: { success: true, data: { venue_profile: { id: 990002, name: 'New Home Game' } } } });
+    }
+  });
+  try {
+    await dashboard.updateProfile({ id: 990001, name: 'Late Previous Venue' });
+    await oldRequest;
+    await page.evaluate(() => {
+      const staff = JSON.parse(localStorage.getItem('commander_staff')!);
+      staff.venue_id = 990002;
+      localStorage.setItem('commander_staff', JSON.stringify(staff));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'commander_staff' }));
+    });
+    await expect(venueHeading(page)).toHaveText('New Home Game');
+    await readyDesk(page);
+    release();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(venueHeading(page)).toHaveText('New Home Game');
+    await expect(page.getByText('Late Previous Venue', { exact: true })).toHaveCount(0);
+  } finally { release(); }
+});
+
+test('complete Unicode and long venue names stay accessible without markup or page overflow', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 375, height: 900 });
+  await dashboard.open();
+  for (const name of [
+    'Caf\u00e9 & Friends \u0646\u0627\u062f\u064a \u0627\u0644\u0628\u0648\u0643\u0631',
+    '<img src=x onerror="window.__deskInjected=true">',
+    'The Metropolitan Charity Poker and Community Home Game '.repeat(4).trim(),
+  ]) {
+    await dashboard.updateProfile({ id: 990001, name });
+    await expect(venueHeading(page)).toHaveText(name);
+    await readyDesk(page);
+    await expect(venueHeading(page).locator('*')).toHaveCount(0);
+    expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => Boolean((window as Window & { __deskInjected?: boolean }).__deskInjected))).toBe(false);
+  }
+  await dashboard.updateProfile({ id: 990001, name: '   ' });
+  await expect(venueHeading(page)).toHaveText('Club Commander');
+  await expect(deskArtwork(page)).toHaveAttribute('data-venue-desk-artwork', 'neutral');
+  await expect(deskArtwork(page).locator('img')).not.toHaveAttribute('src', /^blob:/);
+});
+
+test('a failed composition keeps the real venue heading and usable neutral desk artwork', async ({ page, dashboard }) => {
+  await page.route(/\/images\/commander\/cobalt-edge\/waitlist-960\.webp/, async route => {
+    if (route.request().resourceType() === 'fetch') await route.fulfill({ status: 503, contentType: 'text/plain', body: 'Unavailable' });
+    else await route.continue();
+  });
+  const failed = page.waitForEvent('console', message => message.text().includes('Desk artwork unavailable'));
+  await dashboard.open();
+  await failed;
+  await expect(venueHeading(page)).toHaveText('Cobalt Verified Room');
+  await expect(deskArtwork(page)).toHaveAttribute('data-venue-desk-artwork', 'neutral');
+  await expect.poll(() => deskArtwork(page).locator('img').evaluate((image: HTMLImageElement) =>
+    image.complete && image.naturalWidth > 0 && !image.currentSrc.startsWith('blob:')
+  )).toBe(true);
+});
+
+test('switching venues updates tier locks and hides the prior room closing time even when settings fail', async ({ page, dashboard }) => {
+  await dashboard.open();
+  await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toBeVisible();
+  await roomTrigger(page, 'Reports & System').click();
+  const dialog = roomDialog(page, 'Reports & System');
+  await expect(dialog.getByRole('button', { name: 'Revenue Report', exact: true })).toBeVisible();
+  await page.route(settingsPath, route => route.fulfill({ status: 503, json: { success: false, error: 'Unavailable' } }));
+
+  await page.evaluate(() => {
+    const staff = JSON.parse(localStorage.getItem('commander_staff')!);
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: 990002, tier: 'home_game', status: 'active' }));
+    localStorage.setItem('commander_venue', JSON.stringify({ id: 990002, name: 'Switched Home Game' }));
+    localStorage.setItem('commander_staff', JSON.stringify({ ...staff, venue_id: 990002 }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'commander_staff' }));
+  });
+  await expect(venueHeading(page)).toHaveText('Switched Home Game');
+  await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Revenue Report (Upgrade Required)', exact: true })).toBeVisible();
+
+  await page.evaluate(() => {
+    const staff = JSON.parse(localStorage.getItem('commander_staff')!);
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: 990001, tier: 'enterprise', status: 'active' }));
+    localStorage.setItem('commander_venue', JSON.stringify({ id: 990001, name: 'Cobalt Verified Room' }));
+    localStorage.setItem('commander_staff', JSON.stringify({ ...staff, venue_id: 990001 }));
+    window.dispatchEvent(new Event('commander:staff-session-refreshed'));
+  });
+  await expect(venueHeading(page)).toHaveText('Cobalt Verified Room');
+  await expect(dialog.getByRole('button', { name: 'Revenue Report', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
 });
