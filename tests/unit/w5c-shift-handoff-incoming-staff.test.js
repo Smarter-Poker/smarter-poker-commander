@@ -1,0 +1,100 @@
+/**
+ * Security wave 5 (2026-12-09), /api/shift-handoff: the incoming staff member
+ * was taken from the request. Creating a handoff stored any incoming_staff_id
+ * (another room's staff member, a removed one, anything); acknowledging with
+ * no PIN recorded whatever id and name the caller sent. The incoming id must
+ * now be active staff of this room (name from that row), and an
+ * acknowledgement without a PIN is recorded as the session's own staff member.
+ * Real handler, real auth.js, in-memory database.
+ * Pre-fix run: W5C_HANDOFF=<path to the origin/main copy> npx vitest run <this file>
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
+
+vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
+vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
+vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
+vi.mock('../../src/lib/commander/staffAudit', () => ({ recordStaffAction: vi.fn(async () => {}) }));
+vi.mock('../../src/lib/commander/venueTimeZone', () => ({
+  fetchVenueTimeZone: async () => 'America/Chicago',
+  fetchVenueRolloverHour: async () => 0,
+  fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+}));
+
+const { default: handoff } = await import(process.env.W5C_HANDOFF || '../../pages/api/shift-handoff.js');
+
+const FLOOR_A = staffRow('floor-a', 12, 'floor', { display_name: 'Alice Floor', pin: '4821' });
+const FLOOR_A2 = staffRow('floor-a2', 12, 'floor', { display_name: 'Ana Second', pin: '7314' });
+const GONE_A = staffRow('floor-gone', 12, 'floor', { display_name: 'Removed Person', is_active: false });
+const FLOOR_B = staffRow('floor-b', 34, 'floor', { display_name: 'Bob Otherroom' });
+
+beforeEach(() => {
+  harness.reset({
+    commander_staff: [FLOOR_A, FLOOR_A2, GONE_A, FLOOR_B],
+    commander_venue_settings: [],
+    commander_shift_handoffs: [{ id: 'ho-1', venue_id: 12, status: 'pending', outgoing_staff_id: 'floor-a2', outgoing_staff_name: 'Ana Second' }],
+  });
+  installPinLimiter(harness.db);
+});
+
+const handoffs = () => harness.db.tables.commander_shift_handoffs;
+const create = async (extra) => call(handoff, {
+  method: 'POST',
+  headers: await staffHeader(FLOOR_A),
+  body: { venue_id: 12, staff_name: 'Alice Floor', notes: 'Table 4 short a dealer', ...extra },
+});
+const ack = async (body) => call(handoff, { method: 'PATCH', headers: await staffHeader(FLOOR_A), body: { handoff_id: 'ho-1', ...body } });
+
+describe('POST /api/shift-handoff incoming staff', () => {
+  it('restricted: another room\'s staff member cannot be named as incoming', async () => {
+    const res = await create({ incoming_staff_id: 'floor-b', incoming_staff_name: 'Bob Otherroom' });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_INCOMING_STAFF');
+    expect(handoffs()).toHaveLength(1);
+  });
+
+  it('restricted: an inactive or unknown staff id cannot be named', async () => {
+    expect((await create({ incoming_staff_id: 'floor-gone' })).statusCode).toBe(400);
+    expect((await create({ incoming_staff_id: 'no-such-staff' })).statusCode).toBe(400);
+    expect(handoffs()).toHaveLength(1);
+  });
+
+  it('legitimate: an active colleague of this room is stored with the name from their row', async () => {
+    const res = await create({ incoming_staff_id: 'floor-a2', incoming_staff_name: 'Somebody Else' });
+    expect(res.statusCode).toBe(201);
+    const row = handoffs()[1];
+    expect(row.incoming_staff_id).toBe('floor-a2');
+    expect(row.incoming_staff_name).toBe('Ana Second');
+  });
+
+  it('legitimate: a free-text incoming name with no id still works', async () => {
+    const res = await create({ incoming_staff_name: 'Night Floor' });
+    expect(res.statusCode).toBe(201);
+    expect(handoffs()[1].incoming_staff_name).toBe('Night Floor');
+    expect(handoffs()[1].incoming_staff_id).toBeUndefined();
+  });
+});
+
+describe('PATCH /api/shift-handoff acknowledgement', () => {
+  it('restricted: without a PIN the caller cannot acknowledge as another staff member', async () => {
+    const res = await ack({ incoming_staff_id: 'floor-b', staff_name: 'Bob Otherroom' });
+    expect(res.statusCode).toBe(403);
+    expect(res.body.error.code).toBe('PIN_REQUIRED');
+    expect(handoffs()[0].status).toBe('pending');
+  });
+
+  it('restricted: without a PIN a chosen name is not recorded; the session is', async () => {
+    const res = await ack({ staff_name: 'The Owner' });
+    expect(res.statusCode).toBe(200);
+    expect(handoffs()[0].incoming_staff_id).toBe('floor-a');
+    expect(handoffs()[0].incoming_staff_name).toBe('Alice Floor');
+  });
+
+  it('legitimate: a PIN counter-signature records the PIN holder', async () => {
+    const res = await ack({ pin_code: '7314', staff_name: 'Alice Floor' });
+    expect(res.statusCode).toBe(200);
+    expect(handoffs()[0].incoming_staff_id).toBe('floor-a2');
+    expect(handoffs()[0].incoming_staff_name).toBe('Ana Second');
+  });
+});
