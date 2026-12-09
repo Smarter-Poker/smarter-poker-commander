@@ -357,6 +357,75 @@ for (const width of [320, 375, 393, 430, 1440]) {
   });
 }
 
+for (const viewport of [
+  { width: 320, height: 568 },
+  { width: 393, height: 852 },
+  { width: 430, height: 932 },
+  { width: 1440, height: 700 },
+]) {
+  test(`all six illustrated tool panels fit and remain usable at ${viewport.width}px`, async ({ page, dashboard }, info) => {
+    await page.setViewportSize(viewport);
+    await dashboard.open();
+    for (const card of EXPECTED_CARDS) {
+      await roomTrigger(page, card.title).click();
+      const dialog = roomDialog(page, card.title);
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator('[data-cobalt-tool-title]')).toHaveText(card.features.map(([label]) => label));
+      await expect(dialog.locator('svg[data-cobalt-tool-illustration][aria-hidden="true"]')).toHaveCount(card.features.length);
+      const hero = dialog.locator('[data-cobalt-tools-hero]');
+      await expect.poll(() => hero.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+      const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
+      const closeBefore = await close.boundingBox();
+      const metrics = await dialog.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const body = element.querySelector<HTMLElement>('[data-cobalt-tools-scroll]')!;
+        const titles = [...element.querySelectorAll<HTMLElement>('h2, [data-cobalt-tool-title]')].map(title => {
+          const range = document.createRange();
+          range.selectNodeContents(title);
+          const text = range.getBoundingClientRect();
+          const titleBox = title.getBoundingClientRect();
+          const cardBox = title.closest('[data-cobalt-tool-card]')?.getBoundingClientRect() || titleBox;
+          return {
+            text: title.textContent,
+            lines: [...range.getClientRects()].filter(rect => rect.width > 0).length,
+            leftOverflow: cardBox.left - text.left,
+            rightOverflow: text.right - cardBox.right,
+            scrollOverflow: title.scrollWidth - title.clientWidth,
+            centerError: Math.abs((text.left + text.right) / 2 - (cardBox.left + cardBox.right) / 2),
+            fontSize: parseFloat(getComputedStyle(title).fontSize),
+          };
+        });
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, bodyOverflow: body.scrollWidth - body.clientWidth, titles };
+      });
+      expect(metrics.left).toBeGreaterThanOrEqual(0);
+      expect(metrics.right).toBeLessThanOrEqual(viewport.width);
+      expect(metrics.top).toBeGreaterThanOrEqual(0);
+      expect(metrics.bottom).toBeLessThanOrEqual(viewport.height);
+      expect(metrics.bodyOverflow, `${card.title} must not scroll sideways`).toBeLessThanOrEqual(1);
+      for (const title of metrics.titles) {
+        expect.soft(title.lines, `${title.text} must stay on one line`).toBe(1);
+        expect.soft(title.leftOverflow, `${title.text} must stay inside its card`).toBeLessThanOrEqual(0.5);
+        expect.soft(title.rightOverflow, `${title.text} must stay inside its card`).toBeLessThanOrEqual(0.5);
+        expect.soft(title.scrollOverflow, `${title.text} must not clip or truncate`).toBeLessThanOrEqual(1);
+        expect.soft(title.centerError, `${title.text} must be centered`).toBeLessThanOrEqual(2);
+        expect.soft(title.fontSize, `${title.text} must remain readable`).toBeGreaterThanOrEqual(16);
+      }
+      await page.screenshot({ path: info.outputPath(`cobalt-tools-${card.id}-${viewport.width}.png`) });
+      const [lastLabel] = card.features[card.features.length - 1];
+      const lastTool = dialog.getByRole('button', { name: lastLabel, exact: true });
+      await lastTool.scrollIntoViewIfNeeded();
+      await expect(lastTool).toBeInViewport();
+      await expect(close).toBeInViewport();
+      const closeAfter = await close.boundingBox();
+      expect(closeAfter?.y, 'Close must remain fixed above the scrolling tools').toBe(closeBefore?.y);
+      if (card.id === 'reports') await page.screenshot({ path: info.outputPath(`cobalt-tools-reports-end-${viewport.width}.png`) });
+      await close.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(roomTrigger(page, card.title)).toBeFocused();
+    }
+  });
+}
+
 test('every one of the 64 preserved tools is reachable through its category dialog', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await dashboard.open();

@@ -1,6 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { ChevronRight, Lock, X } from 'lucide-react';
+import CobaltToolIllustration from './CobaltToolIllustration';
 import styles from './DashboardToolsDialog.module.css';
+
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 
 export default function DashboardToolsDialog({ card, onClose, onSelect, isLocked, badges }) {
   const dialogRef = useRef(null);
@@ -30,24 +33,41 @@ export default function DashboardToolsDialog({ card, onClose, onSelect, isLocked
     };
   }, []);
   return (
-    <dialog ref={dialogRef} className={styles.dialog} aria-labelledby="dashboard-tools-title" onKeyDown={containTab} onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === dialogRef.current) onClose(); }}>
+    <dialog ref={dialogRef} className={styles.dialog} aria-labelledby="dashboard-tools-title" aria-describedby="dashboard-tools-description" data-tools-category={card.id} onKeyDown={containTab} onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === dialogRef.current) onClose(); }}>
       <div className={styles.content}>
-        <div className={styles.heading}>
-          <div><p>Room Tools</p><h2 id="dashboard-tools-title">{card.title}</h2></div>
+        <header className={styles.heading} data-cobalt-tools-hero="">
+          <picture className={styles.artwork}>
+            <source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp 960w`} sizes="(min-width: 1008px) 980px, calc(100vw - 28px)" />
+            <img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp`} alt="" width="960" height="400" decoding="async" draggable={false} />
+          </picture>
+          <span className={styles.categoryPill}>Room Tools</span>
           <button type="button" onClick={onClose} className={styles.close} aria-label="Close Tools" autoFocus><X size={22} aria-hidden="true" /></button>
-        </div>
-        <div className={styles.tools}>
-          {card.features.map(feature => {
-            const { Icon } = feature;
-            const locked = isLocked(feature);
-            const count = badges[feature.href.split('?')[0]] || 0;
-            return (
-              <button key={feature.href} type="button" className={styles.tool} onClick={() => onSelect(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
-                <Icon size={20} aria-hidden="true" /><span>{feature.label}</span>
-                {locked ? <span className={styles.lock}><Lock size={13} aria-hidden="true" />Upgrade</span> : count > 0 ? <span className={styles.badge} aria-label={`${count} Active`}>{count > 99 ? '99+' : count}</span> : <ChevronRight size={16} aria-hidden="true" />}
-              </button>
-            );
-          })}
+          <div className={styles.heroCopy}>
+            <h2 id="dashboard-tools-title">{card.title}</h2>
+            <p id="dashboard-tools-description">{card.subtitle}</p>
+          </div>
+        </header>
+        <div className={styles.body} data-cobalt-tools-scroll="">
+          <div className={styles.sectionHeading}>
+            <h3>Choose A Tool</h3>
+            <span>{card.features.length} {card.features.length === 1 ? 'Tool' : 'Tools'}</span>
+          </div>
+          <div className={styles.tools}>
+            {card.features.map(feature => {
+              const locked = isLocked(feature);
+              const count = badges[feature.href.split('?')[0]] || 0;
+              return (
+                <button key={feature.href} type="button" className={styles.tool} data-cobalt-tool-card="" data-feature-href={feature.href} onClick={() => onSelect(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
+                  <span className={styles.illustration}><CobaltToolIllustration href={feature.href} category={card.id} size={64} className={styles.toolArtwork} /></span>
+                  <span className={styles.toolLabel} data-cobalt-tool-title="">{feature.label}</span>
+                  <span className={styles.toolMeta}>
+                    {locked ? <span className={styles.lock}><Lock size={12} aria-hidden="true" />Upgrade Required</span> : count > 0 ? <span className={styles.badge} aria-label={`${count} Active`}>{count > 99 ? '99+' : count}<span aria-hidden="true"> Active</span></span> : <span className={styles.openLabel}>Open Tool</span>}
+                    <span className={styles.arrow} aria-hidden="true"><ChevronRight size={15} /></span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </dialog>
