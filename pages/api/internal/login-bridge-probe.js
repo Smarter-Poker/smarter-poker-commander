@@ -32,6 +32,7 @@
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { runLoginBridgeProbe } from '../../../src/lib/probe/loginBridgeProbe.mjs';
+import { runLoginBridgeObservation } from '../../../src/lib/probe/domainHealth.mjs';
 import { verifyProbeTicket } from '../../../src/lib/probe/ticket.js';
 
 /**
@@ -111,13 +112,13 @@ export default async function handler(req, res) {
 
   const startedAt = Date.now();
   const lines = [];
-  const report = await runLoginBridgeProbe({
+  const report = await runLoginBridgeObservation({
     email: process.env.PROBE_LOGIN_EMAIL,
     password: process.env.PROBE_LOGIN_PASSWORD,
     timeoutMs: 15000,
     requestId,
     log: (line) => lines.push(line),
-  });
+  }, (probeOptions) => runLoginBridgeProbe(probeOptions));
   const elapsedMs = Date.now() - startedAt;
   const signedIn = report.results.some((r) => r.leg === 'signed-in');
 
@@ -125,6 +126,9 @@ export default async function handler(req, res) {
     ok: report.ok,
     passed: report.results.filter((r) => r.ok).length,
     failed: report.failures.length,
+    incident_kind: report.incidentKind,
+    credentials_blocked: report.credentialsBlocked,
+    registrar_recovery_verified: report.registrarRecoveryVerified,
     warnings: report.warnings.map((r) => ({ name: r.name, detail: r.detail })),
     signed_in_leg: signedIn,
     elapsed_ms: elapsedMs,
@@ -152,6 +156,9 @@ export default async function handler(req, res) {
       ...(failureCodes.length ? { failure_code: failureCodes[0] } : {}),
       failed_checks: failedChecks,
       ...(failureCodes.length ? { failure_codes: failureCodes } : {}),
+      incident_kind: summary.incident_kind,
+      credentials_blocked: summary.credentials_blocked,
+      registrar_recovery_verified: summary.registrar_recovery_verified,
       passed: summary.passed,
       warnings: summary.warnings,
       signed_in_leg: summary.signed_in_leg,

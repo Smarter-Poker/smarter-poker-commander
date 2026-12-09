@@ -1,6 +1,6 @@
 # Runbook: the Smarter.Poker -> Club Commander login bridge
 
-**Owner:** whoever is on the `login-bridge-probe` issue. **Last incident:** 2026-09-03.
+**Owner:** whoever is on the `login-bridge-probe` issue. **Last incident:** 2026-12-09 (registrar expiration and parked DNS).
 
 ## How a sign-in works (read this once)
 
@@ -41,17 +41,79 @@ forever.
 |---|---|---|
 | Source | `no-undef` blocking lint | `npm run lint:undef`, CI step "Undefined identifiers (blocking)" |
 | Source | Login-bridge law (static pins) | `tests/unit/loginBridge.law.test.js` |
+| Behaviour | DNS/TLS/socket failure classification and registrar evidence, including registry auto-renew grace | `tests/unit/loginBridgeTransport.test.js`, `tests/unit/domainHealth.test.js`, `tests/unit/loginBridgeProbeRoute.test.js` |
 | Behaviour | staffSession suite | `tests/unit/clientStaffSession.test.js` |
 | Pull request | Structural probe against the built commit (`next start`, local mode) inside the REQUIRED `build` check | `ci.yml` step "Start the build and probe it" -> `scripts/probe-login-bridge.mjs` with `PROBE_LOCAL=1` |
 | Production | Structural + signed-in probe, hourly at :22 (PRIMARY, real cron); two consecutive failures page by SMS | Open Claw on Hetzner (`CRITICAL_JOBS` in the hub dispatcher) -> `smarter.poker/api/commander/internal/login-bridge-probe` -> `pages/api/internal/login-bridge-probe.js` -> `src/lib/probe/loginBridgeProbe.mjs` |
 | Production | Structural + signed-in probe, every 30 min (secondary, files the issue) | `.github/workflows/login-bridge-probe.yml` -> `scripts/probe-login-bridge.mjs` (CLI over the same core) |
+| Production | Bounded public registrar lookup before authentication; expiration/delegation errors and approaching renewal appear in the same report | Both CLI and HTTP callers use `src/lib/probe/domainHealth.mjs`; the existing GitHub observer remains reachable when the application domain fails |
 | Production | Real-browser E2E, every 30 min, in Chromium + WebKit + iPhone Safari, including the hub -> Continue -> dashboard hop | same workflow, job `e2e` -> `tests/e2e/login-bridge.spec.ts` (`playwright.config.ts` projects) |
 | Runtime | Browser-local `commander.auth.*` messages and server logs | `src/lib/authFlowMonitor.js` |
 
 The probe files ONE self-updating issue labelled `login-bridge-probe` and closes
-it when green. If that issue is open, sign-in is (or was) broken in production.
+it when green. Its title distinguishes an observed login failure, a registrar
+failure, and an approaching renewal. A renewal-risk issue does not claim that
+login is currently broken.
 
-## First: is it a 401? Then the bridge is probably fine.
+## First: can the custom domain connect?
+
+An `ERR_CONNECTION_CLOSED`, DNS error, or TLS handshake failure happens before
+the SSO page executes. Check the actual custom domain and its registration
+before editing authentication code. A Vercel deployment marked READY proves
+the build exists; it does not prove the parent domain reaches that build.
+
+On 2026-12-09 Namecheap's registrar RDAP recorded expiration at
+`2026-12-09T15:58:59Z` (9:58:59 AM America/Chicago). The parking page stated
+that registration had expired, and the registrar nameservers changed to
+`dns101.registrar-servers.com` and `dns102.registrar-servers.com`. The Vercel
+zone and Commander production deployment were still intact. Resolver caches
+temporarily let some pages work while fresh lookups reached the parking host.
+
+1. Read `https://rdap.namecheap.com/domain/smarter.poker` and specifically its
+   **registrar expiration** event. The registry's later expiration during an
+   `auto renew period` does not prove paid renewal at Namecheap.
+2. Renew/reactivate the existing domain in the owner's Namecheap account.
+   Verify its renewal setting and effective payment method there. The probe
+   does not purchase a renewal, change account settings, or edit DNS.
+3. Confirm the intended delegation is restored to `ns1.vercel-dns.com` and
+   `ns2.vercel-dns.com`. Preserve the existing Vercel DNS zone, including auth,
+   engine, and mail records. Do not replace it with a new zone or pin Vercel
+   edge IP addresses. Investigate an intentional provider change before
+   changing the maintained expected nameserver set.
+4. Verify fresh DNS and HTTPS for Commander, the hub, engine, and auth, plus
+   the apex MX records. Inspect Vercel's live domain configuration separately
+   from its stored project-domain verification. Propagation can differ across
+   resolvers after the registrar accepts recovery.
+5. Run the existing probe and browser bridge test with a newly generated SSO
+   ticket. Old tickets are short-lived and cannot prove restored sign-in.
+
+The public registrar lookup has a four-second deadline covering headers and
+body, a 128 KiB response cap, no credentials, and no followed redirects. It
+runs only for the canonical production origins, never local/preview checks.
+Missing, conflicting, or unreadable RDAP data is **unknown/WARN**; it does not
+block authentication or erase application failures. Confirmed registrar expiry
+or unexpected delegation blocks only the observer's signed-in requests, while
+unsigned application checks still collect transport evidence. It does not
+alter the application's login behavior. The CLI forwards a confirmed block to
+both existing browser jobs, which are explicitly SKIPPED with a reason rather
+than seeding a session into a parked domain. Other failures and unknown RDAP
+data still run the independent browser checks.
+
+Renewal is reported as WARN within 60 days and as an explicit **renewal-risk
+FAIL** within 30 days, so the existing incident path gives time to act before
+expiration. Neither warning asserts that a current login failed. Both
+callers retain one report formatter, and the HTTP caller retains registrar
+failure codes in its existing `cron_execution_log` and alert response.
+An existing registrar/renewal incident stays open through an unreadable RDAP
+response, even if cached application requests pass. It closes only after
+positive registrar evidence (matching delegation and expiration beyond the
+30-day risk window) and successful application checks. Unknown is not recovery.
+
+Official registrar instructions:
+[expiration behavior](https://www.namecheap.com/support/knowledgebase/article.aspx/10064/2207/what-happens-to-my-domain-name-after-it-expires/)
+and [expired-domain renewal](https://www.namecheap.com/support/knowledgebase/article.aspx/241/2207/how-can-i-renew-my-expired-domain/).
+
+## If the domain connects: is it a 401?
 
 A page reading `CRITICAL /api/internal/login-bridge-probe failed 2x in a row:
 HTTP 401 {"error":"Unauthorized"}` is **not** a broken sign-in. That body is

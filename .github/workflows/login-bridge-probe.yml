@@ -63,6 +63,9 @@ jobs:
   probe:
     name: Handshake is working in production
     runs-on: ubuntu-latest
+    outputs:
+      credentials_blocked: ${{ steps.probe.outputs.credentials_blocked }}
+      registrar_recovery_verified: ${{ steps.probe.outputs.registrar_recovery_verified }}
     # Dedicated concurrency group so slow Playwright sweeps never block or cancel
     # fast 22-second push-triggered HTTP/API probes.
     concurrency:
@@ -115,23 +118,38 @@ jobs:
         uses: actions/github-script@v7
         env:
           REPORT: ${{ steps.probe.outputs.report }}
+          INCIDENT_KIND: ${{ steps.probe.outputs.incident_kind }}
+          REGISTRAR_RECOVERY_VERIFIED: ${{ steps.probe.outputs.registrar_recovery_verified }}
         with:
           script: |
             const { owner, repo } = context.repo;
             const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
-            const title = 'Login bridge probe FAILING - Commander sign-in may be broken in production';
+            const open = await github.rest.issues.listForRepo({ owner, repo, labels: 'login-bridge-probe', state: 'open', per_page: 1 });
+            const previous = open.data[0];
+            const previousDomain = previous?.body?.match(/<!-- login-bridge-incident:(domain-outage|renewal-risk) -->/)?.[1]
+              || (previous?.title?.startsWith('Domain renewal risk -') ? 'renewal-risk'
+                : previous?.title?.startsWith('Domain registration or delegation') ? 'domain-outage' : null);
+            const currentDomain = ['domain-outage', 'renewal-risk'].includes(process.env.INCIDENT_KIND);
+            const unresolvedDomain = previousDomain && !currentDomain && process.env.REGISTRAR_RECOVERY_VERIFIED !== 'true';
+            const kind = unresolvedDomain ? previousDomain : process.env.INCIDENT_KIND;
+            const title = kind === 'renewal-risk'
+              ? 'Domain renewal risk - smarter.poker needs registrar attention before expiration'
+              : kind === 'domain-outage'
+                ? 'Domain registration or delegation failure - smarter.poker requires registrar recovery'
+                : 'Login bridge probe FAILING - Commander sign-in may be broken in production';
             const body = [
+              `<!-- login-bridge-incident:${kind} -->`,
               `**Run:** ${runUrl}`,
               `**Trigger:** ${context.eventName}`,
+              ...(unresolvedDomain ? ['**Registrar recovery remains unverified; the prior domain incident is retained.**'] : []),
               '',
               process.env.REPORT || '(no report captured)',
               '',
               'Auto-filed by `.github/workflows/login-bridge-probe.yml`. It re-checks every 30 minutes and closes this issue itself when the probe passes again.',
               'Runbook: `docs/runbooks/login-bridge.md`.',
             ].join('\n');
-            const open = await github.rest.issues.listForRepo({ owner, repo, labels: 'login-bridge-probe', state: 'open', per_page: 1 });
             if (open.data.length) {
-              await github.rest.issues.update({ owner, repo, issue_number: open.data[0].number, body });
+              await github.rest.issues.update({ owner, repo, issue_number: open.data[0].number, title, body });
             } else {
               await github.rest.issues.create({ owner, repo, title, body, labels: ['login-bridge-probe', 'incident'] });
             }
@@ -139,11 +157,19 @@ jobs:
       - name: Close the incident issue when green again
         if: steps.probe.outcome == 'success'
         uses: actions/github-script@v7
+        env:
+          REGISTRAR_RECOVERY_VERIFIED: ${{ steps.probe.outputs.registrar_recovery_verified }}
         with:
           script: |
             const { owner, repo } = context.repo;
             const open = await github.rest.issues.listForRepo({ owner, repo, labels: 'login-bridge-probe', state: 'open', per_page: 5 });
             for (const issue of open.data) {
+              const domainIncident = /<!-- login-bridge-incident:(domain-outage|renewal-risk) -->/.test(issue.body || '')
+                || /^Domain renewal risk -|^Domain registration or delegation/.test(issue.title || '');
+              if (domainIncident && process.env.REGISTRAR_RECOVERY_VERIFIED !== 'true') {
+                core.warning('Application checks passed but registrar recovery is unknown. Keeping the domain incident open.');
+                continue;
+              }
               await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
                 body: `Probe passed again at ${new Date().toISOString()} (run https://github.com/${owner}/${repo}/actions/runs/${context.runId}). Closing.` });
               await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
@@ -168,7 +194,9 @@ jobs:
     # 50 -> 80 (2026-11-28): kept >= 50m to satisfy timeout law.
     timeout-minutes: 60
     needs: probe
-    if: always()
+    # A confirmed registrar failure must not seed a browser session into a parked origin.
+    # Other probe failures/unknown registrar evidence still run independent browser checks.
+    if: always() && needs.probe.outputs.credentials_blocked != 'true'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -261,7 +289,7 @@ jobs:
       cancel-in-progress: false
     timeout-minutes: 50
     needs: probe
-    if: always()
+    if: always() && needs.probe.outputs.credentials_blocked != 'true'
     steps:
       - uses: actions/checkout@v4
         with:

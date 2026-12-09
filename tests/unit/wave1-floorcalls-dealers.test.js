@@ -14,11 +14,19 @@
  *  - P0-46/P0-47: pages/commander/dealers.js fixes RotateModal table list (no nonexistent current_game)
  *                 and passes include_ended=1 for Rotation History.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(__dirname, '..', '..');
+
+const { auditLog } = vi.hoisted(() => ({ auditLog: vi.fn(async () => null) }));
+// recordStaffAction also calls the vendored audit SDK, which bypasses the
+// route's Supabase mock. Keep that dependency local and verify its payload.
+vi.mock('../../src/lib/commander/audit', async (importOriginal) => ({
+  ...await importOriginal(),
+  logAudit: auditLog,
+}));
 
 // ── Shared mock infrastructure ───────────────────────────────────────────────
 
@@ -118,7 +126,15 @@ function mockReqRes({ method = 'GET', query = {}, body = {}, headers = {} } = {}
   return { req, res };
 }
 
+afterEach(() => {
+  const unexpectedFetch = globalThis.fetch;
+  vi.unstubAllGlobals();
+  expect(unexpectedFetch, 'floor/dealer handler tests must not send external HTTP').not.toHaveBeenCalled();
+});
+
 beforeEach(() => {
+  auditLog.mockClear();
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected external HTTP in handler test'); }));
   mockState.staff = {
     id: '11111111-1111-1111-1111-111111111111',
     venue_id: 42,
@@ -488,6 +504,7 @@ describe('pages/api/dealers/[id].js', () => {
     });
     await handler(bad.req, bad.res);
     expect(bad.res.statusCode).toBe(400);
+    expect(auditLog).not.toHaveBeenCalled();
 
     // Mixed allowed + disallowed fields => only allowlisted fields written
     const good = mockReqRes({
@@ -501,6 +518,12 @@ describe('pages/api/dealers/[id].js', () => {
     expect(capturedPatch.venue_id).toBeUndefined();
     expect(capturedPatch.role).toBeUndefined();
     expect(capturedPatch.created_at).toBeUndefined();
+    expect(auditLog).toHaveBeenCalledTimes(1);
+    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+      venueId: 42, staffId: mockState.staff.id, action: 'update', actionCategory: 'dealer',
+      targetType: 'commander_dealers', targetId: 'dealer-42', targetName: 'Alice Updated',
+      changes: { name: 'Alice Updated', skill_level: 5 },
+    }));
   });
 });
 

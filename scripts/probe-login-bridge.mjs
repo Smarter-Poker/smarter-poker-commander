@@ -41,8 +41,9 @@
  */
 
 import { runLoginBridgeProbe } from '../src/lib/probe/loginBridgeProbe.mjs';
+import { runLoginBridgeObservation } from '../src/lib/probe/domainHealth.mjs';
 
-const report = await runLoginBridgeProbe({
+const report = await runLoginBridgeObservation({
   hub: process.env.PROBE_HUB_ORIGIN,
   commander: process.env.PROBE_COMMANDER_ORIGIN,
   supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -53,12 +54,19 @@ const report = await runLoginBridgeProbe({
   // PROBE_LOCAL=1: the target is a `next start` of this commit in CI (see the
   // core's `local` option) - production-only rows are skipped or warnings.
   local: process.env.PROBE_LOCAL === '1',
-});
+}, (probeOptions) => runLoginBridgeProbe(probeOptions));
 
 if (process.env.GITHUB_OUTPUT) {
   const fs = await import('node:fs');
   fs.appendFileSync(process.env.GITHUB_OUTPUT, `report<<PROBE_EOF\n${report.markdown}\nPROBE_EOF\n`);
   fs.appendFileSync(process.env.GITHUB_OUTPUT, `failed=${report.failures.length}\n`);
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `incident_kind=${report.incidentKind}\n`);
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `credentials_blocked=${report.credentialsBlocked}\n`);
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `registrar_recovery_verified=${report.registrarRecoveryVerified}\n`);
+}
+if (process.env.GITHUB_STEP_SUMMARY && report.credentialsBlocked) {
+  const fs = await import('node:fs');
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n### Signed-in browser probes: SKIPPED\n\nThe registrar confirms an expired registration or unexpected delegation. Credentials are withheld from both browser jobs; the domain failure remains FAILED. Restore registration/delegation, then rerun the existing probe.\n');
 }
 console.log('\n' + report.markdown);
 process.exit(report.ok ? 0 : 1);

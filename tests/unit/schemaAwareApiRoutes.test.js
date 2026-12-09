@@ -6,8 +6,16 @@
  * route handlers so ANY runtime or dynamically-built phantom column immediately
  * throws PostgreSQL error `42703` in Vitest.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createSchemaAwareSupabaseMock } from '../helpers/schemaAwareSupabaseMock.js';
+
+const { auditLogAction } = vi.hoisted(() => ({ auditLogAction: vi.fn(async () => null) }));
+// Audit uses the vendored SDK client, not the route's mocked client. Keep the
+// audit contract observable without letting a unit test call a remote RPC.
+vi.mock('../../src/lib/commander/audit', async (importOriginal) => ({
+  ...await importOriginal(),
+  logAction: auditLogAction,
+}));
 
 let activeMock = null;
 const mockStaff = {
@@ -42,8 +50,16 @@ function mockRes() {
   return res;
 }
 
+afterEach(() => {
+  const unexpectedFetch = globalThis.fetch;
+  vi.unstubAllGlobals();
+  expect(unexpectedFetch, 'schema-aware handler tests must not send external HTTP').not.toHaveBeenCalled();
+});
+
 describe('Schema-aware runtime validation of core Commander API handlers', () => {
   beforeEach(() => {
+    auditLogAction.mockClear();
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected external HTTP in handler test'); }));
     vi.resetModules();
   });
 
@@ -80,6 +96,7 @@ describe('Schema-aware runtime validation of core Commander API handlers', () =>
     expect(getRes.statusCode).toBe(200);
     expect(getRes.body.success).toBe(true);
     expect(getRes.body.data.venue_profile.hours_of_operation).toBe('Daily 10am-2am');
+    expect(auditLogAction).not.toHaveBeenCalled();
 
     const putRes = mockRes();
     await handler(
@@ -97,6 +114,14 @@ describe('Schema-aware runtime validation of core Commander API handlers', () =>
     expect(putRes.statusCode).toBe(200);
     expect(putRes.body.success).toBe(true);
     expect(activeMock.recordedCalls.some((c) => c.table === 'poker_venues' && c.op === 'update')).toBe(true);
+    expect(auditLogAction).toHaveBeenCalledTimes(1);
+    expect(auditLogAction).toHaveBeenCalledWith(
+      { action: 'update', category: 'settings' },
+      expect.objectContaining({
+        venueId: 1996, staffId: 'staff-1', targetType: 'commander_venue_settings', targetId: 1996,
+        changes: { room_open: true, venue_profile: { hours_of_operation: 'Daily 10am-2am', city: 'Austin' } },
+      }),
+    );
   });
 
   it('pages/api/system-info.js GET executes strictly against live manifest columns (zero 42703)', async () => {
