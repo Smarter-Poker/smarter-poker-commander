@@ -83,8 +83,12 @@ describe('Wave 5E — Auth, Login & Registration P0s', () => {
     expect(src).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(['"]\.\.\/\.\.\/src\/components\/commander\/auth\/LoginAuthModals['"]\)/);
     expect(src).toMatch(/setActiveAuthModal\('forgot'\)/);
     expect(src).toMatch(/setActiveAuthModal\('pin'\)/);
-    expect(src).toMatch(/fetchPriority="high"/);
-    expect(src).not.toMatch(/fetchpriority="high"/);
+    // The shared entry shell owns the eagerly loaded hero after the
+    // 2026-12-09 redesign; auth modal code must still stay lazy in this page.
+    expect(src).toMatch(/<CommanderEntryShell\b/);
+    const entryShell = read('src/components/commander/auth/CommanderEntryShell.jsx');
+    expect(entryShell).toMatch(/fetchPriority="high"/);
+    expect(entryShell).not.toMatch(/fetchpriority="high"/);
 
     const modals = read('src/components/commander/auth/LoginAuthModals.jsx');
     expect(modals).toMatch(/supabase\.auth\.resetPasswordForEmail/);

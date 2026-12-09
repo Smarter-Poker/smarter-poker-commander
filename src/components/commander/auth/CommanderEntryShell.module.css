@@ -1,0 +1,523 @@
+/* The approved World Hub bridge artwork and materials, scoped to entry pages. */
+.shell {
+  --entry-ink: #f4f8fc;
+  --entry-link: #69e7fc;
+  --entry-dim: #c3cfd8;
+  color: var(--entry-ink);
+  color-scheme: dark;
+  background: #061016;
+  font-family: var(--font-inter, Inter), Arial, sans-serif;
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.shell *,
+.shell *::before,
+.shell *::after {
+  box-sizing: border-box;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, .98fr) minmax(0, 1.02fr);
+  border-bottom: 1px solid #38505c;
+  background: radial-gradient(ellipse at 45% 30%, #102532 0%, #08151b 38%, #041018 68%, #03090b);
+}
+
+.intro {
+  align-self: center;
+  min-width: 0;
+  padding: clamp(28px, 3vw, 58px) max(3vw, env(safe-area-inset-right, 0px)) clamp(28px, 3vw, 58px) max(3vw, env(safe-area-inset-left, 0px));
+  text-align: center;
+}
+
+.eyebrow {
+  margin: 0 0 14px;
+  color: var(--entry-link);
+  font-size: clamp(13px, 1.2vw, 17px);
+  font-weight: 750;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+
+/* Three local classes outrank .cmd-sd :is(h1,h2,h3):not(...). */
+.shell .intro .headline {
+  margin: 0;
+  background: linear-gradient(175deg, #fff 10%, #e9e9e7 28%, #a0a6ac 48%, #fefefe 53%, #a4adb1 72%, #f0f5f6 90%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 1px 0 #dce3e5) drop-shadow(0 2px 0 #3b5961) drop-shadow(0 2px 1px #052128) drop-shadow(0 4px 4px #000);
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: clamp(40px, 5.1vw, 90px);
+  font-weight: 850;
+  font-style: italic;
+  letter-spacing: -.047em;
+  line-height: .99;
+  overflow-wrap: break-word;
+}
+
+.headline span {
+  display: block;
+}
+
+.description {
+  max-width: 36em;
+  margin: .85em auto 1em;
+  color: var(--entry-ink);
+  font-size: clamp(17px, 1.65vw, 26px);
+  font-weight: 650;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+.content {
+  width: 100%;
+  max-width: 570px;
+  margin: 24px auto 0;
+  min-width: 0;
+}
+
+.scenery {
+  display: block;
+  align-self: stretch;
+  min-width: 0;
+  background: #03090b;
+}
+
+.art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 62% 55%;
+  pointer-events: none;
+  user-select: none;
+}
+
+.belowHero {
+  padding: clamp(24px, 4vw, 64px) max(20px, env(safe-area-inset-right, 0px)) clamp(24px, 4vw, 64px) max(20px, env(safe-area-inset-left, 0px));
+  background: #0b131b;
+}
+
+.shell .panel {
+  width: 100%;
+  min-width: 0;
+  padding: clamp(20px, 2.7vw, 36px);
+  border: 2px solid transparent;
+  border-radius: 15px;
+  background: linear-gradient(145deg, #071822f7, #07141afc 70%) padding-box,
+    linear-gradient(145deg, #6a7375 0%, #e2f0f2 9%, #2c697d 17%, #7ac6df 37%, #e3e7e6 61%, #4e5f64 70%, #bbc7c6 92%, #182a37) border-box;
+  box-shadow: inset 0 0 0 1px #050b11, inset 0 0 12px #2e78913b, 0 8px 20px #0009;
+  text-align: left;
+}
+
+.shell .panel .panelHeading {
+  margin: 0 0 .45em;
+  color: var(--entry-ink);
+  font-family: inherit;
+  font-size: clamp(23px, 2.4vw, 32px);
+  font-weight: 750;
+  letter-spacing: -.025em;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+}
+
+.panelDescription {
+  margin: 0 0 1.25rem;
+  color: var(--entry-dim);
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+.actions {
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  margin: 20px 0 0;
+}
+
+.shell .primaryAction,
+.shell .formSubmit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .6em;
+  width: 100%;
+  min-width: 0;
+  min-height: 54px;
+  margin: 0;
+  padding: 16px 32px 18px;
+  border: 0;
+  background: transparent var(--entry-cta-image) center / 100% 100% no-repeat;
+  color: #fff;
+  font-family: inherit;
+  font-size: clamp(18px, 1.65vw, 24px);
+  font-weight: 750;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  text-shadow: 0 2px 3px #031019;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: filter 140ms ease;
+}
+
+.shell[data-variant='marketing'] .primaryAction {
+  min-height: 68px;
+  padding: 20px 8% 23px;
+  font-size: clamp(21px, 2.2vw, 34px);
+}
+
+.shell .secondaryAction,
+.shell .oauthAction {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .6em;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid #7c939e;
+  border-radius: 7px;
+  background: #122637;
+  color: #e9f6ff;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.3;
+  text-decoration: none;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: filter 140ms ease;
+}
+
+.shell .oauthAction svg,
+.shell .secondaryAction svg {
+  flex-shrink: 0;
+}
+
+.shell :is(.primaryAction, .secondaryAction, .formSubmit, .oauthAction):hover {
+  filter: brightness(1.12);
+}
+
+.shell :is(.primaryAction, .secondaryAction, .formSubmit, .oauthAction):active {
+  filter: brightness(.94);
+}
+
+.shell :is(button, input, select):disabled {
+  opacity: .65;
+  cursor: default;
+}
+
+.shell .textLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--entry-link);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 1.4;
+  text-align: inherit;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+  cursor: pointer;
+}
+
+.statusMessage {
+  margin: 16px 0;
+  color: var(--entry-dim);
+  font-size: 1rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.statusIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin: 0 0 18px;
+  border: 1px solid #477587;
+  border-radius: 50%;
+  background: #103344;
+  color: #8cefff;
+}
+
+.errorIcon {
+  border-color: #a36069;
+  background: #351c29;
+  color: #ffb7b7;
+}
+
+.successIcon {
+  border-color: #51948d;
+  background: #10342f;
+  color: #8ee0c9;
+}
+
+.loadingIcon {
+  animation: entrySpin 1s linear infinite;
+}
+
+.form {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+  margin: 0;
+}
+
+.field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.fieldLabel {
+  color: var(--entry-ink);
+  font-size: .9375rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+/* Match the global input exclusions plus a local class to win specificity.
+   The 16px type avoids iOS input zoom; targets remain at least 44px tall. */
+.shell input.input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']) {
+  appearance: auto;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  margin: 0;
+  padding: 12px 13px;
+  border: 1px solid #8c9da8;
+  border-radius: 5px;
+  background: #091722;
+  color: #f1f6fa;
+  font-family: inherit;
+  font-size: 16px;
+  font-style: normal;
+  line-height: 1.25;
+}
+
+.shell input.input::placeholder {
+  color: #a9b8c3;
+  opacity: 1;
+}
+
+.shell input.input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):focus {
+  border-color: #82f1ff;
+  box-shadow: 0 0 0 2px #82f1ff33;
+}
+
+.passwordField {
+  position: relative;
+  min-width: 0;
+}
+
+.shell .passwordField input.input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']) {
+  padding-right: 54px;
+}
+
+.shell .passwordToggle {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 8px;
+  border: 0;
+  border-radius: 0 5px 5px 0;
+  background: transparent;
+  color: #cde5f0;
+  cursor: pointer;
+}
+
+.formOptions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: .875rem;
+}
+
+.rememberLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  color: var(--entry-dim);
+  cursor: pointer;
+}
+
+.shell .rememberLabel input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: #129ed2;
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 22px 0;
+  color: var(--entry-dim);
+  font-size: .875rem;
+}
+
+.divider::before,
+.divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #5d737f;
+}
+
+.shell .error {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid #8d4e5b;
+  border-radius: 7px;
+  background: #321b27;
+  color: #ffb7b7;
+  font-size: .9375rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.smallPrint {
+  margin: 16px 0 0;
+  color: var(--entry-dim);
+  font-size: .875rem;
+  line-height: 1.55;
+}
+
+.formLinks {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin-top: 14px;
+  color: var(--entry-dim);
+  font-size: .875rem;
+  text-align: center;
+}
+
+.inlineSpinner {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: entrySpin 1s linear infinite;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 22px;
+  padding: 18px max(16px, env(safe-area-inset-right, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  color: #c2cdd0;
+  font-size: .8125rem;
+  text-align: center;
+}
+
+.footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--entry-link);
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+
+/* Repeated root specificity keeps focus visible under the global cmd-sd skin. */
+.shell.shell :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid #82f1ff;
+  outline-offset: 3px;
+}
+
+@keyframes entrySpin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 820px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .intro {
+    padding: clamp(24px, 5vw, 42px) max(18px, env(safe-area-inset-right, 0px)) 26px max(18px, env(safe-area-inset-left, 0px));
+  }
+
+  .shell .intro .headline {
+    font-size: clamp(34px, 9.9vw, 80px);
+  }
+
+  .description {
+    max-width: 31em;
+    font-size: clamp(16px, 3.8vw, 24px);
+  }
+
+  .content {
+    margin-top: 22px;
+  }
+
+  .art {
+    height: auto;
+    object-fit: contain;
+  }
+
+  .shell .panel {
+    padding: clamp(18px, 4.5vw, 30px);
+  }
+
+  .shell[data-variant='marketing'] .primaryAction {
+    font-size: clamp(20px, 5.4vw, 32px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell .loadingIcon,
+  .shell .inlineSpinner {
+    animation: none;
+  }
+
+  .shell :is(.primaryAction, .secondaryAction, .formSubmit, .oauthAction) {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .shell .intro .headline {
+    background: none;
+    color: CanvasText;
+    filter: none;
+  }
+
+  .shell :is(.primaryAction, .formSubmit, .panel) {
+    border: 1px solid ButtonText;
+  }
+}

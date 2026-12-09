@@ -36,7 +36,12 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        // The required build check already uses the runner's installed Chrome
+        // for API resilience. Reuse that browser for the isolated entry cases.
+        ...(process.env.CHROME_PATH ? { launchOptions: { executablePath: process.env.CHROME_PATH } } : {}),
+      },
     },
     {
       name: 'webkit',

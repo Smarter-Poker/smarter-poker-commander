@@ -116,6 +116,8 @@ jobs:
       # forgery, the login-bridge law) and this step gates on it.
       - name: Test
         run: npm test
+      - name: Global header ownership
+        run: npm run test:global-header
       - name: Build
         run: npm run build
         env:
@@ -178,6 +180,15 @@ jobs:
             echo "Prioritizing PR-changed Commander routes first: $PRIORITY_ROUTES"
           fi
           RESILIENCE_PRIORITY_ROUTES="$PRIORITY_ROUTES" CHROME_PATH="$CHROME_PATH" node scripts/check-api-resilience.mjs
+      - name: Entry recovery and short-screen dialogs stay usable
+        env:
+          CI: '1'
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3199
+          PLAYWRIGHT_HUB_ORIGIN: https://smarter.poker
+        run: |
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for entry recovery"; exit 1; fi
+          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/login-bridge.spec.ts --project=chromium --grep 'SSO recovery from a rejected one-time link|entry dialogs on a short screen' --reporter=line
       # 2026-12-08: scan yourself before someone else does. The first OWASP
       # ZAP scan of production found the shipped Next.js runtime inside a
       # published advisory range (rule 10003, Vulnerable JS Library, High).

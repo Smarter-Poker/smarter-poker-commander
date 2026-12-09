@@ -37,9 +37,11 @@ import {
 } from '../../src/lib/commander/staffSession';
 import { reportLoginFailure } from '../../src/lib/authFlowMonitor';
 import { staleStaffSessionRejected } from '../../src/lib/commander/staleStaffSession';
+import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
+import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
 
 // Lazy-loaded Forgot Password & Staff Quick-PIN modals so /commander/login
-// stays strictly inside its 164.8 kB (+5%) first-load JS budget.
+// stays strictly inside its 168.1 kB (+5%) first-load JS budget.
 const LoginAuthModals = dynamic(
   () => import('../../src/components/commander/auth/LoginAuthModals'),
   { ssr: false }
@@ -436,337 +438,181 @@ export default function CommanderLogin() {
     }
   }
 
-  // Show loading while checking for existing session
+  // Every entry state shares the responsive landing presentation. The
+  // existing session recovery and authentication handlers above remain the
+  // sole owners of signing in; artwork never supplies labels or hit targets.
   if (checkingSession) {
     return (
-      <div className="min-h-screen bg-[#02050A] flex flex-col items-center justify-center gap-4">
-        <Loader2 className="w-8 h-8 text-cyan-400 animate-spin" />
-        {showReset && (
-          <button
-            type="button"
-            onClick={() => setCheckingSession(false)}
-            className="text-xs text-cyan-300 underline"
-          >
-            Taking Too Long? Sign In Manually
-          </button>
-        )}
-      </div>
+      <CommanderEntryShell variant="status">
+        <SEOHead
+          title="Club Commander - Signing In"
+          description="Opening Your Club Commander Poker Room."
+          noindex={true}
+        />
+        <section className={entryStyles.panel} aria-labelledby="commander-checking-title">
+          <div role="status" aria-live="polite" aria-atomic="true">
+            <Loader2 className={`${entryStyles.statusIcon} ${entryStyles.loadingIcon}`} aria-hidden="true" />
+            <h2 id="commander-checking-title" className={entryStyles.panelHeading}>Checking Your Session</h2>
+            <p className={entryStyles.panelDescription}>Getting Your Poker Room Ready.</p>
+          </div>
+          {showReset && (
+            <button
+              type="button"
+              onClick={() => setCheckingSession(false)}
+              className={entryStyles.secondaryAction}
+            >
+              Taking Too Long? Sign In Manually
+            </button>
+          )}
+        </section>
+      </CommanderEntryShell>
     );
   }
 
-  const autofillCss = `
-    input:-webkit-autofill,
-    input:-webkit-autofill:hover,
-    input:-webkit-autofill:focus,
-    input:-webkit-autofill:active {
-        transition: background-color 9999s ease-in-out 0s;
-        -webkit-text-fill-color: white !important;
-    }
-  `;
-
   return (
     <>
-      <style dangerouslySetInnerHTML={{__html: autofillCss}} />
-      <div className="w-screen h-screen relative overflow-hidden font-rajdhani bg-black">
+      <CommanderEntryShell variant="login">
         <SEOHead
           title="Club Commander - Sign In"
           description="Club Commander Poker Room Management Tool."
           noindex={true}
         />
+        <section className={entryStyles.panel} aria-labelledby="commander-login-title">
+          <h2 id="commander-login-title" className={entryStyles.panelHeading}>Welcome To Club Commander</h2>
+          <p className={entryStyles.panelDescription}>Use Your Smarter.Poker Account To Open Your Room.</p>
 
-        <div
-          className="relative w-full h-full z-10"
-        >
-          {/* Stretch the image to fill the screen exactly as requested, no black bars, no blur */}
-          {/* 2026-11-28: the same art as WebP (45 KB against 253 KB of JPEG, the
-              page's largest paint); the JPEG stays as the fallback source. */}
-          <picture>
-            <source type="image/webp" srcSet="/images/commander/login-bg-v2.webp" />
-            <img
-              src="/images/commander/login-bg-v2.jpg"
-              className="absolute inset-0 w-full h-full object-fill pointer-events-none"
-              alt="Login Background"
-              fetchPriority="high"
-            />
-          </picture>
-
-          {/* 1. SSO Bridge Button overlay / Recent Login */}
           <button
             type="button"
             onClick={handleSSOContinue}
             disabled={ssoLoading || loading}
-            style={{
-              position: 'absolute',
-              top: '26.8%',
-              left: '23%',
-              width: '54%',
-              height: '5.5%',
-              background: 'transparent',
-              border: 'none',
-              cursor: 'pointer',
-              zIndex: 10,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'white',
-              fontSize: 'min(20px, 3.5vw)',
-              fontWeight: '600',
-              fontFamily: 'Inter, sans-serif'
-            }}
-            className="hover:bg-white/5 transition-colors rounded-lg"
+            aria-busy={ssoLoading}
+            className={entryStyles.primaryAction}
             title="Continue With SSO"
           >
-            {ssoLoading ? 'Signing In...' : 'Continue As ' + (ssoEmail || 'Smarter.Poker')}
+            {ssoLoading && <Loader2 className={entryStyles.inlineSpinner} aria-hidden="true" />}
+            <span>{ssoLoading ? 'Signing In...' : 'Continue As ' + (ssoEmail || 'Smarter.Poker')}</span>
           </button>
 
-          {/* 2. Google OAuth Button overlay */}
           <button
             type="button"
             onClick={() => handleOAuthSignIn('google')}
-            disabled={loading}
-            style={{
-              position: 'absolute',
-              top: '37.8%',
-              left: '26%',
-              width: '48%',
-              height: '4.5%',
-              background: 'transparent',
-              border: 'none',
-              cursor: 'pointer',
-              zIndex: 10
-            }}
-            className="hover:bg-white/5 transition-colors rounded-lg"
+            disabled={loading || ssoLoading}
+            className={entryStyles.oauthAction}
             title="Continue With Google"
-          />
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.39-.18-2.05H12v3.88h5.38a4.6 4.6 0 0 1-1.99 3.02v2.51h3.22c1.88-1.73 2.99-4.28 2.99-7.36Z" />
+              <path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.61-2.41l-3.22-2.51c-.9.6-2.05.97-3.39.97-2.61 0-4.82-1.76-5.61-4.12H3.07v2.59A9.99 9.99 0 0 0 12 22Z" />
+              <path fill="#FBBC05" d="M6.39 13.93A6 6 0 0 1 6.07 12c0-.67.12-1.32.32-1.93V7.48H3.07A10 10 0 0 0 2 12c0 1.61.38 3.14 1.07 4.52l3.32-2.59Z" />
+              <path fill="#EA4335" d="M12 5.95c1.47 0 2.79.51 3.83 1.51l2.87-2.87A9.62 9.62 0 0 0 12 2a9.99 9.99 0 0 0-8.93 5.48l3.32 2.59C7.18 7.71 9.39 5.95 12 5.95Z" />
+            </svg>
+            <span>Continue With Google</span>
+          </button>
 
-          <form onSubmit={handleSubmit} style={{ display: 'contents' }}>
+          <div className={entryStyles.divider}>Or Sign In With Email</div>
 
-            {/* 3. Email Input overlay */}
-            <input
-              type="email"
-              aria-label="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoComplete="username"
-              style={{
-                position: 'absolute',
-                top: '50.3%',
-                left: '32%',
-                width: '40%',
-                height: '4.5%',
-                background: 'transparent',
-                border: 'none',
-                outline: 'none',
-                color: 'white',
-                fontSize: 'min(17px, 3vw)',
-                zIndex: 10,
-                fontFamily: 'Inter, sans-serif'
-              }}
-            />
+          {error && <p className={entryStyles.error} role="alert">{error}</p>}
 
-            {/* 4. Password Input overlay */}
-            <input
-              type={showPassword ? 'text' : 'password'}
-              aria-label="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              autoComplete="current-password"
-              style={{
-                position: 'absolute',
-                top: '58.1%',
-                left: '32%',
-                width: '35%', // Leave room for eye icon
-                height: '4.5%',
-                background: 'transparent',
-                border: 'none',
-                outline: 'none',
-                color: 'white',
-                fontSize: 'min(17px, 3vw)',
-                zIndex: 10,
-                fontFamily: 'Inter, sans-serif'
-              }}
-            />
-
-            {/* 5. Eye Icon Toggle overlay */}
-            <button
-              type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              style={{
-                position: 'absolute',
-                top: '58.1%',
-                left: '68%',
-                width: '6%',
-                height: '4.5%',
-                background: '#02050A', // Mask baked-in icon
-                border: 'none',
-                cursor: 'pointer',
-                zIndex: 11,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}
-              className="text-[#9FB3C8] hover:text-[#F2F7FF] transition-colors"
-              title="Toggle Password Visibility"
-            >
-              {showPassword ? (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
-              ) : (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-              )}
-            </button>
-
-            {/* 6. Remember Me Checkbox overlay with crisp visible checked indicator */}
-            <label
-              style={{
-                position: 'absolute',
-                top: '64.2%',
-                left: '24.8%',
-                width: '3.2%',
-                height: '2.6%',
-                cursor: 'pointer',
-                zIndex: 11,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-              title="Remember Me"
-            >
+          <form onSubmit={handleSubmit} className={entryStyles.form} aria-labelledby="commander-login-title">
+            <div className={entryStyles.field}>
+              <label htmlFor="commander-login-email" className={entryStyles.fieldLabel}>Email</label>
               <input
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                aria-label="Remember Me"
-                className="sr-only"
+                id="commander-login-email"
+                name="email"
+                type="email"
+                inputMode="email"
+                aria-label="Email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                autoComplete="username"
+                disabled={loading || ssoLoading}
+                className={entryStyles.input}
+                placeholder="Your Email Address"
               />
-              <span
-                aria-hidden="true"
-                style={{
-                  width: '18px',
-                  height: '18px',
-                  borderRadius: '4px',
-                  border: rememberMe ? '2px solid #38BDF8' : '2px solid #7F97B0',
-                  backgroundColor: rememberMe ? '#0C55C0' : 'rgba(4, 13, 24, 0.85)',
-                  color: '#FFFFFF',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '12px',
-                  fontWeight: '700',
-                  lineHeight: 1,
-                }}
+            </div>
+
+            <div className={entryStyles.field}>
+              <label htmlFor="commander-login-password" className={entryStyles.fieldLabel}>Password</label>
+              <div className={entryStyles.passwordField}>
+                <input
+                  id="commander-login-password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  aria-label="Password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  autoComplete="current-password"
+                  disabled={loading || ssoLoading}
+                  className={entryStyles.input}
+                  placeholder="Your Password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className={entryStyles.passwordToggle}
+                  aria-label={showPassword ? 'Hide Password' : 'Show Password'}
+                  aria-pressed={showPassword}
+                  title="Toggle Password Visibility"
+                >
+                  {showPassword ? (
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" /><path d="m1 1 22 22" /></svg>
+                  ) : (
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8-4 8-11 8-11-8-11-8Z" /><circle cx="12" cy="12" r="3" /></svg>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className={entryStyles.formOptions}>
+              <label className={entryStyles.rememberLabel}>
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  aria-label="Remember Me"
+                />
+                <span>Remember Me</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setActiveAuthModal('forgot')}
+                className={entryStyles.textLink}
+                aria-label="Forgot Password"
+                title="Forgot Password"
               >
-                {rememberMe ? '✓' : ''}
-              </span>
-            </label>
+                Forgot Password?
+              </button>
+            </div>
 
-            {/* 7. Forgot Password Button overlay (opens lazy-loaded Password Reset modal) */}
-            <button
-              type="button"
-              onClick={() => setActiveAuthModal('forgot')}
-              style={{
-                position: 'absolute',
-                top: '64.3%',
-                left: '55%',
-                width: '19%',
-                height: '2.6%',
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                zIndex: 11
-              }}
-              aria-label="Forgot Password"
-              title="Forgot Password"
-            />
-
-            {/* 8. Sign In Button overlay */}
             <button
               type="submit"
-              disabled={loading}
-              style={{
-                position: 'absolute',
-                top: '68.5%',
-                left: '26%',
-                width: '48%',
-                height: '4.5%',
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                zIndex: 10,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'white'
-              }}
-              className="hover:bg-white/5 transition-colors rounded-lg"
-            title="Sign In"
+              disabled={loading || ssoLoading}
+              aria-busy={loading}
+              className={entryStyles.formSubmit}
+              title="Sign In"
             >
-              {loading && <Loader2 className="w-5 h-5 animate-spin" />}
+              {loading && <Loader2 className={entryStyles.inlineSpinner} aria-hidden="true" />}
+              {loading ? 'Signing In...' : 'Sign In'}
             </button>
           </form>
 
-          {/* Error Message Display Overlay */}
-          {error && (
-            <div
-              className="animate-in fade-in slide-in-from-bottom-2 duration-300 shadow-xl"
-              style={{
-                position: 'absolute',
-                top: '74%',
-                left: '26%',
-                width: '48%',
-                textAlign: 'center',
-                color: '#FCA5A5',
-                backgroundColor: 'rgba(20, 4, 8, 0.95)',
-                border: '1px solid rgba(239, 68, 68, 0.5)',
-                padding: '8px',
-                borderRadius: '6px',
-                fontSize: '15px',
-                fontWeight: '600',
-                zIndex: 20
-              }}
-            >
-              {error}
-            </div>
-          )}
-
-          {/* 9. Sign Up Button overlay */}
-          <Link
-            href="/commander/register"
-            style={{
-              position: 'absolute',
-              top: '78%',
-              left: '26%',
-              width: '48%',
-              height: '4.5%',
-              background: 'transparent',
-              cursor: 'pointer',
-              zIndex: 10
-            }}
-            className="hover:bg-white/5 transition-colors rounded-lg"
-            title="Sign Up"
-          />
-
-          {/* 10. Staff Quick-PIN Login Launcher */}
-          <div
-            style={{
-              position: 'absolute',
-              bottom: '3.5%',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              zIndex: 15,
-            }}
-          >
+          <div className={entryStyles.formLinks}>
+            <p className={entryStyles.smallPrint}>New To Club Commander?</p>
+            <Link href="/commander/register" className={entryStyles.textLink} title="Sign Up">
+              Create Your Commander Account
+            </Link>
             <button
               type="button"
               onClick={() => setActiveAuthModal('pin')}
-              className="px-4 py-1.5 rounded-full bg-[#0A1829]/90 border border-[#445E77] hover:border-[#38BDF8] text-[#86DAFF] hover:text-white text-xs font-semibold tracking-wide transition-colors"
+              className={entryStyles.secondaryAction}
             >
               Staff Quick-PIN Login
             </button>
           </div>
-        </div>
-      </div>
+        </section>
+      </CommanderEntryShell>
 
       {activeAuthModal && (
         <LoginAuthModals

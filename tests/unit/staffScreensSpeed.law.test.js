@@ -7,9 +7,9 @@
  *     never from lib/commander/auth.js (which imports node crypto and the
  *     server Supabase helpers: 125 kB of First Load JS on every
  *     CommanderLayout page);
- *  2. the global header art and the login background are served as WebP with
- *     the original kept as the fallback source, and the default portrait is a
- *     small file;
+ *  2. global header art keeps its WebP/fallback pair; entry artwork is
+ *     responsive WebP with bounded files and origin-safe URLs, and the
+ *     default portrait is a small file;
  *  3. header scenes over 760px wide have a 640px copy that the header offers
  *     through srcSet, and the list matches the files;
  *  4. the budget script measures what `next build` prints and recognises the
@@ -75,10 +75,30 @@ describe('staff screens speed', () => {
     expect(statSync(join(ROOT, 'public/images/global-header/global-header-desktop.webp')).size).toBeLessThan(60 * 1024);
   });
 
-  it('the login background is WebP with the JPEG fallback; the default portrait is small', () => {
+  it('entry artwork stays responsive, origin-safe and bounded; the default portrait is small', () => {
     const login = read('pages/commander/login.js');
-    expect(login).toMatch(/<picture>\s*<source type="image\/webp" srcSet="\/images\/commander\/login-bg-v2\.webp" \/>\s*<img\s+src="\/images\/commander\/login-bg-v2\.jpg"/);
-    expect(statSync(join(ROOT, 'public/images/commander/login-bg-v2.webp')).size).toBeLessThan(80 * 1024);
+    const shell = read('src/components/commander/auth/CommanderEntryShell.jsx');
+    expect(login).toMatch(/<CommanderEntryShell\b/);
+    expect(shell).toMatch(/const ASSET_PREFIX = process\.env\.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX \|\| '';/);
+    expect(shell).toContain('const ENTRY_ASSETS = `${ASSET_PREFIX}/images/commander/entry`;');
+    expect(shell).toContain('media="(max-width: 820px)"');
+    expect(shell).toContain('srcSet={`${ENTRY_ASSETS}/glass-bridge-scene-620.webp 620w, ${ENTRY_ASSETS}/glass-bridge-scene-992.webp 992w`}');
+    expect(shell).toContain('sizes="100vw"');
+    expect(shell).toContain('src={`${ENTRY_ASSETS}/glass-bridge-scene-992.webp`}');
+    expect(shell).toContain('${ENTRY_ASSETS}/electric-blue-cta-skin.webp');
+    // The 2026-12-09 entry redesign replaces the baked login-form background
+    // with the owner's approved World Hub bridge artwork. Bound those exact
+    // source assets here; the independent first-load JS budget is unchanged.
+    for (const [name, maxBytes] of [
+      ['glass-bridge-scene-620.webp', 110168],
+      ['glass-bridge-scene-992.webp', 270846],
+      ['electric-blue-cta-skin.webp', 27648],
+    ]) {
+      const asset = readFileSync(join(ROOT, 'public/images/commander/entry', name));
+      expect(asset.subarray(0, 4).toString(), name).toBe('RIFF');
+      expect(asset.subarray(8, 12).toString(), name).toBe('WEBP');
+      expect(asset.length, name).toBeLessThanOrEqual(maxBytes);
+    }
     expect(statSync(join(ROOT, 'public/default-avatar.png')).size).toBeLessThan(40 * 1024);
   });
 

@@ -26,7 +26,7 @@
  * dev server on :3001). The hub origin is PLAYWRIGHT_HUB_ORIGIN
  * (default https://smarter.poker).
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 
 const HUB = process.env.PLAYWRIGHT_HUB_ORIGIN || 'https://smarter.poker';
 const EMAIL = process.env.PLAYWRIGHT_TEST_EMAIL;
@@ -34,6 +34,11 @@ const PASSWORD = process.env.PLAYWRIGHT_TEST_PASSWORD;
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
 // Publishable key - it ships in the client bundle.
 const SUPABASE_ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable__41LpJpzrfrb3hSUpEaYCA_tF53bBJx';
+
+// Video is a worker fixture, so Playwright cannot override it inside describe.
+// Only these deterministic entry checks run without the optional ffmpeg bundle;
+// the existing live authentication checks retain their configured video capture.
+const entryTest = test.extend({ video: 'off' });
 
 /**
  * A hub session the way the hub itself stores it: supabase-js v2 writes the
@@ -126,6 +131,149 @@ test.describe('login page (signed out)', () => {
     await expect(page.getByText(/is not defined/i)).toHaveCount(0);
     expect(refErrors).toEqual([]);
   });
+});
+
+entryTest.describe('SSO recovery from a rejected one-time link', () => {
+  entryTest.use({ serviceWorkers: 'block' });
+  // These responses are deliberately local fixtures. The existing signed-in
+  // tests below exercise real ticket issuance and redemption; these cases
+  // prove the recovery action remains usable without retrying an old ticket
+  // or forwarding it to the next page in the URL or Referer header.
+  for (const failure of [
+    { name: 'expired', message: 'SSO Token Expired. Please Sign In Again.' },
+    { name: 'already used', message: 'SSO Token Already Used' },
+  ]) {
+    entryTest(`${failure.name} ticket offers a fresh Hub handoff without forwarding the rejected ticket`, async ({ page }) => {
+      const refErrors = collectReferenceErrors(page);
+      const rejectedToken = 'a'.repeat(64);
+      const rejectedUser = '00000000-0000-0000-0000-000000000000';
+      const exchangeRequests: { method: string; body: unknown }[] = [];
+      await page.route('**/api/auth/sso-exchange', async (route) => {
+        const request = route.request();
+        exchangeRequests.push({ method: request.method(), body: request.postDataJSON() });
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: failure.message }),
+        });
+      });
+
+      const recoveryUrl = new URL('/commander/login?bridge=1', HUB).href;
+      await page.route(recoveryUrl, (route) => route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: '<!doctype html><html lang="en"><body><main>Fresh Sign-In Handoff</main></body></html>',
+      }));
+
+      await page.goto(`/auth/sso?token=${rejectedToken}&uid=${rejectedUser}`);
+      await expect(page.getByText(/sign-in failed/i)).toBeVisible();
+      await expect(page.getByText(failure.message, { exact: true })).toBeVisible();
+
+      const recovery = page.getByRole('link', { name: 'Continue As Smarter.Poker', exact: true });
+      await expect(recovery).toBeVisible();
+      await expect(recovery).toHaveAttribute('href', recoveryUrl);
+      await expect(recovery).toHaveAttribute('referrerpolicy', 'no-referrer');
+      await expect(page.getByRole('link', { name: /sign in manually/i })).toHaveAttribute('href', '/commander/login');
+      await expect(page.locator('body')).not.toContainText(rejectedToken);
+      await expect(page.locator('body')).not.toContainText(rejectedUser);
+      expect(exchangeRequests.length).toBeGreaterThan(0);
+      for (const request of exchangeRequests) {
+        expect(request).toEqual({ method: 'POST', body: { token: rejectedToken, uid: rejectedUser } });
+      }
+
+      const exchangeCount = exchangeRequests.length;
+      const navigation = page.waitForRequest((request) => request.isNavigationRequest() && request.url() === recoveryUrl);
+      await recovery.click();
+      const request = await navigation;
+      await expect(page).toHaveURL(recoveryUrl);
+      expect(request.headers().referer).toBeUndefined();
+      expect(new URL(request.url()).searchParams.toString()).toBe('bridge=1');
+      expect(exchangeRequests).toHaveLength(exchangeCount);
+      expect(refErrors).toEqual([]);
+    });
+  }
+});
+
+entryTest.describe('entry dialogs on a short screen', () => {
+  entryTest.use({ viewport: { width: 844, height: 390 }, serviceWorkers: 'block' });
+
+  async function expectReachable(control: Locator, minimumSize = 0) {
+    await expect(control).toBeVisible();
+    const target = await control.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      return {
+        inViewport: bounds.top >= 0 && bounds.left >= 0 && bounds.bottom <= innerHeight && bounds.right <= innerWidth,
+        receivesPointer: hit === element || (hit !== null && element.contains(hit)),
+        width: bounds.width,
+        height: bounds.height,
+      };
+    });
+    expect(target.inViewport, 'the whole control must fit inside the short viewport').toBe(true);
+    expect(target.receivesPointer, 'the site header must not intercept the dialog control').toBe(true);
+    expect(target.width).toBeGreaterThanOrEqual(minimumSize);
+    expect(target.height).toBeGreaterThanOrEqual(minimumSize);
+  }
+
+  for (const entry of [
+    { launcher: 'Forgot Password', dialog: 'Reset Password', action: 'Send Reset Link', pin: false },
+    { launcher: 'Staff Quick-PIN Login', dialog: 'Staff Quick-PIN Login', action: 'Unlock Terminal', pin: true },
+  ]) {
+    entryTest(`${entry.dialog} keeps Close reachable while its lower controls scroll`, async ({ page }) => {
+      const refErrors = collectReferenceErrors(page);
+      const submissions: { method: string; path: string }[] = [];
+      // Preserve the existing loop breaker so a fresh signed-out context can
+      // inspect its local form. Never seed a platform or staff session.
+      await page.addInitScript(() => sessionStorage.setItem('commander_auto_bridge_ts', String(Date.now())));
+      await page.route('**/*', (route) => {
+        const request = route.request();
+        if (!['GET', 'HEAD'].includes(request.method())) {
+          submissions.push({ method: request.method(), path: new URL(request.url()).pathname });
+          return route.abort();
+        }
+        return route.continue();
+      });
+
+      await page.goto('/commander/login');
+      const launcher = page.getByRole('button', { name: entry.launcher, exact: true });
+      await expect(launcher).toBeVisible({ timeout: 15_000 });
+      await launcher.click();
+      const dialog = page.getByRole('dialog', { name: entry.dialog, exact: true });
+      const close = dialog.getByRole('button', { name: 'Close Modal', exact: true });
+      // Check before Playwright can auto-scroll a clipped Close into view.
+      await expectReachable(close, 44);
+
+      if (entry.pin) {
+        await dialog.getByRole('button', { name: '1', exact: true }).click();
+        await expect(dialog.getByLabel('Staff PIN', { exact: true })).toHaveValue('1');
+        await dialog.getByRole('button', { name: 'Clear', exact: true }).click();
+        await expect(dialog.getByLabel('Staff PIN', { exact: true })).toHaveValue('');
+      }
+
+      const lowerAction = dialog.getByRole('button', { name: entry.action, exact: true });
+      await lowerAction.scrollIntoViewIfNeeded();
+      await expectReachable(lowerAction);
+      if (entry.pin) {
+        const bodyScrolled = await lowerAction.evaluate((element) => {
+          for (let parent = element.parentElement; parent && parent.getAttribute('role') !== 'dialog'; parent = parent.parentElement) {
+            if (parent.scrollHeight > parent.clientHeight && parent.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(parent).overflowY)) return true;
+          }
+          return false;
+        });
+        expect(bodyScrolled, 'the long PIN form must scroll inside its viewport-bounded card').toBe(true);
+      }
+      await expectReachable(close, 44);
+      await close.click();
+      await expect(dialog).toBeHidden();
+
+      await launcher.click();
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      expect(submissions, 'opening, scrolling and closing a dialog must not submit authentication').toEqual([]);
+      expect(refErrors).toEqual([]);
+    });
+  }
 });
 
 test.describe('signed-in flow', () => {
