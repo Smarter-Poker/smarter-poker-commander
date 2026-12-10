@@ -111,12 +111,20 @@ async function visit(ctx, route, mode) {
   }
   if (mode === 'empty-array') {
     try {
+      // An owner with no public club page receives a delayed reminder on the
+      // dashboard. It can appear while Playwright is checking the Back button.
+      if (route === '/commander/dashboard') {
+        const reminder = page.getByRole('dialog', { name: 'Create Your Club Page', exact: true });
+        await page.addLocatorHandler(reminder, async () => {
+          await reminder.getByRole('button', { name: 'Remind Me Later', exact: true }).click();
+        });
+      }
       const back = page.getByRole('button', { name: 'Go Back', exact: true }).filter({ visible: true }).first();
       await back.click({ timeout: 5000 });
       await page.waitForURL(ORIGIN + '/commander/dashboard?card=tournaments', { timeout: 5000 });
       await page.getByRole('dialog', { name: 'Tournaments & Events' }).waitFor({ state: 'visible', timeout: 5000 });
     } catch (err) {
-      errors.push('Back did not restore the originating tool menu: ' + err.message.split('\n')[0]);
+      errors.push('Back did not restore the originating tool menu: ' + err.message.slice(0, 2400));
     }
   }
   await page.close();
