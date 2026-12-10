@@ -10,6 +10,7 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../src/lib/commander/roleGuard';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -23,6 +24,34 @@ function getSupabase() {
         _supabase = createClient(url, key);
     }
     return _supabase;
+}
+
+// 2026-12-10 (CMD-I): standings and summary come from the results screen
+// (they may include projected payouts and satellite seats, which the
+// database rows do not carry), so they are accepted, bounded.
+const MAX_STANDINGS = 100;
+const MAX_AMOUNT = 100000000;
+export function boundStandings(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.slice(0, MAX_STANDINGS).map((r) => {
+        const position = Number.parseInt(r?.position, 10);
+        const amount = Number(r?.amount);
+        return {
+            position: Number.isInteger(position) && position > 0 && position <= 100000 ? position : 0,
+            player_name: String(r?.player_name || 'Player').replace(/[\r\n]+/g, ' ').trim().slice(0, 60) || 'Player',
+            amount: Number.isFinite(amount) && amount >= 0 && amount <= MAX_AMOUNT ? amount : 0,
+            is_seat: Boolean(r?.is_seat),
+        };
+    }).filter((r) => r.position > 0);
+}
+export function boundSummary(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    const entries = Number.parseInt(raw.total_entries, 10);
+    if (Number.isInteger(entries) && entries >= 0 && entries <= 1000000) out.total_entries = entries;
+    const pool = Number(raw.prize_pool);
+    if (Number.isFinite(pool) && pool >= 0 && pool <= MAX_AMOUNT) out.prize_pool = pool;
+    return out;
 }
 
 function ordinalLabel(n) {
@@ -172,16 +201,43 @@ export default async function handler(req, res) {
           return res.status(500).json({ success: false, error: 'Server Configuration Error' });
       }
 
-      const { venue_id, tournament, mode, standings: bodyStandings, summary: bodySummary } = req.body || {};
+      // 2026-12-10 route audit (CMD-I): this publishes a public, approved post
+      // on the room's Club Page as its owner, and it answered any staff
+      // session and printed whatever `tournament` object the body carried
+      // (name, guarantee, buy-in, prize pool), with no check that the event
+      // exists or is this room's. The senders are the tournament screens
+      // (owner, manager, dual rate, floor). The post now describes the
+      // tournament as the database holds it, and only one of this room's.
+      if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Publishing To The Club Page')) return;
 
-      if (!venue_id || !tournament) {
+      const { venue_id, tournament: bodyTournament, mode, standings: rawStandings, summary: rawSummary } = req.body || {};
+
+      if (!venue_id || !bodyTournament || typeof bodyTournament !== 'object') {
           return res.status(400).json({ success: false, error: 'Venue ID And Tournament Are Required' });
       }
 
       // Fail-closed cross-venue guard: staff at Venue A must never publish or
       // overwrite posts on Venue B's Club Page.
       if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
-      if (tournament.venue_id != null && denyCrossVenue(res, staff, { venue_id: tournament.venue_id }, 'Tournament')) return;
+
+      const tournamentId = String(bodyTournament.id || '').trim();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tournamentId)) {
+          return res.status(400).json({ success: false, error: 'A Saved Tournament Is Required' });
+      }
+      const { data: tournament, error: tournamentErr } = await getSupabase()
+          .from('commander_tournaments')
+          .select('id, venue_id, name, tournament_type, buyin_amount, buyin_fee, starting_chips, scheduled_start, actual_start, ended_at, guaranteed_pool, actual_prizepool, bounty_amount, status, current_entries')
+          .eq('id', tournamentId)
+          .maybeSingle();
+      if (tournamentErr) {
+          console.warn('Tournament Club Page sync lookup error:', tournamentErr.message || tournamentErr);
+          return res.status(500).json({ success: false, error: 'Failed To Sync Tournament To Club Page' });
+      }
+      if (!tournament || String(tournament.venue_id) !== String(venue_id)) {
+          return res.status(404).json({ success: false, error: 'Tournament Not Found At This Venue' });
+      }
+      const bodyStandings = boundStandings(rawStandings);
+      const bodySummary = boundSummary(rawSummary);
 
       try {
           // 1. Find the Club Page for this venue

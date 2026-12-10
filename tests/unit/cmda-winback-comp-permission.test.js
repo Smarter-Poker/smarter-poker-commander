@@ -10,6 +10,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
+// CMD-I (2026-12-10): the credit now goes through commander_txn_award_comp.
+import { installCompLedger } from './helpers/cmdiHarness';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -42,6 +44,7 @@ beforeEach(() => {
     commander_notifications: [],
     commander_audit_logs: [],
   });
+  installCompLedger(harness.db);
 });
 
 const member = () => harness.db.tables.commander_members[0];

@@ -23,6 +23,22 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_EXCLUSION_TYPES = new Set(['cooling_off', 'self_exclusion', 'permanent', 'temporary']);
+// Same rule as responsible-gaming/exclusion.js (MIN_SELF_COOLING_DAYS).
+const MIN_SELF_COOLING_DAYS = 7;
+const PLAYER_REQUESTED_TYPES = new Set(['self', 'self_exclusion', 'cooling_off', 'permanent', 'temporary']);
+
+/** May this route lift this open exclusion row? */
+export function exclusionMayBeClearedHere(row, nowMs = Date.now()) {
+  if (!row) return false;
+  const type = String(row.exclusion_type || '');
+  if (type === 'venue_ban') return false;
+  const expMs = row.expires_at ? new Date(row.expires_at).getTime() : NaN;
+  if (Number.isFinite(expMs) && expMs <= nowMs) return true;
+  if (!PLAYER_REQUESTED_TYPES.has(type)) return true;
+  const createdMs = row.created_at ? new Date(row.created_at).getTime() : nowMs;
+  const days = Math.floor((nowMs - createdMs) / (24 * 60 * 60 * 1000));
+  return days >= MIN_SELF_COOLING_DAYS;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -200,17 +216,57 @@ export default async function handler(req, res) {
         }
         exclusionRecord = inserted;
       } else {
-        const { data: lifted, error: liftErr } = await supabase
+        // 2026-12-10 route audit (CMD-I): clearing lifted EVERY open row for
+        // the player, including a self-exclusion still inside the seven-day
+        // cooling-off the Responsible Gaming screen enforces, and a room's
+        // venue ban. It now lifts only what the Responsible Gaming route
+        // itself would lift: no venue bans here, and a player's own
+        // exclusion only once its cooling-off has passed (or it expired).
+        const { data: openRows, error: openErr } = await supabase
           .from('commander_self_exclusions')
-          .update({
-            lifted_at: nowIso,
-            lifted_by: staff.user_id || null,
-            exclusion_status: 'lifted',
-          })
+          .select('id, exclusion_type, created_at, expires_at')
           .eq('player_id', playerId)
           .eq('venue_id', venueId)
-          .is('lifted_at', null)
-          .select('id, player_id, exclusion_status, lifted_at');
+          .is('lifted_at', null);
+        if (openErr) {
+          console.error('[compliance/self-exclusion] Open exclusion lookup error:', openErr.message);
+          timer.flush();
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Clear Self-Exclusion' },
+          });
+        }
+        const nowMs = Date.now();
+        const liftableIds = [];
+        let coolingBlocked = false;
+        for (const row of openRows || []) {
+          if (!exclusionMayBeClearedHere(row, nowMs)) {
+            if (String(row.exclusion_type) !== 'venue_ban') coolingBlocked = true;
+            continue;
+          }
+          liftableIds.push(row.id);
+        }
+        if (coolingBlocked && liftableIds.length === 0) {
+          timer.flush();
+          return res.status(400).json({
+            success: false,
+            error: { code: 'COOLING_PERIOD', message: 'Self-Exclusion Is Still In Its Cooling-Off Period' },
+          });
+        }
+        const { data: lifted, error: liftErr } = liftableIds.length === 0
+          ? { data: [], error: null }
+          : await supabase
+            .from('commander_self_exclusions')
+            .update({
+              lifted_at: nowIso,
+              lifted_by: staff.user_id || null,
+              exclusion_status: 'lifted',
+            })
+            .eq('player_id', playerId)
+            .eq('venue_id', venueId)
+            .in('id', liftableIds)
+            .is('lifted_at', null)
+            .select('id, player_id, exclusion_status, lifted_at');
 
         if (liftErr) {
           console.error('[compliance/self-exclusion] Lift exclusion error:', liftErr.message);
@@ -254,10 +310,21 @@ export default async function handler(req, res) {
           ? [cleanBaseNotes, buildSelfExclusionNoteTag({ exclusionType, expiresAt })].filter(Boolean).join(' ')
           : cleanBaseNotes;
 
+      // 2026-12-10 route audit (CMD-I): set/clear moved the membership
+      // status from whatever it was, so clearing a self-exclusion re-activated
+      // a banned or suspended member, and setting one over a ban replaced
+      // the ban. Only a member this route excluded goes back to active, and
+      // a ban or suspension keeps its status (the exclusion tag is still
+      // recorded in the notes).
+      const currentStatus = String(member.membership_status || '').toLowerCase();
+      const holdsOtherRestriction = currentStatus === 'banned' || currentStatus === 'suspended';
+      const nextStatus = action === 'set'
+        ? (holdsOtherRestriction ? member.membership_status : 'self_excluded')
+        : (currentStatus === 'self_excluded' ? 'active' : member.membership_status);
       const { data: updatedMember, error: updMemErr } = await supabase
         .from('commander_members')
         .update({
-          membership_status: action === 'set' ? 'self_excluded' : 'active',
+          membership_status: nextStatus,
           notes: nextNotes,
           updated_at: nowIso,
         })

@@ -180,6 +180,10 @@ async function listEntries(req, res, leaderboardId, staff) {
       const { data: members, error: membersErr } = await getSupabase()
         .from('commander_members')
         .select('id, first_name, last_name, photo_url, membership_tier')
+        // 2026-12-10 route audit (CMD-I): an entry's id was looked up across
+        // every room's members, so a row could carry another room's member
+        // name, photo and tier. Only this board's room is read.
+        .eq('venue_id', board.venue_id)
         .in('id', playerIds);
       if (membersErr) {
         console.error('[leaderboards/entries] members enrichment error:', membersErr.message || membersErr);

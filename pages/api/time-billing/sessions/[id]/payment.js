@@ -51,6 +51,7 @@ const VALID_METHODS = CASH_TX_PAYMENT_METHODS
   .filter((m) => m === 'cash' || m === 'card' || m === 'comp')
   .concat('time_balance');
 const MAX_PAYMENT_AMOUNT = 100000;
+const MAX_NOTES_LENGTH = 500;
 
 // Auth: STAFF_WRITE - accepts PIN-authenticated staff terminals and owner JWT sessions
 export default async function handler(req, res) {
@@ -91,6 +92,12 @@ export default async function handler(req, res) {
       const idemKey = typeof idempotency_key === 'string' && idempotency_key.trim()
         ? idempotency_key.trim().replace(/[^a-zA-Z0-9_.:-]/g, '').slice(0, 120)
         : null;
+      // 2026-12-10 (CMD-I): a payment without a key had no protection at all
+      // against a double submit. The Time Billing screen (the only sender)
+      // makes one per payment, so a key is required.
+      if (!idemKey) {
+        return res.status(400).json({ success: false, error: 'Payment Reference Required' });
+      }
 
       // Load session and verify venue ownership
       const { data: session, error: sessionErr } = await getSupabase()
@@ -129,10 +136,10 @@ export default async function handler(req, res) {
       const actorId = actorStaff && actorStaff !== true ? actorStaff.id : null;
       const actorName = (actorStaff && actorStaff !== true ? actorStaff.display_name : null) || 'Staff';
 
-      // Server-side idempotency guard: if this exact payment key was already posted to cashier
-      // for this session, return the current session without double-incrementing amount_paid.
-      const idemTag = idemKey ? `[IDEM:${idemKey}]` : null;
-      if (idemTag) {
+      // Legacy replay: a payment posted before the 2026-12-10 claim carries its
+      // key only in its notes. A retry of one of those answers from it.
+      const idemTag = `[IDEM:${idemKey}]`;
+      {
         const escapedTag = escapeLikePattern(idemTag);
         const { data: existingTxn, error: idemErr } = await getSupabase()
           .from('commander_cash_transactions')
@@ -141,6 +148,7 @@ export default async function handler(req, res) {
           .eq('session_id', id)
           .is('voided_at', null)
           .ilike('notes', `%${escapedTag}%`)
+          .limit(1)
           .maybeSingle();
 
         if (idemErr) {
@@ -158,12 +166,84 @@ export default async function handler(req, res) {
         }
       }
 
+      // 2026-12-10 route audit (CMD-I): the guard above was look then write,
+      // so two submits with one key both passed it and both deducted prepaid
+      // time and both added to amount_paid. The payment now CLAIMS its key
+      // first: its cage ledger row is inserted with idempotency_key, which
+      // commander_cash_transactions_idempotency_key_uidx makes unique, before
+      // any balance moves. The second submit's insert is refused (23505) and
+      // it answers from the first one's row. The key is scoped to the room
+      // and the session so another room's key can never collide.
+      const claimKey = `tb_pay:${session.venue_id}:${id}:${idemKey}`;
+      const dbPaymentMethod = method === 'time_balance' ? 'other' : method;
+      const noteParts = [
+        method === 'time_balance' ? '[TIME_BALANCE]' : null,
+        `Time Billing Payment (${method.replace('_', ' ').toUpperCase()})`,
+        notes ? String(notes).trim().slice(0, MAX_NOTES_LENGTH) : null,
+        idemTag,
+      ].filter(Boolean);
+
+      const { data: claimRow, error: claimErr } = await getSupabase()
+        .from('commander_cash_transactions')
+        .insert({
+          venue_id: session.venue_id,
+          session_id: id,
+          player_name: session.player_name,
+          table_number: session.table_number || null,
+          seat_number: session.seat_number || null,
+          type: 'time_purchase',
+          amount: parsedAmount,
+          chip_count: parsedAmount,
+          payment_method: dbPaymentMethod,
+          processed_by: actorId,
+          notes: noteParts.join(' | '),
+          idempotency_key: claimKey,
+        })
+        .select('id')
+        .maybeSingle();
+
+      if (claimErr) {
+        if (claimErr.code === '23505') {
+          const { data: claimed, error: claimedErr } = await getSupabase()
+            .from('commander_cash_transactions')
+            .select('id')
+            .eq('idempotency_key', claimKey)
+            .maybeSingle();
+          if (claimedErr) console.warn('Payment claim lookup error:', claimedErr.message || claimedErr);
+          return res.status(200).json({
+            success: true,
+            data: session,
+            replayed: true,
+            cashier_transaction_id: claimed?.id || null,
+          });
+        }
+        console.warn('Payment claim insert error:', claimErr?.message || claimErr);
+        return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      }
+      const cashierTransactionId = claimRow?.id || null;
+
+      // A payment that fails after its claim never took money: its ledger
+      // row is removed so the drawer does not count it and the same key can
+      // be retried.
+      const releaseClaim = async () => {
+        try {
+          const { error: relError } = await getSupabase()
+            .from('commander_cash_transactions')
+            .delete()
+            .eq('idempotency_key', claimKey);
+          if (relError) console.warn('Payment claim release failed:', relError.message || relError);
+        } catch (relErr) {
+          console.warn('Payment claim release failed:', relErr?.message || relErr);
+        }
+      };
+
       // Optional member balance deductions when paying with Comp Balance or Prepaid Time Balance
       let compDeducted = false;
       let timeMinutesDeducted = 0;
 
       if (method === 'comp') {
         if (!session.member_id) {
+          await releaseClaim();
           return res.status(400).json({ success: false, error: 'Member Account Required For Comp Payment' });
         }
         const { error: compErr } = await getSupabase().rpc('commander_txn_award_comp', {
@@ -180,10 +260,14 @@ export default async function handler(req, res) {
           p_authorized_pin: Boolean(resolvedActor.overrideUsed),
           p_processed_by: actorId,
           p_comp_category: 'free_time',
-          p_notes: notes || `Applied To Table ${session.table_number || '-'} Seat ${session.seat_number || '-'}`,
-          p_idempotency_key: idemKey ? `tb_comp:${idemKey}` : null,
+          p_notes: (notes ? String(notes).slice(0, MAX_NOTES_LENGTH) : '') || `Applied To Table ${session.table_number || '-'} Seat ${session.seat_number || '-'}`,
+          // Bound to this payment's claim row: a retry after a failed attempt
+          // (claim released, comp returned) gets a new claim and deducts again
+          // instead of replaying the returned deduction.
+          p_idempotency_key: `tb_comp:${cashierTransactionId || claimKey}`,
         });
         if (compErr) {
+          await releaseClaim();
           if (compErr.code === 'P0001') {
             return res.status(400).json({ success: false, error: 'Insufficient Comp Balance' });
           }
@@ -193,6 +277,7 @@ export default async function handler(req, res) {
         compDeducted = true;
       } else if (method === 'time_balance') {
         if (!session.member_id) {
+          await releaseClaim();
           return res.status(400).json({ success: false, error: 'Member Account Required For Prepaid Time Payment' });
         }
         let rate = Number(session.rate_per_hour);
@@ -204,11 +289,13 @@ export default async function handler(req, res) {
             .maybeSingle();
           if (settingsErr) {
             console.error('[time-billing/payment] venue settings lookup failed:', settingsErr.message || settingsErr);
+            await releaseClaim();
             return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Rate' });
           }
           rate = Number(settings?.time_billing_rate) || 0;
         }
         if (rate <= 0) {
+          await releaseClaim();
           return res.status(400).json({ success: false, error: 'Configure Hourly Time Rate Before Deducting Prepaid Time' });
         }
         const minutesNeeded = Math.max(1, Math.ceil((parsedAmount / rate) * 60));
@@ -220,6 +307,7 @@ export default async function handler(req, res) {
           p_redeemed_delta: 0,
         });
         if (timeErr) {
+          await releaseClaim();
           if (timeErr.code === 'P0001') {
             return res.status(400).json({ success: false, error: 'Insufficient Prepaid Time Balance' });
           }
@@ -255,7 +343,7 @@ export default async function handler(req, res) {
               p_processed_by: actorId,
               p_comp_category: 'free_time',
               p_notes: `ROLLBACK:${idemKey || id}`,
-              p_idempotency_key: idemKey ? `tb_comp_rb:${idemKey}` : null,
+              p_idempotency_key: `tb_comp_rb:${cashierTransactionId || claimKey}`,
             });
           } catch (rbErr) {
             console.warn('Comp rollback failed:', rbErr?.message || rbErr);
@@ -274,47 +362,13 @@ export default async function handler(req, res) {
             console.warn('Prepaid time rollback failed:', rbErr?.message || rbErr);
           }
         }
+        await releaseClaim();
         if (error) {
           if (error.code === 'P0002') return res.status(404).json({ success: false, error: 'Session Not Found' });
           console.warn('Payment error:', error);
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
         return res.status(404).json({ success: false, error: 'Session Not Found' });
-      }
-
-      // Map 'time_balance' to valid CHECK-constraint value ('other') with structured [TIME_BALANCE] tag
-      // so the cashier ledger insert NEVER violates Postgres 23514 or breaks idempotency lookups.
-      const dbPaymentMethod = method === 'time_balance' ? 'other' : method;
-      const noteParts = [
-        method === 'time_balance' ? '[TIME_BALANCE]' : null,
-        `Time Billing Payment (${method.replace('_', ' ').toUpperCase()})`,
-        notes ? String(notes).trim() : null,
-        idemTag,
-      ].filter(Boolean);
-
-      let cashierTransactionId = null;
-      const { data: cashRow, error: cashErr } = await getSupabase()
-        .from('commander_cash_transactions')
-        .insert({
-          venue_id: session.venue_id,
-          session_id: id,
-          player_name: session.player_name,
-          table_number: session.table_number || null,
-          seat_number: session.seat_number || null,
-          type: 'time_purchase',
-          amount: parsedAmount,
-          chip_count: parsedAmount,
-          payment_method: dbPaymentMethod,
-          processed_by: actorId,
-          notes: noteParts.join(' | '),
-        })
-        .select('id')
-        .maybeSingle();
-
-      if (cashErr) {
-        console.warn('Cashier reconciliation insert warning:', cashErr?.message || cashErr);
-      } else if (cashRow?.id) {
-        cashierTransactionId = cashRow.id;
       }
 
       return res.status(200).json({
