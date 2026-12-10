@@ -9,11 +9,12 @@
   --sd-line: #445e77;
 
   /* Broad upper-left light and a dark lower lip give satin surfaces depth. */
-  --sd-navy: radial-gradient(ellipse at 4% 0%, #37557466, transparent 62%), linear-gradient(158deg, #1b334b, #102439 50%, #081726);
+  --sd-grain: repeating-linear-gradient(118deg, #c9e4ff04 0 1px, transparent 1px 3px);
+  --sd-navy: var(--sd-grain), radial-gradient(ellipse at 4% 0%, #37557466, transparent 62%), linear-gradient(158deg, #1b334b, #102439 50%, #081726);
   --sd-control: linear-gradient(175deg, #385571, #223b55 20%, #142b42 55%, #102236 88%, #0a192a);
   --sd-cobalt: linear-gradient(175deg, #379bff, #1978e5 23%, #105bbf 58%, #0b469d);
-  --sd-panel-depth: inset 0 1px 0 #9dbbd071, inset 1px 0 0 #68829955, inset 0 -2px 2px #020b16a8, 0 3px 8px #01081370;
-  --sd-key-depth: inset 0 1px 0 #c0dff594, inset 0 -2px 1px #04112091, 0 2px 3px #020a14a3;
+  --sd-panel-depth: inset 0 1px 0 #b2cee096, inset 1px 0 1px #68829970, inset 0 -3px 3px #020b16bf, 0 3px 7px #010813b5;
+  --sd-key-depth: inset 0 1px 0 #c0dff5b5, inset 0 -3px 2px #041120aa, 0 2px 3px #020a14bf;
   --sd-field-depth: inset 0 2px 5px #010811ba, 0 1px 0 #87acc328;
   --sd-type: var(--font-rajdhani, 'Arial Narrow'), 'Arial Narrow', sans-serif;
 }
@@ -58,8 +59,11 @@ body.cmd-sd {
   padding: clamp(13px, 2vw, 23px) clamp(13px, 2.5vw, 30px);
   overflow: hidden;
   background: radial-gradient(ellipse at 10% 2%, #668bb66b, transparent 48%), var(--sd-navy);
-  --sd-help-rim: 1px;
-  --sd-help-border: 1px;
+  border: clamp(3px, .35vw, 5px) solid #213b55;
+  border-color: #567797 #27435d #102236 #3a5873;
+  box-shadow: inset 0 1px 2px #a1c5e575, inset 0 -2px 3px #010914, 0 2px 5px #010813bf;
+  --sd-help-rim: 4px;
+  --sd-help-border: 4px;
 }
 .cmd-sd-header__scene {
   position: absolute;
@@ -118,7 +122,7 @@ body.cmd-sd {
   line-height: 1.02;
   letter-spacing: -.03em;
   overflow-wrap: anywhere;
-  text-shadow: 0 2px 3px #020911, 0 0 8px #061321;
+  text-shadow: 0 1px 0 #c1cfdb, 0 2px 0 #647789, 0 3px 1px #223345, 0 5px 6px #010812;
 }
 @media (max-width: 600px) {
   .cmd-sd-header.cmd-sd-header { --seal-size: clamp(49px, 14vw, 75px); gap: 10px; padding: 13px 12px; }
@@ -151,8 +155,8 @@ body.cmd-sd {
 }
 .cmd-sd .cmd-page-help > img { width: 36px; height: auto; filter: drop-shadow(0 2px 3px #000000b3); }
 
-/* ── Surfaces: one continuous steel rim ──────────────────────────────── */
-.cmd-sd :is(.bg-\[\#0A1829\], .cmd-card):is(.border, .border-2, [class*="rounded"]),
+/* ── Surfaces: sculpted navy panels ──────────────────────────────── */
+.cmd-sd :is(.bg-\[\#0A1829\], .cmd-card):is(.border, .border-2, [class*="rounded"]):not(:where(input, select, textarea, button, a)),
 .cmd-sd .cmd-tutorial-panel {
   border: 1px solid #46627d;
   border-radius: 12px;
@@ -187,7 +191,7 @@ body.cmd-sd {
 .cmd-sd :is(button, a, [role="button"]).bg-\[\#0C55C0\]:hover,
 .cmd-sd .cmd-btn-primary:hover { filter: brightness(1.08); }
 
-/* ── Secondary actions and chips: chrome row ─────────────────────────── */
+/* ── Secondary actions and chips: satin keys ─────────────────────────── */
 .cmd-sd :is(button, a[class*="rounded"], [role="button"], [role="tab"]):is(.bg-\[\#132A42\], .bg-\[\#1B3753\], .bg-\[\#132240\], .bg-\[\#0A1829\]):not(.cmd-page-help) {
   border: 1px solid #46627d;
   border-radius: 7px;
@@ -197,7 +201,7 @@ body.cmd-sd {
   color: var(--sd-text);
 }
 /* Selected tab / chip / toggle: cobalt. */
-.cmd-sd :is(button, a, [role="tab"]):is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
+.cmd-sd :is(button, a, [role="tab"]):is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]):not(:where([data-artwork="approved-global-header"] *, [data-cobalt-global-header] *, [aria-label="Mobile Commander Navigation"] *)) {
   border: 1px solid #46627d;
   border-radius: 7px;
   box-shadow: var(--sd-key-depth);
@@ -242,6 +246,9 @@ body.cmd-sd {
   box-shadow: var(--sd-panel-depth);
   border-radius: 9px;
 }
+/* Keep room-configured board colours underneath the same directional light. */
+.cmd-sd .wl-desk :is(.wl-toolbar, .wl-tools, .wl-operations) { box-shadow: var(--sd-panel-depth); }
+.cmd-sd .wl-desk :is(.wl-toolbar, .wl-tools) button { box-shadow: var(--sd-key-depth); }
 .cmd-sd table thead { background-image: var(--sd-control); }
 .cmd-sd table tbody tr { background-image: linear-gradient(172deg, #a5c9eb09, transparent 65%); }
 .cmd-sd .mp-plan { background: var(--sd-navy); border-radius: 9px; box-shadow: var(--sd-panel-depth); }
@@ -378,7 +385,7 @@ body.cmd-sd {
 /* ── Player kiosk welcome (replaces kiosk-welcome.png) ─────────────────── */
 .cmd-kiosk-home { display: grid; place-items: center; width: 100vw; min-height: 100vh; padding: 24px; box-sizing: border-box; }
 .cmd-kiosk-welcome { width: min(100%, 620px); display: grid; gap: 10px; text-align: center; padding: clamp(24px, 5vw, 48px) !important; }
-.cmd-kiosk-welcome__title { margin: 0; color: #f3f7fc; font: italic 700 clamp(3rem, 9vw, 5.2rem)/1 var(--sd-type); letter-spacing: -.02em; text-shadow: 0 2px 3px #020911, 0 0 8px #061321; }
+.cmd-kiosk-welcome__title { margin: 0; color: #f3f7fc; font: italic 700 clamp(3rem, 9vw, 5.2rem)/1 var(--sd-type); letter-spacing: -.02em; text-shadow: 0 1px 0 #c1cfdb, 0 2px 0 #647789, 0 3px 1px #223345, 0 5px 6px #010812; }
 .cmd-kiosk-welcome__sub { margin: 0 0 14px; color: var(--sd-silver); font-size: clamp(1.1rem, 2.6vw, 1.5rem); font-weight: 600; }
 .cmd-kiosk-welcome__actions { display: grid; gap: 14px; }
 .cmd-kiosk-action.sd-button { display: inline-flex; align-items: center; justify-content: center; gap: 14px; min-height: 84px; font-size: clamp(1.4rem, 3.6vw, 2rem); }
