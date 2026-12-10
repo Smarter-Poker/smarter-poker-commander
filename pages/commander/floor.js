@@ -105,6 +105,7 @@ export default function FloorMap() {
   const canvasRef = useRef(null);
   const dirtyIdsRef = useRef(new Set());
   const hasChangesRef = useRef(false);
+  const savedLayout = useRef({ positions: {}, rotations: {} });
 
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState({});
@@ -241,6 +242,7 @@ export default function FloorMap() {
         rotMap[t.id] = Number(t.rotation) || 0;
       });
 
+      if (tablesRes?.success) savedLayout.current = { positions: posMap, rotations: rotMap };
       setPositions((prev) => {
         if (!hasChangesRef.current || Object.keys(prev || {}).length === 0) return posMap;
         const merged = { ...posMap };
@@ -380,7 +382,14 @@ export default function FloorMap() {
       const receipt = json.data;
       if (receipt?.failed || receipt?.updated !== updates.length) {
         if (Array.isArray(receipt?.failedIds) && receipt.failedIds.length) {
-          dirtyIdsRef.current = new Set(receipt.failedIds);
+          const failed = new Set(receipt.failedIds);
+          dirtyIdsRef.current = failed;
+          for (const update of updates) {
+            if (!failed.has(update.id)) {
+              savedLayout.current.positions[update.id] = { x: update.position_x, y: update.position_y };
+              savedLayout.current.rotations[update.id] = update.rotation;
+            }
+          }
         }
         setToast({ type: 'error', text: 'Some Table Positions Could Not Be Saved. Review The Layout And Retry.' });
         return;
@@ -651,6 +660,20 @@ export default function FloorMap() {
               {editMode ? 'Lock Layout' : 'Edit Layout'}
             </button>
 
+            {editMode && hasChanges && (
+              <button type="button" disabled={saving} style={{ ...btnStyle, width: 'auto', padding: '0 12px' }}
+                onClick={() => {
+                  dirtyIdsRef.current.clear();
+                  hasChangesRef.current = false;
+                  setPositions(savedLayout.current.positions);
+                  setRotations(savedLayout.current.rotations);
+                  setHasChanges(false);
+                  setEditMode(false);
+                  fetchAll();
+                }}>
+                Discard Edits
+              </button>
+            )}
             {/* Save button */}
             {editMode && hasChanges && (
               <button

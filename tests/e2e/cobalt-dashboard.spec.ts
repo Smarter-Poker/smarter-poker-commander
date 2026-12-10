@@ -843,7 +843,9 @@ test('floor staff can open table details, edit the map, filter calls and inspect
   await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveAttribute('aria-expanded', 'true');
   await page.goto('/commander/floor');
   await page.getByRole('button', { name: 'Unlock To Edit' }).click();
-  await expect(page.getByRole('button', { name: 'Auto-Arrange Grid' })).toBeVisible();
+  await page.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
+  await page.getByRole('button', { name: 'Discard Edits' }).click();
+  await expect(page.getByRole('button', { name: 'Unlock To Edit' })).toBeVisible();
   await page.goto('/commander/floor-calls');
   await page.getByText('Filter Calls', { exact: true }).click();
   await page.getByRole('button', { name: 'Urgent', exact: true }).click();

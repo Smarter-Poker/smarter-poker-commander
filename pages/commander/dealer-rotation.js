@@ -528,6 +528,9 @@ export default function DealerRotation() {
         .dr-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(290px, 2fr); gap: 0; }
         @media (max-width: 820px) { .dr-grid { grid-template-columns: 1fr; } }
 
+        .dr-grid.dr-idle { grid-template-columns: 1fr; }
+        .dr-roster { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 8px; }
+        .dr-roster .dr-side-card { margin: 0; }
         .dr-main { padding: 16px; border-right: 1px solid #2A4560; }
         .dr-sidebar { padding: 16px; }
 
@@ -665,7 +668,7 @@ export default function DealerRotation() {
                 />
               </div>
             )}
-            <div className="dr-grid">
+            <div className={`dr-grid${activeTables.length || dealingDealers.length ? '' : ' dr-idle'}`}>
 
             {/* ── LEFT: Push String + Currently Dealing ── */}
             <div className="dr-main">
@@ -967,7 +970,7 @@ export default function DealerRotation() {
               {matchingDealers.length === 0 ? (
                 <div className="dr-empty" style={{ fontSize: 12, padding: 12 }}>{dealerQuery ? 'No Matching Dealers' : 'No Dealers Available'}</div>
               ) : (
-                matchingDealers.map(d => {
+                <div className="dr-roster">{matchingDealers.map(d => {
                   const downsCount = shiftStatsByDealer[String(d.id)]?.downs || 0;
                   const isPicking = assignTarget === d.id;
                   return (
@@ -1060,7 +1063,7 @@ export default function DealerRotation() {
                       )}
                     </div>
                   );
-                })
+                })}</div>
               )}
 
               {/* Off Duty (Collapsible) */}
