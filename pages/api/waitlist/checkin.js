@@ -17,7 +17,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
-import { checkPlayerSelfExclusion } from '../../../src/lib/commander/selfExclusionGuard';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
 import { verifyWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -265,6 +265,14 @@ export default async function handler(req, res) {
           exclusion_type: exclusionCheck.exclusion_type,
           expires_at: exclusionCheck.expires_at,
         },
+      });
+    }
+    // An exclusion record that cannot be read is a refusal, never a pass.
+    if (exclusionCheck.unavailable) {
+      timer.flush();
+      return res.status(503).json({
+        success: false,
+        error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
       });
     }
 

@@ -25,6 +25,8 @@ import {
   voidTournamentEntryPayment,
   payoutMoney
 } from '../../../lib/commander/payoutPayments';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getVenueId } from '../../../lib/commander/clientAuth';
 
 function formatMoney(n) {
   const num = Number(n);
@@ -56,6 +58,11 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
   const [error, setError] = useState(null);
   const [needsForce, setNeedsForce] = useState(false);
   const [confirmVoid, setConfirmVoid] = useState(false);
+  // Dual custody (2026-12-10): voiding a payment above the room's threshold,
+  // or re-paying one, needs a manager or owner. The route says so with
+  // MANAGER_APPROVAL_REQUIRED and this sheet then takes their PIN.
+  const [managerStep, setManagerStep] = useState(null); // null | 'void' | 'repay'
+  const [managerPin, setManagerPin] = useState('');
 
   useEffect(() => {
     setAmount(String(Math.round(payoutMoney(row?.amount))));
@@ -64,6 +71,8 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
     setError(null);
     setNeedsForce(false);
     setConfirmVoid(false);
+    setManagerStep(null);
+    setManagerPin('');
   }, [row?.entry_id, row?.amount]);
 
   if (!row) return null;
@@ -72,7 +81,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
   const variance = payoutMoney(entered - owed);
   const isPaid = !!row.paid;
 
-  const runPay = async (force) => {
+  const runPay = async (force, overrideSession) => {
     setBusy(true);
     setError(null);
     const result = await payTournamentEntry({
@@ -81,7 +90,8 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
       amount: entered,
       paymentMethod: method,
       notes: note.trim() || undefined,
-      force
+      force,
+      overrideSession
     });
     setBusy(false);
 
@@ -95,16 +105,18 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
     }
 
     if (result.code === 'ALREADY_PAID') setNeedsForce(true);
+    if (result.code === 'MANAGER_APPROVAL_REQUIRED') setManagerStep('repay');
     setError(result.message);
   };
 
-  const runVoid = async () => {
+  const runVoid = async (overrideSession) => {
     setBusy(true);
     setError(null);
     const result = await voidTournamentEntryPayment({
       tournamentId,
       entryId: row.entry_id,
-      reason: note.trim() || 'Voided At The Cage Window'
+      reason: note.trim() || 'Voided At The Cage Window',
+      overrideSession
     });
     setBusy(false);
 
@@ -116,8 +128,67 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
       onClose();
       return;
     }
+    if (result.code === 'MANAGER_APPROVAL_REQUIRED') setManagerStep('void');
     setError(result.message);
   };
+
+  // Takes the manager or owner PIN, has the server verify it, and repeats the
+  // refused action with that person's signed session.
+  const approveWithManagerPin = async () => {
+    const pin = managerPin.trim();
+    if (!pin || busy) return;
+    setBusy(true);
+    setError(null);
+    let session = null;
+    try {
+      const res = await commanderFetch('/api/commander/staff/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: getVenueId(), pin_code: pin })
+      });
+      const json = await res.json().catch(() => null);
+      const data = json && json.data && typeof json.data === 'object' ? json.data : (json || {});
+      if (res.ok && json?.success && data.valid && data.staff && data.staff.sig) {
+        session = data.staff;
+      } else {
+        const raw = json?.error;
+        setError((raw && typeof raw === 'object' ? raw.message : raw) || (res.status === 429 ? 'Too Many Attempts, Try Again Later' : 'Invalid PIN'));
+      }
+    } catch (err) {
+      console.warn('[PayoutPaySheet] manager PIN check failed:', err?.message || err);
+      setError('The PIN Could Not Be Checked. Check The Connection.');
+    }
+    setManagerPin('');
+    setBusy(false);
+    if (!session) return;
+    if (managerStep === 'void') await runVoid(session);
+    else await runPay(true, session);
+  };
+
+  const managerPinBlock = managerStep ? (
+    <div className="space-y-2 rounded-xl border border-[#5A7590] bg-[#132A42] px-4 py-3">
+      <label htmlFor="payout-manager-pin" className="text-xs text-[#F2F7FF] block">
+        Manager Or Owner PIN
+      </label>
+      <input
+        id="payout-manager-pin"
+        type="password"
+        inputMode="numeric"
+        autoComplete="off"
+        value={managerPin}
+        onChange={(e) => setManagerPin(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))}
+        className="w-full h-12 px-4 rounded-xl bg-[#0A1829] border border-[#5A7590] text-white text-lg text-center tracking-widest focus:outline-none focus:border-[#1981EC]"
+      />
+      <button
+        onClick={approveWithManagerPin}
+        disabled={busy || managerPin.length < 4}
+        className="w-full h-12 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
+      >
+        {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
+        Approve And Continue
+      </button>
+    </div>
+  ) : null;
 
   return (
     <div
@@ -184,6 +255,8 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
                 </div>
               )}
 
+              {managerPinBlock}
+
               {!confirmVoid ? (
                 <button
                   onClick={() => setConfirmVoid(true)}
@@ -206,7 +279,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
                       Cancel
                     </button>
                     <button
-                      onClick={runVoid}
+                      onClick={() => runVoid()}
                       disabled={busy}
                       className="flex-1 h-12 rounded-xl bg-[#EF4444] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
                     >
@@ -273,6 +346,8 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
                   <p className="text-xs text-[#EF4444]">{error}</p>
                 </div>
               )}
+
+              {managerPinBlock}
 
               {needsForce ? (
                 <div className="space-y-2">

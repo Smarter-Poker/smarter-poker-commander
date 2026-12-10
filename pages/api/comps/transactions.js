@@ -12,6 +12,9 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const COMP_ROLES = ['owner', 'manager', 'dualrate'];
+// 2026-12-10 (lane CMD-C): the same ceiling CMD-B put on one comp award in
+// comps/balances. This route is a second door to the same balance and had none.
+export const MAX_MANUAL_COMP_AMOUNT = 100000;
 
 let _supabase = null;
 function getSupabase() {
@@ -162,6 +165,13 @@ async function createTransaction(req, res, terminalStaff) {
     const parsedAmount = Number(amount);
     if (!Number.isFinite(parsedAmount) || parsedAmount === 0) {
       return res.status(400).json({ success: false, error: 'Valid Non-Zero Amount Required' });
+    }
+    if (Math.abs(parsedAmount) > MAX_MANUAL_COMP_AMOUNT) {
+      return res.status(400).json({
+        success: false,
+        code: 'AMOUNT_OUT_OF_RANGE',
+        error: `One Comp May Not Exceed $${MAX_MANUAL_COMP_AMOUNT.toLocaleString()}`,
+      });
     }
 
     let staff = terminalStaff && terminalStaff !== true ? terminalStaff : null;

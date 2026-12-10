@@ -13,10 +13,14 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
-import { denyUnlessRole, hasRole, MANAGER_ROLES, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
+import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import {
+  DEFAULT_DUAL_CUSTODY_THRESHOLD,
+  refuseWithoutDualCustody as sharedRefuseWithoutDualCustody,
+} from '../../src/lib/commander/dualCustody';
 
 const { guardStaff } = commanderAuth;
 
@@ -593,32 +597,12 @@ async function replayIdempotentCashierWrite(res, { idempotencyKey, venue_id, typ
  *
  * Returns true when it has answered (refused); false to carry on.
  */
-export const DEFAULT_DUAL_CUSTODY_THRESHOLD = 500;
-async function refuseWithoutDualCustody(res, { venueId, amount, actorStaff, what }) {
-  const { data: row, error } = await getSupabase()
-    .from('commander_venue_settings')
-    .select('desk_customization')
-    .eq('venue_id', venueId)
-    .maybeSingle();
-  if (error) {
-    console.error('[cashier] dual custody threshold lookup error:', error.message || error);
-    res.status(503).json({
-      success: false,
-      code: 'DUAL_CUSTODY_CHECK_UNAVAILABLE',
-      error: 'Could Not Read The Dual Custody Threshold, Try Again',
-    });
-    return true;
-  }
-  const stored = Number(row?.desk_customization?.tc_config?.dual_custody_threshold);
-  const threshold = Number.isFinite(stored) && stored >= 0 ? stored : DEFAULT_DUAL_CUSTODY_THRESHOLD;
-  if (!((Number(amount) || 0) > threshold)) return false;
-  if (hasRole(actorStaff, MANAGER_ROLES)) return false;
-  res.status(403).json({
-    success: false,
-    code: 'MANAGER_APPROVAL_REQUIRED',
-    error: `Manager Or Owner PIN Required For ${what} Over ${threshold}`,
-  });
-  return true;
+// The rule itself moved to src/lib/commander/dualCustody.js (lane CMD-C) so the
+// tournament routes apply the same one. This wrapper keeps the call sites here
+// unchanged.
+export { DEFAULT_DUAL_CUSTODY_THRESHOLD };
+function refuseWithoutDualCustody(res, args) {
+  return sharedRefuseWithoutDualCustody(getSupabase(), res, args);
 }
 
 async function handlePatch(req, res, staff) {

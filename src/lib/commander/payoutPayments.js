@@ -118,7 +118,7 @@ export function isPayable(row) {
  *
  * @returns {Promise<{ ok:boolean, data?:object, code?:string, message?:string }>}
  */
-export async function payTournamentEntry({ tournamentId, entryId, amount, paymentMethod, notes, force }) {
+export async function payTournamentEntry({ tournamentId, entryId, amount, paymentMethod, notes, force, overrideSession }) {
   if (!tournamentId || !entryId) {
     return { ok: false, code: 'VALIDATION_ERROR', message: 'Tournament And Entry Are Both Required.' };
   }
@@ -128,6 +128,9 @@ export async function payTournamentEntry({ tournamentId, entryId, amount, paymen
   if (paymentMethod) body.payment_method = paymentMethod;
   if (notes) body.notes = notes;
   if (force) body.force = true;
+  // A manager's PIN-verified session, when the route asked for one (re-paying
+  // voids the earlier payment, which is dual custody above the room's threshold).
+  if (overrideSession && overrideSession.sig) body.override_staff_session = overrideSession;
 
   try {
     const res = await commanderFetch(
@@ -152,7 +155,7 @@ export async function payTournamentEntry({ tournamentId, entryId, amount, paymen
  * Reverse a payment. Voids the cash row and puts the entry back on the unpaid
  * list. For a mis-click at the window, not for a refund.
  */
-export async function voidTournamentEntryPayment({ tournamentId, entryId, reason }) {
+export async function voidTournamentEntryPayment({ tournamentId, entryId, reason, overrideSession }) {
   if (!tournamentId || !entryId) {
     return { ok: false, code: 'VALIDATION_ERROR', message: 'Tournament And Entry Are Both Required.' };
   }
@@ -162,7 +165,11 @@ export async function voidTournamentEntryPayment({ tournamentId, entryId, reason
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'void', ...(reason ? { reason } : {}) })
+        body: JSON.stringify({
+          action: 'void',
+          ...(reason ? { reason } : {}),
+          ...(overrideSession && overrideSession.sig ? { override_staff_session: overrideSession } : {})
+        })
       }
     );
     const json = await res.json().catch(() => null);

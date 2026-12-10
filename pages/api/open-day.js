@@ -14,6 +14,10 @@ import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 const OPEN_ROOM_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin'];
+// 2026-12-10 (lane CMD-C): who is sent the cage bank and the jackpot pools on
+// the checklist. The wizard that reads this sits on the dashboard every role
+// opens, and the route sent those figures to a dealer or security session.
+const OPEN_DAY_MONEY_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin', 'cashier'];
 const DEVICE_ONLINE_WINDOW_MS = 2 * 60 * 1000;
 const MAX_OPENING_BANK = 10000000;
 
@@ -538,6 +542,14 @@ async function handleGet(req, res, staff) {
     status: recordedAmount !== null ? 'recorded' : 'pending',
   };
 
+  const seesMoney = OPEN_DAY_MONEY_ROLES.includes(String(staff.role || '').toLowerCase());
+  const visibleLastOpenDay = seesMoney || !lastOpenDay
+    ? lastOpenDay
+    : (({ opening_bank: _bank, ...rest }) => rest)(lastOpenDay);
+  const visibleBankStatus = seesMoney
+    ? openingBankStatus
+    : { ...openingBankStatus, amount: null, suggested_amount: null };
+
   return res.status(200).json({
     success: true,
     data: {
@@ -547,15 +559,15 @@ async function handleGet(req, res, staff) {
       room_open: roomOpen,
       room_status: roomStatus,
       already_opened_today: alreadyOpenedToday,
-      last_open_day: lastOpenDay,
-      opening_bank_status: openingBankStatus,
+      last_open_day: visibleLastOpenDay,
+      opening_bank_status: visibleBankStatus,
       active_presets: activePresets,
       devices_online: devicesOnline,
       devices_total: devicesTotal,
       devices,
       active_promotions_count: activePromotions.length,
       active_promotions: activePromotions,
-      jackpot_pools: jackpotPools,
+      jackpot_pools: seesMoney ? jackpotPools : null,
       clocked_in_staff_count: clockedInStaff.length,
       clocked_in_staff: clockedInStaff,
     },

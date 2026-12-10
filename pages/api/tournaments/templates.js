@@ -11,6 +11,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -37,6 +38,9 @@ export default async function handler(req, res) {
     }
 
       const _g = await guardStaff(req, res); if (!_g) return;
+      // 2026-12-10 (lane CMD-C): directing an event is for the Tournament Director roles the screens allow
+      // (owner, manager, dual rate, floor). This route answered any staff session.
+      if (req.method !== 'GET' && denyNonDirector(res, _g)) return;
 
       if (req.method === 'GET') return listTemplates(req, res, _g);
       if (req.method === 'POST') return createTemplate(req, res, _g);

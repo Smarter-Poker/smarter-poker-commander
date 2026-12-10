@@ -78,6 +78,7 @@ import {
 import { isSameVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../../../src/lib/commander/roleGuard';
+import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../../../src/lib/commander/dualCustody';
 
 let _supabase = null;
 function getSupabase() {
@@ -271,6 +272,47 @@ async function loadPayRows(tournamentId, entryId) {
   return { rows: data || [], error: null };
 }
 
+/**
+ * 2026-12-10 (lane CMD-C). Voiding a prize payment is voiding cage money, and
+ * the cage route asks for a manager above the room's Dual Custody Threshold.
+ * These routes did not: a floor or cashier session could void a paid prize of
+ * any size (a void here, or a forced re-pay, which voids the earlier row).
+ * Same rule, same function. The person judged is the PIN override when the
+ * pay sheet sends one, otherwise the session on the device.
+ *
+ * Returns { actor } to carry on, or null when it has answered.
+ */
+async function approveCashRowVoid(req, res, staff, tournament, row, what) {
+  const approving = await resolveApprovingStaff(req, staff);
+  if (approving.error) {
+    res.status(approving.error.status).json({
+      success: false,
+      error: { code: 'INVALID_OVERRIDE', message: approving.error.message }
+    });
+    return null;
+  }
+  const refusal = {
+    statusCode: 200,
+    body: null,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; }
+  };
+  if (row && await refuseWithoutDualCustody(getSupabase(), refusal, {
+    venueId: tournament.venue_id, amount: row.amount, actorStaff: approving.staff, what
+  })) {
+    // Same codes as the cage route, in this route's error shape.
+    res.status(refusal.statusCode).json({
+      success: false,
+      error: {
+        code: refusal.body?.code || 'MANAGER_APPROVAL_REQUIRED',
+        message: refusal.body?.error || 'Manager Approval Required'
+      }
+    });
+    return null;
+  }
+  return { actor: approving.staff };
+}
+
 /** The one live (non-voided) payout row, if there is one. */
 function liveRow(rows) {
   return (rows || []).find(r => !r.voided_at && r.type === 'cash_out') || null;
@@ -375,11 +417,14 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   // payouts for one place, not even for the moment between the two writes.
   let voidedPrior = null;
   if (existing && force) {
+    const approved = await approveCashRowVoid(req, res, staff, tournament, existing, 'Re-Paying A Prize');
+    if (!approved) return;
+    const voidActor = approved.actor;
     const { data: voided, error: voidErr } = await getSupabase()
       .from('commander_cash_transactions')
       .update({
         voided_at: new Date().toISOString(),
-        voided_by: staff.id || null,
+        voided_by: (voidActor && voidActor.id) || staff.id || null,
         void_reason: `Superseded By A Corrected Payout${staffNote ? `: ${staffNote}` : ''}`
       })
       .eq('id', existing.id)
@@ -606,13 +651,17 @@ async function voidPayment(req, res, { tournament, entry }, staff) {
     });
   }
 
+  const approved = await approveCashRowVoid(req, res, staff, tournament, existing, 'Voiding A Prize Payment');
+  if (!approved) return;
+  const voidActor = approved.actor;
+
   let voidedTransaction = null;
   if (existing) {
     const { data: voided, error: voidErr } = await getSupabase()
       .from('commander_cash_transactions')
       .update({
         voided_at: new Date().toISOString(),
-        voided_by: staff.id || null,
+        voided_by: (voidActor && voidActor.id) || staff.id || null,
         void_reason: reason
       })
       .eq('id', existing.id)

@@ -11,6 +11,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -44,6 +45,9 @@ export default async function handler(req, res) {
     // (rebuy/addon p_processed_by), which would silently become undefined.
     // guardStaff always returns the staff row or ends the request.
     const _g = await guardStaff(req, res); if (!_g) return;
+    // 2026-12-10 (lane CMD-C): directing an event is for the Tournament Director roles the screens allow
+    // (owner, manager, dual rate, floor). This route answered any staff session.
+    if (denyNonDirector(res, _g)) return;
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'POST') {
@@ -74,7 +78,8 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Message Text Required' } });
       }
 
-      const msgType = type || 'announcement'; // announcement, alert, info, break_table, hand_for_hand
+      // The type goes onto every public clock screen; it is one short word, not whatever was sent.
+      const msgType = (typeof type === 'string' && /^[a-z_]{1,32}$/.test(type)) ? type : 'announcement'; // announcement, alert, info, break_table, hand_for_hand
       const duration = Math.min(3600, Math.max(5, Number(duration_seconds) || 30));
 
       // Store message in clock state so display screens can read it
