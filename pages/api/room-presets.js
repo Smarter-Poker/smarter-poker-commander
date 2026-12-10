@@ -16,6 +16,7 @@ import { businessDateKey, zonedTimeToDate } from '../../src/lib/commander/busine
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { hasRecordedRoomOpening, OPEN_DAY_REQUIRED } from '../../src/lib/commander/roomOpening';
 
 let _supabase = null;
 function getSupabase() {
@@ -132,6 +133,17 @@ export default async function handler(req, res) {
           }
 
           const preset = normalizePreset(rawPreset);
+          // Launching a preset must not bypass the opening-bank record or
+          // undo an explicit close. Open Day already supports a chosen preset.
+          if (preset.tables.length > 0 || preset.tournaments.length > 0) {
+            const { data: room, error: roomError } = await supabase
+              .from('commander_venue_settings').select('room_open, desk_customization')
+              .eq('venue_id', venueId).maybeSingle();
+            if (roomError) return res.status(500).json({ success: false, error: 'Failed To Load Room Opening' });
+            if (room?.room_open !== true || !hasRecordedRoomOpening(room)) {
+              return res.status(409).json(OPEN_DAY_REQUIRED);
+            }
+          }
           const results = {
             tables_requested: 0,
             games_opened: 0,
@@ -349,18 +361,6 @@ export default async function handler(req, res) {
                 results.tournaments_created++;
               }
             }
-          }
-
-          // Mark room open when tables or tournaments launched
-          if (results.games_opened > 0 || results.tournaments_created > 0) {
-            noteWrite(await supabase
-              .from('commander_venue_settings')
-              .upsert({
-                venue_id: venueId,
-                room_open: true,
-                updated_at: new Date().toISOString(),
-                updated_by: staffUserId,
-              }, { onConflict: 'venue_id' }), 'room-presets:commander_venue_settings.upsert');
           }
 
           // Update last_applied_at

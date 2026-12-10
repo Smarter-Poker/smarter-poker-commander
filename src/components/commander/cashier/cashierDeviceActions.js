@@ -4,6 +4,19 @@
  * (which most cages never touch) stays out of the page's first load.
  */
 
+export function extractQrCodeValue(raw) {
+  const trimmed = String(raw || '').trim();
+  const match = trimmed.match(/\/check-in\/([^/?#]+)/i);
+  if (match && match[1]) {
+    try {
+      return decodeURIComponent(match[1]).trim();
+    } catch {
+      return match[1].trim();
+    }
+  }
+  return trimmed;
+}
+
 export async function toggleNfcTap({ nfcListening, stopNfcRef, setNfcListening, setMessage, setShowPlayerSearch, handleScanResult }) {
   if (nfcListening) {
     if (stopNfcRef.current) {

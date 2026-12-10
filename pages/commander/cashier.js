@@ -140,19 +140,6 @@ function buildStaffOverrideHeaders(staff) {
   return headers;
 }
 
-function extractQrCodeValue(raw) {
-  const trimmed = String(raw || '').trim();
-  const match = trimmed.match(/\/check-in\/([^/?#]+)/i);
-  if (match && match[1]) {
-    try {
-      return decodeURIComponent(match[1]).trim();
-    } catch {
-      return match[1].trim();
-    }
-  }
-  return trimmed;
-}
-
 export default function Cashier() {
   const router = useRouter();
   const venueTimeZone = useVenueTimeZone();
@@ -695,9 +682,10 @@ export default function Cashier() {
 
   const handleScanResult = async (qrData) => {
     stopScan();
-    const code = extractQrCodeValue(qrData);
-    if (!code) return;
     try {
+      const { extractQrCodeValue } = await loadCashierDeviceActions();
+      const code = extractQrCodeValue(qrData);
+      if (!code) return;
       const scanRes = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

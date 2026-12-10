@@ -102,7 +102,9 @@ describe('Wave 5B — Room Presets P0 Fixes & P1 Upgrades', () => {
     expect(api).toContain('current_game_id: createdGame.id');
     expect(api).toContain('businessDateKey');
     expect(api).toContain('zonedTimeToDate');
-    expect(api).toContain('room_open: true');
+    expect(api).toContain('hasRecordedRoomOpening(room)');
+    expect(api).toContain('OPEN_DAY_REQUIRED');
+    expect(api).not.toContain('room_open: true');
   });
 
   it('RP-P1: includes Physical Table Mapping, Pre-Launch Conflict Diff, Capture Live Floor, and Clone Preset', () => {
