@@ -32,7 +32,7 @@ export function createMemoryDb(seed = {}) {
   installTournamentPayouts(db);
 
   const matches = (row, filters) => filters.every(([kind, col, val]) => {
-    const cell = row[col];
+    const cell = typeof col === 'string' && col.startsWith('metadata->>') ? row.metadata?.[col.slice(11)] : row[col];
     if (kind === 'eq') return cell !== null && cell !== undefined && String(cell) === String(val);
     if (kind === 'neq') return String(cell) !== String(val);
     if (kind === 'ilike') return typeof cell === 'string' && cell.toLowerCase() === String(val).toLowerCase();
@@ -40,12 +40,14 @@ export function createMemoryDb(seed = {}) {
     if (kind === 'is') return val === null ? (cell === null || cell === undefined) : cell === val;
     if (kind === 'gt') return cell > val;
     if (kind === 'gte') return cell >= val;
+    if (kind === 'lte') return cell != null && cell <= val;
     if (kind === 'lt') return cell < val;
     if (kind === 'or') {
       return String(col).split(',').some((part) => {
         const [c, op, ...rest] = part.split('.');
         const v = rest.join('.');
         if (op === 'eq') return String(row[c]) === v;
+        if (op === 'gt') return row[c] != null && row[c] > v;
         if (op === 'is' && v === 'null') return row[c] === null || row[c] === undefined;
         return false;
       });
@@ -113,6 +115,7 @@ export function createMemoryDb(seed = {}) {
       or(v) { ctx.filters.push(['or', v]); return b; },
       gt(c, v) { ctx.filters.push(['gt', c, v]); return b; },
       gte(c, v) { ctx.filters.push(['gte', c, v]); return b; },
+      lte(c, v) { ctx.filters.push(['lte', c, v]); return b; },
       lt(c, v) { ctx.filters.push(['lt', c, v]); return b; },
       order() { return b; },
       limit(n) { ctx.limit = n; return b; },

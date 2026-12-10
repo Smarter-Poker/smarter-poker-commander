@@ -69,3 +69,12 @@ describe('POST /api/notifications/send', () => {
     });
   }
 });
+
+it('keeps waitlist SMS retries on the current seat call', async () => {
+  harness.db.tables.commander_notifications.push({ id:'seat-text', venue_id:12, notification_type:'called_for_seat',
+    channel:'sms', status:'failed', metadata:{waitlist_id:'w-1'} });
+  const result = await call(send,{method:'POST',headers:await staffHeader(FLOOR),body:{retry_notification_id:'seat-text'}});
+  expect(result.statusCode).toBe(409);
+  expect(result.body.error.code).toBe('USE_WAITLIST_DESK');
+  expect(harness.db.tables.commander_notifications[0].status).toBe('failed');
+});

@@ -2,6 +2,7 @@
  * Pass on Waitlist API
  * POST /api/commander/waitlist/:id/pass
  */
+import { deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../../../src/lib/commander/waitlistDeadline';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -72,6 +73,7 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, staff, entry, 'Waitlist Entry')) return;
 
       // Reject terminal statuses so seated/no_show/cancelled entries cannot be resurrected
+      if (deadlineElapsed(entry)) return waitlistChanged(res);
       const entryStatus = entry.status ?? 'waiting';
       if (!['waiting', 'called'].includes(entryStatus)) {
         return res.status(400).json({
@@ -110,7 +112,7 @@ export default async function handler(req, res) {
       } catch { /* use fallback */ }
 
       // Set status back to waiting, move to bottom position
-      const { data: updated, error } = await getSupabase()
+      const { data: updated, error } = await matchWaitlistVersion(getSupabase()
         .from('commander_waitlist')
         .update({
           last_called_at: new Date().toISOString(),
@@ -118,10 +120,11 @@ export default async function handler(req, res) {
           pass_count: newPassCount,
           position: newPosition
         })
-        .eq('id', id)
+        .eq('id', id), entry)
         .select()
         .maybeSingle();
 
+      if (error?.message === 'WAITLIST_DEADLINE_ELAPSED' || (!updated && !error)) return waitlistChanged(res);
       if (error) throw error;
 
       // Audit log

@@ -12,6 +12,7 @@
  *
  * Auth: PUBLIC (player self-service scoped strictly by unguessable waitlist UUID + venue_id)
  */
+import { waitlistDeadline, deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../../src/lib/commander/waitlistDeadline';
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -25,7 +26,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const DEFAULT_GEOFENCE_METERS = 400;
 const EXTENSION_MINUTES = 15;
 const EXTENDED_MARKER = '[Extended +15m]';
-const TERMINAL_STATUSES = new Set(['seated', 'cancelled', 'removed', 'no_show', 'expired']);
+const TERMINAL_STATUSES = new Set(['seated', 'passed', 'cancelled', 'removed', 'no_show', 'expired']);
 
 let _supabase = null;
 function getSupabase() {
@@ -170,7 +171,7 @@ export function computeArrivalReliability(rows = []) {
 }
 
 // Auth: PUBLIC
-export default async function handler(req, res) {
+export default async function handler(req, res, { writeLimitApplied = false } = {}) {
   res.setHeader('Cache-Control', 'private, no-store');
   const timer = createServerTimer(res);
 
@@ -184,7 +185,7 @@ export default async function handler(req, res) {
       });
     }
 
-    if (!applyRateLimit(req, res, LIMITS.write)) return;
+    if (!writeLimitApplied && !applyRateLimit(req, res, LIMITS.write)) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const waitlistId = String(body.waitlist_id || body.entry_id || '').trim();
@@ -220,7 +221,7 @@ export default async function handler(req, res) {
 
     const { data: entry, error: entryErr } = await supabase
       .from('commander_waitlist')
-      .select('id, venue_id, player_id, player_name, player_phone, status, signup_method, checked_in_at, estimated_wait_minutes, notes')
+      .select('id, venue_id, player_id, player_name, player_phone, status, signup_method, checked_in_at, estimated_wait_minutes, notes, hold_expires_at, call_expires_at, arrival_extension_used, last_called_at, call_count')
       .eq('id', waitlistId)
       .maybeSingle();
 
@@ -251,6 +252,7 @@ export default async function handler(req, res) {
     }
 
     const currentStatus = String(entry.status || '').toLowerCase();
+    if (deadlineElapsed(entry)) return waitlistChanged(res);
     if (TERMINAL_STATUSES.has(currentStatus)) {
       timer.flush();
       return res.status(409).json({
@@ -321,7 +323,7 @@ export default async function handler(req, res) {
     const nowIso = new Date(nowMs).toISOString();
 
     if (action === 'extend') {
-      if (existingNotes.includes(EXTENDED_MARKER)) {
+      if (entry.arrival_extension_used || existingNotes.includes(EXTENDED_MARKER)) {
         timer.flush();
         return res.status(409).json({
           success: false,
@@ -336,26 +338,27 @@ export default async function handler(req, res) {
         });
       }
 
-      const holdExpiresAt = new Date(nowMs + EXTENSION_MINUTES * 60 * 1000).toISOString();
+      const deadline = waitlistDeadline(entry);
+      if (!deadline || entry.checked_in_at) return waitlistChanged(res);
+      const deadlineColumn = entry.status === 'called' ? 'call_expires_at' : 'hold_expires_at';
+      const holdExpiresAt = new Date(Date.parse(deadline) + EXTENSION_MINUTES * 60000).toISOString();
       const nextNotes = existingNotes
         ? `${existingNotes} [On My Way +15m] ${EXTENDED_MARKER}`
         : `[On My Way +15m] ${EXTENDED_MARKER}`;
-      const nextEstimatedWait = Math.max(
-        EXTENSION_MINUTES,
-        (Number(entry.estimated_wait_minutes) || 0) + EXTENSION_MINUTES
-      );
 
-      const { data: updated, error: extErr } = await supabase
+      const { data: updated, error: extErr } = await matchWaitlistVersion(supabase
         .from('commander_waitlist')
         .update({
           notes: nextNotes,
-          estimated_wait_minutes: nextEstimatedWait,
+          [deadlineColumn]: holdExpiresAt,
+          arrival_extension_used: true,
         })
         .eq('id', entry.id)
-        .eq('venue_id', venueId)
-        .select('id, venue_id, status, signup_method, checked_in_at, estimated_wait_minutes, notes')
+        .eq('venue_id', venueId).eq('arrival_extension_used', false).is('checked_in_at', null), entry)
+        .select('id, venue_id, status, signup_method, checked_in_at, estimated_wait_minutes, notes, hold_expires_at, call_expires_at, arrival_extension_used, last_called_at, call_count')
         .maybeSingle();
 
+      if (extErr?.message === 'WAITLIST_DEADLINE_ELAPSED' || (!extErr && !updated)) return waitlistChanged(res);
       if (extErr) {
         console.error('[waitlist/checkin] Extend update error:', extErr.message || extErr);
         timer.flush();
@@ -372,7 +375,9 @@ export default async function handler(req, res) {
           action: 'extend',
           entry: updated || entry,
           extended_minutes: EXTENSION_MINUTES,
-          hold_expires_at: holdExpiresAt,
+          hold_expires_at: updated.hold_expires_at || null,
+          call_expires_at: updated.call_expires_at || null,
+          arrival_extension_used: true,
           extensions_remaining: 0,
           reliability,
         },
@@ -486,7 +491,7 @@ export default async function handler(req, res) {
       ? 'checked_in'
       : entry.signup_method;
 
-    const { data: checkedInEntry, error: updErr } = await supabase
+    const { data: checkedInEntry, error: updErr } = await matchWaitlistVersion(supabase
       .from('commander_waitlist')
       .update({
         checked_in_at: entry.checked_in_at || nowIso,
@@ -494,10 +499,11 @@ export default async function handler(req, res) {
         notes: nextNotes,
       })
       .eq('id', entry.id)
-      .eq('venue_id', venueId)
+      .eq('venue_id', venueId), entry)
       .select('id, venue_id, status, signup_method, checked_in_at, notes')
       .maybeSingle();
 
+    if (updErr?.message === 'WAITLIST_DEADLINE_ELAPSED' || (!updErr && !checkedInEntry)) return waitlistChanged(res);
     if (updErr) {
       console.error('[waitlist/checkin] Check-in update error:', updErr.message || updErr);
       timer.flush();

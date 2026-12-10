@@ -27,6 +27,7 @@ import {
 } from '@smarter-poker/commander-shared/lib/commander/pokerVenuesSchema';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
+import { hasPublicWaitlist } from '../../src/lib/commander/publicWaitlistAccess';
 import { restrictSettingsRoomOpening } from '../../src/lib/commander/roomOpening';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
@@ -38,7 +39,7 @@ function venueProfileForDesk(row, venueId) {
     ...formatVenueProfile(row ? profile : null, venueId),
     // Only the listed room owns this public waiting list. A retired alias
     // must never direct a player to join using the old venue ID.
-    public_waitlist_available: is_active === true && is_suppressed !== true && canonical_venue_id == null,
+    public_waitlist_available: hasPublicWaitlist(row),
   };
 }
 

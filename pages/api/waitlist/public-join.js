@@ -8,6 +8,8 @@
  *
  * Also: expires overdue remote arrival holds (src/lib/commander/remoteHold) on each call.
  */
+import { expireSeatCalls } from '../../../src/lib/commander/waitlistTimeout';
+import { hasPublicWaitlist, mobileGameKey, mobileWaitlistAccess } from '../../../src/lib/commander/publicWaitlistAccess';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
@@ -17,7 +19,7 @@ import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
 import { expireRemoteHolds, loadRemoteHoldMinutes } from '../../../src/lib/commander/remoteHold';
-import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
+import { WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -121,16 +123,11 @@ export default async function handler(req, res) {
           // Verify venue exists and has Commander enabled
           const { data: venue, error: venueError } = await getSupabase()
               .from('poker_venues')
-              .select('id, commander_enabled, name')
+              .select('id, commander_enabled, name, is_active, is_suppressed, canonical_venue_id')
               .eq('id', venue_id)
               .maybeSingle();
 
-          // One arrival-hold rule for every remote sign-up (QA wave 2 A24):
-          // the room's call_in_hold_minutes, else 60. The desk, TVs and the
-          // status page draw and expire the same hold.
-          const callInWindowMinutes = await loadRemoteHoldMinutes(getSupabase(), venue_id);
-
-          if (venueError || !venue) {
+          if (venueError || !hasPublicWaitlist(venue)) {
               return res.status(404).json({
                   success: false,
                   error: { code: 'NOT_FOUND', message: 'Venue Not Found' }
@@ -143,6 +140,11 @@ export default async function handler(req, res) {
                   error: { code: 'VENUE_NOT_COMMANDER', message: 'Venue Is Not Using Commander' }
               });
           }
+
+          // One arrival-hold rule for every remote sign-up (QA wave 2 A24):
+          // the room's call_in_hold_minutes, else 60. The desk, TVs and the
+          // status page draw and expire the same hold.
+          const callInWindowMinutes = await loadRemoteHoldMinutes(getSupabase(), venue_id);
 
           // Expire overdue remote holds (stored as passed, restorable from
           // Waitlist History) instead of hard-deleting web entries.
@@ -192,6 +194,9 @@ export default async function handler(req, res) {
               });
           }
 
+          // Release this account's expired call before testing for an active duplicate.
+          await expireSeatCalls(getSupabase(), venue_id, { playerId: user.id });
+
           // Fetch existing active waitlist rows for this player at this venue once
           const { data: existingRows, error: existingErr } = await getSupabase()
               .from('commander_waitlist')
@@ -209,17 +214,23 @@ export default async function handler(req, res) {
           }
 
           // The room's "Max Waitlist Size" setting (wave-2 QA D-8).
-          const cap = await waitlistCapacity(getSupabase(), venue_id);
-          if (cap.full) {
+          const alreadyListed = new Set((existingRows || []).map(mobileGameKey));
+          const placesNeeded = new Set(requestedGames.map(mobileGameKey).filter(key => !alreadyListed.has(key))).size;
+          const access = await mobileWaitlistAccess(getSupabase(), venue, callInWindowMinutes, undefined, placesNeeded);
+          if (access.mobile_waitlist_reason === 'full') {
+              return res.status(409).json({ success: false, error: { code: 'WAITLIST_FULL', message: WAITLIST_FULL_MESSAGE } });
+          }
+          const offered = new Set(access.mobile_games.map(mobileGameKey));
+          if (access.mobile_waitlist_mode !== 'join' || requestedGames.some(game => !offered.has(mobileGameKey(game)))) {
               return res.status(409).json({
                   success: false,
-                  error: { code: 'WAITLIST_FULL', message: WAITLIST_FULL_MESSAGE }
+                  error: { code: 'GAME_UNAVAILABLE', message: 'This Game Is Not Accepting Mobile Joins. Please See The Desk.' }
               });
           }
 
           const joinedEntries = [];
           const skippedDuplicates = [];
-          const callInExpiresAt = new Date(Date.now() + callInWindowMinutes * 60 * 1000).toISOString();
+          const failedGames = [];
 
           for (const target of requestedGames) {
               const { game_type, stakes } = target;
@@ -285,7 +296,7 @@ export default async function handler(req, res) {
                   .select()
                   .maybeSingle();
 
-              if (insertError) {
+              if (insertError || !insertedEntry?.id) {
                   console.warn('Public waitlist join insert error:', insertError);
                   if (requestedGames.length === 1) {
                       return res.status(500).json({
@@ -293,6 +304,7 @@ export default async function handler(req, res) {
                           error: { code: 'DATABASE_ERROR', message: 'Failed To Join Waitlist' }
                       });
                   }
+                  failedGames.push({ game_type, stakes, code: 'DATABASE_ERROR' });
                   continue;
               }
               joinedEntries.push({
@@ -302,6 +314,12 @@ export default async function handler(req, res) {
               });
           }
 
+          if (joinedEntries.length === 0 && failedGames.length) {
+              return res.status(500).json({
+                  success: false, data: { failed_games: failedGames, skipped_duplicates: skippedDuplicates },
+                  error: { code: 'DATABASE_ERROR', message: 'Failed To Join Waitlist' }
+              });
+          }
           if (joinedEntries.length === 0) {
               return res.status(400).json({
                   success: false,
@@ -311,6 +329,7 @@ export default async function handler(req, res) {
 
           const primary = joinedEntries[0];
           const entry = primary.entry;
+          const callInExpiresAt = entry?.hold_expires_at || null;
           const position = primary.position;
           const estimated_wait_minutes = primary.estimated_wait;
 
@@ -391,6 +410,7 @@ export default async function handler(req, res) {
                   status_token: entry?.id ? signWaitlistSelfToken(entry.id) : null,
                   entries: joinedEntries.map((j) => j.entry),
                   skipped_duplicates: skippedDuplicates,
+                  failed_games: failedGames,
                   position,
                   estimated_wait: estimated_wait_minutes,
                   call_in_window_minutes: callInWindowMinutes,

@@ -50,7 +50,7 @@
 .footer { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px 16px; padding: 7px 14px; border-top: 1px solid var(--edge); }
 .footer p { margin: 0; overflow-wrap: anywhere; font-size: clamp(18px, 1.65vw, 34px); line-height: 1.25; font-weight: 650; }
 .join { grid-column: 2; justify-self: end; align-self: end; display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: clamp(16px, 1.25vw, 24px); color: var(--accent); }
-.join img { display: block; width: clamp(88px, 10vh, 148px); height: auto; aspect-ratio: 1; background: white; image-rendering: pixelated; }
+.join svg { display: block; width: clamp(88px, 10vh, 148px); height: auto; aspect-ratio: 1; background: white; image-rendering: pixelated; }
 @media (max-width: 559px) {
   .header { padding: 8px 12px; gap: 6px 12px; }
   .logo { height: 30px; }

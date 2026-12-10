@@ -31,7 +31,9 @@ export function remoteHoldMinutes(settingsRow) {
 
 /** ISO time the hold ends, or null when the entry holds nothing. */
 export function remoteHoldExpiresAt(entry, holdMinutes) {
-  if (!entry || entry.status !== 'waiting' || entry.checked_in_at || !entry.created_at) return null;
+  if (!entry || entry.status !== 'waiting' || entry.checked_in_at) return null;
+  if (entry.hold_expires_at) return entry.hold_expires_at;
+  if (!entry.created_at) return null;
   if (!REMOTE_SOURCES.has(entrySource(entry))) return null;
   const t = new Date(entry.created_at).getTime();
   if (!Number.isFinite(t)) return null;
@@ -68,11 +70,11 @@ export async function expireRemoteHolds(supabase, venueId, nowMs = Date.now()) {
     const holdMinutes = await loadRemoteHoldMinutes(supabase, venueId);
     const { data: rows, error } = await supabase
       .from('commander_waitlist')
-      .select('id, status, signup_method, notes, created_at, checked_in_at')
+      .select('id, status, signup_method, notes, created_at, checked_in_at, hold_expires_at')
       .eq('venue_id', venueId)
       .eq('status', 'waiting')
       .is('checked_in_at', null)
-      .lt('created_at', new Date(nowMs - holdMinutes * 60000).toISOString())
+      .lte('hold_expires_at', new Date(nowMs).toISOString())
       .limit(200);
     if (error) return { expiredIds: [], holdMinutes };
     const overdue = (rows || []).filter((r) => {
@@ -82,13 +84,15 @@ export async function expireRemoteHolds(supabase, venueId, nowMs = Date.now()) {
     const expiredIds = [];
     for (const r of overdue) {
       const notes = typeof r.notes === 'string' && r.notes.trim() ? `${r.notes.trim()} ${HOLD_EXPIRED_NOTE}` : HOLD_EXPIRED_NOTE;
-      const { data: done } = await supabase
+      const write = supabase
         .from('commander_waitlist')
         .update({ status: 'passed', notes })
         .eq('id', r.id)
         .eq('status', 'waiting')
         .is('checked_in_at', null)
-        .select('id');
+        .eq('venue_id', venueId)
+        .eq('hold_expires_at', r.hold_expires_at);
+      const { data: done } = await (r.notes == null ? write.is('notes', null) : write.eq('notes', r.notes)).select('id');
       if (done && done.length) expiredIds.push(r.id);
     }
     return { expiredIds, holdMinutes };

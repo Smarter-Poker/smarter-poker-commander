@@ -34,6 +34,7 @@ import ClubArenaTableFelt, {
   clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass,
   SEAT_BOX_CLASS, SEAT_BOX_STYLE
 } from '../../../src/components/commander/shared/ClubArenaTable';
+import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData } from '../../../src/lib/commander/apiShape';
 import { groupWaitMinutes } from '../../../src/lib/commander/waitEstimate';
 
@@ -219,6 +220,32 @@ function formatCountdownMMSS(remainingMs) {
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
 
+const SMS_LABELS = {
+  sent: 'Text Sent', delivered: 'Text Delivered', failed: 'Text Failed',
+  pending: 'Text Pending', unknown: 'Text Status Unknown', no_phone: 'No Phone On File',
+  not_sent: 'Text Not Sent', suppressed: 'Text Suppressed',
+};
+
+function roomTime(iso) {
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+// Only the countdown subscribes to seconds; the board regroups on data or deadline changes.
+function CallClock({ expiresAt }) {
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    setNow(Date.now());
+    const interval = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, []);
+  const remaining = Date.parse(expiresAt) - now;
+  return <time dateTime={expiresAt}>Hold Until {roomTime(expiresAt)} · {now ? formatCountdownMMSS(remaining) : "..."}</time>;
+}
+
+function signupGameLabel(entry) {
+  return [entry.game_type, entry.stakes].filter(Boolean).join(' ');
+}
+
 export default function WaitlistDesk() {
   const router = useRouter();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
@@ -248,7 +275,14 @@ export default function WaitlistDesk() {
   const [preferenceCount, setPreferenceCount] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
   const [custom, setCustom] = useState(DEFAULT_CUSTOM);
-  const [callTimeoutMinutes, setCallTimeoutMinutes] = useState(10);
+  const [holdMinutes, setHoldMinutes] = useState(null);
+  const [venueProfile, setVenueProfile] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [online, setOnline] = useState(true);
+  const [stale, setStale] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
+  const requestNumber = useRef(0);
+  const [nowMs, setNowMs] = useState(0);
   const [addGameType, setAddGameType] = useState('');
   const [editGame, setEditGame] = useState(null);
   const [showAddGame, setShowAddGame] = useState(false);
@@ -268,14 +302,6 @@ export default function WaitlistDesk() {
   const waitlistsRef = useRef({ desktop: [], mobile: [] });
   const modalOpen = Boolean(seatModal || showAddWalkIn || showAddGame || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
   const handleCallRef = useRef(null);
-
-  // Hydration-safe 1-second live clock for Call-In & Hold countdowns
-  const [nowMs, setNowMs] = useState(null);
-  useEffect(() => {
-    setNowMs(Date.now());
-    const iv = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(iv);
-  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -325,10 +351,7 @@ export default function WaitlistDesk() {
               ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS)
             }));
           }
-          const timeoutVal = Number(settingsPayload.call_timeout_minutes);
-          if (json.success && timeoutVal > 0) {
-            setCallTimeoutMinutes(timeoutVal);
-          }
+          if (json.success) setVenueProfile(settingsPayload.venue_profile || null);
         }
         if (gtRes) {
           const gtJson = await gtRes.json().catch(() => ({}));
@@ -394,21 +417,20 @@ export default function WaitlistDesk() {
     return { ok: false, error: `Upload Failed: ${extractApiError(json, `Request Failed (${res.status})`)}` };
   };
 
-  const callTimeoutRef = useRef(callTimeoutMinutes);
-  useEffect(() => { callTimeoutRef.current = callTimeoutMinutes; }, [callTimeoutMinutes]);
-
   const fetchData = useCallback(async (signal) => {
+    const request = ++requestNumber.current;
     try {
       const staffData = getStaffData();
       const vid = staffData?.venue_id || '';
-      if (!vid) {
+      if (!vid || !getStaffSession()) {
+        setAccessDenied(true);
         setLoading(false);
         return;
       }
       const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
       const [tabRes, wlRes, mmRes] = await Promise.all([
         commanderFetch(`/api/commander/tables?venue_id=${vid}`, fetchOpts).catch(() => null),
-        commanderFetch(`/api/commander/waitlist?venue_id=${vid}`, fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/waitlist?venue_id=${vid}&include_call_delivery=1`, fetchOpts).catch(() => null),
         commanderFetch(`/api/commander/games/must-move-status?venue_id=${vid}`, fetchOpts).catch(() => null)
       ]);
 
@@ -416,6 +438,18 @@ export default function WaitlistDesk() {
       const wlJson = wlRes ? await wlRes.json().catch(() => ({})) : { success: false };
       const mmJson = mmRes ? await mmRes.json().catch(() => ({})) : { success: false };
 
+      if (request !== requestNumber.current || fetchOpts.signal?.aborted) return;
+      if ([401, 403].includes(wlRes?.status)) {
+        setAccessDenied(true);
+        setWaitlists([]);
+        setTables([]);
+        setMustMoveData(null);
+        setSeatModal(null);
+        setSelectedPlayer(null);
+        setShowAddWalkIn(false);
+      } else if (wlRes?.ok && wlJson.success) {
+        setAccessDenied(false);
+      }
       if (!wlRes?.ok || !wlJson.success) {
         setLoadError(extractApiError(wlJson, 'Could Not Refresh The Waitlist.'));
       } else if (!tabRes?.ok || !tabJson.success) {
@@ -424,6 +458,8 @@ export default function WaitlistDesk() {
         setLoadError(extractApiError(mmJson, 'Could Not Refresh Must-Move Games.'));
       } else {
         setLoadError(null);
+        setUpdatedAt(new Date().toISOString());
+        setStale(false);
       }
 
       if (tabJson.success) {
@@ -438,48 +474,64 @@ export default function WaitlistDesk() {
       }
       if (wlJson.success) {
         const entries = Array.isArray(wlJson.data) ? wlJson.data : [];
-        const timeoutMs = Math.max(1, callTimeoutRef.current || 10) * 60 * 1000;
-        const now = Date.now();
-        // P0-8: Non-destructive auto-mark as no_show instead of hard-DELETE
-        const expiredCalled = entries.filter(e =>
-          e && e.status === 'called' && e.last_called_at &&
-          (now - new Date(e.last_called_at).getTime()) > timeoutMs
-        );
-        if (expiredCalled.length > 0) {
-          const expiredIds = new Set();
-          await Promise.all(expiredCalled.map(async e => {
-            const response = await commanderFetch(`/api/commander/waitlist/${e.id}`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ status: 'no_show' })
-            }).catch(() => null);
-            if (response?.ok && (await response.json().catch(() => null))?.success) expiredIds.add(e.id);
-          }));
-          if (expiredIds.size !== expiredCalled.length) setLoadError('Could Not Update An Expired Seat Call.');
-          setWaitlists(entries.filter(e => !expiredIds.has(e.id)));
-        } else {
-          setWaitlists(entries);
-        }
+        setWaitlists(entries);
+        setNowMs(Date.now());
+        setHoldMinutes(Number(wlJson.hold_minutes) > 0 ? Number(wlJson.hold_minutes) : null);
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (request === requestNumber.current && err?.name !== 'AbortError') {
         console.warn(err);
         setLoadError('Network Error Loading Waitlist Desk');
       }
     } finally {
-      setLoading(false);
+      if (request === requestNumber.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     fetchData(controller.signal);
+    const onNetwork = () => setOnline(navigator.onLine);
+    onNetwork();
+    window.addEventListener('online', onNetwork);
+    window.addEventListener('offline', onNetwork);
     const interval = setInterval(() => fetchData(controller.signal), 30000);
-    return () => { controller.abort(); clearInterval(interval); };
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+      window.removeEventListener('online', onNetwork);
+      window.removeEventListener('offline', onNetwork);
+    };
   }, [fetchData]);
 
   const [venueId] = useState(() => getVenueId());
-  useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games'] });
+  const publicAccess = usePublicWaitlistAccess(venueId, venueProfile);
+  const sync = useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games'] });
+
+  useEffect(() => {
+    const now = Date.now();
+    const deadlines = waitlists.map(row => Date.parse(row?.call_expires_at || row?.hold_expires_at)).filter(at => at > nowMs);
+    if (!deadlines.length) return;
+    const timer = setTimeout(() => {
+      setNowMs(Date.now());
+      fetchData();
+    }, Math.max(0, Math.min(...deadlines) - now));
+    return () => clearTimeout(timer);
+  }, [waitlists, nowMs, fetchData]);
+
+  useEffect(() => {
+    if (!updatedAt) return;
+    // Two missed 30-second reads make even a connected but unresponsive board stale.
+    const timeout = setTimeout(() => setStale(true), Math.max(0, Date.parse(updatedAt) + 60000 - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [updatedAt]);
+
+  useEffect(() => {
+    if (!seatModal) return;
+    const row = waitlists.find(entry => entry.id === seatModal.id);
+    const deadline = Date.parse(row?.call_expires_at || row?.hold_expires_at);
+    if (!row || deadline <= nowMs) setSeatModal(null);
+  }, [seatModal, waitlists, nowMs]);
 
   // Keyboard shortcuts: '/' Focus Search, 'Escape' Close Modals (reverting live settings preview)
   useEffect(() => {
@@ -503,7 +555,7 @@ export default function WaitlistDesk() {
         setShowMore(false);
         return;
       }
-      if (modalOpen || e.target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
+      if (accessDenied || modalOpen || e.target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === '/') {
@@ -526,17 +578,11 @@ export default function WaitlistDesk() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modalOpen]);
+  }, [modalOpen, accessDenied]);
 
   // ── ACTION HANDLERS (All parse JSON BEFORE checking !res.ok) ─────
   const handleCall = async (entry) => {
     if (actionLock) return;
-    if (!entry.player_phone) {
-      setToast({
-        type: 'error',
-        text: `${titleCase(entry.player_name || 'Player')} Has No Phone On File - Page Verbally`
-      });
-    }
     setActionLock(entry.id);
     setCallLoading(entry.id);
     setSelectedPlayer(null);
@@ -554,18 +600,11 @@ export default function WaitlistDesk() {
       }
       const callPayload = apiData(json);
       const nextCount = callPayload.call_count || ((entry.call_count || 0) + 1);
-      const isRecall = !!callPayload.is_recall;
       setWaitlists(prev => prev.map(e => e.id === entry.id
-        ? { ...e, status: 'called', call_count: nextCount, last_called_at: new Date().toISOString() }
+        ? { ...e, ...callPayload.entry, status: 'called', call_count: nextCount,
+            call_delivery: callPayload.call_delivery || { sms_status: entry.player_phone ? 'unknown' : 'no_phone' } }
         : e));
-      const notifCount = callPayload.notifications_sent || 0;
-      if (notifCount > 0) {
-        showBanner('sent', `${titleCase(entry.player_name)} ${isRecall ? 'Re-Called' : 'Called'} (${nextCount}x)`);
-      } else if (!entry.player_phone) {
-        showBanner('none', `${titleCase(entry.player_name)} Marked Called - Verbal Page Only`);
-      } else {
-        showBanner('sent', `${titleCase(entry.player_name)} Marked Called (${nextCount}x)`);
-      }
+      showBanner('sent', `${titleCase(entry.player_name)} Called`);
       playSeatCall();
       triggerAnnounceSeatReady(
         {
@@ -581,7 +620,8 @@ export default function WaitlistDesk() {
       busEmit.screenFlash('#1981EC', 300);
     } catch (err) {
       console.warn('Call error:', err);
-      showBanner('none', 'Network Error Calling Player');
+      showBanner('none', 'Seat Call Status Unconfirmed');
+      await fetchData();
     } finally {
       setCallLoading(null);
       setActionLock(null);
@@ -589,29 +629,49 @@ export default function WaitlistDesk() {
   };
   handleCallRef.current = handleCall;
 
+  const retryText = async (entry) => {
+    const delivery = entry.call_delivery;
+    if (actionLock || !delivery?.retryable || !delivery.retry_key) return;
+    setActionLock(entry.id);
+    const setRetryOutcome = status => setWaitlists(rows => rows.map(row => row.id === entry.id &&
+      row.call_delivery?.notification_id === delivery.notification_id
+      ? { ...row, call_delivery: { ...delivery, sms_status: status, retryable: false } } : row));
+    setRetryOutcome('pending');
+    try {
+      const res = await commanderFetch(`/api/commander/waitlist/${entry.id}/retry-text`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notification_id: delivery.notification_id, retry_key: delivery.retry_key }),
+      });
+      const json = await res.json().catch(() => ({}));
+      const status = res.ok && json.success ? apiData(json)?.sms_status : 'unknown';
+      setRetryOutcome(SMS_LABELS[status] ? status : 'unknown');
+      if (!res.ok || !json.success) showBanner('none', extractApiError(json, 'Could Not Retry Text'));
+    } catch {
+      setRetryOutcome('unknown');
+      showBanner('none', 'Text Retry Status Unknown');
+    } finally {
+      await fetchData();
+      setActionLock(null);
+    }
+  };
+
   const handleHoldExtend = async (entry, extraMinutes = 5) => {
-    if (actionLock) return;
+    if (actionLock || !entry.call_expires_at) return;
     setActionLock(entry.id);
     try {
-      // Shift last_called_at forward by exact extraMinutes without ever writing a future timestamp
-      const now = Date.now();
-      const timeoutMs = Math.max(1, callTimeoutMinutes || 10) * 60 * 1000;
-      const currentCalledMs = entry.last_called_at ? new Date(entry.last_called_at).getTime() : now;
-      const effectiveBaseMs = Number.isFinite(currentCalledMs)
-        ? Math.max(currentCalledMs, now - timeoutMs)
-        : (now - timeoutMs);
-      const shiftedIso = new Date(Math.min(now, effectiveBaseMs + extraMinutes * 60 * 1000)).toISOString();
       const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ last_called_at: shiftedIso })
+        body: JSON.stringify({ action: 'extend_call', expected_call_expires_at: entry.call_expires_at })
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
         showBanner('none', extractApiError(json, 'Failed To Extend Hold'));
+        await fetchData();
         return;
       }
-      setWaitlists(prev => prev.map(e => e.id === entry.id ? { ...e, last_called_at: shiftedIso } : e));
+      await fetchData();
       showBanner('sent', `Hold Extended +${extraMinutes}m For ${titleCase(entry.player_name)}`);
       broadcastChange('waitlist');
     } catch (err) {
@@ -702,16 +762,21 @@ export default function WaitlistDesk() {
         return;
       }
       const seatPayload = apiData(json);
-      const clearedOtherCount = Number(seatPayload.cleared_other_count) || 0;
-      setWaitlists(prev => prev.filter(e => e.id !== entry.id));
+      const otherLists = seatPayload.other_lists;
+      const removed = otherLists?.removed || [];
+      const remaining = otherLists?.remaining || [];
+      const removedIds = new Set([entry.id, ...removed.map(row => row.id)]);
+      setWaitlists(prev => prev.filter(row => !removedIds.has(row.id)));
       setSeatModal(null);
       setSelectedPlayer(null);
       busEmit.waitlistPlayerSeated(entry.player_name, tableNumber, seatNumber);
       busEmit.celebration('confetti');
-      const clearedSuffix = clearedOtherCount > 0
-        ? ` · Cleared ${clearedOtherCount} Other List${clearedOtherCount === 1 ? '' : 's'}`
-        : '';
-      showBanner('sent', `${titleCase(entry.player_name)} Seated At Table ${tableNumber} Seat ${seatNumber}${clearedSuffix}`);
+      const result = [`${titleCase(entry.player_name)} Seated At Table ${tableNumber} Seat ${seatNumber}`];
+      if (removed.length) result.push(`Removed From ${removed.map(signupGameLabel).join(', ')}`);
+      if (remaining.length) result.push(`Still On ${remaining.map(signupGameLabel).join(', ')}`);
+      if (!otherLists?.confirmed) result.push('Other Lists Unconfirmed');
+      if (otherLists?.confirmed && !removed.length && !remaining.length) result.push('No Other Lists');
+      showBanner('sent', result.join(' · '));
       await fetchData();
       broadcastChange('waitlist');
       broadcastChange('tables');
@@ -868,81 +933,36 @@ export default function WaitlistDesk() {
     }
   };
 
-  const submitAddWalkIn = async (playerData, gamesToJoin) => {
-    try {
-      const staffData = getStaffData();
-      const results = await Promise.all(gamesToJoin.map(async (label) => {
-        const parsed = parseGameLabel(label || 'NLH $1/$3');
-        const gameType = parsed.gameType || 'NLH';
-        const stakes = parsed.stakes || '$1/$3';
-        const wr = await resilientWrite(
-          '/api/commander/waitlist',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': genIdempotencyKey() },
-            body: {
-              venue_id: staffData?.venue_id,
-              player_name: playerData.player_name,
-              game_type: gameType,
-              stakes,
-              player_phone: playerData.phone || null,
-              signup_method: playerData.signup_method || 'walk_in',
-              notes: playerData.notes || null,
-            },
+  const handleAddWalkIn = async (playerData, attempts) => {
+    const results = await Promise.all(attempts.map(async ({ label, id }) => {
+      const { gameType, stakes } = parseGameLabel(label);
+      try {
+        const result = await resilientWrite('/api/commander/waitlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': id },
+          body: {
+            venue_id: venueId, client_entry_id: id, game_type: gameType, stakes,
+            player_name: playerData.player_name, player_phone: playerData.phone || null,
+            signup_method: playerData.signup_method, notes: playerData.notes,
           },
-          {
-            actionType: 'waitlist_join',
-            label: `Add ${playerData.player_name} (${gameType} ${stakes})`,
-          }
-        );
-        return {
-          ok: wr.ok,
-          queuedOffline: wr.queuedOffline,
-          label,
-          error: wr.error || 'Failed To Add Player',
-        };
-      }));
-
-      const added = results.filter(r => r.ok);
-      const failed = results.filter(r => !r.ok);
-
-      if (added.length > 0) {
-        setShowAddWalkIn(false);
-        busEmit.waitlistPlayerAdded(playerData.player_name, added.map(a => a.label).join(', '));
-        const suffix = failed.length > 0 ? ` (${failed.length} Failed)` : '';
-        showBanner('sent', `${titleCase(playerData.player_name)} Added To ${added.length} List${added.length > 1 ? 's' : ''}${suffix}`);
-        await fetchData();
-        broadcastChange('waitlist');
-      } else {
-        showBanner('none', failed[0]?.error || 'Failed To Add Player');
+        }, { actionType: 'waitlist_join', label: `Add ${playerData.player_name} (${label})` });
+        const status = result.queuedOffline ? 'Queued Offline' : (result.ok && result.data?.success ? 'Added' : 'Failed');
+        return { label, id, status, error: result.error };
+      } catch {
+        return { label, id, status: 'Failed', error: 'Could Not Confirm Signup' };
       }
-    } catch (err) {
-      console.warn(err);
-      showBanner('none', 'Failed To Add Player: Network Error');
+    }));
+    const added = results.filter(result => result.status === 'Added');
+    if (added.length) {
+      busEmit.waitlistPlayerAdded(playerData.player_name, added.map(r => r.label).join(', '));
+      await fetchData();
+      broadcastChange('waitlist');
     }
-  };
-
-  // Multi-Game Waitlist Signup (P1-1) with callback-safe ConfirmDialog duplicate guard
-  const handleAddWalkIn = async (playerData) => {
-    const gamesToJoin = Array.isArray(playerData.games) && playerData.games.length > 0
-      ? playerData.games
-      : [playerData.game_type || 'NLH $1/$3'];
-
-    const nameNorm = (playerData.player_name || '').trim().toLowerCase();
-    const duplicate = waitlists.find(w =>
-      (w.status === 'waiting' || w.status === 'called') &&
-      (w.player_name || '').trim().toLowerCase() === nameNorm
-    );
-    if (duplicate) {
-      requestConfirm(
-        `${titleCase(playerData.player_name)} Is Already On ${String(duplicate.game_type || '').toUpperCase()} ${duplicate.stakes || ''}. Add To Selected Lists Anyway?`,
-        () => submitAddWalkIn(playerData, gamesToJoin),
-        { confirmLabel: 'Add Player', cancelLabel: 'Cancel', variant: 'info' }
-      );
-      return;
+    if (results.length === 1 && results[0].status === 'Added' && !playerData.partial) {
+      showBanner('sent', `${titleCase(playerData.player_name)} Added To ${results[0].label}`);
+      setShowAddWalkIn(false);
     }
-
-    await submitAddWalkIn(playerData, gamesToJoin);
+    return results;
   };
 
   // ── RENAME GAME (P0-6: updates BOTH waitlist rows AND custom.gameTypes, surfacing any PATCH failure) ──
@@ -1136,7 +1156,11 @@ export default function WaitlistDesk() {
   };
 
   // ── FILTER & GROUP WITH NORMALIZED STAKES ───────────────────────
-  const activeWaitlist = waitlists.filter(w => w && (w.status === 'waiting' || w.status === 'called'));
+  const activeWaitlist = waitlists.filter(w => {
+    if (!w || !['waiting', 'called'].includes(w.status)) return false;
+    const expiresAt = Date.parse(w.status === 'called' ? w.call_expires_at : w.hold_expires_at);
+    return !Number.isFinite(expiresAt) || expiresAt > nowMs;
+  });
 
   // Dedicated Table Change queue entries (FIFO sorted)
   const tableChangeEntries = activeWaitlist
@@ -1283,6 +1307,15 @@ export default function WaitlistDesk() {
     );
   }
 
+  if (accessDenied) {
+    return (
+      <section role="alert" className="cmd-sd-panel" style={{ padding: 16 }}>
+        <p>Staff Waitlist Access Required</p>
+        <button type="button" onClick={() => fetchData()}>Retry</button>
+      </section>
+    );
+  }
+
   return (
     <>
       <SEOHead title="The Board - Poker Waiting List" noindex={true} />
@@ -1304,6 +1337,11 @@ export default function WaitlistDesk() {
               {venueName || 'Poker Room'}
             </span>
           </div>
+          <span className="wl-sync" role="status">
+            {!online ? 'Offline' : loadError || stale ? 'Updates Paused' : sync.status === 'live' ? 'Live' : 'Reconnecting'}
+            {updatedAt && <> · Last Update <time dateTime={updatedAt}>{roomTime(updatedAt)}</time></>}
+            {' · '}{publicAccess === 'join' ? 'Players Can Join Online' : publicAccess === 'view' ? 'Players Can View Online' : 'Join At Desk'}
+          </span>
           <span className="wl-summary">{totalWaiting} Waiting · {totalCalled} Called · {allGames.length} Games</span>
         </div>
 
@@ -1492,22 +1530,9 @@ export default function WaitlistDesk() {
                         const isRemoteHold = (source === 'web' || source === 'call_in' || source === 'phone') && !isCheckedIn;
                         const displayNote = cleanDisplayNotes(entry.notes);
 
-                        // Call-In / Phone / Web arrival hold: the server sets
-                        // hold_expires_at from the room's hold length and
-                        // expires the hold for real on the next refresh.
-                        const arrivalRemainingMs = isRemoteHold && nowMs && entry.hold_expires_at
-                          ? new Date(entry.hold_expires_at).getTime() - nowMs
-                          : null;
-                        const isArrivalExpired = arrivalRemainingMs !== null && arrivalRemainingMs <= 0;
-
-                        // Called seat hold countdown (venue callTimeoutMinutes, live mm:ss)
-                        const calledRemainingMs = isCalled && nowMs && entry.last_called_at
-                          ? (new Date(entry.last_called_at).getTime() + callTimeoutMinutes * 60 * 1000) - nowMs
-                          : null;
-                        const isCallUrgent = calledRemainingMs !== null && calledRemainingMs <= 2 * 60 * 1000;
-
+                        const delivery = entry.call_delivery;
                         return (
-                          <div key={entry.id}>
+                          <div key={entry.id} id={`wl-entry-${entry.id}`}>
                             <div
                               style={{
                                 padding: '8px 10px',
@@ -1516,10 +1541,7 @@ export default function WaitlistDesk() {
                                 justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap',
                                 backgroundColor: isCalled
                                   ? `${c.accentColor}16`
-                                  : isArrivalExpired
-                                    ? 'rgba(239,68,68,0.1)'
-                                    : isSelected
-                                      ? 'rgba(134,218,255,0.08)'
+                                  : isSelected ? 'rgba(134,218,255,0.08)'
                                       : 'transparent'
                               }}
                             >
@@ -1527,7 +1549,7 @@ export default function WaitlistDesk() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <span style={{
                                     fontSize: `${c.playerFontSize}px`, fontWeight: 700, letterSpacing: '0.2px',
-                                    color: isCalled ? c.accentColor : isArrivalExpired ? '#F87171' : c.textColor,
+                                    color: isCalled ? c.accentColor : c.textColor,
                                     lineHeight: 1.15
                                   }}>
                                     {isCalled ? 'Called · ' : `${entry.place_in_line ?? (waiting.indexOf(entry) + 1)}. `}{titleCase(entry.player_name)}
@@ -1542,15 +1564,8 @@ export default function WaitlistDesk() {
                                   }}>
                                     {badgeMeta.label}
                                   </span>
-                                  {isRemoteHold && arrivalRemainingMs !== null && (
-                                    <span style={{
-                                      fontSize: '11px', fontWeight: 700,
-                                      color: isArrivalExpired ? '#F87171' : arrivalRemainingMs <= 10 * 60 * 1000 ? '#22D3EE' : '#9FB3C8',
-                                      display: 'inline-flex', alignItems: 'center', gap: '3px'
-                                    }}>
-                                      <Clock size={11} />
-                                      {isArrivalExpired ? 'Expired' : `${Math.ceil(arrivalRemainingMs / 60000)}m`}
-                                    </span>
+                                  {isRemoteHold && entry.hold_expires_at && (
+                                    <time dateTime={entry.hold_expires_at}>Check In By {roomTime(entry.hold_expires_at)}</time>
                                   )}
                                   {(entry.call_count || 0) > 1 && (
                                     <span style={{
@@ -1578,17 +1593,14 @@ export default function WaitlistDesk() {
                                   aria-expanded={isSelected} onClick={() => setSelectedPlayer(isSelected ? null : entry)}>•••</button>
                               </div>
                               {isCalled && (
-                                <span style={{
-                                  fontSize: '12px', fontWeight: 800, flexShrink: 0,
-                                  color: isCallUrgent ? '#FFFFFF' : '#040D18',
-                                  background: isCallUrgent ? '#EF4444' : c.accentColor,
-                                  padding: '3px 7px', borderRadius: '4px', letterSpacing: '0.4px',
-                                  display: 'inline-flex', alignItems: 'center', gap: '4px'
-                                }}>
-                                  <Clock size={11} />
-                                  {entry.last_called_at && <time dateTime={entry.last_called_at}>{new Date(entry.last_called_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · </time>}
-                                  {calledRemainingMs !== null ? formatCountdownMMSS(calledRemainingMs) : 'Called'}
-                                </span>
+                                <div className="wl-call-receipt">
+                                  {entry.last_called_at && <time dateTime={entry.last_called_at}>Called {roomTime(entry.last_called_at)}</time>}
+                                  {entry.call_expires_at && <CallClock expiresAt={entry.call_expires_at} />}
+                                  <span>{SMS_LABELS[delivery?.sms_status] || 'Text Status Unknown'}</span>
+                                  {delivery?.retryable && delivery.notification_id && delivery.retry_key && (
+                                    <button type="button" disabled={Boolean(actionLock)} onClick={() => retryText(entry)}>Retry Text</button>
+                                  )}
+                                </div>
                               )}
                             </div>
 
@@ -1943,6 +1955,17 @@ export default function WaitlistDesk() {
         {showAddWalkIn && (
           <AddPlayerModal
             onSubmit={handleAddWalkIn}
+            entries={activeWaitlist}
+            holdMinutes={holdMinutes}
+            onOpenEntry={(entry) => {
+              setShowAddWalkIn(false);
+              setSearchQuery('');
+              setSourceFilter('all');
+              const label = canonicalLabelByNormKey[`${String(entry.game_type || '').toUpperCase()}|${normStakes(entry.stakes)}`];
+              if (label) setSelectedGame(label);
+              setSelectedPlayer(entry);
+              requestAnimationFrame(() => document.getElementById(`wl-entry-${entry.id}`)?.scrollIntoView({ block: 'center' }));
+            }}
             onClose={() => setShowAddWalkIn(false)}
             activeTables={activeTables}
             venueGameTypes={venueGameTypes}
@@ -2076,6 +2099,12 @@ export default function WaitlistDesk() {
         .wl-card-heading { padding:8px 10px; flex-wrap:wrap; }
         .wl-game-title { margin-right:auto; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:clamp(18px,2vw,24px); font-weight:800; cursor:pointer; }
         .wl-count { color:white; }
+        .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:#c5dcef; }
+        .wl-call-receipt button { cursor:pointer; color:#eaf6ff; padding:4px 9px; background:#11283e; border:1px solid #49657c; border-radius:5px; }
+        .wl-sync { font-size:12px; color:#b8cfe1; }
+        .wl-signup-result { display:grid; gap:8px; margin-top:14px; border-top:1px solid #49657c; padding-top:12px; }
+        .wl-signup-result button,.wl-signup-submit { border:1px solid #6e93b8; color:#f1f7ff; background:#173451; padding:9px 12px; border-radius:6px; cursor:pointer; }
+        .wl-signup-submit { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-weight:700; min-height:44px; background:#1054ae; }
         .wl-game-add { min-width:38px; padding:5px; background:#113859; }
         .wl-row-actions { gap:4px; }
         .wl-row-actions button { min-height:36px; padding:5px 9px; }

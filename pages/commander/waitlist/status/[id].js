@@ -7,7 +7,7 @@
  * - Their position in line (scoped by both game_type and normalized stakes)
  * - Estimated wait time & formatted stakes + game type
  * - Live "Called To Seat" countdown with vibration & optional browser notification alert
- * - 1-Tap "On My Way (10 Min Hold)" with live 10:00 arrival hold countdown timer
+ * - One-time arrival extension and countdown to the persisted deadline
  * - "Pass / Stay On List", "I'm Here · Check In", and confirmed "Leave Waitlist" actions
  * - "My Live Stack & Seat" companion status card
  * - Collapsible "Digital Membership Pass" with scannable code & tier pill (zero sensitive PII)
@@ -28,7 +28,7 @@ import { apiData } from '../../../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, SUPPORTED_LANGS, LANG_LABELS, t } from '../../../../src/lib/commander/i18n';
 import { subscribeToCommanderPush } from '../../../../src/lib/commander/webPushClient';
 
-const HOLD_DURATION_SEC = 15 * 60;
+import useClientNow from '../../../../src/hooks/useClientNow';
 
 function formatGameHeader(gameType, stakes) {
   const g = String(gameType || 'Cash Game').toUpperCase();
@@ -121,62 +121,17 @@ export default function WaitlistStatus() {
   const [actionBusy, setActionBusy] = useState('');
   const [notice, setNotice] = useState(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
-  const [callRemainingSec, setCallRemainingSec] = useState(null);
-  const [holdExpiresAtMs, setHoldExpiresAtMs] = useState(null);
-  const [holdRemainingSec, setHoldRemainingSec] = useState(null);
+  const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
   const [passRequested, setPassRequested] = useState(false);
   const [passOpen, setPassOpen] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [reliability, setReliability] = useState(null);
-  const [extendedOnce, setExtendedOnce] = useState(false);
   const [lang, setLang] = useState('en');
   const prevStatusRef = useRef(null);
 
   useEffect(() => {
     setLang(getCommanderLang());
   }, []);
-
-  // Hydrate active 10-minute arrival hold countdown from sessionStorage
-  useEffect(() => {
-    if (!router.isReady || !id || typeof window === 'undefined') return;
-    try {
-      const saved = window.sessionStorage.getItem(`commander_waitlist_hold_${id}`);
-      if (!saved) return;
-      const parsed = Number(saved);
-      if (Number.isFinite(parsed) && parsed > Date.now()) {
-        setHoldExpiresAtMs(parsed);
-      } else {
-        window.sessionStorage.removeItem(`commander_waitlist_hold_${id}`);
-      }
-    } catch {
-      // ignore storage errors in restricted environments
-    }
-  }, [router.isReady, id, selfKey]);
-
-  // Live 10:00 arrival hold countdown timer
-  useEffect(() => {
-    if (!holdExpiresAtMs) {
-      setHoldRemainingSec(null);
-      return;
-    }
-    const tick = () => {
-      const remaining = Math.max(0, Math.ceil((holdExpiresAtMs - Date.now()) / 1000));
-      setHoldRemainingSec(remaining);
-      if (remaining <= 0) {
-        setHoldExpiresAtMs(null);
-        try {
-          if (typeof window !== 'undefined' && id) {
-            window.sessionStorage.removeItem(`commander_waitlist_hold_${id}`);
-          }
-        } catch {
-          // ignore storage errors
-        }
-      }
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, [holdExpiresAtMs, id]);
 
   const handleLangChange = (nextLang) => {
     setLang(setCommanderLang(nextLang));
@@ -251,22 +206,6 @@ export default function WaitlistStatus() {
     }
   }, []);
 
-  // Live countdown while called to seat
-  useEffect(() => {
-    if (entry?.status !== 'called') {
-      setCallRemainingSec(null);
-      return;
-    }
-    const timeoutMin = Number(entry?.call_timeout) || 10;
-    const calledAtMs = entry?.last_called_at ? new Date(entry.last_called_at).getTime() : Date.now();
-    const updateRemaining = () => {
-      const elapsedSec = Math.max(0, Math.floor((Date.now() - calledAtMs) / 1000));
-      setCallRemainingSec(Math.max(0, timeoutMin * 60 - elapsedSec));
-    };
-    updateRemaining();
-    const timer = setInterval(updateRemaining, 1000);
-    return () => clearInterval(timer);
-  }, [entry?.status, entry?.last_called_at, entry?.call_timeout]);
 
   // Supabase Realtime - instant updates when waitlist entry changes (guarded for null supabase)
   const channelRef = useRef(null);
@@ -350,45 +289,12 @@ export default function WaitlistStatus() {
       const json = await res.json().catch(() => ({}));
       const resultData = apiData(json);
       if (resultData?.reliability) setReliability(resultData.reliability);
-      if (res.status === 409) {
-        setExtendedOnce(true);
-        setNotice({
-          type: 'info',
-          text: extractErr(json, 'Arrival Extension Already Used Once For This Entry.'),
-        });
-        return;
-      }
       if (res.ok && json?.success) {
-        // Also record legacy self-action arrival hold marker (non-blocking)
-        fetch(`/api/commander/waitlist/${id}/self-action`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            venue_id: entry.venue_id,
-            action: 'on_my_way',
-            k: selfKey,
-          }),
-        }).catch(() => {});
-        setExtendedOnce(true);
-        const serverExpiryMs = resultData?.hold_expires_at ? Date.parse(resultData.hold_expires_at) : Number.NaN;
-        const expiresAt = Number.isFinite(serverExpiryMs) && serverExpiryMs > Date.now()
-          ? serverExpiryMs
-          : Date.now() + HOLD_DURATION_SEC * 1000;
-        setHoldExpiresAtMs(expiresAt);
-        try {
-          if (typeof window !== 'undefined') {
-            window.sessionStorage.setItem(`commander_waitlist_hold_${id}`, String(expiresAt));
-          }
-        } catch {
-          // ignore storage errors
-        }
-        setNotice({
-          type: 'success',
-          text: 'On My Way (+15m) Confirmed! 15-Minute Arrival Hold Is Active With The Front Desk.',
-        });
+        setNotice({ type: 'success', text: 'Arrival Extension Recorded By The Desk.' });
         await fetchStatus();
         return;
       }
+      if (res.status === 409) await fetchStatus();
       setNotice({
         type: 'error',
         text: extractErr(json, 'Could Not Confirm Arrival Hold. Please Notify The Front Desk.'),
@@ -561,10 +467,16 @@ export default function WaitlistStatus() {
   const isSeated = status === 'seated';
   const isWaiting = status === 'waiting';
   const isPassed = status === 'passed' || status === 'removed' || status === 'expired' || status === 'cancelled' || status === 'no_show';
-  const callTimeoutMin = Number(entry?.call_timeout) || 10;
+  const callDeadline = Date.parse(entry?.call_expires_at);
+  const holdDeadline = Date.parse(entry?.hold_expires_at);
+  const remainingSeconds = deadline => nowMs && Number.isFinite(deadline)
+    ? Math.max(0, Math.ceil((deadline - nowMs) / 1000)) : null;
+  const callRemainingSec = remainingSeconds(callDeadline);
+  const holdRemainingSec = remainingSeconds(holdDeadline);
+  const canExtend = !entry?.arrival_extension_used && (isCalled ? callRemainingSec > 0 : !entry?.checked_in_at && holdRemainingSec > 0);
   const estWait = typeof entry?.estimated_wait_minutes === 'number' && entry.estimated_wait_minutes > 0
     ? entry.estimated_wait_minutes
-    : (position ? position * 15 : null);
+    : null;
   const gameHeader = formatGameHeader(entry?.game_type, entry?.stakes);
   const liveStack = resolveLiveStack(entry);
   const isTournamentSeat = Boolean(entry?.tournament_id || entry?.tournament_name);
@@ -654,12 +566,12 @@ export default function WaitlistStatus() {
               <div className="mt-4 py-3 px-4 rounded-xl bg-black/25 inline-block">
                 <p className="text-xs text-white/80 uppercase tracking-wider">{t(lang, 'timeToRespond', 'Time To Respond')}</p>
                 <p className="text-4xl font-mono font-bold text-white tabular-nums mt-0.5">
-                  {callRemainingSec !== null ? formatCallCountdown(callRemainingSec) : `${callTimeoutMin}:00`}
+                  {formatCallCountdown(callRemainingSec)}
                 </p>
               </div>
-              <p className="text-white/75 text-xs mt-3">
-                {callTimeoutMin}-{t(lang, 'holdWindow', 'Minute Hold Window')}
-              </p>
+              {Number.isFinite(callDeadline) && <p className="text-white/75 text-xs mt-3">
+                Respond By <time dateTime={entry.call_expires_at}>{new Date(callDeadline).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
+              </p>}
             </div>
           )}
 
@@ -725,36 +637,14 @@ export default function WaitlistStatus() {
             </>
           )}
 
-          {/* Active 10:00 Arrival Hold Countdown Banner */}
-          {hasActiveHold && (isWaiting || isCalled) && (
-            <div className="bg-[#0D192E] border border-[#22D3EE]/50 rounded-2xl p-4 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
-                  <Navigation className="w-5 h-5 text-[#22D3EE]" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-white">On My Way Hold Active</p>
-                  <p className="text-xs text-[#BDD0E2]">15-Minute Arrival Hold Window</p>
-                </div>
-              </div>
-              <div className="text-right">
-                <p className="text-2xl font-mono font-bold text-[#22D3EE] tabular-nums">
-                  {formatCallCountdown(holdRemainingSec)}
-                </p>
-                <p className="text-xs text-[#7F97B0]">Remaining</p>
-              </div>
-            </div>
-          )}
-
           {/* Self-Service Player Companion Actions (While Waiting Or Called) */}
           {(isWaiting || isCalled) && (
             <div className="space-y-2.5">
-              {/* 1-Tap On My Way (10 Min Hold) & Pass / Stay On List */}
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={handleOnMyWay}
-                  disabled={actionBusy !== '' || extendedOnce}
+                  disabled={actionBusy !== '' || !canExtend}
                   className={`py-3 px-3 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 border transition-colors disabled:opacity-50 ${
                     hasActiveHold
                       ? 'bg-[#22D3EE]/15 border-[#22D3EE] text-[#22D3EE]'
@@ -766,7 +656,7 @@ export default function WaitlistStatus() {
                   ) : (
                     <Navigation className="w-4 h-4" />
                   )}
-                  <span>{hasActiveHold ? `Hold Active (${formatCallCountdown(holdRemainingSec)})` : 'On My Way (+15m)'}</span>
+                  <span>{entry.arrival_extension_used ? 'Extension Used' : 'On My Way (+15m)'}</span>
                 </button>
 
                 <button

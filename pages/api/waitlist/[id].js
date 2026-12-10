@@ -11,9 +11,8 @@ import { isSameVenue, denyCrossVenue } from '../../../src/lib/commander/venueSco
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
-import { planTimeoutSms } from '../../../src/lib/commander/seatCallNotify';
-import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
+import { expireSeatCalls, notifyWaitlistTimeout } from '../../../src/lib/commander/waitlistTimeout';
+import { deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../../src/lib/commander/waitlistDeadline';
 import { estimateWaitMinutes, venueMinutesPerPosition, normalizeWaitStakes } from '../../../src/lib/commander/waitEstimate';
 import { HOLD_EXPIRED_NOTE, expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHoldMinutes, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -120,12 +119,28 @@ export default async function handler(req, res) {
           }
         }
 
+        if (data.status === 'called' && deadlineElapsed(data)) {
+          if (isVenueStaff || isOwnEntry) {
+            const changed = await expireSeatCalls(getSupabase(), data.venue_id, { entryId: data.id });
+            if (!changed.length) {
+              // A concurrent recall, extension, seat or second reader won.
+              const fresh = await getSupabase().from('commander_waitlist').select('*').eq('id', id).maybeSingle();
+              if (fresh.error) throw fresh.error;
+              if (!fresh.data) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Waitlist Entry Not Found' } });
+              Object.assign(data, fresh.data);
+            }
+          }
+          if (data.status === 'called' && deadlineElapsed(data)) {
+            data.status = 'passed';
+            data.call_expires_at = null;
+          }
+        }
         // Place in line among players still waiting for the same game + stakes
         let queuePosition = null;
         if (data.status === 'waiting') {
           const { data: queue, error: queueErr } = await getSupabase()
             .from('commander_waitlist')
-            .select('id, stakes, position, created_at')
+            .select('id, stakes, position, created_at, status, hold_expires_at')
             .eq('venue_id', data.venue_id)
             .ilike('game_type', data.game_type || '')
             .eq('status', 'waiting')
@@ -136,7 +151,7 @@ export default async function handler(req, res) {
             console.warn('Waitlist queue position lookup warning:', queueErr?.message || queueErr);
           } else {
             const targetStakes = normalizeStakes(data.stakes);
-            const sameGameQueue = (queue || []).filter(w => normalizeStakes(w.stakes) === targetStakes);
+            const sameGameQueue = (queue || []).filter(w => !deadlineElapsed(w) && normalizeStakes(w.stakes) === targetStakes);
             const idx = sameGameQueue.findIndex(w => String(w.id) === String(data.id));
             if (idx >= 0) queuePosition = idx + 1;
           }
@@ -155,8 +170,8 @@ export default async function handler(req, res) {
         }
         if (liveEstimate !== null) data.estimated_wait_minutes = liveEstimate;
 
-        // Fetch venue call timeout (default 10 min, matching displays/waitlist.js)
-        let callTimeoutMinutes = 10;
+        // Fetch venue call timeout (default 5 min, matching displays/waitlist.js)
+        let callTimeoutMinutes = 5;
         if (data.venue_id) {
           try {
             const { data: venueSettings, error: settingsErr } = await getSupabase()
@@ -172,7 +187,7 @@ export default async function handler(req, res) {
                 callTimeoutMinutes = parsedTimeout;
               }
             }
-          } catch { /* use default 10 */ }
+          } catch { /* use default 5 */ }
         }
 
         const rawLinkKey = req.headers?.['x-waitlist-key'];
@@ -206,6 +221,8 @@ export default async function handler(req, res) {
             last_called_at: data.last_called_at || data.last_called,
             estimated_wait_minutes: data.estimated_wait_minutes,
             call_timeout: callTimeoutMinutes,
+            call_expires_at: data.call_expires_at || null,
+            arrival_extension_used: Boolean(data.arrival_extension_used),
             hold_expires_at: data.hold_expires_at || null,
             hold_expired: Boolean(data.hold_expired),
             can_self_leave: !data.player_id && ['waiting', 'called'].includes(data.status)
@@ -356,7 +373,7 @@ export default async function handler(req, res) {
       try {
         const { data: target, error: targetErr } = await getSupabase()
           .from('commander_waitlist')
-          .select('id, venue_id, status, notes, checked_in_at')
+          .select('id, venue_id, status, notes, checked_in_at, call_expires_at, last_called_at, call_count, hold_expires_at')
           .eq('id', id)
           .maybeSingle();
 
@@ -378,9 +395,19 @@ export default async function handler(req, res) {
         if (denyCrossVenue(res, staff, target, 'Waitlist Entry')) return;
 
         const body = req.body || {};
+        if (body.action === 'extend_call') {
+          if (!target.call_expires_at || target.status !== 'called' || deadlineElapsed(target) ||
+              Date.parse(target.call_expires_at) !== Date.parse(body.expected_call_expires_at)) return waitlistChanged(res);
+          const deadline = new Date(Date.parse(target.call_expires_at) + 5 * 60000).toISOString();
+          const { data, error } = await matchWaitlistVersion(getSupabase().from('commander_waitlist')
+            .update({ call_expires_at: deadline }).eq('id', id).eq('venue_id', target.venue_id), target).select('*').maybeSingle();
+          if (error && error.message !== 'WAITLIST_DEADLINE_ELAPSED') throw error;
+          if (!data) return waitlistChanged(res);
+          return res.status(200).json({ success: true, data });
+        }
         const allowedFields = [
           'checked_in_at', 'notes', 'player_phone', 'game_type', 'stakes',
-          'position', 'status', 'last_called_at'
+          'position', 'status'
         ];
         const updates = {};
 
@@ -407,6 +434,7 @@ export default async function handler(req, res) {
                 error: { code: 'VALIDATION_ERROR', message: 'Invalid Waitlist Status' }
               });
             }
+            if (nextStatus === 'called' && !['waiting', 'called'].includes(target.status)) return waitlistChanged(res);
             updates[key] = storedWaitlistStatus(nextStatus);
           } else {
             updates[key] = body[key];
@@ -428,13 +456,14 @@ export default async function handler(req, res) {
           if (updates.checked_in_at === undefined && !target.checked_in_at) updates.checked_in_at = new Date().toISOString();
         }
 
-        const { data, error } = await getSupabase()
+        const { data, error } = await matchWaitlistVersion(getSupabase()
           .from('commander_waitlist')
           .update(updates)
-          .eq('id', id)
+          .eq('id', id).eq('venue_id', target.venue_id), target)
           .select()
           .maybeSingle();
 
+        if (error?.message === 'WAITLIST_DEADLINE_ELAPSED') return waitlistChanged(res);
         if (error) {
           console.warn('Waitlist update db error:', error);
           return res.status(500).json({
@@ -443,6 +472,7 @@ export default async function handler(req, res) {
           });
         }
 
+        if (!data) return waitlistChanged(res);
         if (staff?.id && data) {
           try {
             await logAction({ action: 'update', category: 'waitlist' }, {
@@ -460,24 +490,8 @@ export default async function handler(req, res) {
         // Settings > SMS Timeout Template: a called player marked no-show gets
         // the room's timeout text, if SMS is on (wave-2 QA D-8).
         let timeoutSms = null;
-        if (data && String(body.status || '').toLowerCase() === 'no_show') {
-          try {
-            const st = await loadVenueSettings(data.venue_id, getSupabase());
-            const { data: venueRow, error: venueRowErr } = await getSupabase().from('poker_venues').select('name').eq('id', data.venue_id).maybeSingle();
-            if (venueRowErr) console.warn('[waitlist/[id]] venue name lookup warning:', venueRowErr.message || venueRowErr);
-            const plan = planTimeoutSms({
-              settings: st,
-              previousStatus: target.status,
-              nextStatus: 'no_show',
-              phone: data.player_phone,
-              venueName: venueRow?.name,
-            });
-            timeoutSms = plan.send && isTwilioConfigured()
-              ? await sendSMS(data.player_phone, plan.body)
-              : { success: false, reason: plan.reason || 'Twilio not configured' };
-          } catch (smsErr) {
-            console.warn('[waitlist/[id]] timeout SMS warning:', smsErr?.message || smsErr);
-          }
+        if (target.status === 'called' && String(body.status || '').toLowerCase() === 'no_show') {
+          timeoutSms = await notifyWaitlistTimeout(getSupabase(), data);
         }
 
         const responseBody = { success: true, data, ...(timeoutSms ? { timeout_sms_sent: Boolean(timeoutSms.success) } : {}) };

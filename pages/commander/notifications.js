@@ -967,7 +967,12 @@ export default function NotificationCenter() {
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {isFailed && (
+                          {isFailed && (n.notification_type === 'called_for_seat' && n.channel === 'sms' && n.metadata?.waitlist_id ? (
+                            <button type="button" className="min-h-[44px] px-3 text-xs font-semibold"
+                              onClick={(e) => { e.stopPropagation(); router.push('/commander/waitlist/desk'); }}>
+                              Waitlist Desk
+                            </button>
+                          ) : (
                             <button
                               type="button"
                               disabled={retryingId === n.id}
@@ -982,7 +987,7 @@ export default function NotificationCenter() {
                               )}
                               Retry
                             </button>
-                          )}
+                          ))}
                           <button
                             type="button"
                             onClick={(e) => { e.stopPropagation(); deleteNotification(n); }}

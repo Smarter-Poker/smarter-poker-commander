@@ -194,7 +194,7 @@ describe('one wait estimate on every screen (2026-12-08)', () => {
     const desk = read('src/components/commander/waitlist/DeskPowerPanel.jsx');
     expect(desk).toMatch(/live_wait_minutes/);
     const list = read('pages/api/waitlist/index.js');
-    expect(list).toMatch(/withLiveWaits\(getSupabase\(\), venue_id, data\)/);
+    expect(list).toMatch(/withLiveWaits\(getSupabase\(\), venue_id, activeRows\)/);
   });
 });
 

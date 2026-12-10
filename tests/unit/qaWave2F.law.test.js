@@ -218,7 +218,7 @@ describe('D-8 settings that now do something', () => {
   });
   it('the waitlist, tables, tournaments and wait estimate read the settings', () => {
     expect(read('pages/api/waitlist/index.js')).toMatch(/waitlistCapacity\(getSupabase\(\), venue_id\)/);
-    expect(read('pages/api/waitlist/public-join.js')).toMatch(/waitlistCapacity\(getSupabase\(\), venue_id\)/);
+    expect(read('pages/api/waitlist/public-join.js')).toContain("access.mobile_waitlist_reason === 'full'");
     const tables = read('pages/api/tables/index.js');
     expect(tables).toMatch(/roomSettings\.default_seats_per_table/);
     expect(tables).toMatch(/roomSettings\.max_tables/);

@@ -903,7 +903,12 @@ export default function CommanderAnnouncementsPage() {
                           <Copy className="w-3.5 h-3.5" />
                           Reuse
                         </button>
-                        {isFailed && (
+                        {isFailed && (item.notification_type === 'called_for_seat' && item.channel === 'sms' && item.metadata?.waitlist_id ? (
+                            <button type="button" className="min-h-[44px] px-3 text-xs font-semibold"
+                              onClick={(e) => { e.stopPropagation(); router.push('/commander/waitlist/desk'); }}>
+                              Waitlist Desk
+                            </button>
+                          ) : (
                           <button
                             type="button"
                             disabled={retryingId === item.id}
@@ -917,7 +922,7 @@ export default function CommanderAnnouncementsPage() {
                             )}
                             Retry
                           </button>
-                        )}
+                        ))}
                       </div>
                     </div>
                   );

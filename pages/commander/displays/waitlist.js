@@ -19,6 +19,8 @@ import {
   Loader2, Users, ArrowLeft, ArrowRight, AlertTriangle, Trophy, Maximize2, RefreshCw
 } from 'lucide-react';
 import styles from '../../../styles/WaitlistDisplay.module.css';
+import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
+import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getVenueId, getStaffData } from '../../../src/lib/commander/clientAuth';
@@ -101,7 +103,8 @@ export default function WaitlistDisplay() {
   const [fetchError, setFetchError] = useState('');
   const [venueName, setVenueName] = useState('');
   const [venueId, setVenueId] = useState(null);
-  const [publicWaitlistVenue, setPublicWaitlistVenue] = useState(null);
+  const [publicProfile, setPublicProfile] = useState(null);
+  const [lastSuccessAt, setLastSuccessAt] = useState(null);
   const latestSettingsRequest = useRef(0);
   const [currentPage, setCurrentPage] = useState(0);
   const [custom, setCustom] = useState(DEFAULT_CUSTOM);
@@ -150,7 +153,6 @@ export default function WaitlistDisplay() {
   }, []);
 
   const [showNames, setShowNames] = useState(false);
-  const [callTimeout, setCallTimeout] = useState(10);
   const [refreshMs, setRefreshMs] = useState(30000);
 
   // Fetch customization settings
@@ -162,25 +164,23 @@ export default function WaitlistDisplay() {
       const json = await commanderFetchJSON('/api/commander/settings', opts);
       if (signal?.aborted || request !== latestSettingsRequest.current) return;
       const profile = apiData(json).venue_profile;
-      setPublicWaitlistVenue(json?.success && profile?.id != null && String(profile.id) === String(venueId) && profile.public_waitlist_available === true
-        ? venueId : null);
+      setPublicProfile(json?.success ? profile : null);
       if (json?.success && apiData(json).desk_customization) {
         setCustom(prev => ({ ...prev, ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS) }));
       }
       if (json?.success) {
         // Settings: Show Player Names On Display, Auto Refresh Interval (D-8).
         setShowNames(apiData(json).show_player_names_on_display !== false);
-        setCallTimeout(Number(apiData(json).call_timeout_minutes) > 0 ? Number(apiData(json).call_timeout_minutes) : 10);
         setRefreshMs(displayRefreshMs(apiData(json).auto_refresh_interval));
       }
     } catch {
-      if (!signal?.aborted && request === latestSettingsRequest.current) setPublicWaitlistVenue(null);
+      if (!signal?.aborted && request === latestSettingsRequest.current) setPublicProfile(null);
     }
   }, [venueId]);
 
   useEffect(() => {
     const controller = new AbortController();
-    setPublicWaitlistVenue(null);
+    setPublicProfile(null);
     fetchSettings(controller.signal);
     const settingsInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -273,14 +273,15 @@ export default function WaitlistDisplay() {
       }
 
       if (!tablesOk || !waitlistOk) {
-        setFetchError('Live Waitlist Feed Temporarily Unavailable - Retrying Automatically');
+        setFetchError('Reconnecting To The Live Waitlist');
       } else {
+        setLastSuccessAt(new Date());
         setFetchError('');
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/waitlist]', err);
-        setFetchError('Connection Interrupted - Retrying Automatically');
+        setFetchError('Reconnecting To The Live Waitlist');
       }
     } finally {
       setLoading(false);
@@ -430,10 +431,10 @@ export default function WaitlistDisplay() {
   const slides = [...new Set(messages.map(value => String(value || '').trim()).filter(Boolean))].flatMap(messageSlides);
   const slideIndex = useSlideIndex(slides.length);
   const requestedVenue = router.query.venue_id || router.query.venue || venueId;
-  const joinQrTarget = venueId && venueId === requestedVenue && publicWaitlistVenue === venueId ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(venueId)}` : '';
-  const joinQrSrc = joinQrTarget
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&qzone=4&data=${encodeURIComponent(joinQrTarget)}&bgcolor=ffffff&color=040D18`
-    : '';
+  const publicMode = usePublicWaitlistAccess(requestedVenue, publicProfile);
+  const joinQrTarget = publicMode === 'join'
+    ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(requestedVenue)}`
+    : publicMode === 'view' ? `https://smarter.poker/hub/venues/${encodeURIComponent(requestedVenue)}` : '';
 
   if (loading) {
     return (
@@ -495,7 +496,7 @@ export default function WaitlistDisplay() {
           </div>
         </section>
         {fetchError && <div role="alert" className={styles.error}><AlertTriangle size={18} />
-          {fetchError} {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
+          {fetchError} {lastSuccessAt && <span>Last Updated <time dateTime={lastSuccessAt.toISOString()}>{lastSuccessAt.toLocaleTimeString()}</time></span>} {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
         </div>}
         <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': capacity.columns }}>
           {gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />
@@ -520,8 +521,9 @@ export default function WaitlistDisplay() {
                   const webMinutesLeft = isWeb && !entry.checked_in_at && entry.hold_expires_at && nowMs > 0
                     ? Math.max(0, Math.ceil((new Date(entry.hold_expires_at).getTime() - nowMs) / 60000))
                     : null;
-                  const calledMinutesLeft = isCalled && entry.last_called_at && nowMs > 0
-                    ? Math.max(0, Math.ceil((Date.parse(entry.last_called_at) + callTimeout * 60000 - nowMs) / 60000))
+                  const callDeadline = Date.parse(entry.call_expires_at);
+                  const calledMinutesLeft = isCalled && Number.isFinite(callDeadline) && nowMs > 0
+                    ? Math.max(0, Math.ceil((callDeadline - nowMs) / 60000))
                     : null;
                   const rowNumber = entry.place_in_line ?? (firstRow + rowIndex + 1 - (entries.length - waiting.length));
                   const source = { call_in: 'Call-in', phone: 'Phone', web: 'Web' }[entrySource(entry)] || 'Remote';
@@ -543,7 +545,7 @@ export default function WaitlistDisplay() {
         <footer aria-label="Player Display Footer" className={styles.footer}>
           {slides.length > 0 && <p aria-label="Room Announcement">{slides[slideIndex]}</p>}
           {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
-            <span>Scan To Join</span><img src={joinQrSrc} width="120" height="120" alt="" />
+            <span>{publicMode === 'join' ? 'Scan To Join' : 'Scan To View'}</span><WaitlistQr target={joinQrTarget} />
           </a> : <span className={styles.join}>Join At The Desk</span>}
         </footer>
       </main>

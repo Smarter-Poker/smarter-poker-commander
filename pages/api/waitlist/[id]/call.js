@@ -1,3 +1,4 @@
+import { callWindowMinutes, nextCallTimestamp, deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../../../src/lib/commander/waitlistDeadline';
 /**
  * Commander Call Player API - POST /api/commander/waitlist/:id/call [Staff]
  * Call or re-call a player from the waitlist
@@ -9,7 +10,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { denyUnlessAnyPermission, hasPermission, WAITLIST_FLOOR_KEYS } from '../../../../src/lib/commander/roleGuard';
 import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
-import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../../../src/lib/commander/smsSafety';
+import { recordSeatSms } from '../../../../src/lib/commander/waitlistCallDelivery';
 import { loadVenueSettings } from '../../../../src/lib/commander/venueSettings';
 import { planSeatCallNotifications } from '../../../../src/lib/commander/seatCallNotify';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -24,46 +25,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-// Twilio SMS Integration
-async function sendTwilioSMS(to, message) {
-  const accountSid = process.env.TWILIO_ACCOUNT_SID;
-  const authToken = process.env.TWILIO_AUTH_TOKEN;
-  const fromNumber = process.env.TWILIO_PHONE_NUMBER;
-
-  if (!accountSid || !authToken || !fromNumber) {
-    return { success: false, error: 'Twilio not configured' };
-  }
-
-  try {
-    const response = await fetch(
-      `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
-      {
-        method: 'POST',
-        headers: {
-          'Authorization': 'Basic ' + Buffer.from(`${accountSid}:${authToken}`).toString('base64'),
-          'Content-Type': 'application/x-www-form-urlencoded'
-        },
-        body: new URLSearchParams({
-          To: to,
-          From: fromNumber,
-          Body: message,
-          StatusCallback: smsStatusCallbackUrl()
-        })
-      }
-    );
-
-    const data = await response.json().catch(() => ({}));
-    if (response.ok) {
-      return { success: true, sid: data.sid };
-    }
-    console.warn('Twilio error:', data);
-    return { success: false, error: data.message || `Request Failed (${response.status})` };
-  } catch (error) {
-    console.warn('Twilio SMS error:', error);
-    return { success: false, error: error.message };
-  }
 }
 
 // OneSignal Push Notification Integration
@@ -197,21 +158,24 @@ export default async function handler(req, res) {
         });
       }
 
+      if (deadlineElapsed(entry)) return waitlistChanged(res);
+
       const isRecall = entry.status === 'called';
       const nextCallCount = (entry.call_count || 0) + 1;
-      const now = new Date().toISOString();
+      const now = nextCallTimestamp(entry);
 
       // Update entry status to called and increment call_count
-      const { data: updatedEntry, error: updateError } = await getSupabase()
+      const { data: updatedEntry, error: updateError } = await matchWaitlistVersion(getSupabase()
         .from('commander_waitlist')
         .update({
           status: 'called',
           call_count: nextCallCount,
           last_called_at: now
         })
-        .eq('id', id)
+        .eq('id', id).eq('venue_id', entry.venue_id), entry)
         .select()
         .maybeSingle();
+      if (updateError?.message === 'WAITLIST_DEADLINE_ELAPSED' || (!updateError && !updatedEntry)) return waitlistChanged(res);
 
       if (updateError) {
         console.warn('Commander waitlist call update error:', updateError);
@@ -236,6 +200,8 @@ export default async function handler(req, res) {
         }
       } catch { /* fallback to default */ }
 
+      timeoutMinutes = callWindowMinutes(updatedEntry, timeoutMinutes);
+
       // Settings: SMS on/off, cooldown and template; push on/off (D-8).
       // entry is the row as it was BEFORE this call, so last_called_at is the
       // previous call and drives the cooldown.
@@ -250,6 +216,7 @@ export default async function handler(req, res) {
 
       // Send notifications (honoring table_number when calling from Open Cash Game or Desk)
       const notifications = [];
+      let smsStatus = entry.player_phone ? 'unknown' : 'no_phone';
       const tablePhrase = resolvedTableNumber !== null ? ` At Table ${resolvedTableNumber}` : '';
       const notificationMessage = message ||
         `${isRecall ? 'Reminder: ' : ''}Your Seat Is Ready${tablePhrase} At ${entry.poker_venues?.name || 'The Venue'} For ${entry.stakes} ${(entry.game_type || '').toUpperCase()}. Please Check In Within ${timeoutMinutes} Minutes.`;
@@ -273,40 +240,10 @@ export default async function handler(req, res) {
           }
         };
 
-        // SMS notification via Twilio
-        if (plan.sendSms && entry.player_phone && entry.poker_venues?.auto_text_enabled !== false) {
-          const { data: smsNotification, error: smsError } = await getSupabase()
-            .from('commander_notifications')
-            .insert({
-              ...notificationData,
-              message: smsMessage,
-              channel: 'sms'
-            })
-            .select()
-            .maybeSingle();
-
-          if (!smsError && smsNotification) {
-            notifications.push(smsNotification);
-
-            const smsResult = (await isSmsNumberSuppressed(getSupabase(), entry.player_phone))
-              ? { success: false, suppressed: true, error: 'number refused by the carrier (suppressed)' }
-              : await sendTwilioSMS(entry.player_phone, smsMessage);
-
-            const { error: smsUpdErr } = await getSupabase()
-              .from('commander_notifications')
-              .update({
-                status: smsResult.success ? 'sent' : 'failed',
-                sent_at: smsResult.success ? new Date().toISOString() : null,
-                metadata: {
-                  ...smsNotification.metadata,
-                  twilio_sid: smsResult.sid,
-                  error: smsResult.error
-                }
-              })
-              .eq('id', smsNotification.id);
-            if (smsUpdErr) console.warn('SMS notification status update warning:', smsUpdErr?.message || smsUpdErr);
-          }
-        }
+        smsStatus = await recordSeatSms(getSupabase(), updatedEntry, {
+          message: smsMessage, enabled: plan.sendSms && entry.poker_venues?.auto_text_enabled !== false, custom: Boolean(message)
+        });
+        if (smsStatus === 'sent') notifications.push({ channel: 'sms' });
 
         // Push notification via OneSignal
         if (plan.sendPush && entry.player_id) {
@@ -320,7 +257,7 @@ export default async function handler(req, res) {
             .maybeSingle();
 
           if (!pushError && pushNotification) {
-            notifications.push(pushNotification);
+
 
             const pushResult = await sendOneSignalPush(
               entry.player_id,
@@ -337,6 +274,7 @@ export default async function handler(req, res) {
               }
             );
 
+            if (pushResult.success) notifications.push(pushNotification);
             const { error: pushUpdErr } = await getSupabase()
               .from('commander_notifications')
               .update({
@@ -422,6 +360,7 @@ export default async function handler(req, res) {
         success: true,
         data: {
           entry: updatedEntry,
+          call_delivery: { sms_status: smsStatus },
           is_recall: isRecall,
           call_count: nextCallCount,
           timeout_minutes: timeoutMinutes,
