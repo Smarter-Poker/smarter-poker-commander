@@ -20,4 +20,7 @@ psql -Xq -v ON_ERROR_STOP=1 \
   -f tests/fixtures/floor-operations-schema.sql \
   -f supabase/migrations/20261211000100_commander_floor_operations.sql \
   -f tests/fixtures/floor-operations-proof.sql
+migration=supabase/migrations/20261211000100_commander_floor_operations.sql
+proof=$(sed -n '1s/^-- @live-proof: //p' "$migration")
+[[ -n "$proof" && $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $proof") == t ]]
 node tests/fixtures/floor-operations-races.mjs
