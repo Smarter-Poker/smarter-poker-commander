@@ -135,6 +135,7 @@ export default async function handler(req, res) {
       }
       if (starts.length === 0) continue;
       rows.push(...buildCloneRows(source, starts, {
+        recurring: targets.length > 1,
         parentEvent: parents.get(source.parent_tournament_id) || null,
         staff,
       }));

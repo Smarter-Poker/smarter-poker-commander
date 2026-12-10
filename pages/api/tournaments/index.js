@@ -1,3 +1,4 @@
+import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
 /**
  * Tournament CRUD API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 3
@@ -132,6 +133,7 @@ async function listTournaments(req, res) {
       .order('scheduled_start', { ascending: !sortDescending })
       .limit(limit);
 
+    if (isVenueStaff) query = filterBatchQuery(query, 'settings->>test_batch', req.query.test_data);
     if (status && typeof status === 'string') {
       // Support comma-separated compound filters like 'upcoming,active'
       const statusParts = status.split(',').map(s => s.trim()).filter(Boolean);

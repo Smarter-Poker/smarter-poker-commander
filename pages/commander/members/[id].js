@@ -160,6 +160,15 @@ export default function MemberProfile() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [tab, setTab] = useState('overview');
+  const [receipts, setReceipts] = useState([]);
+  const [cardReason, setCardReason] = useState('');
+  const [reverseReceipt, setReverseReceipt] = useState(null);
+  const cardAttempt = useRef(null);
+  function cardOperation(action, value, reason) {
+    const key = JSON.stringify([venueId, id, action, value, reason]);
+    if (cardAttempt.current?.key !== key) cardAttempt.current = { key, id: crypto.randomUUID() };
+    return cardAttempt.current.id;
+  }
   const [addTimeAmount, setAddTimeAmount] = useState('');
   const [showAddTime, setShowAddTime] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
@@ -207,7 +216,7 @@ export default function MemberProfile() {
     setLoadError(null);
     try {
       const [memberRes, sessionsRes, tournamentsRes, compsRes] = await Promise.all([
-        commanderFetch(`/api/commander/members/${id}?venue_id=${venueId}`, fetchOpts),
+        commanderFetch(`/api/commander/members/${id}?venue_id=${venueId}&card_time_receipts=1`, fetchOpts),
         commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&member_id=${id}`, fetchOpts),
         commanderFetch(`/api/commander/tournaments/player-results?member_id=${id}&venue_id=${venueId}`, fetchOpts),
         commanderFetch(`/api/commander/comps/balances?venue_id=${venueId}&history=true&member_id=${id}`, fetchOpts),
@@ -234,6 +243,7 @@ export default function MemberProfile() {
 
       const loadedMember = apiData(memberJson).member || null;
       setMember(loadedMember);
+      setReceipts(asArray(apiData(memberJson).receipts));
       setNotesDraft(loadedMember?.notes || '');
 
       // Sessions
@@ -360,20 +370,25 @@ export default function MemberProfile() {
 
   // PIN-protected Add Time (atomic delta)
   const requestAddTime = () => {
-    const minutes = parseInt(addTimeAmount, 10);
-    if (!minutes || minutes <= 0) {
+    const minutes = Number(addTimeAmount);
+    if (!Number.isInteger(minutes) || minutes <= 0 || minutes > 100000) {
       setToast({ type: 'error', text: 'Enter A Valid Number Of Minutes' });
       return;
     }
+    if (!cardReason.trim()) {
+      setToast({ type: 'error', text: 'Enter A Reason For The Card Adjustment' });
+      return;
+    }
+    const operation = cardOperation('manual', minutes, cardReason.trim());
     openPinPrompt(
       'Verify Staff PIN',
-      `Confirm Adding ${minutes} Minutes To Member Time Balance`,
+      `Add ${minutes} Minutes To ${member.first_name} ${member.last_name}, Card #${member.member_number || member.id}?`,
       async (verifiedStaff) => {
         const res = await commanderFetch(`/api/commander/members/${id}`, {
           method: 'PUT',
           headers: buildPinOverrideHeaders(verifiedStaff),
           body: JSON.stringify({
-            time_balance_delta: minutes,
+            time_balance_delta: minutes, card_action: 'manual', card_reason: cardReason.trim(), card_operation_id: operation,
             override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
           }),
         });
@@ -381,6 +396,8 @@ export default function MemberProfile() {
         if (!res.ok || !json?.success) {
           throw new Error(extractErrText(json, 'Failed To Add Time'));
         }
+        cardAttempt.current = null;
+        setCardReason('');
         setShowAddTime(false);
         setAddTimeAmount('');
         setToast({ type: 'success', text: `Added ${minutes} Minutes` });
@@ -388,6 +405,27 @@ export default function MemberProfile() {
         broadcastChange('members');
       }
     );
+  };
+
+  const requestReversal = () => {
+    const reason = cardReason.trim();
+    if (!reason || !reverseReceipt) return;
+    const operation = cardOperation('reversal', reverseReceipt, reason);
+    openPinPrompt('Manager PIN Required', `Reverse This Adjustment On Card #${member.member_number || member.id}?`, async (verifiedStaff) => {
+      const res = await commanderFetch(`/api/commander/members/${id}`, {
+        method: 'PUT', headers: buildPinOverrideHeaders(verifiedStaff),
+        body: JSON.stringify({ reverse_receipt_id: reverseReceipt, card_reason: reason, card_operation_id: operation,
+          override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) throw new Error(extractErrText(json, 'Reversal Failed'));
+      cardAttempt.current = null;
+      setReverseReceipt(null);
+      setCardReason('');
+      setToast({ type: 'success', text: 'Card Adjustment Reversed' });
+      await fetchMember();
+      broadcastChange('members');
+    });
   };
 
   // Confirm + PIN-protected status transition (Active / Suspended / Banned)
@@ -726,7 +764,7 @@ export default function MemberProfile() {
               <div className="px-4 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddTime(!showAddTime)}
+                  onClick={() => { setReverseReceipt(null); setShowAddTime(!showAddTime); }}
                   className="flex-1 min-w-[130px] py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#0A4AA8]"
                 >
                   <Plus className="w-4 h-4" /> Add Time
@@ -789,6 +827,9 @@ export default function MemberProfile() {
                         <Lock className="w-3 h-3" /> Staff PIN Required
                       </span>
                     </div>
+                    <label className="block mb-3 text-sm text-white">Reason
+                      <input className="block w-full rounded-lg bg-[#132A42] p-2" maxLength={240} value={cardReason} onChange={e => setCardReason(e.target.value)} />
+                    </label>
                     <div className="grid grid-cols-4 gap-2 mb-3">
                       {[30, 60, 120, 180].map((mins) => (
                         <button
@@ -822,6 +863,20 @@ export default function MemberProfile() {
                   </div>
                 </div>
               )}
+
+              {receipts.length > 0 && <details className="mx-4 mt-4 text-sm text-white">
+                <summary>Card Time History</summary>
+                <ul>{receipts.map(receipt => <li key={receipt.id} className="py-2 border-b border-[#445E77]">
+                  <div>{receipt.before_minutes} → {receipt.after_minutes} Minutes · {receipt.reason}</div>
+                  <small>{new Date(receipt.created_at).toLocaleString()} · {receipt.actor_name || 'System'}</small>
+                  {receipt.kind === 'manual' && !receipts.some(r => r.reverses_id === receipt.id) &&
+                    <button type="button" className="ml-3 underline" onClick={() => { setReverseReceipt(receipt.id); setCardReason(''); setShowAddTime(false); }}>Reverse Adjustment</button>}
+                </li>)}</ul>
+                {receipts.some(r => r.id === reverseReceipt) && <div className="py-2">
+                  <label>Reason For Reversal <input className="bg-[#132A42] p-2" value={cardReason} maxLength={240} onChange={e => setCardReason(e.target.value)} /></label>
+                  <button type="button" className="ml-2 underline" disabled={!cardReason.trim() || submittingAction} onClick={requestReversal}>Reverse With Manager PIN</button>
+                </div>}
+              </details>}
 
               {/* Tabs */}
               <div className="mt-4 border-b border-[#445E77] flex overflow-x-auto px-4">

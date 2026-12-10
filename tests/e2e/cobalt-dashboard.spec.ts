@@ -878,7 +878,7 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
       const club = clubs.find(c => c.venue_id === Number(id))!;
       return route.fulfill({ json: {
         subscription: { ...club, tier: 'club', status: 'active' },
-        staff_session: { user_id: 'fixture', venue_id: club.venue_id, role: 'owner', sig: 'fixture', session_ts: Date.now() },
+        staff_session: { user_id: 'fixture', venue_id: club.venue_id, role: club.venue_id === 10 ? 'owner' : 'floor', sig: 'fixture', session_ts: Date.now() },
       } });
     }
     if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { success: true, data: {} } });
@@ -907,10 +907,31 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await page.getByRole('button', { name: 'Second Club', exact: true }).click();
   await expect(page).toHaveURL(/\/commander\/dashboard$/);
   await expect(other).toHaveURL(/\/commander\/dashboard$/);
+  await page.goto(origin + '/commander/settings');
+  await expect(page.getByText('Access Restricted', { exact: true })).toBeVisible();
+  await page.goto(origin + '/commander/dashboard');
   await menu.click();
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
   await picker.click();
   await expect(page.getByRole('button', { name: 'Second Club (current)' })).toBeDisabled();
   await page.getByRole('button', { name: 'First Club', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff')!).venue_id)).toBe(10);
+  await page.getByRole('button', { name: 'Sign-In Club' }).click();
+  await page.getByLabel('Sign-In Preference').selectOption('ask');
+  await page.getByRole('button', { name: 'Save Preference' }).click();
+  await expect(page).toHaveURL(/\/commander\/dashboard$/);
+  await page.goto(origin + '/commander/login');
+  await expect(page).toHaveURL(/\/commander\/choose-club$/);
+  await page.getByLabel('Club', { exact: true }).selectOption('20');
+  await page.getByRole('button', { name: 'Open Club' }).click();
+  await expect(page).toHaveURL(/\/commander\/dashboard$/);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff')!).role)).toBe('floor');
+  await page.getByRole('button', { name: 'Sign-In Club' }).click();
+  await page.getByLabel('Sign-In Preference').selectOption('10');
+  await page.getByRole('button', { name: 'Save Preference' }).click();
+  await expect(page).toHaveURL(/\/commander\/dashboard$/);
+  await page.goto(origin + '/auth/sso');
+  await expect(page).toHaveURL(/\/commander\/dashboard$/);
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff')!).venue_id)).toBe(10);
 });
 
@@ -987,4 +1008,86 @@ test('two Back presses restore a filtered subpage and its originating tool menu'
   await expect(page.getByRole('heading', { level: 1, name: 'Free Rolls', exact: true })).toBeVisible();
   await back.click();
   await expect(menu).toBeVisible();
+});
+
+test('owner reviews test data and this device’s offline history in the selected club', async ({ dashboard, page }) => {
+  await dashboard.open();
+  let malformedReadiness = false;
+  await page.route('**/api/commander/readiness?**', route => route.fulfill({
+    json: { success: true, data: malformedReadiness ? {} : { ready: true, items: [], blocking: [] } },
+  }));
+  const calls: string[] = [];
+  await page.route('**/api/commander/test-batches*', route => {
+    calls.push(route.request().method());
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('venue_id')).toBe('990001');
+    return route.fulfill({ json: { success: true, data: { records: [
+      { id: 't1', kind: 'Tournament', label: 'Thursday Freeroll', state: 'registration', unsafe: false },
+      { id: 'g1', kind: 'Cash game', label: 'NLH 1/2', state: 'running', unsafe: true },
+    ], blocked: true, fingerprint: '0'.repeat(32) } } });
+  });
+  await page.goto('/commander/system-info');
+  await expect(page.locator('#offline-actions')).toContainText(/Cobalt Fixture Room/i);
+  await page.getByRole('button', { name: /preview records/i }).click();
+  await expect(page.getByText(/Thursday Freeroll/)).toBeVisible();
+  await page.getByRole('combobox', { name: 'Show', exact: true }).selectOption('Cash game');
+  await expect(page.getByText(/Thursday Freeroll/)).toHaveCount(0);
+  await expect(page.getByText(/NLH 1\/2 · running/)).toBeVisible();
+  await expect(page.getByRole('button', {name: /confirm retirement/i})).toBeDisabled();
+  expect(calls).toEqual(['GET']);
+  malformedReadiness = true;
+  await page.reload();
+  await expect(page.getByRole('alert').filter({ hasText: 'Readiness Data Is Incomplete' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Preview Records' })).toBeVisible();
+});
+
+test('members, CSV, tournaments and live tables honor the test data selector', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const requestedExportPages: string[] = [];
+  await page.route('**/api/commander/members?**', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const only = params.get('test_data') === 'only';
+    const number = Number(params.get('page'));
+    const pageSize = Number(params.get('limit'));
+    const members = Array.from({ length: only ? Math.max(0, Math.min(pageSize, 501 - (number - 1) * pageSize)) : 1 }, (_, i) => ({
+      id: 'm' + i, first_name: only ? 'Fixture' : 'Real', last_name: 'Player ' + (i + 1),
+      member_number: 'C-' + (i + 1), membership_status: 'active',
+    }));
+    if (pageSize === 500) requestedExportPages.push(params.get('test_data') + '/' + number);
+    return route.fulfill({ json: { success: true, data: { total: only ? 501 : 1, members } } });
+  });
+  await page.goto('/commander/members');
+  await page.getByLabel('Filter Test Data').selectOption('only');
+  await expect(page.getByText('Fixture Player 1', { exact: true }).first()).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  expect((await download).suggestedFilename()).toMatch(/members-export-.*\.csv/);
+  expect(requestedExportPages).toEqual(['only/1', 'only/2']);
+  await page.getByLabel('Filter Test Data').selectOption('hide');
+  await expect(page.getByText('Real Player 1', { exact: true }).first()).toBeVisible();
+
+  await page.route('**/api/commander/tournaments?**', route => {
+    const mode = new URL(route.request().url()).searchParams.get('test_data');
+    return route.fulfill({ json: { success: true, data: { tournaments: [{
+      id: 't1', name: mode === 'only' ? 'Fixture Tournament' : 'Regular Tournament', status: 'scheduled',
+      scheduled_start: '2026-12-10T23:00:00Z',
+    }] } } });
+  });
+  await page.goto('/commander/tournaments');
+  await page.getByLabel('Filter Test Data').selectOption('only');
+  await expect(page.getByText('Fixture Tournament', { exact: true }).first()).toBeVisible();
+  await page.getByLabel('Filter Test Data').selectOption('hide');
+  await expect(page.getByText('Regular Tournament', { exact: true }).first()).toBeVisible();
+
+  await page.route('**/api/commander/tables?**', route => route.fulfill({ json: { success: true, data: { tables: [
+    { id: 'tb21', table_number: 21, table_name: 'Fixture Table', status: 'in_use', commander_games: [{ id: 'g1', game_type: 'NLH', stakes: '1/2', status: 'running', test_batch: 'test-week' }] },
+    { id: 'tb22', table_number: 22, table_name: 'Regular Table', status: 'available' },
+  ] } } }));
+  await page.goto('/commander/tables');
+  await page.getByLabel('Filter Test Data').selectOption('only');
+  await expect(page.getByText(/Fixture Table/).first()).toBeVisible();
+  await expect(page.getByText(/Regular Table/)).toHaveCount(0);
+  await page.getByLabel('Filter Test Data').selectOption('hide');
+  await expect(page.getByText(/Regular Table/).first()).toBeVisible();
+  await expect(page.getByText(/Fixture Table/)).toHaveCount(0);
 });

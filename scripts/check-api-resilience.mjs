@@ -46,7 +46,8 @@ export const MODES = {
 const modes = (process.env.RESILIENCE_MODES || Object.keys(MODES).join(',')).split(',');
 
 const registry = readFileSync(`${ROOT}/src/components/commander/shared/pageHeaders.js`, 'utf8');
-const parsedRoutes = [...registry.matchAll(/^ {2}'(\/commander\/[^']+)': \{/gm)].map((m) => m[1]).filter((r) => !ONLY || ONLY.test(r));
+const staffRoutes = [...registry.matchAll(/^ {2}'(\/commander\/[^']+)': \{/gm)].map((m) => m[1]);
+const parsedRoutes = [...staffRoutes, '/commander/choose-club'].filter(r => !ONLY || ONLY.test(r));
 if (parsedRoutes.length < 80 && !ONLY) throw new Error(`registry parsed ${parsedRoutes.length} routes`);
 // Optional fail-fast ordering: test changed/priority routes first so PR CI fails
 // in <60s instead of waiting for all 85+ pages when a modified page crashes.
@@ -93,7 +94,7 @@ async function visit(ctx, route, mode) {
   // A page settles when it draws its header, the PIN gate, or sign-in.
   const headerSelector = route === '/commander/dashboard'
     ? '[data-cobalt-page-header]'
-    : '[data-page-image-header]';
+    : route === '/commander/choose-club' ? '[data-club-picker]' : '[data-page-image-header]';
   const settled = page.locator(`${headerSelector}, [data-pin-gate], input[type="password"]`);
   await settled.first().waitFor({ state: 'attached', timeout: 12000 }).catch(() => {});
   await page.waitForTimeout(1500); // late fetches that throw after first paint

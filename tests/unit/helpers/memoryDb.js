@@ -67,6 +67,7 @@ export function createMemoryDb(seed = {}) {
       const rows = (db.tables[name] = db.tables[name] || []);
       if (ctx.op === 'select') {
         let out = rows.filter((r) => matches(r, ctx.filters)).map((r) => ({ ...r }));
+        if (ctx.range) out = out.slice(ctx.range[0], ctx.range[1] + 1);
         if (ctx.limit !== null) out = out.slice(0, ctx.limit);
         return { data: out, error: null, count: out.length };
       }
@@ -123,6 +124,7 @@ export function createMemoryDb(seed = {}) {
       lte(c, v) { ctx.filters.push(['lte', c, v]); return b; },
       lt(c, v) { ctx.filters.push(['lt', c, v]); return b; },
       order() { return b; },
+      range(from, to) { ctx.range = [from, to]; return b; },
       limit(n) { ctx.limit = n; return b; },
       maybeSingle() { return Promise.resolve(one()); },
       then(ok, bad) { return Promise.resolve(run()).then(ok, bad); },

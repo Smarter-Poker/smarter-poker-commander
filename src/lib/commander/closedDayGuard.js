@@ -14,7 +14,7 @@
  * refused the same way, so a filed Z-report cannot change silently.
  */
 import { businessDateKey } from './businessDate';
-import { fetchVenueTimeZone } from './venueTimeZone';
+import { fetchVenueBusinessContext } from './venueTimeZone';
 
 export const DAY_CLOSED_MESSAGE = 'Business Day Is Closed - Reopen The Day With The Owner PIN Before Recording Cage Or Time Billing Activity';
 export const CLOSED_DAY_VOID_MESSAGE = 'This Transaction Belongs To A Closed Business Day - Reopen That Day With The Owner PIN Before Voiding It';
@@ -30,8 +30,8 @@ export function isDayClosedForWrites({ closeRow, roomOpen }) {
  * cage from working.
  */
 export async function currentDayClosedState(supabase, venueId) {
-  const timeZone = await fetchVenueTimeZone(supabase, venueId);
-  const dayKey = businessDateKey(new Date(), timeZone);
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+  const dayKey = businessDateKey(new Date(), timeZone, rolloverHour);
   const [closeRes, settingsRes] = await Promise.all([
     supabase.from('commander_day_closes').select('id').eq('venue_id', venueId).eq('close_date', dayKey).maybeSingle(),
     supabase.from('commander_venue_settings').select('room_open').eq('venue_id', venueId).maybeSingle(),
@@ -62,9 +62,9 @@ export async function refuseIfDayClosed(supabase, res, venueId) {
 
 /** Is the business day a transaction was made in already closed (and not reopened today)? */
 export async function transactionDayIsClosed(supabase, venueId, createdAtIso) {
-  const timeZone = await fetchVenueTimeZone(supabase, venueId);
-  const txDay = businessDateKey(new Date(createdAtIso), timeZone);
-  const todayKey = businessDateKey(new Date(), timeZone);
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+  const txDay = businessDateKey(new Date(createdAtIso), timeZone, rolloverHour);
+  const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
   const { data: closeRow, error } = await supabase
     .from('commander_day_closes').select('id').eq('venue_id', venueId).eq('close_date', txDay).maybeSingle();
   if (error) {

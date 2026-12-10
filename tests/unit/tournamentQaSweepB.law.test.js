@@ -70,13 +70,16 @@ describe('tournament settings tabs fit a phone', () => {
 describe('a TD registration carries the venue member it was made for', () => {
   it('the register screen sends member_id and phone so the server exclusion check runs', () => {
     const page = read('pages/commander/td/[tournamentId]/register.js');
-    expect(page).toMatch(/member_id: m\.id \|\| null/);
+    expect(page).toContain('member_id: memberId');
+    expect(page).toContain('m._from_waitlist');
+    expect(page).toContain('memberId && e.member_id === memberId');
     expect(page).toMatch(/member_id: selectedPlayer\.member_id/);
     expect(page).toMatch(/player_phone: selectedPlayer\.phone/);
   });
   it('the API keeps only a member of this venue on the entry', () => {
     const api = read('pages/api/tournaments/[id]/register.js');
-    expect(api).toMatch(/String\(memberRow\.venue_id\) === String\(tournament\.venue_id\)\) venueMemberId = memberRow\.id/);
+    expect(api).toContain('String(memberRow.venue_id) !== String(tournament.venue_id)');
+    expect(api).toContain("code: 'MEMBER_NOT_IN_VENUE'");
     expect(api).toMatch(/venueMemberId \? \{ member_id: venueMemberId \}/);
   });
 });

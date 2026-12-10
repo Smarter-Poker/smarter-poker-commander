@@ -36,6 +36,7 @@ const POWER_HOST_EXCLUDED_ROUTES = new Set([
   '/auth/sso',
   '/commander',
   '/commander/login',
+  '/commander/choose-club',
   '/commander/register',
   '/commander/onboarding',
   '/commander/kiosk',
@@ -58,7 +59,7 @@ const VenuePushBridge = dynamic(
   () => import('../src/components/commander/shared/VenuePushBridge'),
   { ssr: false }
 );
-const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/login', '/commander/register', '/commander/install', '/commander/downloads']);
+const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads']);
 function shouldMountVenuePush(pathname) {
   return Boolean(pathname) && pathname.startsWith('/commander/') && !VENUE_PUSH_EXCLUDED_ROUTES.has(pathname);
 }
@@ -107,6 +108,7 @@ const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
   '/commander/kiosk',
   '/commander/lobby',
   '/commander/login',
+  '/commander/choose-club',
   '/commander/onboarding',
   '/commander/player/[tableNumber]',
   '/commander/register',

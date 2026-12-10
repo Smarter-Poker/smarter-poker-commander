@@ -591,6 +591,7 @@ export default async function handler(req, res) {
       const buildEntryRows = (rows) => rows.map(e => ({
             entry_id: e.id,
             player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
+            ...(e.metadata?.member_id ? { member_id: e.metadata.member_id } : {}),
             user_id: e.player_id,
             status: e.status,
             table_number: e.table_number,

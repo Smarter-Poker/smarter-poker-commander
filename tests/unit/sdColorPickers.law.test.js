@@ -114,7 +114,7 @@ describe('no free colour wheel anywhere', () => {
   it('each colour editor renders SdSwatchPicker', () => {
     for (const f of ['pages/commander/clock-setup.js', 'pages/commander/game-types.js', 'pages/commander/waitlist/desk.js']) {
       const src = read(f);
-      expect(src, f).toMatch(/import SdSwatchPicker from '[./]+\/src\/components\/commander\/shared\/SdSwatchPicker'/);
+      expect(src, f).toMatch(/(?:import SdSwatchPicker from '|const SdSwatchPicker = dynamic\(\(\) => import\(')[./]+\/src\/components\/commander\/shared\/SdSwatchPicker'/);
       expect(src, f).toMatch(/<SdSwatchPicker\b/);
     }
     // clock setup: four theme colours plus each chip
@@ -157,7 +157,7 @@ describe('every read and write of a saved colour goes through the normaliser', (
 
   it('game types and membership plans read their colour through normalizeSdColor', () => {
     expect(read('pages/commander/game-types.js')).toMatch(/setGameTypes\(\(json\.data \|\| \[\]\)\.map\(gt => \(\{ \.\.\.gt, color: normalizeSdColor\(gt\.color/);
-    const cashier = read('pages/commander/cashier.js');
+    const cashier = read('src/components/commander/cashier/cashierUtils.js');
     expect(cashier).toMatch(/color: normalizeSdColor\(plan\.color, '#1981EC'\)/);
     expect(cashier).not.toMatch(/plan\.color \|\|/);
   });

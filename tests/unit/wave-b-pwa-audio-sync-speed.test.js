@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  currentClubOfflineActions,
   STORAGE_KEY,
   QUEUE_TTL_MS,
   MAX_QUEUE_ITEMS,
@@ -157,6 +158,23 @@ describe('Wave B — offlineQueue.js (enqueue, TTL, flush 2xx/4xx/5xx, clear)', 
     select(10, 'first');
     expect((await flushOfflineQueue(send)).flushed).toBe(2);
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('retains safe success and rejection receipts only for the original club and operator', async () => {
+    const select = (venue_id, id) => window.localStorage.setItem('commander_staff', JSON.stringify({venue_id,id,role:'floor'}));
+    select(12, 'a');
+    enqueueOfflineAction({ url: '/api/commander/waitlist?private=excluded', body: { private: 'secret' } });
+    await enqueueIdbMutation({ url: '/api/commander/tables', headers: { Authorization: 'secret' } });
+    expect(await currentClubOfflineActions()).toHaveLength(2);
+    await flushOfflineQueue(async url => ({status: url.includes('waitlist') ? 201 : 400}));
+    const history = await currentClubOfflineActions();
+    expect(history.map(x => x.outcome).sort()).toEqual(['Rejected (400)', 'Synced']);
+    expect(history.every(x => x.queuedAt && x.resolvedAt)).toBe(true);
+    expect(JSON.stringify(history)).not.toMatch(/secret|private/);
+    select(13, 'a');
+    expect(await currentClubOfflineActions()).toEqual([]);
+    select(12, 'b');
+    expect(await currentClubOfflineActions()).toEqual([]);
   });
 
   it('flushOfflineQueue removes 2xx successes, drops permanent 4xx errors, and retains 5xx / network failures', async () => {
@@ -325,7 +343,7 @@ describe('Wave B — PWA Service Worker & Offline Status Pill', () => {
   it('CommanderPowerHost.jsx wires the offline status pill and flushOfflineQueue', () => {
     const host = read('src/components/commander/shared/CommanderPowerHost.jsx');
     expect(host).toContain('flushOfflineQueue');
-    expect(host).toContain('getPendingOfflineActions');
+    expect(host).toContain('currentClubOfflineActions');
     expect(host).toContain('Entries Queue And Send On Reconnect');
     expect(host).toContain("window.addEventListener('offline'");
   });

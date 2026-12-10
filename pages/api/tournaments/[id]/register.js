@@ -296,7 +296,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
           error: { code: 'ORIGINAL_ENTRY_NOT_FOUND', message: 'The Original Entry Was Not Found In This Tournament' }
         });
       }
-      if (prior.player_id && (!player_id || String(prior.player_id) !== String(player_id))) {
+      if ((prior.player_id && (!player_id || String(prior.player_id) !== String(player_id))) ||
+          (prior.metadata?.member_id && body?.member_id && String(prior.metadata.member_id) !== String(body.member_id))) {
         return _result(400, {
           success: false,
           error: {
@@ -438,11 +439,26 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       });
     }
 
+    let venueMemberId = null;
+    const selectedMemberId = body?.member_id || priorEntry?.metadata?.member_id;
+    if (selectedMemberId) {
+      const { data: memberRow, error: memberErr } = await getSupabase()
+        .from('commander_members')
+        .select('id, venue_id')
+        .eq('id', String(selectedMemberId))
+        .maybeSingle();
+      if (memberErr) return _result(503, { success: false, error: { code: 'MEMBER_LOOKUP_FAILED', message: 'Could Not Verify The Selected Member Card' } });
+      if (!memberRow || String(memberRow.venue_id) !== String(tournament.venue_id)) {
+        return _result(400, { success: false, error: { code: 'MEMBER_NOT_IN_VENUE', message: 'The Selected Member Card Is Not In This Club' } });
+      }
+      venueMemberId = memberRow.id;
+    }
+
     // Secondary member/phone-level self-exclusion guardrail (catches walk-ins & member-status exclusions)
-    if (trimmedPhone || body?.member_id) {
+    if (trimmedPhone || venueMemberId) {
       const memberExclusion = await checkPlayerSelfExclusion(getSupabase(), {
         venueId: tournament.venue_id,
-        memberId: body?.member_id || null,
+        memberId: venueMemberId,
         playerPhone: trimmedPhone || null,
       });
       if (memberExclusion.excluded) {
@@ -510,17 +526,6 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // (guardStaff -> verifyStaffSession). It is never read from the request body,
     // which would make the control forgeable.
     const cashierStaffId = await resolveCashierStaffId(staff);
-
-    let venueMemberId = null;
-    if (body?.member_id) {
-      const { data: memberRow, error: memberErr } = await getSupabase()
-        .from('commander_members')
-        .select('id, venue_id')
-        .eq('id', String(body.member_id))
-        .maybeSingle();
-      if (memberErr) console.error('[tournaments/register] member lookup failed', memberErr.message || memberErr);
-      if (memberRow && String(memberRow.venue_id) === String(tournament.venue_id)) venueMemberId = memberRow.id;
-    }
 
     // Create entry (total_invested is auto-calculated by DB trigger)
     const { data: entry, error } = await getSupabase()
