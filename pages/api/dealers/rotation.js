@@ -8,6 +8,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
@@ -149,6 +150,12 @@ export default async function handler(req, res) {
     }
 
     // POST — record a dealer push / rotation down
+    // 2026-12-10 route audit (CMD-F): this records a rotation row for any
+    // dealer, or for a typed name, from any staff session. The toke pool
+    // counts rotation rows as downs. No screen sends this POST (the schedule
+    // panel only reads); it now answers the roles /dealers/schedule does.
+    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Recording A Dealer Rotation')) { timer.flush(); return; }
+
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const dealerId = typeof body.dealer_id === 'string' ? body.dealer_id.trim() : null;
     const dealerName = typeof body.dealer_name === 'string' ? body.dealer_name.trim().slice(0, 80) : '';

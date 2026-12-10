@@ -153,6 +153,14 @@ async function handlePatch(req, res, tableId) {
       });
     }
 
+    // 2026-12-10 route audit (CMD-D): changing a table answered any staff
+    // session, so a dealer, cashier, brush or security session could rename a
+    // table, change its game, stakes and seat count, or mark a table in use as
+    // available. Every screen that sends this (Tables, Floor, Open Game and a
+    // single table's screen) is a Manage Games page (owner, manager, dual rate
+    // and floor by default), the rule DELETE and the floor layout already use.
+    if (denyUnlessPermission(res, authResult.staff, 'manage_games', 'Changing A Table')) return;
+
     const { table_name, max_seats, status, features, position_x, position_y, rotation, game_type, stakes, table_purpose, mode } = req.body || {};
 
     // Verify table exists

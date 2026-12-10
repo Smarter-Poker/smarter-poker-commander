@@ -7,6 +7,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -38,6 +39,10 @@ export default async function handler(req, res) {
     if (req.method !== 'POST') {
       return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
     }
+    // 2026-12-10 route audit (CMD-F): seating from the list stopped at a staff
+    // session. Senders: the waitlist desk and the seat drawer (Tables, a
+    // table's screen).
+    if (denyUnlessAnyPermission(res, _g, WAITLIST_FLOOR_KEYS, 'Seating From The Waitlist')) return;
 
     try {
       const staff = _g;

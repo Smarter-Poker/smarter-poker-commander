@@ -10,7 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
-import { checkPlayerSelfExclusion } from '../../../src/lib/commander/selfExclusionGuard';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
@@ -107,7 +107,7 @@ export default async function handler(req, res) {
       }
 
       try {
-          const { venue_id, player_phone, player_name } = req.body || {};
+          const { venue_id, player_name } = req.body || {};
           const requestedGames = normalizePublicJoinGames(req.body || {});
 
           // Validation
@@ -151,25 +151,44 @@ export default async function handler(req, res) {
           // Get player's display name and phone from profile
           const { data: profile, error: profileErr } = await getSupabase()
               .from('profiles')
-              .select('display_name, full_name, phone')
+              .select('display_name, full_name, phone, phone_verified')
               .eq('id', user.id)
               .maybeSingle();
           if (profileErr) console.warn('Public waitlist profile lookup warning:', profileErr?.message || profileErr);
 
-          const playerName = player_name || profile?.display_name || profile?.full_name || user.email?.split('@')[0] || 'Web Player';
-          const playerPhone = player_phone || profile?.phone || user.phone || null;
+          // 2026-12-10 route audit (CMD-F). The phone came from the request,
+          // so a signed-in player could put any number on a list; it is
+          // texted when the entry is called and written onto a member row.
+          // No join page sends a phone. The number is now the caller's own
+          // verified one: the account phone once verified, else the phone
+          // the sign-in itself confirmed, else none (push and in-app still
+          // reach the player).
+          const typedName = typeof player_name === 'string' ? player_name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) : '';
+          const playerName = typedName || profile?.display_name || profile?.full_name || user.email?.split('@')[0] || 'Web Player';
+          const accountPhone = profile?.phone || user.phone || null;
+          const playerPhone = (profile?.phone_verified === true && profile.phone)
+              || (user.phone_confirmed_at && user.phone)
+              || null;
 
           // Responsible-gaming self-exclusion enforcement before adding to any list
           const excl = await checkPlayerSelfExclusion(getSupabase(), {
               venueId: venue_id,
               playerId: user.id,
-              playerPhone,
+              // The exclusion check keeps reading the account's number, verified or not.
+              playerPhone: accountPhone,
               playerEmail: user.email || null,
           });
           if (excl && excl.excluded) {
               return res.status(403).json({
                   success: false,
                   error: { code: 'SELF_EXCLUDED', message: excl.reason || 'Player Is Currently Self-Excluded' }
+              });
+          }
+          // An exclusion record that cannot be read is a refusal, never a pass.
+          if (!excl || excl.unavailable) {
+              return res.status(503).json({
+                  success: false,
+                  error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE }
               });
           }
 

@@ -11,6 +11,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, mayQueuePrintJob, PRINT_STATION_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -88,6 +89,10 @@ export default async function handler(req, res) {
 }
 
 async function listJobs(req, res, staff) {
+  // 2026-12-10 route audit (CMD-F): any staff session read every queued
+  // payload (payout receipts with names and amounts). The queue is the Print
+  // Station's, so it answers the roles that page is open to.
+  if (denyUnlessRole(res, staff, PRINT_STATION_ROLES, 'The Print Queue')) return;
   // Venue always comes from the verified staff session, never the query string,
   // so one venue's print queue can never be read by another venue's staff.
   const venueId = Number(staff.venue_id) || Number(req.query.venue_id);
@@ -178,6 +183,15 @@ async function createJob(req, res, staff) {
     return res.status(400).json({
       success: false,
       error: { code: 'VALIDATION_ERROR', message: `job_type Must Be One Of: ${JOB_TYPES.join(', ')}` }
+    });
+  }
+  // 2026-12-10 route audit (CMD-F): any staff session queued receipts of any
+  // type. The Tournament Director pages queue them (owner, manager, dual rate,
+  // floor); the cage queues payout receipts from TD Results.
+  if (!mayQueuePrintJob(staff, job_type)) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Queueing These Receipts Is Not Available For Your Role' }
     });
   }
   if (!Array.isArray(receipts) || receipts.length === 0) {

@@ -18,6 +18,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -65,6 +66,9 @@ export default async function handler(req, res) {
     // (rebuy/addon p_processed_by), which would silently become undefined.
     // guardStaff always returns the staff row or ends the request.
       const _g = await guardStaff(req, res); if (!_g) return;
+      // 2026-12-10 (lane CMD-C): directing an event is for the Tournament Director roles the screens allow
+      // (owner, manager, dual rate, floor). This route answered any staff session.
+      if (denyNonDirector(res, _g)) return;
 
       if (req.method !== 'POST') {
           res.setHeader('Allow', ['POST']);
@@ -72,7 +76,9 @@ export default async function handler(req, res) {
       }
 
       const { id: tournamentId } = req.query;
-      const { type, player_id, message: customMessage, table_number, seat_number } = req.body || {};
+      const { type, player_id, message: rawCustomMessage, table_number, seat_number } = req.body || {};
+      // Pushed to every entrant in the room's name: text only, and short.
+      const customMessage = typeof rawCustomMessage === 'string' ? rawCustomMessage.trim().slice(0, 300) : '';
 
       if (!type || !NOTIFICATION_TYPES.includes(type)) {
           return res.status(400).json({

@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { verifyStaffSession } from '../../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
@@ -83,6 +84,11 @@ async function handlePost(req, res, gameId) {
     }
 
     const staff = authResult.staff;
+    // 2026-12-10 route audit (CMD-F): this stopped at a staff session, while
+    // opening, changing and closing a game need a supervisor role
+    // (POST /api/games, PATCH and DELETE /api/games/[id]). The Must
+    // Move page sends it.
+    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Changing Must-Move Links')) return;
     const { parent_game_id } = req.body || {};
 
     if (!parent_game_id) {
@@ -243,6 +249,7 @@ async function handleDelete(req, res, gameId) {
     }
 
     const staff = authResult.staff;
+    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Changing Must-Move Links')) return;
 
     // Verify game exists and fetch venue_id for ownership verification
     const { data: game, error: fetchError } = await getSupabase()

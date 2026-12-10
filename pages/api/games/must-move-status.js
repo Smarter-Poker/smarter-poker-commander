@@ -10,6 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, denyUnlessAnyPermission, SUPERVISOR_ROLES, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
 import { logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -310,7 +311,13 @@ async function handlePost(req, res, staff) {
     const body = req.body || {};
 
     // Optional action: promote_main (swap which table in a group is Main)
+    // 2026-12-10 route audit (CMD-F): both writes stopped at a staff session.
+    // Promoting a main table is sent by the Must Move page only (supervisor
+    // roles, the rule the other game writes use). Moving a must-move player
+    // is also sent by the waitlist desk, so it answers Manage Waitlist or
+    // Manage Games. Reading the status is unchanged.
     if (body.action === 'promote_main') {
+      if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Promoting A Main Table')) return;
       const { new_main_game_id, old_main_game_id } = body;
       if (!new_main_game_id || !old_main_game_id) {
         return res.status(400).json({
@@ -412,6 +419,7 @@ async function handlePost(req, res, staff) {
     }
 
     // Standard Move Player action
+    if (denyUnlessAnyPermission(res, staff, WAITLIST_FLOOR_KEYS, 'Moving A Must-Move Player')) return;
     const {
       must_move_game_id,
       target_game_id,

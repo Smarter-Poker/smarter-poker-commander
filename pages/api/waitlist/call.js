@@ -12,6 +12,7 @@ import { planSeatCallNotifications } from '../../../src/lib/commander/seatCallNo
 import { sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import { guardWriteStaff, signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
+import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -43,6 +44,9 @@ export default async function handler(req, res) {
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
       });
     }
+
+    // 2026-12-10 route audit (CMD-F): the same rule as /waitlist/[id]/call.
+    if (denyUnlessAnyPermission(res, _g, WAITLIST_FLOOR_KEYS, 'Calling A Player')) return;
 
     try {
       const staff = _g;

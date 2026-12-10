@@ -36,6 +36,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { frozenDayClockState } from '../../../../src/lib/commander/dayClock';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -87,6 +88,9 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // 2026-12-10 (lane CMD-C): directing an event is for the Tournament Director roles the screens allow
+    // (owner, manager, dual rate, floor). This route answered any staff session.
+    if (denyNonDirector(res, staff)) return;
 
     res.setHeader('Cache-Control', 'private, no-store');
 

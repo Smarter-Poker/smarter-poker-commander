@@ -392,6 +392,11 @@ describe('P1: POST /api/services/request accepts verified table_tablet requests 
       if (table === 'commander_service_requests') return makeQueryBuilder({ data: { id: 'srv-1', request_type: 'chips', status: 'pending' }, error: null });
       return makeQueryBuilder({ data: null, error: null });
     };
+    // 2026-12-10 (CMD-F): an unpaired tablet is counted against a budget in
+    // Postgres, and an unreadable budget refuses the request.
+    mockRpcHandler = async (fn) => (fn === 'fn_rate_limit_hit'
+      ? { data: { allowed: true, reason: null, retry_after: 0 }, error: null }
+      : { data: null, error: null });
 
     const { default: handler } = await import('../../pages/api/services/request.js');
     const req = {

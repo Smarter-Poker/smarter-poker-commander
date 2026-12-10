@@ -7,12 +7,14 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { effectiveVenueSettings, timeRateFor } from '../../../../src/lib/commander/venueSettings';
-import { denyUnlessRole, TIME_BILLING_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, TIME_BILLING_VIEW_ROLES, CASHIER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { exclusionAppliesToVenue } from '../../../../src/lib/commander/selfExclusionGuard';
 import { refuseIfDayClosed } from '../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+
+const MAX_ALLOCATED_MINUTES = 100000;
 
 let _supabase = null;
 function getSupabase() {
@@ -123,6 +125,11 @@ export default async function handler(req, res) {
       }
 
       if (req.method === 'POST') {
+        // 2026-12-10 (lane CMD-C). Starting a billed session is cage work
+        // (the Time Billing page: owner, manager, admin, dual rate, cashier).
+        // It answered any staff session, so a dealer or brush session could
+        // start one, at any rate it named (see below).
+        if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Time Billing')) return;
         // No time billing writes into a business day Close Day has filed (O-6).
         if (await refuseIfDayClosed(getSupabase(), res, staff.venue_id)) return;
         const {
@@ -206,35 +213,60 @@ export default async function handler(req, res) {
         }
 
         // If no valid rate provided, look up venue's saved time_billing_rate
-        let finalRate = Number(rate_per_hour);
-        if (!Number.isFinite(finalRate) || finalRate <= 0) {
-          const { data: settings, error: settingsErr } = await getSupabase()
-            .from('commander_venue_settings')
-            .select('time_billing_rate, desk_customization')
+        // 2026-12-10 (lane CMD-C). THE RATE IS THE PRICE, AND THE ROOM SETS IT.
+        // rate_per_hour from the request was stored as the session's rate and
+        // the stop route bills at it, so a session could be started at one
+        // cent an hour. The Time Billing page sends the room's saved Time
+        // Billing Rate and nothing else, so a request may now only name a rate
+        // the room has saved: its base rate, or its rate for the game at that
+        // table. Any other figure is refused, and a rate that cannot be read
+        // refuses the start. With no rate in the request the room's rate for
+        // the table applies, as before.
+        const { data: settings, error: settingsErr } = await getSupabase()
+          .from('commander_venue_settings')
+          .select('time_billing_rate, desk_customization')
+          .eq('venue_id', staff.venue_id)
+          .maybeSingle();
+        if (settingsErr) {
+          console.warn('[time-billing] rate lookup error:', settingsErr.message || settingsErr);
+          return res.status(503).json({ success: false, code: 'RATE_UNAVAILABLE', error: 'Failed To Load Time Billing Rate' });
+        }
+        let tableGame = req.body?.game_type || null;
+        let tableStakes = req.body?.stakes || null;
+        const tNumForRate = parseInt(table_number, 10);
+        if (Number.isInteger(tNumForRate)) {
+          const { data: tRow, error: tRowErr } = await getSupabase()
+            .from('commander_tables')
+            .select('game_type, stakes')
             .eq('venue_id', staff.venue_id)
+            .eq('table_number', tNumForRate)
             .maybeSingle();
-          if (settingsErr) {
-            console.error('[time-billing/sessions] venue settings lookup failed:', settingsErr.message || settingsErr);
-            return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Rate' });
+          if (tRowErr) console.warn('[time-billing] table lookup warning:', tRowErr.message || tRowErr);
+          // The table's own game decides the rate; the request's is only a
+          // fallback for a table with none on record.
+          if (tRow?.game_type) {
+            tableGame = tRow.game_type;
+            tableStakes = tRow.stakes || null;
           }
-          // Per-game rate overrides (Settings) win over the room rate for the
-          // table's game and stakes (wave-2 QA D-8).
-          let tableGame = req.body?.game_type || null;
-          let tableStakes = req.body?.stakes || null;
-          const tNumForRate = parseInt(table_number, 10);
-          if (!tableGame && Number.isInteger(tNumForRate)) {
-            const { data: tRow, error: tRowErr } = await getSupabase()
-              .from('commander_tables')
-              .select('game_type, stakes')
-              .eq('venue_id', staff.venue_id)
-              .eq('table_number', tNumForRate)
-              .maybeSingle();
-            if (tRowErr) console.warn('[time-billing/sessions] table game lookup warning:', tRowErr.message || tRowErr);
-            tableGame = tRow?.game_type || null;
-            tableStakes = tRow?.stakes || null;
+        }
+        const baseRate = timeRateFor(effectiveVenueSettings(settings), null, null);
+        const tableRate = timeRateFor(effectiveVenueSettings(settings), tableGame, tableStakes);
+        const savedRate = Number.isFinite(tableRate) && tableRate >= 0 ? tableRate : 0;
+        const sameMoney = (a, b) => Math.abs(Number(a) - Number(b)) < 0.005;
+
+        let finalRate = savedRate;
+        const requestedRate = Number(rate_per_hour);
+        if (rate_per_hour !== undefined && rate_per_hour !== null && rate_per_hour !== ''
+          && Number.isFinite(requestedRate) && requestedRate > 0) {
+          const allowed = [baseRate, tableRate].filter((r) => Number.isFinite(r) && r > 0);
+          if (!allowed.some((r) => sameMoney(r, requestedRate))) {
+            return res.status(409).json({
+              success: false,
+              code: 'PRICE_MISMATCH',
+              error: 'The Time Billing Rate Has Changed. Refresh And Start The Session Again',
+            });
           }
-          const savedRate = timeRateFor(effectiveVenueSettings(settings), tableGame, tableStakes);
-          finalRate = Number.isFinite(savedRate) && savedRate >= 0 ? savedRate : 0;
+          finalRate = requestedRate;
         }
 
         const parsedTable = table_number !== undefined && table_number !== null && table_number !== ''
@@ -254,6 +286,13 @@ export default async function handler(req, res) {
         const parsedAllocated = time_allocated_minutes !== undefined && time_allocated_minutes !== null && time_allocated_minutes !== ''
           ? parseInt(time_allocated_minutes, 10)
           : null;
+        // The same ceiling other routes put on one grant of prepaid minutes.
+        if (Number.isFinite(parsedAllocated) && parsedAllocated > MAX_ALLOCATED_MINUTES) {
+          return res.status(400).json({
+            success: false,
+            error: `Allocated Time May Not Exceed ${MAX_ALLOCATED_MINUTES.toLocaleString()} Minutes`,
+          });
+        }
 
         const insertPayload = {
           venue_id: staff.venue_id,
@@ -277,7 +316,14 @@ export default async function handler(req, res) {
         }
 
         let deductedPrepaidMinutes = 0;
-        if (resolvedMemberId && Number.isFinite(parsedAllocated) && parsedAllocated > 0 && req.body?.deduct_prepaid !== false) {
+        // 2026-12-10 (lane CMD-C). A member's allocated minutes ARE prepaid
+        // minutes: they come off the member's balance. `deduct_prepaid: false`
+        // in the request used to skip that, leaving a prepaid session nobody
+        // paid for; Close Day's force close then ended it at no charge and
+        // credited the "unused" minutes to the member, which minted prepaid
+        // time. The page always deducts in this case; the request no longer
+        // has a say.
+        if (resolvedMemberId && Number.isFinite(parsedAllocated) && parsedAllocated > 0) {
           const { error: deductErr } = await getSupabase().rpc('commander_adjust_member_balances', {
             p_member_id: resolvedMemberId,
             p_comp_delta: 0,

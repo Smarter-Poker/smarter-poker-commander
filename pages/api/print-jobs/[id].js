@@ -12,6 +12,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, PRINT_STATION_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -40,6 +41,10 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, req.method === 'GET' ? LIMITS.read : LIMITS.write)) return;
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // 2026-12-10 route audit (CMD-F): reading a job's receipts and claiming,
+    // voiding or reprinting it are Print Station actions, so they answer the
+    // roles that page is open to.
+    if (denyUnlessRole(res, staff, PRINT_STATION_ROLES, 'The Print Queue')) return;
 
     const { id } = req.query;
 

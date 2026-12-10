@@ -13,7 +13,7 @@ import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { checkPlayerSelfExclusion } from '../../../src/lib/commander/selfExclusionGuard';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
@@ -202,6 +202,14 @@ export default async function handler(req, res) {
         success: false,
         error: excl.reason || 'Player Is Currently Self-Excluded',
         code: 'SELF_EXCLUDED',
+      });
+    }
+    // An exclusion record that cannot be read is a refusal, never a pass.
+    if (!excl || excl.unavailable) {
+      return res.status(503).json({
+        success: false,
+        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        code: 'EXCLUSION_CHECK_UNAVAILABLE',
       });
     }
 

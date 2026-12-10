@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -515,6 +516,11 @@ async function createRotation(req, res) {
   try {
     // Atomic String Push (does not require a single dealer_id)
     if (action === 'push_string') {
+      // 2026-12-10 route audit (CMD-F): pushing the whole string moves every
+      // dealer on it and stopped at a staff session. Only the Dealer Rotation
+      // page sends it (owner, manager, dual rate, floor). The single-dealer
+      // actions below are sent by dealer tablets and are unchanged.
+      if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Pushing The Dealer String')) return;
       return await handlePushString(req, res, effectiveVenueId);
     }
 

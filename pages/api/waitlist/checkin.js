@@ -17,7 +17,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
-import { checkPlayerSelfExclusion } from '../../../src/lib/commander/selfExclusionGuard';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
 import { verifyWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -65,7 +65,12 @@ export function haversineDistanceMeters(lat1, lng1, lat2, lng2) {
 /**
  * Builds an HMAC-signed daily/venue floor QR token for venues without a custom static token.
  */
-export function generateVenueFloorQrToken(venueId, secret = process.env.SUPABASE_JWT_SECRET || 'commander-floor-qr') {
+export function generateVenueFloorQrToken(venueId, secret = process.env.SUPABASE_JWT_SECRET) {
+  // 2026-12-10 route audit (CMD-F): this fell back to a constant written in
+  // this file when the environment value was missing, so the "signed" code of
+  // every room could be worked out by anyone. With no secret nothing is
+  // signed; the route answers 503 for a signed code it cannot check.
+  if (!secret) return null;
   const sig = crypto
     .createHmac('sha256', String(secret))
     .update(`floor-qr:${venueId}`)
@@ -73,6 +78,11 @@ export function generateVenueFloorQrToken(venueId, secret = process.env.SUPABASE
     .slice(0, 12)
     .toUpperCase();
   return `CMD-FLOOR-${venueId}-${sig}`;
+}
+
+/** True when a scanned code is the signed form and there is no secret to check it with. */
+export function floorQrTokenUncheckable(qrToken, secret = process.env.SUPABASE_JWT_SECRET) {
+  return !secret && /^CMD-FLOOR-/i.test(String(qrToken || '').trim());
 }
 
 /**
@@ -94,7 +104,7 @@ export function verifyFloorQrToken(qrToken, venueId, settings = {}) {
   }
 
   const expectedHmac = generateVenueFloorQrToken(venueId);
-  if (token.toUpperCase() === expectedHmac) {
+  if (expectedHmac && token.toUpperCase() === expectedHmac) {
     return true;
   }
 
@@ -267,6 +277,14 @@ export default async function handler(req, res) {
         },
       });
     }
+    // An exclusion record that cannot be read is a refusal, never a pass.
+    if (exclusionCheck.unavailable) {
+      timer.flush();
+      return res.status(503).json({
+        success: false,
+        error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+      });
+    }
 
     // Load historical reliability records for this player (non-blocking if absent)
     let reliability = computeArrivalReliability([]);
@@ -404,6 +422,12 @@ export default async function handler(req, res) {
     if (qrToken) {
       if (!verifyFloorQrToken(qrToken, venueId, settings)) {
         timer.flush();
+        if (floorQrTokenUncheckable(qrToken)) {
+          return res.status(503).json({
+            success: false,
+            error: { code: 'FLOOR_CODE_UNAVAILABLE', message: 'Floor Check-In Codes Cannot Be Verified Right Now - Ask The Desk To Check You In' },
+          });
+        }
         return res.status(403).json({
           success: false,
           error: { code: 'INVALID_QR_TOKEN', message: 'Invalid Floor Check-In QR Token' },

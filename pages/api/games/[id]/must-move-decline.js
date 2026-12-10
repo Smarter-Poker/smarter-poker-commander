@@ -12,6 +12,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -74,6 +75,11 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // 2026-12-10 route audit (CMD-F): this stopped at a staff session, while
+    // opening, changing and closing a game need a supervisor role
+    // (POST /api/games, PATCH and DELETE /api/games/[id]). Recording a
+    // decline can empty the seat; the Must Move page sends it.
+    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Recording A Must-Move Decline')) return;
 
     const gameId = req.query.id;
     const body = req.body && typeof req.body === 'object' ? req.body : {};

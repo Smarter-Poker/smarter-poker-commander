@@ -6,6 +6,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, signWaitlistSelfToken } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { denyUnlessAnyPermission, hasPermission, WAITLIST_FLOOR_KEYS } from '../../../../src/lib/commander/roleGuard';
 import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
 import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../../../src/lib/commander/smsSafety';
@@ -121,6 +122,28 @@ export default async function handler(req, res) {
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
       });
     }
+    // 2026-12-10 route audit (CMD-F): calling a player stopped at a staff
+    // session. Senders: the waitlist desk (Manage Waitlist) and Open Game
+    // (Manage Games).
+    if (denyUnlessAnyPermission(res, _g, WAITLIST_FLOOR_KEYS, 'Calling A Player')) return;
+    // Free text to a player's phone is a notification in the room's name, so
+    // it needs what /notifications/send needs. No screen sends `message`; the
+    // standard seat-ready wording needs nothing more than the call itself.
+    const rawMessage = req.body ? req.body.message : undefined;
+    if (rawMessage !== undefined && rawMessage !== null && rawMessage !== '') {
+      if (typeof rawMessage !== 'string' || rawMessage.length > 320) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Message Must Be Text Of 320 Characters Or Fewer' }
+        });
+      }
+      if (!hasPermission(_g, 'send_notifications')) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'A Custom Message Needs The Send Notifications Permission' }
+        });
+      }
+    }
 
     const { id } = req.query;
 
@@ -133,7 +156,8 @@ export default async function handler(req, res) {
 
     try {
       const staff = _g;
-      const { notify_sms = true, notify_push = true, message, table_number } = req.body || {};
+      const { notify_sms = true, notify_push = true, table_number } = req.body || {};
+      const message = typeof rawMessage === 'string' && rawMessage.trim() ? rawMessage.trim() : '';
       const parsedTableNum = (table_number !== undefined && table_number !== null && String(table_number).trim() !== '')
         ? parseInt(table_number, 10)
         : null;

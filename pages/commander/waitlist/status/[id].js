@@ -151,7 +151,7 @@ export default function WaitlistStatus() {
     } catch {
       // ignore storage errors in restricted environments
     }
-  }, [router.isReady, id]);
+  }, [router.isReady, id, selfKey]);
 
   // Live 10:00 arrival hold countdown timer
   useEffect(() => {
@@ -189,6 +189,8 @@ export default function WaitlistStatus() {
       const headers = {};
       const token = getToken();
       if (token) headers.Authorization = `Bearer ${token}`;
+      // The link's own key: the route sends the full name only to its holder.
+      if (selfKey) headers['x-waitlist-key'] = selfKey;
       const fetchOpts = { headers };
       if (signal && typeof signal === 'object' && 'aborted' in signal) {
         fetchOpts.signal = signal;
@@ -229,7 +231,7 @@ export default function WaitlistStatus() {
     } finally {
       setLoading(false);
     }
-  }, [router.isReady, id]);
+  }, [router.isReady, id, selfKey]);
 
   useEffect(() => {
     if (!router.isReady || !id) return;

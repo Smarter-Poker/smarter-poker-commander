@@ -49,7 +49,11 @@ export default async function handler(req, res) {
     }
 
     try {
-      const { status, limit = 20, offset = 0 } = req.query;
+      const { status } = req.query;
+      // 2026-12-10 route audit (CMD-F): the page size came from the request
+      // with no ceiling.
+      const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+      const offset = Math.min(100000, Math.max(0, parseInt(req.query.offset, 10) || 0));
 
       let query = getSupabase()
         .from('commander_service_requests')
@@ -60,7 +64,7 @@ export default async function handler(req, res) {
         `, { count: 'exact' })
         .eq('player_id', user.id)
         .order('created_at', { ascending: false })
-        .range(parseInt(offset), parseInt(offset) + parseInt(limit) - 1);
+        .range(offset, offset + limit - 1);
 
       if (status) {
         query = query.eq('status', status)
@@ -75,8 +79,8 @@ export default async function handler(req, res) {
         data: {
           requests: requests || [],
           total: count,
-          limit: parseInt(limit),
-          offset: parseInt(offset)
+          limit,
+          offset
         }
       });
     } catch (error) {

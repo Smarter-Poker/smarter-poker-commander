@@ -681,6 +681,9 @@ export default function CloseDay() {
         body: JSON.stringify({
           venue_id: venueId,
           closed_by_name: pinStaff.display_name || pinStaff.name || null,
+          // The signed session the PIN check returned, so the route records the
+          // person who was verified instead of a name typed into the request.
+          override_staff_session: pinStaff && pinStaff.sig ? pinStaff : undefined,
           closed_by_role: pinRole,
           override_owner_pin: todayClose ? pin : undefined,
           shift_notes: notes.trim() || null,

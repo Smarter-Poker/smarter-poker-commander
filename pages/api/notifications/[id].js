@@ -9,6 +9,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { getUser, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { isSameVenue } from '../../../src/lib/commander/venueScope';
+import { hasPermission } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -119,6 +120,14 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'DELETE') {
+      // 2026-12-10 route audit (CMD-F): any staff session of the room could
+      // delete any of its notifications, the record of texts sent to players
+      // included. Deleting is done from the Notifications page, which is
+      // open to the roles that hold Send Notifications. A player deleting
+      // their own notification is unchanged.
+      if (!ownedByUser && !hasPermission(staff, 'send_notifications')) {
+        return res.status(403).json({ success: false, error: 'Deleting Notifications Is Not Available For Your Role' });
+      }
       const { error } = await getSupabase()
         .from('commander_notifications')
         .delete()

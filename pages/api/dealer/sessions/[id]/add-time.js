@@ -44,8 +44,15 @@ export default async function handler(req, res) {
     const { id } = req.query;
     const { minutes } = req.body || {};
 
-    if (!minutes || minutes <= 0) {
-      return res.status(400).json({ success: false, error: 'minutes must be a positive number' });
+    // 2026-12-10 route audit (CMD-F): any positive value was accepted, so one
+    // request could add any number of minutes to a seat (recorded as cash at
+    // the table when the card could not cover it). The same action through
+    // /dealer/session-action takes a whole number from 1 to 720; so does this.
+    const wholeMinutes = typeof minutes === 'number' || (typeof minutes === 'string' && /^\d+$/.test(minutes.trim()))
+      ? Number(minutes)
+      : NaN;
+    if (!Number.isInteger(wholeMinutes) || wholeMinutes < 1 || wholeMinutes > 720) {
+      return res.status(400).json({ success: false, error: 'Minutes Must Be A Whole Number From 1 To 720' });
     }
 
     try {
@@ -90,7 +97,7 @@ export default async function handler(req, res) {
       // blocks of time and got one on the clock.
       // commander_adjust_session_added_minutes does the read and the write in
       // one statement and returns the new total.
-      const requestedMinutes = parseInt(minutes);
+      const requestedMinutes = wholeMinutes;
 
       const { data: newAddedMinutes, error: updateError } = await getSupabase()
         .rpc('commander_adjust_session_added_minutes', {

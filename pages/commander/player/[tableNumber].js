@@ -27,7 +27,7 @@ import {
   estimateConciergeEtaMinutes,
 } from '../../../src/lib/commander/tableConcierge';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
-import { deviceCredentialHeaders, getDeviceCredential, clearDeviceCredential, isDeviceCredentialRefusal, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
+import { deviceCredentialHeaders, deviceCredentialFetch, getDeviceCredential, clearDeviceCredential, isDeviceCredentialRefusal, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -437,7 +437,7 @@ export default function PlayerTableDisplay() {
         pay_with_comps: payWithComps,
         payment_preference: payWithComps ? 'comps' : 'cash',
       };
-      const res = await fetch('/api/commander/services/request', {
+      const res = await deviceCredentialFetch(effectiveVenueId, tableNumber)('/api/commander/services/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

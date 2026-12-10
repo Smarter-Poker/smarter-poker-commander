@@ -17,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, writeDeskCustomizationIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 export const VALID_TICKET_TYPES = ['table_fill', 'table_credit', 'chip_runner'];
 export const VALID_FILL_STATUSES = [
@@ -223,7 +224,7 @@ async function verifyCoSignManagerPin(supabase, venueId, pinCode, staff) {
   }
 
   const actorName = coSignStaff.display_name || role.charAt(0).toUpperCase() + role.slice(1);
-  return { verified: true, actorName, error: null };
+  return { verified: true, actorName, staffId: coSignStaff.id, error: null };
 }
 
 async function logFillAudit(supabase, { venueId, staff, action, ticket, metadata = {} }) {
@@ -310,7 +311,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: fetchErr } = await supabase
       .from('commander_venue_settings')
-      .select('desk_customization')
+      .select(DESK_VERSION_COLUMNS)
       .eq('venue_id', venue_id)
       .maybeSingle();
 
@@ -423,6 +424,25 @@ export default async function handler(req, res) {
               ...(pinResult.refusal ? { code: pinResult.refusal.code } : {}),
             });
           }
+          // 2026-12-10 (lane CMD-C). Dual custody means two people. The PIN
+          // only had to belong to an owner or manager, so the manager who
+          // asked for a fill could co-sign it. The co-signer must be someone
+          // other than the person who requested the ticket. Tickets written
+          // before this change carry only the requester's name, so those are
+          // compared by name. A correct PIN from the wrong person is not a
+          // wrong PIN: it is refused without drawing on the PIN budget.
+          const requesterId = existing.requested_by_id ? String(existing.requested_by_id) : '';
+          const requesterName = String(existing.requested_by || '').trim().toLowerCase();
+          const sameById = Boolean(requesterId) && String(pinResult.staffId) === requesterId;
+          const sameByName = !requesterId && requesterName !== ''
+            && requesterName === String(pinResult.actorName || '').trim().toLowerCase();
+          if (sameById || sameByName) {
+            return res.status(403).json({
+              success: false,
+              code: 'CO_SIGNER_IS_REQUESTER',
+              error: 'The Co-Signer Must Be A Different Manager Or Owner Than The Person Who Requested This Ticket',
+            });
+          }
           coSignPinVerified = true;
           coSignActor = pinResult.actorName;
         }
@@ -487,6 +507,7 @@ export default async function handler(req, res) {
         co_sign_verified: false,
         co_sign_actor: null,
         requested_by: actor,
+        requested_by_id: staff.id || null,
         created_at: nowIso,
         updated_at: nowIso,
         updated_by: actor,
@@ -513,17 +534,19 @@ export default async function handler(req, res) {
       },
     };
 
-    const { error: upsertErr } = await supabase
-      .from('commander_venue_settings')
-      .upsert(
-        {
-          venue_id,
-          desk_customization: nextDesk,
-          updated_at: nowIso,
-          updated_by: staff.id || null,
-        },
-        { onConflict: 'venue_id' }
-      );
+    // 2026-12-10 (lane CMD-C): only onto the value that was read. See
+    // deskCustomizationWrite.js. A lost race writes nothing and says so.
+    const saved = await writeDeskCustomizationIfUnchanged(supabase, {
+      venueId: venue_id,
+      readRow: settingsRow || null,
+      nextDesk,
+      updatedBy: staff.id || null,
+      nowIso,
+    });
+    if (saved.conflict) {
+      return res.status(409).json(DESK_CONFLICT_BODY);
+    }
+    const upsertErr = saved.error || null;
 
     if (upsertErr) {
       console.warn('[Cashier Fills] Upsert settings error:', upsertErr.message || upsertErr);

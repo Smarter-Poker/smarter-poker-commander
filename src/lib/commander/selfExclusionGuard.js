@@ -122,7 +122,12 @@ export function evaluateMemberExclusionRecord({ member = null, exclusionRow = nu
 /**
  * Checks whether a player/member is actively self-excluded or in cooling-off.
  * Safe against partial identifiers (playerId, memberId, playerPhone, playerEmail).
+ *
+ * `excluded: true` is a refusal. `unavailable: true` means a lookup failed and
+ * the answer is not known: callers must refuse that too (503), never pass.
  */
+export const EXCLUSION_CHECK_UNAVAILABLE_MESSAGE = 'Could Not Verify Responsible Gaming Status, Please Try Again';
+
 export async function checkPlayerSelfExclusion(
   supabase,
   { venueId = null, playerId = null, memberId = null, playerPhone = null, playerEmail = null } = {}
@@ -132,6 +137,11 @@ export async function checkPlayerSelfExclusion(
   }
 
   const nowMs = Date.now();
+  // 2026-12-10 (lane CMD-C). A lookup that fails used to be logged and then
+  // read as "not excluded", so an unreadable exclusion record let an excluded
+  // or banned player through. The verdict now says so: `unavailable: true`
+  // means the check could not be completed, and every caller refuses on it.
+  let unavailable = false;
 
   try {
     // 1. Check `commander_self_exclusions` by playerId (venue or network scope)
@@ -146,6 +156,7 @@ export async function checkPlayerSelfExclusion(
       const { data: exRows, error: exErr } = await exQuery;
       if (exErr) {
         console.warn('[selfExclusionGuard] Self-exclusions lookup warning:', exErr.message || exErr);
+        unavailable = true;
       } else if (Array.isArray(exRows)) {
         for (const row of exRows) {
           if (!exclusionAppliesToVenue(row, venueId)) continue;
@@ -174,6 +185,7 @@ export async function checkPlayerSelfExclusion(
       const { data: memberRows, error: memberErr } = await mQuery;
       if (memberErr) {
         console.warn('[selfExclusionGuard] Member lookup warning:', memberErr.message || memberErr);
+        unavailable = true;
       } else if (Array.isArray(memberRows)) {
         for (const member of memberRows) {
           const verdict = evaluateMemberExclusionRecord({ member, nowMs });
@@ -183,9 +195,10 @@ export async function checkPlayerSelfExclusion(
     }
   } catch (err) {
     console.warn('[selfExclusionGuard] Guard evaluation warning:', err?.message || err);
+    unavailable = true;
   }
 
-  return { excluded: false, source: null, exclusion_type: null, expires_at: null, reason: null };
+  return { excluded: false, unavailable, source: null, exclusion_type: null, expires_at: null, reason: null };
 }
 
 /**

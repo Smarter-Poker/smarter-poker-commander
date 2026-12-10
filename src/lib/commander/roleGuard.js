@@ -74,3 +74,38 @@ export function denyUnlessPermission(res, staff, key, label = 'This Action') {
   });
   return true;
 }
+
+/**
+ * 2026-12-10 route audit (CMD-F). A route several screens send answers the
+ * permission key of any one of them: the seat drawer sits on the Manage Games
+ * pages and adds to the waitlist, the waitlist desk is a Manage Waitlist page.
+ */
+export function hasAnyPermission(staff, keys) {
+  return (keys || []).some((key) => hasPermission(staff, key));
+}
+
+export function denyUnlessAnyPermission(res, staff, keys, label = 'This Action') {
+  if (hasAnyPermission(staff, keys)) return false;
+  res.status(403).json({
+    success: false,
+    error: { code: 'FORBIDDEN', message: `${label} Is Not Available For Your Role` },
+  });
+  return true;
+}
+
+// The waitlist writes and the screens that send them (CMD-F map, 2026-12-10).
+// Desk only: Manage Waitlist. Also sent from a Manage Games page (the seat
+// drawer on Tables and a table's screen, Open Game): either key.
+export const WAITLIST_DESK_KEYS = ['manage_waitlist'];
+export const WAITLIST_FLOOR_KEYS = ['manage_waitlist', 'manage_games'];
+
+// Print queue (CMD-F, 2026-12-10). The Print Station page is open to these
+// roles; it reads the queue with its payloads and claims, voids and reprints.
+export const PRINT_STATION_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'brush'];
+// Receipts are queued from the Tournament Director pages; the cage reaches
+// only TD Results, which queues payout receipts.
+export const PRINT_QUEUE_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];
+export function mayQueuePrintJob(staff, jobType) {
+  if (hasRole(staff, PRINT_QUEUE_ROLES)) return true;
+  return jobType === 'payout' && hasRole(staff, ['cashier']);
+}

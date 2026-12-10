@@ -9,6 +9,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, yearOfKey, zonedDayStart } from '../../../src/lib/commander/businessDate';
@@ -388,6 +389,11 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // 2026-12-10 route audit (CMD-D): the packet (every reportable winner by
+    // name with gross, net and withholding amounts, and each player's annual
+    // win/loss totals) answered any staff session of the room. It now answers
+    // the roles the W-2G route beside it (/api/tax/w2g) already requires.
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Tax Records')) return;
 
     const rawYear = firstQueryParam(req.query.year);
     const tournamentId = firstQueryParam(req.query.tournamentId || req.query.tournament_id);

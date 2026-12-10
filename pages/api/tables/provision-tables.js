@@ -10,6 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 import { logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -42,6 +43,11 @@ export default async function handler(req, res) {
       const _auth = await guardWriteStaff(req, res);
       if (!_auth) return;
 
+      // 2026-12-10 route audit (CMD-F): creating up to 200 tables and
+      // rewriting the room's table count stopped at a staff session.
+      // Creating and deleting a table is a Manage Games action.
+      if (denyUnlessPermission(res, _auth, 'manage_games', 'Creating Tables')) return;
+
       const { venue_id, count, max_seats = 9 } = req.body || {};
 
       if (!venue_id) {
@@ -51,7 +57,7 @@ export default async function handler(req, res) {
           && String(_auth.venue_id) !== String(venue_id)) {
           return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
       }
-      if (!count || count < 1 || count > 200) {
+      if (!Number.isInteger(count) || count < 1 || count > 200) {
           return res.status(400).json({ success: false, error: 'Count Must Be Between 1 And 200' });
       }
 

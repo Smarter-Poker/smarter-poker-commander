@@ -5,10 +5,67 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { getUser, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DEVICE_CREDENTIAL_HEADER, checkDeviceCredential } from '../../../src/lib/commander/deviceCredential';
+
+// 2026-12-10 route audit (CMD-F). A request that said source 'table_tablet'
+// and named a room and a table needed nothing else, so anyone could send
+// floor, chip and cash-out calls to any room, slowed only by a per-instance
+// counter. A paired tablet now proves its room and table with its floor
+// device credential, and the room and table are taken from the credential.
+// A tablet that no staff member has paired yet holds no credential (pairing
+// began on 2026-12-08 and needs a staff PIN on the tablet), so it still
+// works, on a budget counted in Postgres per table and per room; when that
+// counter cannot be read the request is refused, never waved through.
+export const UNPAIRED_TABLET_LIMITS = Object.freeze({
+  table: { endpoint: 'services/request:unpaired:table', max: 12, windowMinutes: 10, lockoutMinutes: 10 },
+  venue: { endpoint: 'services/request:unpaired:venue', max: 90, windowMinutes: 10, lockoutMinutes: 10 },
+});
+// What the two tablet pages send. Cash-out calls come from the dealer tablet
+// (staff session) and the player's own app, never from a table tablet.
+const TABLET_REQUEST_TYPES = ['food', 'drink', 'chips', 'table_change', 'floor'];
+
+/** { ok: true } | { ok: false, retry } | { unavailable: true } */
+async function unpairedTabletBudget(supabase, venueId, tableNumber) {
+  try {
+    const checks = [
+      [`venue:${venueId}:table:${tableNumber}`, UNPAIRED_TABLET_LIMITS.table],
+      [`venue:${venueId}`, UNPAIRED_TABLET_LIMITS.venue],
+    ];
+    let worst = 0;
+    for (const [identifier, limit] of checks) {
+      const { data, error } = await supabase.rpc('fn_rate_limit_hit', {
+        p_identifier: identifier,
+        p_endpoint: limit.endpoint,
+        p_max_requests: limit.max,
+        p_window_minutes: limit.windowMinutes,
+        p_lockout_minutes: limit.lockoutMinutes,
+        p_identifier_type: 'venue',
+      });
+      if (error || !data || typeof data.allowed !== 'boolean') {
+        console.error('[services/request] tablet budget unavailable:', error?.message || error || 'no answer');
+        return { unavailable: true };
+      }
+      if (data.allowed === false) worst = Math.max(worst, Number(data.retry_after) || limit.lockoutMinutes * 60);
+    }
+    return worst > 0 ? { ok: false, retry: worst } : { ok: true };
+  } catch (e) {
+    console.error('[services/request] tablet budget unavailable:', e?.message || e);
+    return { unavailable: true };
+  }
+}
+
+/** A tablet sends a short note and how the player wants to pay; nothing else is stored for it. */
+function tabletDetails(details) {
+  const d = details && typeof details === 'object' && !Array.isArray(details) ? details : {};
+  const out = {};
+  if (typeof d.notes === 'string' && d.notes.trim()) out.notes = d.notes.trim().slice(0, 300);
+  if (typeof d.pay_with_comps === 'boolean') out.pay_with_comps = d.pay_with_comps;
+  if (d.payment_preference === 'comps' || d.payment_preference === 'cash') out.payment_preference = d.payment_preference;
+  return out;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -55,36 +112,73 @@ export default async function handler(req, res) {
       if (!staffRes.error && staffRes.staff) staff = staffRes.staff;
     } catch { /* check user/tablet */ }
 
-    if (!staff) {
+    // A paired table tablet: the credential names the room and the table.
+    let device = null;
+    const rawCredential = req.headers?.[DEVICE_CREDENTIAL_HEADER];
+    const credentialToken = Array.isArray(rawCredential) ? (rawCredential[0] || '') : (typeof rawCredential === 'string' ? rawCredential.trim() : '');
+    if (!staff && credentialToken) {
+      const checked = await checkDeviceCredential(credentialToken, getSupabase());
+      if (checked.error) {
+        return res.status(checked.error.status).json({
+          success: false,
+          error: { code: checked.error.code, message: checked.error.message }
+        });
+      }
+      if (checked.device.kind !== 'tablet') {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'This Device Is Not Paired To A Table' }
+        });
+      }
+      if (venue_id !== undefined && venue_id !== null && venue_id !== '' && String(venue_id) !== String(checked.device.venue_id)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'This Tablet Is Paired To Another Room' }
+        });
+      }
+      if (table_number !== undefined && table_number !== null && String(table_number).trim() !== ''
+        && parseInt(table_number, 10) !== checked.device.table_number) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'This Tablet Is Paired To Another Table' }
+        });
+      }
+      device = checked.device;
+    }
+
+    if (!staff && !device) {
       try {
         user = await getUser(req, res);
       } catch { /* check tablet */ }
     }
 
-    const isTableTablet = !staff && !user && source === 'table_tablet' && !!venue_id && !!table_number;
-    if (!staff && !user && !isTableTablet) {
+    const tabletTableNumber = parseInt(table_number, 10);
+    const isUnpairedTablet = !staff && !device && !user && source === 'table_tablet'
+      && !!venue_id && Number.isInteger(tabletTableNumber) && tabletTableNumber >= 1 && tabletTableNumber <= 9999;
+    if (!staff && !device && !user && !isUnpairedTablet) {
       return res.status(401).json({
         success: false,
         error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' }
       });
     }
+    const isTablet = Boolean(device) || isUnpairedTablet;
 
-    if (isTableTablet) {
-      const fwd = req.headers['x-forwarded-for'];
-      const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
-      const rl = checkMemoryRateLimit(`tablet-service:${ip}:${venue_id}:${table_number}`, 6, 60000);
-      if (!rl.allowed) {
-        return res.status(429).json({
-          success: false,
-          error: { code: 'RATE_LIMITED', message: 'Too Many Service Requests. Please Wait A Moment.' }
-        });
-      }
+    if (isTablet && request_type && !TABLET_REQUEST_TYPES.includes(request_type)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'This Request Cannot Be Sent From A Table Tablet' }
+      });
+    }
+
+    if (isTablet) {
+      const tabletVenue = device ? device.venue_id : venue_id;
+      const tabletTable = device ? device.table_number : tabletTableNumber;
       // Verify the table actually exists at this venue
       const { data: tableRow, error: tableErr } = await getSupabase()
         .from('commander_tables')
         .select('id')
-        .eq('venue_id', venue_id)
-        .eq('table_number', parseInt(table_number, 10))
+        .eq('venue_id', tabletVenue)
+        .eq('table_number', tabletTable)
         .maybeSingle();
       if (tableErr) {
         console.error('[services/request] table lookup error:', tableErr.message || tableErr);
@@ -101,11 +195,28 @@ export default async function handler(req, res) {
       }
     }
 
+    if (isUnpairedTablet) {
+      const budget = await unpairedTabletBudget(getSupabase(), venue_id, tabletTableNumber);
+      if (budget.unavailable) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'SERVICE_UNAVAILABLE', message: 'Service Requests Are Briefly Unavailable - Try Again' }
+        });
+      }
+      if (!budget.ok) {
+        res.setHeader('Retry-After', String(budget.retry));
+        return res.status(429).json({
+          success: false,
+          error: { code: 'RATE_LIMITED', message: 'Too Many Service Requests From This Table. A Staff Member Can Pair This Tablet To Lift The Limit.' }
+        });
+      }
+    }
+
     if (staff && venue_id !== undefined && venue_id !== null && venue_id !== '') {
       if (denyCrossVenue(res, staff, { venue_id }, 'Service Request')) return;
     }
 
-    const effectiveVenueId = (staff && staff.venue_id) ? staff.venue_id : venue_id;
+    const effectiveVenueId = (staff && staff.venue_id) ? staff.venue_id : device ? device.venue_id : venue_id;
 
     try {
       if (!effectiveVenueId || !request_type) {
@@ -155,9 +266,11 @@ export default async function handler(req, res) {
       const cleanTableId = typeof table_id === 'string' && table_id.trim()
         ? table_id.trim().slice(0, 128)
         : (typeof table_id === 'number' && Number.isInteger(table_id) ? String(table_id) : null);
-      const parsedTableNumber = table_number !== undefined && table_number !== null && String(table_number).trim() !== ''
-        ? parseInt(table_number, 10)
-        : null;
+      const parsedTableNumber = device
+        ? device.table_number
+        : table_number !== undefined && table_number !== null && String(table_number).trim() !== ''
+          ? parseInt(table_number, 10)
+          : null;
       const parsedSeatNumber = seat_number !== undefined && seat_number !== null && String(seat_number).trim() !== ''
         ? parseInt(seat_number, 10)
         : null;
@@ -170,12 +283,12 @@ export default async function handler(req, res) {
           venue_id: effectiveVenueId,
           request_type,
           details: {
-            ...(details && typeof details === 'object' ? details : {}),
-            table_id: cleanTableId,
+            ...(isTablet ? tabletDetails(details) : (details && typeof details === 'object' ? details : {})),
+            table_id: isTablet ? null : cleanTableId,
             table_number: Number.isInteger(parsedTableNumber) && parsedTableNumber > 0 ? parsedTableNumber : null,
             seat_number: Number.isInteger(parsedSeatNumber) && parsedSeatNumber > 0 ? parsedSeatNumber : null,
-            ...(player_name ? { player_name } : {}),
-            ...(source ? { source } : staff ? { source: 'dealer_tablet' } : {})
+            ...(player_name && !isTablet ? { player_name } : {}),
+            ...(isTablet ? { source: 'table_tablet' } : source ? { source } : staff ? { source: 'dealer_tablet' } : {})
           },
           status: 'pending'
         })
