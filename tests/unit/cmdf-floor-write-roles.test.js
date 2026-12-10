@@ -112,6 +112,8 @@ function seed() {
 beforeEach(() => {
   pushes.length = 0;
   const db = resetWithExtras(seed());
+  db.rpcHandlers.commander_floor_push = () => ({ data: { rotated_count: 1 }, error: null });
+  db.rpcHandlers.commander_floor_move = vi.fn(args => ({ data: { to_table: 1, player_name: 'Ada Lovelace' }, error: null }));
   db.rpcHandlers.commander_adjust_session_added_minutes = (a) => ({ data: a.p_delta, error: null });
   harness.db.users['t-player'] = { id: 'user-p' };
 });
@@ -171,7 +173,7 @@ describe('writes the waitlist desk also sends', () => {
   for (const who of ['brush', 'floor', 'manager']) {
     it(`allowed: a ${who} session moves a must-move player and changes rule tags`, async () => {
       expect((await move(S[who])).statusCode).toBe(200);
-      expect(harness.db.tables.commander_seats.find((s) => s.game_id === 'g-main' && s.status === 'occupied').player_name).toBe('Ada Lovelace');
+      expect(harness.db.rpcHandlers.commander_floor_move).toHaveBeenCalledWith(expect.objectContaining({ p_venue: 12, p_move: expect.objectContaining({ source: 'g-feed', target: 'g-main', actor: S[who].id }) }));
       expect((await tag(S[who])).statusCode).toBe(200);
     });
   }

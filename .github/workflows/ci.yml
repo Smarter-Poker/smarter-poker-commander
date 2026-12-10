@@ -126,6 +126,7 @@ jobs:
         run: |
           node scripts/ci/test-room-opening-invariants.mjs
           node scripts/ci/test-waitlist-deadlines.mjs
+          bash scripts/ci/test-floor-operations.sh
       - name: Global header ownership
         run: npm run test:global-header
       - name: Build

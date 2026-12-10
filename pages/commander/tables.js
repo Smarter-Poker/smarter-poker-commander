@@ -47,8 +47,8 @@ const PURPOSE_COLORS = {
   tournament: { bg: 'rgba(34, 211, 238,0.15)', border: '#22D3EE', text: '#22D3EE', label: 'Tournament' },
 };
 
-const DEFAULT_GAME_TYPES = ['NLH', 'PLO', 'PLO5', 'Mixed', 'Limit', 'Stud', 'Razz'];
-const DEFAULT_STAKES = ['$1/$2', '$1/$3', '$2/$5', '$5/$10', '$10/$20', '$25/$50'];
+
+
 
 function extractApiError(json, fallback = 'Action Failed. Please Try Again.') {
   if (!json) return fallback;
@@ -106,8 +106,8 @@ export default function CommanderTablesPage() {
   const [sessions, setSessions] = useState({}); // keyed by table_number
   const [dealerMap, setDealerMap] = useState({}); // table_number -> dealer_name
   const [floorCallMap, setFloorCallMap] = useState({}); // table_number -> active calls count
-  const [venueGameTypes, setVenueGameTypes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [missingFeeds, setMissingFeeds] = useState([]);
   const [loadError, setLoadError] = useState(null);
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [seatDrawer, setSeatDrawer] = useState(null); // { tableId, seatNumber }
@@ -120,6 +120,7 @@ export default function CommanderTablesPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState(null);
 
+  const latestRead = useRef(0);
   const fetchedAtRef = useRef(0);
   const searchInputRef = useRef(null);
   const [nowMs] = useClientNow({ asNumber: true, intervalMs: 10000 });
@@ -155,12 +156,6 @@ export default function CommanderTablesPage() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Start Game state
-  const [showStartGame, setShowStartGame] = useState(false);
-  const [newGameType, setNewGameType] = useState('NLH');
-  const [newStakes, setNewStakes] = useState('$1/$2');
-  const [newMaxPlayers, setNewMaxPlayers] = useState(9);
-
   // Check staff session (never return Promise from useEffect)
   useEffect(() => {
     const storedStaff = getStaffSession();
@@ -182,57 +177,38 @@ export default function CommanderTablesPage() {
     }
   }, [router]);
 
-  // Load venue configured game types (non-blocking)
-  useEffect(() => {
-    if (!venueId) return;
-    const controller = new AbortController();
-    commanderFetch('/api/commander/game-types', { signal: controller.signal })
-      .then((r) => r.json().catch(() => ({})))
-      .then((json) => {
-        const list = Array.isArray(json?.data) ? json.data : [];
-        if (list.length > 0) setVenueGameTypes(list);
-      })
-      .catch(() => { /* fallback to defaults */ });
-    return () => controller.abort();
-  }, [venueId]);
-
   // Fetch tables + games + batched sessions + rotations + floor calls
   const fetchTables = useCallback(async (signal) => {
     if (!venueId) return;
     const sigOpt = signal instanceof AbortSignal ? { signal } : {};
 
-    let tablesArr = [];
+    const read = ++latestRead.current;
+    const outdated = () => read !== latestRead.current || signal?.aborted;
+    let tablesArr;
     try {
-      const tablesRes = await commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt);
-      const tablesData = await tablesRes.json().catch(() => ({}));
-      if (!tablesRes.ok || tablesData.success === false) {
-        throw new Error(extractApiError(tablesData, `Tables Fetch Failed (${tablesRes.status})`));
+      const [tablesRes, gamesRes] = await Promise.all([
+        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt),
+        commanderFetch(`/api/commander/games/venue/${venueId}`, sigOpt),
+      ]);
+      const [tableFeed, gameFeed] = await Promise.all([tablesRes.json(), gamesRes.json()]);
+      if (outdated()) return;
+      if (!tablesRes.ok || !tableFeed.success || !gamesRes.ok || !gameFeed.success) {
+        throw new Error('Could Not Refresh Tables And Games.');
       }
-      tablesArr = Array.isArray(tablesData.data)
-        ? tablesData.data
-        : Array.isArray(tablesData.data?.tables) ? apiData(tablesData).tables : [];
+      tablesArr = Array.isArray(tableFeed.data) ? tableFeed.data : asArray(apiData(tableFeed).tables);
+      const gamesArr = Array.isArray(gameFeed.data) ? gameFeed.data : asArray(apiData(gameFeed).games);
       setTables(tablesArr);
+      setGames(gamesArr);
       setLoadError(null);
     } catch (err) {
-      if (err?.name !== 'AbortError') {
-        console.warn('Failed to fetch tables:', err);
-        setLoadError('Failed To Load Tables. Tap To Retry.');
+      if (!outdated()) {
+        setLoadError('Could Not Refresh Tables And Games. Tap To Retry.');
+        setLoading(false);
       }
+      return;
     }
 
-    try {
-      const gamesRes = await commanderFetch(`/api/commander/games/venue/${venueId}`, sigOpt);
-      const gamesData = await gamesRes.json().catch(() => ({}));
-      if (gamesRes.ok && gamesData.success !== false) {
-        const gamesArr = Array.isArray(gamesData.data?.games)
-          ? apiData(gamesData).games
-          : Array.isArray(gamesData.data) ? gamesData.data : [];
-        setGames(gamesArr);
-      }
-    } catch (err) {
-      if (err?.name !== 'AbortError') console.warn('Failed to fetch games:', err);
-    }
-
+    const unavailable = [];
     // Batched sessions fetch (eliminates N+1 HTTP storm)
     try {
       const activeNums = tablesArr
@@ -244,18 +220,19 @@ export default function CommanderTablesPage() {
           `/api/commander/dealer/sessions-batch?tables=${activeNums.join(',')}&venue_id=${venueId}`,
           sigOpt
         );
+        if (outdated()) return;
         if (batchJson?.success && batchJson.data && typeof batchJson.data === 'object') {
           fetchedAtRef.current = Date.now();
           setSessions(batchJson.data);
-        }
+        } else unavailable.push('seat sessions');
       } else {
         setSessions({});
       }
     } catch (e) {
-      if (e?.name !== 'AbortError') console.warn('[tables.js] sessions-batch:', e);
+      if (!outdated()) unavailable.push('seat sessions');
     }
 
-    setLoading(false);
+    if (outdated()) return;
 
     // Active dealer rotations + active floor calls in parallel
     try {
@@ -268,6 +245,7 @@ export default function CommanderTablesPage() {
           .catch(() => ({})),
       ]);
 
+      if (outdated()) return;
       if (rotRes?.success) {
         const rots = rotRes.data?.rotations || rotRes.data || [];
         const map = {};
@@ -277,7 +255,7 @@ export default function CommanderTablesPage() {
           }
         });
         setDealerMap(map);
-      }
+      } else unavailable.push('dealer assignments');
 
       if (fcRes?.success) {
         const fcList = asArray(fcRes?.data);
@@ -288,9 +266,13 @@ export default function CommanderTablesPage() {
           }
         });
         setFloorCallMap(fcMap);
-      }
+      } else unavailable.push('floor calls');
     } catch (err) {
-      if (err?.name !== 'AbortError') console.warn('Failed to fetch rotations/floor calls:', err);
+      if (!outdated()) unavailable.push('dealer assignments', 'floor calls');
+    }
+    if (!outdated()) {
+      setMissingFeeds(unavailable);
+      setLoading(false);
     }
   }, [venueId]);
 
@@ -298,7 +280,7 @@ export default function CommanderTablesPage() {
     if (!venueId) return;
     const controller = new AbortController();
     fetchTables(controller.signal);
-    return () => controller.abort();
+    return () => { latestRead.current += 1; controller.abort(); };
   }, [venueId, fetchTables]);
 
   // Fallback polling (pass no arguments so AbortSignal guard stays clean)
@@ -311,24 +293,14 @@ export default function CommanderTablesPage() {
   // Cross-tab + cross-device real-time sync (wrapped so entity string never becomes AbortSignal)
   useCommanderSync(venueId, () => fetchTables(), { entities: ['tables', 'games', 'dealers', 'floor_calls'] });
 
+  const gamesByTable = useMemo(() => new Map(
+    games.filter(game => game.status !== 'closed').map(game => [game.table_id, game])
+  ), [games]);
+
   const getGameForTable = useCallback((table) => {
-    if (Array.isArray(table.commander_games) && table.commander_games.length > 0) {
-      return table.commander_games.find((g) => g.status !== 'closed') || null;
-    }
-    return games.find((g) => g.table_id === table.id && g.status !== 'closed') || null;
-  }, [games]);
-
-  const gameTypeOptions = useMemo(() => {
-    if (venueGameTypes.length === 0) return DEFAULT_GAME_TYPES;
-    const codes = [...new Set(venueGameTypes.map((gt) => String(gt.short_code || gt.name || '').toUpperCase()).filter(Boolean))];
-    return codes.length > 0 ? codes : DEFAULT_GAME_TYPES;
-  }, [venueGameTypes]);
-
-  const stakesOptions = useMemo(() => {
-    if (venueGameTypes.length === 0) return DEFAULT_STAKES;
-    const stakes = [...new Set(venueGameTypes.map((gt) => gt.stakes).filter(Boolean))];
-    return stakes.length > 0 ? stakes : DEFAULT_STAKES;
-  }, [venueGameTypes]);
+    return gamesByTable.get(table.id)
+      || table.commander_games?.find(g => g.status !== 'closed') || null;
+  }, [gamesByTable]);
 
   const selectedTable = tables.find((t) => t.id === selectedTableId) || null;
   const selectedGame = selectedTable ? getGameForTable(selectedTable) : null;
@@ -339,60 +311,6 @@ export default function CommanderTablesPage() {
   }, [tables]);
 
   // ── ACTIONS ──
-  const handleStartGame = async () => {
-    if (!selectedTable) return;
-    setActionLoading(true);
-    try {
-      const res = await commanderFetch('/api/commander/games', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          table_id: selectedTable.id,
-          game_type: newGameType,
-          stakes: newStakes,
-          max_players: newMaxPlayers,
-          status: 'waiting',
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.success === false) {
-        setToast({ type: 'error', text: extractApiError(data, 'Failed To Start Game') });
-        return;
-      }
-
-      const patchRes = await commanderFetch(`/api/commander/tables/${selectedTable.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: 'in_use',
-          game_type: newGameType,
-          stakes: newStakes,
-          mode: 'cash',
-          table_purpose: 'cash_game',
-        }),
-      });
-      const patchData = await patchRes.json().catch(() => ({}));
-      if (!patchRes.ok || patchData.success === false) {
-        setToast({ type: 'error', text: extractApiError(patchData, 'Game Started But Failed To Update Table') });
-        await fetchTables();
-        return;
-      }
-
-      setShowStartGame(false);
-      setToast({ type: 'success', text: `Started ${newGameType} ${newStakes} On Table ${selectedTable.table_number}` });
-      await fetchTables();
-      broadcastChange('games');
-      broadcastChange('tables');
-      busEmit.celebration('confetti');
-    } catch (err) {
-      console.warn('Start game error:', err);
-      setToast({ type: 'error', text: 'Action Failed: Start Game. Please Try Again.' });
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
   const handleCloseGame = async (gameId) => {
     // Break the table first (QA wave 2 A22): seated players move to open seats
     // in the same game or to the top of its list before the game closes.
@@ -559,6 +477,18 @@ export default function CommanderTablesPage() {
     }
   }, [tables, selectedTableId]);
 
+  const hasMatchingGames = useMemo(() => {
+    const seen = new Set();
+    return tables.some(table => {
+      const game = getGameForTable(table);
+      if (!game || !['running', 'waiting'].includes(game.status)) return false;
+      const key = `${(game.game_type || '').toLowerCase()}|${String(game.stakes || '').replace(/[$\s]/g, '').toLowerCase()}`;
+      if (seen.has(key)) return true;
+      seen.add(key);
+      return false;
+    });
+  }, [tables, getGameForTable]);
+
   const allActiveCount = useMemo(() => tables.filter((t) => Boolean(getGameForTable(t))).length, [tables, getGameForTable]);
 
   // Filter & search tables before pagination
@@ -586,17 +516,17 @@ export default function CommanderTablesPage() {
     if (page > totalPages && totalPages > 0) setPage(totalPages);
   }, [filteredTables.length, page]);
 
-  if (!staff || loading) {
+  if (!staff || loading || loadError) {
     if (loadError) {
       return (
         <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#fff' }}>
           <span style={{ fontSize: 16 }}>{loadError}</span>
-          <button onClick={() => { setLoadError(null); fetchTables(); }} style={{ padding: '8px 20px', minHeight: 44, background: '#1981EC', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Retry</button>
+          <button onClick={() => { setLoading(true); setLoadError(null); fetchTables(); }} style={{ padding: '8px 20px', minHeight: 44, background: '#1981EC', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Retry</button>
         </div>
       );
     }
     return (
-      <div className="cmd-page flex items-center justify-center" style={{ minHeight: '100vh', background: '#040D18' }}>
+      <div role="status" aria-label="Loading Tables" className="cmd-page flex items-center justify-center" style={{ minHeight: '100vh', background: '#040D18' }}>
         <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
       </div>
     );
@@ -637,6 +567,11 @@ export default function CommanderTablesPage() {
             style={{ position: 'sticky', top: 0, zIndex: 50, padding: '6px 16px', borderBottom: '1px solid #2A4560', background: '#0A1829' }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {hasMatchingGames && (
+                <a href="/commander/must-move" className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]">
+                  Manage Must-Move
+                </a>
+              )}
               <button
                 type="button"
                 aria-expanded={showDemandAdvisor}
@@ -676,6 +611,9 @@ export default function CommanderTablesPage() {
           </PageBar>
 
           <main style={{ maxWidth: '1400px', margin: '0 auto', padding: '16px' }}>
+            {missingFeeds.length > 0 && <p role="status" className="mb-3 text-sm text-white">
+              Could Not Refresh {missingFeeds.join(', ')}. <button type="button" className="min-h-11 px-2 underline" onClick={() => fetchTables()}>Retry</button>
+            </p>}
 
             {showRuleTagsDrawer && venueId && (
               <TableRuleTagsDrawer
@@ -778,7 +716,7 @@ export default function CommanderTablesPage() {
                         const isSelected = selectedTableId === table.id;
                         const isTournamentTable = (table.mode || table.table_purpose) === 'tournament';
 
-                        // Build seat array - merge sessions, table_seats, then fill with anonymous badges
+                        // Only actual sessions and assigned seats identify the occupied chair.
                         const seatArr = Array.from({ length: maxSeats }, (_, i) => {
                           const seatNum = i + 1;
                           const session = tableSessions.find((s) => Number(s.seat_number) === seatNum);
@@ -788,20 +726,9 @@ export default function CommanderTablesPage() {
                           return { number: seatNum, taken: null, held: heldSeats[String(seatNum)] || null };
                         });
 
-                        const gamePlayers = game?.current_players || 0;
-                        const actuallySeated = seatArr.filter((s) => s.taken).length;
-                        if (gamePlayers > actuallySeated) {
-                          let toFill = gamePlayers - actuallySeated;
-                          let pNum = 1;
-                          for (let i = 0; i < seatArr.length && toFill > 0; i++) {
-                            if (!seatArr[i].taken) {
-                              seatArr[i].taken = { player_name: `P${pNum}`, seat_number: seatArr[i].number, _anonymous: true };
-                              pNum++;
-                              toFill--;
-                            }
-                          }
-                        }
-                        const occupiedCount = seatArr.filter((s) => s.taken).length;
+                        const confirmedSeats = seatArr.filter(seat => seat.taken).length;
+                        const occupiedCount = Math.max(confirmedSeats, game.current_players || 0, table.seated_count || 0);
+                        const unknownSeats = occupiedCount > confirmedSeats || missingFeeds.includes('seat sessions');
                         const { dealerPos, seatPositions } = computeSeatPositions(maxSeats);
                         const deltaSec = nowMs && fetchedAtRef.current ? Math.max(0, Math.floor((nowMs - fetchedAtRef.current) / 1000)) : 0;
 
@@ -814,7 +741,7 @@ export default function CommanderTablesPage() {
                                 overflow: 'hidden', cursor: 'pointer',
                                 transition: 'border-color 0.2s',
                               }}
-                              onClick={() => { setSelectedTableId(isSelected ? null : table.id); setShowStartGame(false); }}
+                              onClick={() => { setSelectedTableId(isSelected ? null : table.id); }}
                             >
                               <div style={{
                                 padding: '12px 16px',
@@ -824,14 +751,15 @@ export default function CommanderTablesPage() {
                                 color: '#fff',
                               }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                                  <div>
+                                  <button type="button" aria-label={`Tools For Table ${tNum}`} aria-expanded={isSelected}
+                                    style={{ minHeight: 44, textAlign: 'left' }}>
                                     <div style={{ fontSize: 16, fontWeight: 800 }}>
                                       {(game.game_type || table.game_type || 'NLH').toUpperCase()} {game.stakes || table.stakes || ''}
                                     </div>
                                     <div style={{ fontSize: 13, opacity: 0.92 }}>
                                       {tableDisplayName(tNum, table.table_name)} · {maxSeats}-Max
                                     </div>
-                                  </div>
+                                  </button>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                     {activeCallCount > 0 && (
                                       <span style={{
@@ -884,7 +812,7 @@ export default function CommanderTablesPage() {
                                   }}>
                                     <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(56, 22), { margin: '0 auto 4px' })}>D</div>
                                     <div className="ca-seat__name" style={{ fontSize: sp(11, 8), fontWeight: 700, color: '#86DAFF', maxWidth: sp(100, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                      {dealerMap[tNum] || game.dealer_name || 'No Dealer'}
+                                      {missingFeeds.includes('dealer assignments') ? 'Dealer Status Unavailable' : dealerMap[tNum] || game.dealer_name || 'No Dealer'}
                                     </div>
                                   </div>
 
@@ -893,6 +821,7 @@ export default function CommanderTablesPage() {
                                     const pos = seatPositions[idx];
                                     const isOccupied = !!seat.taken;
                                     const held = !isOccupied ? seat.held : null;
+                                    const unconfirmed = unknownSeats && !isOccupied && !held;
                                     const firstName = seat.taken?.player_name?.split(' ')[0] || '';
                                     const fullName = seat.taken?.player_name || '';
                                     const sessStatus = seat.taken?.session_status || seat.taken?.status || 'active';
@@ -949,15 +878,19 @@ export default function CommanderTablesPage() {
                                         key={seat.number}
                                         role="button"
                                         tabIndex={0}
-                                        aria-label={isOccupied ? `Table ${tNum} Seat ${seat.number} ${fullName}` : `Table ${tNum} Seat ${seat.number} Open`}
+                                        aria-disabled={unconfirmed}
+                                        title={unconfirmed ? 'Seat Assignment Unavailable. Refresh The Room To Verify.' : undefined}
+                                        aria-label={`Table ${tNum} Seat ${seat.number} ${isOccupied ? fullName : held ? 'Held' : unconfirmed ? 'Unconfirmed' : 'Open'}`}
                                         onClick={(e) => {
                                           e.stopPropagation();
+                                          if (unconfirmed) return;
                                           setSeatDrawer({ tableId: table.id, seatNumber: seat.number });
                                         }}
                                         onKeyDown={(e) => {
                                           if (e.key === 'Enter' || e.key === ' ') {
                                             e.preventDefault();
                                             e.stopPropagation();
+                                            if (unconfirmed) return;
                                             setSeatDrawer({ tableId: table.id, seatNumber: seat.number });
                                           }
                                         }}
@@ -999,7 +932,7 @@ export default function CommanderTablesPage() {
                                             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                                             maxWidth: sp(110, 40),
                                           }}>
-                                            {isOccupied ? fullName : held ? (held.player_name || 'Held') : 'Open'}
+                                            {isOccupied ? fullName : held ? (held.player_name || 'Held') : unconfirmed ? 'Unconfirmed' : 'Open'}
                                           </div>
                                           {timerText && (
                                             <div className="ca-seat__meta" style={{
@@ -1055,7 +988,7 @@ export default function CommanderTablesPage() {
                         return (
                           <button
                             key={table.id}
-                            onClick={() => { setSelectedTableId(isSelected ? null : table.id); setShowStartGame(false); }}
+                            onClick={() => { setSelectedTableId(isSelected ? null : table.id); }}
                             style={{
                               width: '100%', textAlign: 'left', padding: '14px',
                               background: isSelected ? 'rgba(25, 129, 236,0.12)' : '#0A1829',
@@ -1109,21 +1042,11 @@ export default function CommanderTablesPage() {
                       <TablesSecondaryModals
                         section="idlePanel"
                         selectedTable={selectedTable}
-                        showStartGame={showStartGame}
-                        setShowStartGame={setShowStartGame}
-                        newGameType={newGameType}
-                        setNewGameType={setNewGameType}
-                        newStakes={newStakes}
-                        setNewStakes={setNewStakes}
-                        newMaxPlayers={newMaxPlayers}
-                        setNewMaxPlayers={setNewMaxPlayers}
-                        gameTypeOptions={gameTypeOptions}
-                        stakesOptions={stakesOptions}
                         purposeColors={PURPOSE_COLORS}
                         statusColors={STATUS_COLORS}
                         actionLoading={actionLoading}
-                        onClose={() => { setSelectedTableId(null); setShowStartGame(false); }}
-                        onStartGame={handleStartGame}
+                        onClose={() => { setSelectedTableId(null); }}
+                        onStartGame={() => router.push({ pathname: '/commander/open-game', query: { tableId: selectedTable.id } })}
                         onSetPurpose={handleSetPurpose}
                         onNavigateTableDetail={(id) => router.push(`/commander/table/${id}`)}
                         onSetStatus={handleSetStatus}

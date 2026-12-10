@@ -222,18 +222,27 @@ function formatFloorCallDescription(raw) {
 export default function CommanderPowerHost() {
   const router = useRouter();
   useEffect(() => {
-    const onStaffChange = (event) => {
-      if (event.key !== 'commander_staff' || !event.oldValue || !event.newValue) return;
+    const context = raw => {
       try {
-        const before = JSON.parse(event.oldValue);
-        const after = JSON.parse(event.newValue);
-        if (String(before.venue_id) !== String(after.venue_id) || before.user_id !== after.user_id) {
-          window.location.replace('/commander/dashboard');
-        }
-      } catch { /* Ignore invalid storage events. */ }
+        const staff = JSON.parse(raw);
+        return JSON.stringify([String(staff.venue_id), staff.user_id, staff.id, staff.role]);
+      } catch { return null; }
+    };
+    let previous = context(localStorage.getItem('commander_staff'));
+    const onStaffChange = event => {
+      if (event.type === 'storage' && event.key !== null && event.key !== 'commander_staff') return;
+      const next = context(localStorage.getItem('commander_staff'));
+      if (previous && previous !== next && (!next || window.location.pathname !== '/commander/dashboard')) {
+        window.location.replace(next ? '/commander/dashboard' : '/commander/login');
+      }
+      previous = next;
     };
     window.addEventListener('storage', onStaffChange);
-    return () => window.removeEventListener('storage', onStaffChange);
+    window.addEventListener('commander:staff-session-refreshed', onStaffChange);
+    return () => {
+      window.removeEventListener('storage', onStaffChange);
+      window.removeEventListener('commander:staff-session-refreshed', onStaffChange);
+    };
   }, []);
   const [staff, setStaff] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -307,6 +316,7 @@ export default function CommanderPowerHost() {
 
   const venueId = staff?.venue_id || null;
   const staffRole = staff?.role || 'staff';
+  const canClaimCalls = Boolean(staff?.role && canRoleAccessRoute(staff.role, '/commander/floor-calls'));
   const onFloorCallsPage = router.pathname === '/commander/floor-calls';
 
   // Read staff session safely (never triggers redirects)
@@ -592,7 +602,7 @@ export default function CommanderPowerHost() {
 
   // Background check for urgent/high pending floor calls (only when authenticated & not on /commander/floor-calls)
   const fetchUrgentFloorCalls = useCallback(async (signal) => {
-    if (!venueId || onFloorCallsPage) return;
+    if (!venueId || !canClaimCalls || onFloorCallsPage) return;
     try {
       const opts = signal ? { signal } : {};
       const json = await commanderFetchJSON(
@@ -621,10 +631,10 @@ export default function CommanderPowerHost() {
     } catch {
       // non-fatal background check
     }
-  }, [venueId, onFloorCallsPage]);
+  }, [venueId, canClaimCalls, onFloorCallsPage]);
 
   useEffect(() => {
-    if (!venueId || onFloorCallsPage) {
+    if (!venueId || !canClaimCalls || onFloorCallsPage) {
       setUrgentCalls([]);
       return undefined;
     }
@@ -802,7 +812,7 @@ export default function CommanderPowerHost() {
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
         playSuccess();
-        broadcastChange(venueId, 'floor_calls');
+        broadcastChange('floor_calls');
         setBannerToast({ type: 'success', text: `Dispatched ${callType.replace('_', ' ').toUpperCase()} Call` });
         setCallTableNum('');
         setPaletteOpen(false);
@@ -817,11 +827,11 @@ export default function CommanderPowerHost() {
   };
 
   const handleAckUrgent = async (callId) => {
-    if (!venueId || !callId || ackingId) return;
+    if (!canClaimCalls || !venueId || !callId || ackingId) return;
     setAckingId(callId);
     try {
       const res = await commanderFetch('/api/commander/floor-calls', {
-        method: 'PATCH',
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: callId, status: 'acknowledged' }),
       });
@@ -829,10 +839,13 @@ export default function CommanderPowerHost() {
       if (res.ok && json?.success) {
         playSuccess();
         setUrgentCalls((prev) => prev.filter((c) => c.id !== callId));
-        broadcastChange(venueId, 'floor_calls');
+        broadcastChange('floor_calls');
+      } else {
+        setBannerToast({ type: 'error', text: res.status === 409 ? 'Another Operator Changed This Call.' : 'Could Not Claim The Floor Call.' });
+        await fetchUrgentFloorCalls();
       }
     } catch {
-      // ignore
+      setBannerToast({ type: 'error', text: 'Connection Lost. Refresh The Call Before Trying Again.' });
     } finally {
       setAckingId(null);
     }
@@ -959,7 +972,7 @@ export default function CommanderPowerHost() {
       </div>
 
       {/* Live Urgent Floor Call Floating Pill (bottom-right, only off /commander/floor-calls) */}
-      {!onFloorCallsPage && urgentCalls.length > 0 && (
+      {canClaimCalls && !onFloorCallsPage && urgentCalls.length > 0 && (
         <div
           role="alert"
           data-power-host=""
@@ -1010,7 +1023,7 @@ export default function CommanderPowerHost() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigateTo('/commander/floor-calls')}
+                  onClick={() => navigateTo('/commander/floor-calls?callId=' + encodeURIComponent(call.id))}
                   className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-xs font-semibold hover:border-[#86DAFF]"
                 >
                   Open

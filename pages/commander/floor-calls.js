@@ -96,7 +96,7 @@ const REASON_CONFIG = {
 // A call filed under a category the room added itself is stored with that
 // label: show the label, not "Other".
 function reasonCfg(reason) {
-  return REASON_CONFIG[reason] || (reason ? { ...REASON_CONFIG.other, label: String(reason) } : REASON_CONFIG.other);
+  return REASON_CONFIG[reason === 'floor_request' ? 'floor_assistance' : reason] || (reason ? { ...REASON_CONFIG.other, label: String(reason) } : REASON_CONFIG.other);
 }
 
 const PRIORITY_ORDER = { urgent: 0, high: 1, normal: 2, low: 3 };
@@ -277,6 +277,7 @@ export default function FloorCalls() {
   const fetchCalls = useCallback(async (signal) => {
     if (!venueId) return;
     const sigOpt = signal instanceof AbortSignal ? { signal } : {};
+    const targetId = router.query.callId;
     try {
       const [activeResp, resolvedResp, tablesResp] = await Promise.all([
         commanderFetch(`/api/commander/floor-calls?status=pending,acknowledged,en_route&venue_id=${venueId}`, sigOpt),
@@ -290,9 +291,19 @@ export default function FloorCalls() {
         readJson(tablesResp),
       ]);
 
+      // A handoff link may point outside the queue's most recent 50 rows.
+      if (typeof targetId === 'string' && !asArray(activeJson?.data).some(c => c.id === targetId)
+          && !asArray(resolvedJson?.data).some(c => c.id === targetId)) {
+        const target = await commanderFetch(`/api/commander/floor-calls?id=${encodeURIComponent(targetId)}&venue_id=${venueId}&status=pending,acknowledged,en_route,resolved,cancelled`, sigOpt);
+        const payload = await readJson(target);
+        const call = target.ok && asArray(payload?.data).find(c => String(c.id) === targetId);
+        const list = call && (['resolved', 'cancelled'].includes(call.status) ? resolvedJson : activeJson);
+        if (list && Array.isArray(list.data)) list.data = [call, ...list.data];
+      }
+      if (signal?.aborted) return;
       if (apiFailed(activeResp, activeJson)) {
         setLoadError(apiError(activeResp, activeJson, 'Floor Calls'));
-        setCalls([]);
+
       } else {
         setLoadError(null);
         const rawActive = asArray(activeJson?.data);
@@ -305,7 +316,9 @@ export default function FloorCalls() {
         setCalls(sorted);
       }
 
-      if (!apiFailed(resolvedResp, resolvedJson)) {
+      if (apiFailed(resolvedResp, resolvedJson)) {
+        setLoadError(apiError(resolvedResp, resolvedJson, 'Call History'));
+      } else {
         setResolved(asArray(resolvedJson?.data));
       }
 
@@ -319,9 +332,9 @@ export default function FloorCalls() {
       console.warn('Floor calls fetch error:', err);
       setLoadError('Could Not Load Floor Calls');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, router.query.callId]);
 
   useCommanderSync(venueId, () => fetchCalls(), { entities: ['floor_calls', 'tables'] });
 
@@ -382,6 +395,7 @@ export default function FloorCalls() {
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
+        if (res.status === 409) await fetchCalls();
         const msg = extractErrorMsg(json, `Update Failed (${res.status})`);
         setToast({ type: 'error', text: msg });
         return false;
@@ -514,10 +528,28 @@ export default function FloorCalls() {
   /* ─── Derived Data ─────────────────────────────────────────── */
 
   const filtered = calls.filter(c => {
-    if (reasonFilter !== 'all' && c.reason !== reasonFilter) return false;
+    if (reasonFilter !== 'all' && (c.reason === 'floor_request' ? 'floor_assistance' : c.reason) !== reasonFilter) return false;
     if (priorityFilter !== 'all' && c.priority !== priorityFilter) return false;
     return true;
   });
+
+  const followedCall = useRef(null);
+  useEffect(() => {
+    const id = router.query.callId;
+    if (!router.isReady || !id || !venueId || loading || loadError) return;
+    const key = `${venueId}:${id}`;
+    if (followedCall.current === key) return;
+    const targetTab = calls.some(c => String(c.id) === id) ? 'active'
+      : resolved.some(c => String(c.id) === id) ? 'history' : null;
+    if (!targetTab) {
+      followedCall.current = key;
+      setToast({ type: 'error', text: 'Call Is No Longer In This Room Queue Or Recent History' });
+      return;
+    }
+    if (tab !== targetTab) { setTab(targetTab); return; }
+    const target = document.getElementById(`floor-call-${id}`);
+    if (target) { target.focus(); followedCall.current = key; }
+  }, [router.isReady, router.query.callId, venueId, calls, resolved, tab, loading, loadError]);
 
   const runnerCalls = calls.filter(c => RUNNER_REASONS.has(c.reason));
 
@@ -558,7 +590,7 @@ export default function FloorCalls() {
             <h1 className="sr-only">Floor Calls</h1>
             <p style={{ fontSize: 13, fontWeight: 700, color: '#BDD0E2', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
               <Bell size={18} color={pendingCount > 0 ? '#EF4444' : '#86DAFF'} aria-hidden="true" />
-              {pendingCount > 0 ? (
+              {loading ? 'Loading Calls' : loadError ? 'Queue Unavailable' : pendingCount > 0 ? (
                 <span style={{ fontSize: 13, fontWeight: 700, background: '#EF4444', color: '#fff', borderRadius: 12, padding: '2px 10px', minWidth: 22, textAlign: 'center' }}>
                   {pendingCount} Pending
                 </span>
@@ -663,9 +695,9 @@ export default function FloorCalls() {
         {/* ── Tabs ─────────────────────────────────────── */}
         <div style={{ display: 'flex', background: '#040D18', borderBottom: '1px solid #2A4560' }}>
           {[
-            { key: 'active', label: `Live Queue (${calls.length})`, color: '#EF4444' },
-            { key: 'runner', label: `Runner Queue (${runnerCalls.length})`, color: '#22D3EE' },
-            { key: 'history', label: `History (${resolved.length})`, color: '#31A24C' },
+            { key: 'active', label: loading || loadError ? 'Live Queue' : `Live Queue (${calls.length})`, color: '#EF4444' },
+            { key: 'runner', label: loading || loadError ? 'Runner Queue' : `Runner Queue (${runnerCalls.length})`, color: '#22D3EE' },
+            { key: 'history', label: loading || loadError ? 'History' : `History (${resolved.length})`, color: '#31A24C' },
           ].map(t => (
             <button
               type="button"
@@ -775,12 +807,14 @@ export default function FloorCalls() {
                     const isSlaCrit = waitSec >= SLA_CRIT_SEC;
                     const isSlaWarn = !isSlaCrit && waitSec >= SLA_WARN_SEC;
                     const isUrgent = (call.priority === 'urgent' && call.status === 'pending') || isSlaCrit;
-                    const isBusy = actionLoadingId === call.id;
+                    const claimedByOther = call.responded_by && !(call.claimed_by_me ?? String(call.responded_by) === String(staff.id || staff.user_id || staff.linked_user_id));
+                    const isBusy = actionLoadingId === call.id || Boolean(claimedByOther);
                     const responderName = getResponderDisplay(call);
 
                     return (
                       <div
                         key={call.id}
+                        id={`floor-call-${call.id}`} tabIndex={-1}
                         style={{
                           background: '#0A1829', borderRadius: 14, overflow: 'hidden',
                           border: `1px solid ${isUrgent ? 'rgba(239,68,68,0.65)' : isSlaWarn ? 'rgba(34,211,238,0.5)' : '#2A4560'}`,
@@ -908,7 +942,7 @@ export default function FloorCalls() {
                               </button>
                               <button
                                 type="button"
-                                disabled={isBusy}
+                                disabled={actionLoadingId === call.id || (claimedByOther && !['owner', 'manager', 'admin'].includes(staff.role))}
                                 onClick={() => updateCall(call.id, 'pending')}
                                 style={{ ...actionBtnStyle, color: '#BDD0E2', borderRight: '1px solid #2A4560' }}
                               >
@@ -937,7 +971,7 @@ export default function FloorCalls() {
                             <>
                               <button
                                 type="button"
-                                disabled={isBusy}
+                                disabled={actionLoadingId === call.id || (claimedByOther && !['owner', 'manager', 'admin'].includes(staff.role))}
                                 onClick={() => updateCall(call.id, 'pending')}
                                 style={{ ...actionBtnStyle, color: '#BDD0E2', borderRight: '1px solid #2A4560' }}
                               >
@@ -991,12 +1025,14 @@ export default function FloorCalls() {
                     const waitSec = elapsedSeconds(call.created_at, now);
                     const isSlaCrit = waitSec >= SLA_CRIT_SEC;
                     const isSlaWarn = !isSlaCrit && waitSec >= SLA_WARN_SEC;
-                    const isBusy = actionLoadingId === call.id;
+                    const claimedByOther = call.responded_by && !(call.claimed_by_me ?? String(call.responded_by) === String(staff.id || staff.user_id || staff.linked_user_id));
+                    const isBusy = actionLoadingId === call.id || Boolean(claimedByOther);
                     const responderName = getResponderDisplay(call);
 
                     return (
                       <div
                         key={call.id}
+                        id={`floor-call-${call.id}`} tabIndex={-1}
                         style={{
                           background: '#0A1829', borderRadius: 14, overflow: 'hidden',
                           border: `1px solid ${isSlaCrit ? 'rgba(239,68,68,0.65)' : 'rgba(34,211,238,0.45)'}`,
@@ -1146,6 +1182,7 @@ export default function FloorCalls() {
                       return (
                         <div
                           key={call.id}
+                          id={`floor-call-${call.id}`} tabIndex={-1}
                           style={{
                             display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px',
                             background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12, opacity: 0.92,

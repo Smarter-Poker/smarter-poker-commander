@@ -1,3 +1,4 @@
+import { floorOperationKey, finishFloorOperation } from '../../../lib/commander/floorOperationKey';
 /**
  * Live Dealer Push-String Board (#SMARTERDESIGN)
  *
@@ -59,6 +60,7 @@ export default function PushStringPanel({
   const [loading, setLoading] = useState(true);
   const [advancing, setAdvancing] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
+  const [actionError, setActionError] = useState(null);
   const [statusNote, setStatusNote] = useState(null);
 
   const dueAlertCycleRef = useRef(null);
@@ -182,30 +184,32 @@ export default function PushStringPanel({
   }, [onDeck, onBreak, lastSlot]);
 
   const hasAnySeatedDealer = stringSlots.some((s) => Boolean(s.dealer_id));
-  const canAdvance = Boolean(
-    venueId
-    && !advancing
-    && stringSlots.length > 0
-    && (hasAnySeatedDealer || incomingOnDeck)
-  );
+  const advanceReason = loading ? 'Loading Dealer Assignments.' : errorMsg ? 'Refresh The Push String Before Advancing.' :
+    !stringSlots.length ? 'Open A Game To Add Its Table To The Rotation.' :
+    !hasAnySeatedDealer && !incomingOnDeck ? 'Make A Dealer Available Or Assign A Dealer To A Table First.' : null;
+  const canAdvance = Boolean(venueId && !advancing && !advanceReason);
 
-  const executeAdvance = async () => {
-    if (!venueId || advancing) return;
+  const submitting = useRef(false);
+  const executeAdvance = async (plan) => {
+    if (!venueId || submitting.current) return;
+    submitting.current = true;
     setAdvancing(true);
-    setErrorMsg(null);
+    setActionError(null);
+    setStatusNote(null);
     try {
       const res = await commanderFetch('/api/commander/dealers/push-string', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'advance',
+          ...plan, action: 'advance',
           venue_id: venueId,
           push_interval_minutes: intervalMinutes,
         }),
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        setErrorMsg(apiError(json, 'Failed To Advance Push String'));
+        await fetchString();
+        setActionError(apiError(res, json, 'Failed To Advance Push String'));
         return;
       }
 
@@ -217,6 +221,7 @@ export default function PushStringPanel({
         dueAlertCycleRef.current = null;
       }
 
+      finishFloorOperation(venueId, 'push');
       playSuccess();
       broadcastChange('dealers');
       broadcastChange('tables');
@@ -236,8 +241,9 @@ export default function PushStringPanel({
       }
     } catch (err) {
       console.warn('[PushStringPanel] advance error:', err);
-      setErrorMsg('Failed To Advance Push String');
+      setActionError('Could Not Confirm The Push. Refresh The String Before Retrying.');
     } finally {
+      submitting.current = false;
       setAdvancing(false);
     }
   };
@@ -248,6 +254,12 @@ export default function PushStringPanel({
     if (incomingOnDeck?.name && stringSlots[0]) {
       summaryParts.push(`${incomingOnDeck.name} Enters Table ${stringSlots[0].table_number}`);
     }
+    stringSlots.slice(0, -1).forEach((slot, i) => {
+      if (slot.dealer_name) summaryParts.push(`${slot.dealer_name} Goes To Table ${stringSlots[i + 1].table_number}`);
+    });
+    const plan = { slots: stringSlots.map(({ table_id, rotation_id, dealer_id }) => ({ table_id, rotation_id, dealer_id })),
+      incoming_dealer_id: incomingOnDeck?.id || null };
+    plan.request_id = floorOperationKey(venueId, 'push', plan);
     if (outgoingToBreakName) {
       summaryParts.push(`${outgoingToBreakName} Goes To Break`);
     }
@@ -255,13 +267,13 @@ export default function PushStringPanel({
     const promptText = `Advance Entire Push String Across ${stringSlots.length} Active ${stringSlots.length === 1 ? 'Table' : 'Tables'}${detailText}?`;
 
     if (typeof requestConfirm === 'function') {
-      requestConfirm(promptText, executeAdvance, {
+      requestConfirm(promptText, () => executeAdvance(plan), {
         confirmLabel: 'Advance Entire String',
         cancelLabel: 'Cancel',
         variant: 'info',
       });
     } else {
-      executeAdvance();
+      executeAdvance(plan);
     }
   };
 
@@ -284,15 +296,15 @@ export default function PushStringPanel({
               Live Dealer Push String
             </h2>
             <span className="inline-flex items-center rounded-md border border-[#2A4560] bg-[#132A42] px-2 py-0.5 text-xs font-semibold text-[#86DAFF]">
-              {stringSlots.length} {stringSlots.length === 1 ? 'Table' : 'Tables'}
+              {loading ? 'Loading Tables…' : errorMsg ? 'Tables Unavailable' : `${stringSlots.length} ${stringSlots.length === 1 ? 'table' : 'tables'}`}
             </span>
           </div>
-          <p className="mt-1 text-xs text-[#9FB3C8]">
+          {!loading && !errorMsg && <p className="mt-1 text-xs text-[#9FB3C8]">
             On Deck: <span className="font-semibold text-[#10B981]">{onDeck.length}</span>
             {' · '}
             On Break: <span className="font-semibold text-[#22D3EE]">{onBreak.length}</span>
             {incomingOnDeck ? ` · Next In: ${incomingOnDeck.name}` : ' · No Dealer On Deck'}
-          </p>
+          </p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -388,12 +400,13 @@ export default function PushStringPanel({
       )}
 
       {/* Error Or Success Feedback */}
-      {errorMsg && (
-        <div className="mt-3 rounded-xl border border-[#EF4444] bg-[#040D18] px-3.5 py-2 text-xs font-semibold text-[#EF4444]">
-          {errorMsg}
+      {(errorMsg || actionError) && (
+        <div role="alert" className="mt-3 rounded-xl border border-[#EF4444] bg-[#040D18] px-3.5 py-2 text-xs font-semibold text-[#EF4444]">
+          {errorMsg || actionError}
         </div>
       )}
-      {statusNote && !errorMsg && (
+      {advanceReason && <p className="text-sm text-[#BDD0E2]">{advanceReason}</p>}
+      {statusNote && !errorMsg && !actionError && (
         <div className="mt-3 rounded-xl border border-[#10B981] bg-[#040D18] px-3.5 py-2 text-xs font-semibold text-[#10B981]">
           {statusNote}
         </div>
@@ -401,7 +414,7 @@ export default function PushStringPanel({
 
       {/* Visual Horizontal Flow Strip */}
       <div className="mt-4">
-        {loading && stringSlots.length === 0 ? (
+        {errorMsg ? null : loading && stringSlots.length === 0 ? (
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-4 text-xs text-[#9FB3C8]">
             Loading Live Dealer Push String...
           </div>

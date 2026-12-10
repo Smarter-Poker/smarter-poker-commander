@@ -713,7 +713,14 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
       }
 
       try {
-        const res = await fetcher(resolvedUrl, init);
+        const isTabletWrite = item.body?.source === 'table_tablet' &&
+          (resolvedUrl === '/api/commander/services/request' || resolvedUrl === '/api/commander/floor-call');
+        let send = fetcher;
+        if (isTabletWrite) {
+          const { deviceCredentialFetch } = await import('./deviceCredentialClient');
+          send = deviceCredentialFetch(item.body.venue_id, item.body.table_number);
+        }
+        const res = await send(resolvedUrl, init);
         const status = Number(res?.status);
         const isSuccess = Boolean(res?.ok) || (status >= 200 && status < 300);
 

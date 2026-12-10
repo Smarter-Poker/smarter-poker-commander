@@ -6,6 +6,7 @@
  * Used by the admin table-tablets page to show green/gray online indicators.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { readDeviceCredentialVersion, DEVICE_CREDENTIAL_TTL_MS } from '../../../src/lib/commander/deviceCredential';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -45,12 +46,22 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Display Status')) return;
 
       try {
-          const { data, error } = await getSupabase()
+          const tabletsOnly = req.query.kind === 'paired_tablets';
+          let query = getSupabase()
               .from('commander_table_displays')
               .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, last_heartbeat')
               .eq('venue_id', resolvedVenueId)
-              .order('device_name', { ascending: true })
-              .limit(100);
+              .order('last_heartbeat', { ascending: false });
+          // Limit the registry to the current issuance version and unexpired credentials.
+          // Older deployments used a generic display heartbeat, which could also be a preview.
+          if (tabletsOnly) {
+              const current = await readDeviceCredentialVersion(getSupabase(), resolvedVenueId);
+              if (current.error) throw current.error;
+              query = query.eq('device_type', 'tablet')
+                  .like('device_id', `paired-${resolvedVenueId}-table-%-v${current.version}-%`)
+                  .gte('last_heartbeat', new Date(Date.now() - DEVICE_CREDENTIAL_TTL_MS).toISOString());
+          }
+          const { data, error } = await query.limit(tabletsOnly ? 1000 : 100);
 
           if (error) {
               console.warn('Display status query error:', error.message || error);
@@ -59,8 +70,13 @@ export default async function handler(req, res) {
 
           // Mark devices as offline if heartbeat is stale (>2 min)
           const TWO_MINUTES = 2 * 60 * 1000;
-          const enriched = (data || []).map(d => ({
+          const rows = tabletsOnly ? (data || []).filter(d => {
+              const issuedAt = Number(d.device_id.split('-').at(-1));
+              return issuedAt > 0 && Date.now() - issuedAt < DEVICE_CREDENTIAL_TTL_MS;
+          }) : data || [];
+          const enriched = rows.map(d => ({
               ...d,
+              ...(tabletsOnly ? { pairing_label: d.device_id.split('-').at(-2).slice(-8).toUpperCase() } : {}),
               is_online: Boolean(d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES),
           }));
 
