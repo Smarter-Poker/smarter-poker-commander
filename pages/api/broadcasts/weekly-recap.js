@@ -44,6 +44,11 @@ export function getIsoWeekKey(inputDate = new Date()) {
   return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
+/** The recap may be filed for the current ISO week or the one before it. */
+export function allowedRecapWeekKeys(now = new Date()) {
+  return [getIsoWeekKey(now), getIsoWeekKey(new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000))];
+}
+
 function formatHourLabel(hour24) {
   const h = Number(hour24);
   if (!Number.isInteger(h) || h < 0 || h > 23) return '7 PM';
@@ -197,7 +202,19 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
     const since7dIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-    const weekKey = String((req.method === 'POST' ? req.body?.week_key : req.query?.week_key) || getIsoWeekKey()).trim();
+    // 2026-12-10 route audit (CMD-I): week_key was any text. It names the
+    // recap and keys its once-a-week guard, so each new string published the
+    // recap to the Club Page again. It must be this ISO week or the last one.
+    const requestedWeekKey = String((req.method === 'POST' ? req.body?.week_key : req.query?.week_key) || '').trim();
+    const allowedWeekKeys = allowedRecapWeekKeys();
+    if (requestedWeekKey && !allowedWeekKeys.includes(requestedWeekKey)) {
+      timer.flush();
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Week Must Be This Week Or Last Week' },
+      });
+    }
+    const weekKey = requestedWeekKey || allowedWeekKeys[0];
 
     const [venueRes, gamesRes, hhRes, wlRes] = await Promise.all([
       supabase

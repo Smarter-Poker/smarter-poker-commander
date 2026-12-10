@@ -345,6 +345,14 @@ async function updateHighHand(req, res, id, staff) {
         message: 'High Hand Marked Paid',
       });
     } else {
+      // 2026-12-10 route audit (CMD-I): a plain edit could rewrite the
+      // winner, the prize or the notes of a hand already paid, and the notes
+      // carry the [PAID] marker the pay path checks, so an edit could also
+      // clear it. A paid hand is a settled record: it is not edited here.
+      const existingNotesText = typeof existing.notes === 'string' ? existing.notes : '';
+      if (existing.paid_at || String(existing.status || '') === 'paid' || existingNotesText.includes('[PAID')) {
+        return res.status(409).json({ success: false, error: 'A Paid High Hand Cannot Be Edited' });
+      }
       if (player_id !== undefined) updates.player_id = player_id;
       if (player_name !== undefined) updates.player_name = player_name;
       if (hand_description !== undefined) updates.notes = hand_description;
@@ -364,7 +372,10 @@ async function updateHighHand(req, res, id, staff) {
         const parsedPrize = prize_amount !== null && String(prize_amount).trim() !== ''
           ? Number(prize_amount)
           : null;
-        updates.prize_amount = Number.isFinite(parsedPrize) && parsedPrize >= 0 ? parsedPrize : null;
+        if (parsedPrize !== null && (!Number.isFinite(parsedPrize) || parsedPrize < 0 || parsedPrize > 1000000)) {
+          return res.status(400).json({ success: false, error: 'Prize Must Be Between 0 And 1,000,000' });
+        }
+        updates.prize_amount = parsedPrize;
       }
     }
 

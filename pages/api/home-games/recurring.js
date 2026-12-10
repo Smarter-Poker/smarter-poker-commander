@@ -55,9 +55,13 @@ async function isAuthorizedHost(supabase, groupId, userId) {
     .maybeSingle();
 
   if (memErr) return { error: memErr, authorized: false, group };
+  // CMD-H 2026-12-10: an APPROVED member only. "Anything but banned" let a
+  // pending, declined or removed row that still carried an admin role or
+  // can_host schedule series, cancel other players' RSVPs and read RSVP
+  // history.
   const canManage =
     member &&
-    member.status !== 'banned' &&
+    member.status === 'approved' &&
     (member.can_host === true || ['owner', 'admin', 'host'].includes(String(member.role || '').toLowerCase()));
 
   return { error: null, authorized: Boolean(canManage), group };

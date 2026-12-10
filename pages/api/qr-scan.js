@@ -57,11 +57,11 @@ export default async function handler(req, res) {
             .insert({
                 venue_id: venue_id,
                 scanned_by: user_id || null,
-                scan_type: scan_type || 'check-in',
-                ip_address: req.headers['x-forwarded-for'] || req.socket?.remoteAddress || null,
-                user_agent: req.headers['user-agent'] || null,
+                scan_type: String(scan_type || 'check-in').slice(0, 40),
+                ip_address: String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim().slice(0, 64) || null,
+                user_agent: req.headers['user-agent'] ? String(req.headers['user-agent']).slice(0, 300) : null,
             })
-            .select()
+            .select('id, venue_id, scanned_by, scan_type, scanned_at')
             .maybeSingle();
 
         if (error) {
@@ -79,11 +79,14 @@ export default async function handler(req, res) {
         }
 
         const since = new Date();
-        since.setDate(since.getDate() - (parseInt(days) || 30));
+        since.setDate(since.getDate() - Math.min(365, Math.max(1, parseInt(days, 10) || 30)));
 
         const { data, error, count } = await getSupabase()
             .from('qr_code_scans')
-            .select('*', { count: 'exact' })
+            // 2026-12-10 route audit (CMD-I): this answered any staff role
+            // with the scanners' IP addresses and browser strings. The list
+            // is scan activity; the network details are not part of it.
+            .select('id, venue_id, scanned_by, scan_type, scanned_at', { count: 'exact' })
             .eq('venue_id', venue_id)
             .gte('scanned_at', since.toISOString())
             .order('scanned_at', { ascending: false })

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { PLAYER_STATS_COLUMNS, QUALIFICATION_COLUMNS } from '../../src/lib/commander/rewardPointsRetirement';
 
-const state = vi.hoisted(() => ({ type: 'cash_hours', writes: [], queries: [], orders: [], readError: false, staff: { id: 'staff', venue_id: 7 } }));
+const state = vi.hoisted(() => ({ type: 'cash_hours', writes: [], queries: [], orders: [], readError: false, staff: { id: 'staff', venue_id: 7, role: 'manager' } }));
 vi.mock('../../src/lib/commander/auth', () => ({
   guardStaff: async () => state.staff,
   guardManager: async () => state.staff,

@@ -7,6 +7,7 @@
  *  - HTML-escapes all user inputs interpolated into Resend HTML emails (prevents HTML injection)
  *  - Fixes sales admin notification link to https://commander.smarter.poker/commander/admin/leads
  */
+import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -27,6 +28,51 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+// Bounds on the public lead form (CMD-H, 2026-12-10). Pure.
+const ONBOARDING_TEXT_LIMITS = Object.freeze({
+  venueName: 120, contactName: 120, email: 254, phone: 40, city: 80, state: 40,
+  currentSystem: 120, notes: 2000, promoCode: 40, tableCount: 20,
+});
+export function onboardingFieldError(b) {
+  for (const [key, max] of Object.entries(ONBOARDING_TEXT_LIMITS)) {
+    const v = b[key];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v !== 'string' && !(key === 'tableCount' && Number.isFinite(v))) return 'Each Field Must Be Text';
+    if (String(v).trim().length > max) return 'A Field Is Too Long';
+  }
+  return null;
+}
+
+export const ONBOARDING_LIMITS = Object.freeze({
+  network: { endpoint: 'onboarding/request:network', max: 5, windowMinutes: 60, lockoutMinutes: 60 },
+  recipient: { endpoint: 'onboarding/request:recipient', max: 2, windowMinutes: 1440, lockoutMinutes: 1440 },
+});
+
+/** { ok: true } | { ok: false, retry } | { unavailable: true } */
+async function durableOnboardingLimit(ip, email) {
+  const recipientKey = crypto.createHash('sha256').update(`onboarding|${email}`).digest('hex').slice(0, 32);
+  try {
+    let worst = 0;
+    for (const [kind, identifier, limit] of [
+      ['network', ip, ONBOARDING_LIMITS.network],
+      ['recipient', recipientKey, ONBOARDING_LIMITS.recipient],
+    ]) {
+      const { data, error } = await getSupabase().rpc('fn_rate_limit_hit', {
+        p_identifier: `${kind}:${identifier}`,
+        p_endpoint: limit.endpoint,
+        p_max_requests: limit.max,
+        p_window_minutes: limit.windowMinutes,
+        p_lockout_minutes: limit.lockoutMinutes,
+      });
+      if (error || !data || typeof data.allowed !== 'boolean') return { unavailable: true };
+      if (data.allowed === false) worst = Math.max(worst, Number(data.retry_after) || limit.lockoutMinutes * 60);
+    }
+    return worst > 0 ? { ok: false, retry: worst } : { ok: true };
+  } catch {
+    return { unavailable: true };
+  }
 }
 
 export default async function handler(req, res) {
@@ -74,11 +120,36 @@ export default async function handler(req, res) {
       });
     }
 
+    const fieldError = onboardingFieldError(req.body || {});
+    if (fieldError) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: fieldError } });
+    }
+
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(String(email).trim())) {
       return res.status(400).json({
         success: false,
         error: { code: 'INVALID_EMAIL', message: 'Invalid Email Format' },
+      });
+    }
+
+    // CMD-H 2026-12-10: the form needs no sign-in and mails the address it is
+    // given, and its only limit was in memory (per instance, 3 a minute per
+    // address). The durable limiter now bounds each network and each
+    // destination address; when it cannot answer, nothing is saved or sent.
+    const limited = await durableOnboardingLimit(ip, String(email).trim().toLowerCase());
+    if (limited.unavailable) {
+      res.setHeader('Retry-After', 30);
+      return res.status(503).json({
+        success: false,
+        error: { code: 'SERVICE_UNAVAILABLE', message: 'Onboarding Intake Is Temporarily Unavailable' },
+      });
+    }
+    if (!limited.ok) {
+      res.setHeader('Retry-After', limited.retry);
+      return res.status(429).json({
+        success: false,
+        error: { code: 'RATE_LIMITED', message: 'Too Many Requests' },
       });
     }
 

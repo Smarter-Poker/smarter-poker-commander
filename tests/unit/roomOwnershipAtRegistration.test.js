@@ -5,6 +5,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMemoryDb, mockRes } from './helpers/memoryDb';
+import { signPhoneProof } from '../../src/lib/commander/phoneProof';
+
+// A new account needs the phone proof verify-sms signs (CMD-H, 2026-12-10).
+process.env.COMMANDER_SMS_HMAC_SECRET = process.env.COMMANDER_SMS_HMAC_SECRET || 'room-ownership-test-sms-secret';
 
 const state = { db: null };
 
@@ -35,7 +39,7 @@ function request({ club, owner, existingAccount = false, token = null }) {
     method: 'POST',
     headers: { 'x-forwarded-for': '203.0.113.9', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     socket: {},
-    body: { selectedTier: 'club', existingAccount, clubInfo: { tables: '0', ...club }, ownerInfo: { name: 'Test Owner', phone: '5125550199', ...owner } },
+    body: { selectedTier: 'club', existingAccount, clubInfo: { tables: '0', ...club }, ownerInfo: { name: 'Test Owner', phone: '5125550199', phone_proof: signPhoneProof('5125550199'), ...owner } },
   };
 }
 

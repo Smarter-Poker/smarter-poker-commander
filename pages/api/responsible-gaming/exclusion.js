@@ -269,6 +269,12 @@ async function handleCreate(req, res) {
     const staff = await guardStaff(req, res);
     if (!staff) return;
 
+    // 2026-12-10 route audit (CMD-I): a staff-assisted exclusion answered
+    // any staff session, so a dealer or cashier could bar any member of the
+    // room from play. The Responsible Gaming page (its only sender) is an
+    // owner and manager page, as are the registry and lift actions here.
+    if (!isPlatformSuperAdmin(staff) && denyUnlessRole(res, staff, MANAGER_ROLES, 'Recording An Exclusion')) return;
+
     const staffVenueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
       ? staff.venue_id
       : null;
@@ -448,7 +454,7 @@ async function handleCreate(req, res) {
         venue_id: venue_id || null,
         duration_days: isPermanent ? null : days,
         expires_at,
-        reason: typeof reason === 'string' ? reason.trim() : null,
+        reason: typeof reason === 'string' ? reason.trim().slice(0, 500) : null,
         exclusion_status: 'active'
       })
       .select()

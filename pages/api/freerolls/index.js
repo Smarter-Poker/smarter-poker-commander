@@ -9,6 +9,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -33,6 +34,8 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, no-store');
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (!applyRateLimit(req, res, LIMITS.read)) {
+      return;
     }
 
       // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
@@ -41,7 +44,13 @@ export default async function handler(req, res) {
       const guard = await guardStaff(req, res);
       if (!guard) return;
 
-      if (req.method === 'POST') return createFreeroll(req, res, guard);
+      // CMD-H 2026-12-10: the Leagues page (the only sender) is open to owner,
+      // manager, admin, dual rate and floor; any staff session could create a
+      // room freeroll with any prize pool.
+      if (req.method === 'POST') {
+          if (denyUnlessRole(res, guard, SUPERVISOR_ROLES, 'Creating A Freeroll')) return;
+          return createFreeroll(req, res, guard);
+      }
       if (req.method !== 'GET') {
           return res.status(405).json({
               success: false,
@@ -156,11 +165,15 @@ async function createFreeroll(req, res, guard) {
         return res.status(400).json({ success: false, error: { code: 'INVALID_QUALIFICATION_TYPE', message: 'Invalid Qualification Type' } });
     }
 
-    if (!name) {
+    if (!name || typeof name !== 'string' || !name.trim()) {
         return res.status(400).json({
             success: false,
             error: { code: 'MISSING_FIELDS', message: 'Freeroll Name Required' }
         });
+    }
+    const fieldError = freerollFieldError(req.body || {});
+    if (fieldError) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: fieldError } });
     }
 
     try {
@@ -197,4 +210,23 @@ async function createFreeroll(req, res, guard) {
             error: { code: 'SERVER_ERROR', message: 'Internal Server Error' }
         });
     }
+}
+
+// Bounds on a new freeroll (CMD-H, 2026-12-10). Pure.
+export function freerollFieldError(b) {
+    const text = { name: 120, description: 1000, qualification_rules_text: 2000, prize_description: 500, qualification_min_stakes: 40, qualification_period: 40, status: 40 };
+    for (const [key, max] of Object.entries(text)) {
+        const v = b[key];
+        if (v === undefined || v === null) continue;
+        if (typeof v !== 'string' || v.length > max) return 'A Freeroll Field Is Too Long';
+    }
+    if (b.qualification_game_types !== undefined && b.qualification_game_types !== null) {
+        const g = b.qualification_game_types;
+        if (!Array.isArray(g) || g.length > 30 || g.some((x) => typeof x !== 'string' || x.length > 40)) return 'Game Types Must Be A Short List';
+    }
+    const bounded = (v, max) => v === undefined || v === null || v === '' || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= max);
+    if (!bounded(b.prize_pool, 1000000)) return 'Prize Pool Must Be Between 0 And 1,000,000';
+    if (!bounded(b.qualification_threshold, 100000)) return 'Qualification Threshold Is Out Of Range';
+    if (!bounded(b.max_qualifiers, 10000)) return 'Max Qualifiers Is Out Of Range';
+    return null;
 }

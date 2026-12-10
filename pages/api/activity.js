@@ -88,8 +88,6 @@ export default async function handler(req, res) {
           event_type,
           message,
           detail,
-          actor_id,
-          actor_name,
           member_id,
           table_number,
           metadata,
@@ -112,8 +110,11 @@ export default async function handler(req, res) {
             event_type: String(event_type).slice(0, 64),
             message: String(message).slice(0, 500),
             detail: detail ? String(detail).slice(0, 500) : '',
-            actor_id: actor_id || staff.id || null,
-            actor_name: actor_name || staff.display_name || null,
+            // CMD-H 2026-12-10: the actor is the session, never the body.
+            // actor_id / actor_name from the body let any staff session write
+            // an entry in the room's activity log under someone else's name.
+            actor_id: staff.id || null,
+            actor_name: staff.display_name || null,
             member_id: member_id || null,
             table_number: table_number !== undefined && table_number !== null && table_number !== ''
               ? parseInt(table_number, 10)

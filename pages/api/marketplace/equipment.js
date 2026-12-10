@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { SEED_EQUIPMENT_LISTING_IDS, notInList } from '../../../src/lib/commander/marketplaceSeed';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -44,11 +45,16 @@ export default async function handler(req, res) {
       return listEquipment(req, res);
     }
 
+    // CMD-H 2026-12-10: the Marketplace page is reachable only by owner and
+    // manager (ROLE_ROUTE_ACCESS). Any staff session could publish a listing
+    // every room sees and cancel the room's rental orders.
     if (req.method === 'POST') {
+      if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Listing Equipment')) return;
       return listForRent(req, res, staff);
     }
 
     if (req.method === 'PATCH') {
+      if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Changing A Rental Order')) return;
       return updateVenueRental(req, res, staff);
     }
 
@@ -270,6 +276,11 @@ async function listForRent(req, res, staff) {
       });
     }
 
+    const fieldError = equipmentFieldError(req.body || {});
+    if (fieldError) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: fieldError } });
+    }
+
     const parsedDaily = Number(daily_rate);
     if (!Number.isFinite(parsedDaily) || parsedDaily <= 0) {
       return res.status(400).json({
@@ -322,4 +333,34 @@ async function listForRent(req, res, staff) {
       error: { code: 'SERVER_ERROR', message: 'Failed To List Equipment' }
     });
   }
+}
+
+// Bounds on a public equipment listing (CMD-H, 2026-12-10). Pure.
+export function equipmentFieldError(b) {
+  const text = { name: 120, description: 2000, category: 60 };
+  for (const [key, max] of Object.entries(text)) {
+    const v = b[key];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== 'string' && typeof v !== 'number') return 'A Listing Field Is Not Text';
+    if (String(v).length > max) return 'A Listing Field Is Too Long';
+  }
+  for (const key of ['daily_rate', 'weekly_rate', 'deposit_required']) {
+    const v = b[key];
+    if (v === undefined || v === null || v === '') continue;
+    if (!Number.isFinite(Number(v)) || Number(v) < 0 || Number(v) > 1000000) return 'Rates And Deposit Must Be Between 0 And 1,000,000';
+  }
+  if (b.images !== undefined && b.images !== null) {
+    if (!Array.isArray(b.images) || b.images.length > 10) return 'Up To 10 Images';
+    for (const u of b.images) {
+      if (typeof u !== 'string' || u.length > 2000) return 'Each Image Must Be An HTTPS Address';
+      let parsed;
+      try { parsed = new URL(u); } catch { return 'Each Image Must Be An HTTPS Address'; }
+      if (parsed.protocol !== 'https:') return 'Each Image Must Be An HTTPS Address';
+    }
+  }
+  if (b.service_area !== undefined && b.service_area !== null) {
+    const list = Array.isArray(b.service_area) ? b.service_area : String(b.service_area).split(',');
+    if (list.length > 30 || list.some((a) => String(a).length > 60)) return 'Service Area Must Be A Short List';
+  }
+  return null;
 }

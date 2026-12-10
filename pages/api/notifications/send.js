@@ -43,6 +43,64 @@ const VALID_CHANNELS = ['sms', 'push', 'email', 'in_app'];
 const VALID_TARGETS = ['all', 'waitlist', 'seated'];
 const DISPATCH_CONCURRENCY = 8;
 
+// 2026-12-10 route audit (CMD-I). Bounds on what a staff member may send.
+export const MAX_NOTIFICATION_TITLE = 120;
+export const MAX_NOTIFICATION_MESSAGE = 1600;
+const MAX_METADATA_KEYS = 20;
+const MAX_METADATA_TEXT = 200;
+// The dispatchers read these metadata keys as delivery instructions (where
+// to send, what happened). A caller's metadata never supplies them.
+const RESERVED_METADATA_KEYS = new Set([
+  'email', 'phone', 'error', 'message_sid', 'resend_id', 'onesignal_id',
+  'recipients', 'web_push_sent', 'retried_at', 'email_pending',
+]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Caller metadata reduced to plain labels: no delivery keys, bounded size. */
+export function sanitizeNotificationMetadata(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  let kept = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    if (kept >= MAX_METADATA_KEYS) break;
+    const k = String(key).slice(0, 40);
+    if (RESERVED_METADATA_KEYS.has(k.toLowerCase())) continue;
+    if (value === null || typeof value === 'boolean') { out[k] = value; kept += 1; continue; }
+    if (typeof value === 'number') { if (Number.isFinite(value)) { out[k] = value; kept += 1; } continue; }
+    if (typeof value === 'string') { out[k] = value.slice(0, MAX_METADATA_TEXT); kept += 1; continue; }
+    if (Array.isArray(value)) {
+      out[k] = value.filter((v) => typeof v === 'string').slice(0, 10).map((v) => v.slice(0, 40));
+      kept += 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * A direct notification goes to a player this room knows: a member of the
+ * room (the composer sends the member id) or a player account the room has
+ * seen (stats, waitlist or a check-in). Anyone else on the platform is not
+ * this room's to message.
+ */
+async function playerBelongsToVenue(venueId, playerId) {
+  const id = String(playerId || '').trim();
+  if (!UUID_RE.test(id)) return { ok: false };
+  const sb = getSupabase();
+  const checks = [
+    sb.from('commander_members').select('id').eq('venue_id', venueId).eq('id', id).limit(1),
+    sb.from('commander_player_stats').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
+    sb.from('commander_waitlist').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
+    sb.from('commander_player_sessions').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
+  ];
+  let readFailed = false;
+  for (const q of checks) {
+    const { data, error } = await q;
+    if (error) { readFailed = true; continue; }
+    if (Array.isArray(data) && data.length > 0) return { ok: true };
+  }
+  return { ok: false, unknown: readFailed };
+}
+
 async function runWithBoundedConcurrency(items, limit, worker) {
   const results = [];
   let idx = 0;
@@ -260,7 +318,7 @@ export default async function handler(req, res) {
         channels = ['in_app'],
         title,
         message,
-        metadata = {}
+        metadata: rawMetadata = {}
       } = req.body || {};
 
       // Enforce venue scope
@@ -321,6 +379,17 @@ export default async function handler(req, res) {
           }
         });
       }
+
+      if (String(message).length > MAX_NOTIFICATION_MESSAGE || (title && String(title).length > MAX_NOTIFICATION_TITLE)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: `Message Must Be At Most ${MAX_NOTIFICATION_MESSAGE} Characters And Title At Most ${MAX_NOTIFICATION_TITLE}`
+          }
+        });
+      }
+      const metadata = sanitizeNotificationMetadata(rawMetadata);
 
       if (!VALID_TYPES.includes(type)) {
         return res.status(400).json({
@@ -461,6 +530,21 @@ export default async function handler(req, res) {
       }
 
       // Direct notification to a specific player/phone across requested channels
+      // 2026-12-10 route audit (CMD-I): player_id was any account on the
+      // platform, so a room could push, email (profile address) or text
+      // (profile phone) a person it has never seen.
+      if (player_id) {
+        const belongs = await playerBelongsToVenue(venue_id, player_id);
+        if (!belongs.ok) {
+          return res.status(belongs.unknown ? 503 : 403).json({
+            success: false,
+            error: belongs.unknown
+              ? { code: 'CHECK_UNAVAILABLE', message: 'Could Not Verify The Player, Try Again' }
+              : { code: 'FORBIDDEN', message: 'That Player Is Not A Member Or Guest Of This Room' }
+          });
+        }
+      }
+
       const notifications = [];
       const errors = [];
       let directSentCount = 0;
