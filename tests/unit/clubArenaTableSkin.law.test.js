@@ -26,7 +26,7 @@ const TABLE_VIEWS = [
   'pages/commander/tables.js',
   'pages/commander/table-tablets.js',
   'pages/commander/tablet/[tableNumber].js',
-  'pages/commander/waitlist/desk.js',
+  'src/components/commander/waitlist/WaitlistSeatPicker.jsx',
   'pages/commander/displays/tables.js',
 ];
 
@@ -59,9 +59,16 @@ describe('Club Arena table skin', () => {
     expect(existsSync(join(ROOT, 'public/images/poker-table-black-gold.png'))).toBe(false);
   });
 
+  it('the desk loads the seat picker and its table artwork on demand', () => {
+    const desk = read('pages/commander/waitlist/desk.js');
+    expect(desk).toContain("dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSeatPicker')");
+    expect(desk).toMatch(/seatModal && \(\s*<WaitlistSeatPicker/);
+    expect(desk).not.toContain('shared/ClubArenaTable');
+  });
+
   it.each(TABLE_VIEWS)('%s draws the Club Arena felt, room and dealer puck', (file) => {
     const src = read(file);
-    expect(src).toMatch(/from '[./]+\/src\/components\/commander\/shared\/ClubArenaTable'/);
+    expect(src).toMatch(/from '[./]+\/(?:src\/components\/commander\/)?shared\/ClubArenaTable'/);
     expect(src).toMatch(/<ClubArenaTableFelt\s*\/>/);
     expect(src).toMatch(/clubArenaRoomStyle\(/);
     expect(src).toMatch(/clubArenaDealerPuckStyle\(/);

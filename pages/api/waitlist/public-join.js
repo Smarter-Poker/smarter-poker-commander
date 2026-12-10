@@ -1,3 +1,4 @@
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 /**
  * Public Waitlist Join API - POST /api/commander/waitlist/public-join
  * Allows authenticated players to add themselves to a venue waitlist via web.
@@ -407,6 +408,7 @@ export default async function handler(req, res) {
               data: {
                   entry,
                   // Capability for the joiner's own status link.
+                  venue_time_zone: await fetchVenueTimeZone(getSupabase(), venue_id),
                   status_token: entry?.id ? signWaitlistSelfToken(entry.id) : null,
                   entries: joinedEntries.map((j) => j.entry),
                   skipped_duplicates: skippedDuplicates,
