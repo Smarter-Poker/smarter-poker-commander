@@ -172,7 +172,24 @@ test.describe('signed-in staff pages', () => {
     mkdirSync(SHOTS, { recursive: true });
     await page.setViewportSize({ width: 1280, height: 900 });
     await signIn(page);
-    const ids = await resolveIds(page);
+    let ids = await resolveIds(page);
+    if (!FAKE && (!ids.id || !ids.tournamentId)) {
+      // A fresh sign-in opens the newest club. The existing probe roster and
+      // tournaments belong to Club Jaqk; newer clubs can legitimately be empty.
+      // Pick the populated room through its ordinary authenticated menu.
+      await page.goto('/commander/members');
+      await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+      await page.getByRole('button', { name: 'Change Accounts', exact: true }).click();
+      const club = page.getByRole('button', { name: /^Club Jaqk( \(current\))?$/i });
+      await expect(club, 'probe account has access to its populated club').toBeVisible();
+      if (await club.isEnabled()) {
+        await club.click();
+        await page.waitForURL(/\/commander\/dashboard$/);
+        ids = await resolveIds(page);
+      }
+      expect(ids.id, 'member detail fixture in the selected probe club').toBeTruthy();
+      expect(ids.tournamentId, 'tournament detail fixture in the selected probe club').toBeTruthy();
+    }
     const plan = await planRoutes();
     const totalTarget = plan.filter((p) => !p.reason).length;
 
