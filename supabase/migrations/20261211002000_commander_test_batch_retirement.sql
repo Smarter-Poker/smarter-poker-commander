@@ -14,7 +14,7 @@ CREATE TABLE public.commander_test_batch_retirements (
   PRIMARY KEY (venue_id, batch)
 );
 ALTER TABLE public.commander_test_batch_retirements ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.commander_test_batch_retirements FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.commander_test_batch_retirements FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT,INSERT ON public.commander_test_batch_retirements TO service_role;
 
 CREATE FUNCTION public.commander_test_batch_review(p_venue integer, p_batch text, p_operator text, p_confirm text DEFAULT NULL)
