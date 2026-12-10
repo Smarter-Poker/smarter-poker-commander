@@ -171,6 +171,7 @@ body.cmd-sd {
 
 /* ── Surfaces: sculpted navy panels ──────────────────────────────── */
 .cmd-sd :is(.bg-\[\#0A1829\], .cmd-card):is(.border, .border-2, [class*="rounded"]):not(:where(input, select, textarea, button, a)),
+.cmd-sd .cmd-panel,
 .cmd-sd .cmd-tutorial-panel {
   border: 1px solid #46627d;
   border-radius: 12px;
@@ -206,6 +207,7 @@ body.cmd-sd {
 .cmd-sd .cmd-btn-primary:hover { filter: brightness(1.08); }
 
 /* ── Secondary actions and chips: satin keys ─────────────────────────── */
+.cmd-sd .cmd-btn-secondary,
 .cmd-sd :is(button, a[class*="rounded"], [role="button"], [role="tab"]):is(.bg-\[\#132A42\], .bg-\[\#1B3753\], .bg-\[\#132240\], .bg-\[\#0A1829\]):not(.cmd-page-help) {
   border: 1px solid #46627d;
   border-radius: 7px;

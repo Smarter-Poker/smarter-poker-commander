@@ -1,0 +1,1 @@
+The shared cmd-panel and secondary button now use the staff satin surface. This includes Settings sections, Admin venue and lead cards, and the Add Pilot sheet. The live browser check also waits for the selected club to appear before capturing an expanded hamburger menu.
