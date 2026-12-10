@@ -9,6 +9,7 @@
 import pkg from '../../package.json';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
+import { denyUnlessRole, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
@@ -41,6 +42,11 @@ export default async function handler(req, res) {
     // are strictly scoped to their signed session's venue_id.
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // 2026-12-10 route audit: this answered any staff session, and the
+    // response carries the room's system log (billing events, the weekly
+    // owner email with its revenue figure, settings changes). The System Info
+    // screen is an owner and manager screen, so the route answers those roles.
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'System Info')) return;
 
     const venueId = staff.venue_id;
     const supabase = getSupabase();

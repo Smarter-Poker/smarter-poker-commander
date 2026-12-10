@@ -169,8 +169,21 @@ export default async function handler(req, res) {
         }
       }
 
-      // Deep-merge desk_customization so existing tc_config & tax_payer keys are NEVER wiped
-      if (filtered.desk_customization && typeof filtered.desk_customization === 'object') {
+      // 2026-12-10 route audit. This block used to merge the request's
+      // `desk_customization.tc_config` and `.tax_payer` over the stored ones,
+      // and saved a non-object `desk_customization` as it came. tc_config is
+      // where the room keeps its vault state, chip fills, drop
+      // reconciliations, player markers, the kiosk exit PIN and the dual
+      // custody thresholds, each written by its own route with its own
+      // checks, so any manager session could rewrite all of it here in one
+      // request, or erase it by sending a string. The main settings route
+      // (PUT /api/settings) never takes those two keys from the request; this
+      // one now follows the same rule. The Admin screen sends neither.
+      if (filtered.desk_customization !== undefined) {
+        const incomingRaw = filtered.desk_customization;
+        if (!incomingRaw || typeof incomingRaw !== 'object' || Array.isArray(incomingRaw)) {
+          return res.status(400).json({ success: false, error: 'Desk Customization Must Be An Object' });
+        }
         const { data: existingRow, error: existingErr } = await supabase
           .from('commander_venue_settings')
           .select('desk_customization')
@@ -183,31 +196,17 @@ export default async function handler(req, res) {
           existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
             ? existingRow.desk_customization
             : {};
-        const incomingDesk = normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS);
-        const mergedTcConfig =
-          existingDesk.tc_config || incomingDesk.tc_config
-            ? {
-                ...(existingDesk.tc_config && typeof existingDesk.tc_config === 'object' ? existingDesk.tc_config : {}),
-                ...(incomingDesk.tc_config && typeof incomingDesk.tc_config === 'object' ? incomingDesk.tc_config : {}),
-              }
-            : undefined;
-        const mergedTaxPayer =
-          existingDesk.tax_payer || incomingDesk.tax_payer
-            ? {
-                ...(existingDesk.tax_payer && typeof existingDesk.tax_payer === 'object' ? existingDesk.tax_payer : {}),
-                ...(incomingDesk.tax_payer && typeof incomingDesk.tax_payer === 'object' ? incomingDesk.tax_payer : {}),
-              }
-            : undefined;
+        const { tc_config: _omitTc, tax_payer: _omitTax, ...incomingDesk } =
+          normalizeSdColors(incomingRaw, DESK_COLOR_KEYS);
 
         filtered.desk_customization = {
           ...existingDesk,
           ...incomingDesk,
-          ...(mergedTcConfig !== undefined ? { tc_config: mergedTcConfig } : {}),
-          ...(mergedTaxPayer !== undefined ? { tax_payer: mergedTaxPayer } : {}),
+          ...(existingDesk.tc_config !== undefined ? { tc_config: existingDesk.tc_config } : {}),
+          ...(existingDesk.tax_payer !== undefined ? { tax_payer: existingDesk.tax_payer } : {}),
         };
       }
 
-      // Put venue_id: id AFTER allowlisted fields so req.body can NEVER override the URL param
       const { data, error } = await supabase
         .from('commander_venue_settings')
         .upsert(

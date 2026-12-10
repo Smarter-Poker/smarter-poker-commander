@@ -56,6 +56,25 @@ async function ensureBucket() {
     }
 }
 
+/**
+ * The storage path of this room's own logo file, or null.
+ *
+ * 2026-12-10 route audit: the old logo was removed by cutting whatever came
+ * after `/<bucket>/` out of the saved `club_logo_url`. That URL is a settings
+ * field a manager can set to any text, so pointing it at another room's file
+ * (`<other venue id>/logo-....png`) made the next upload or delete here remove
+ * the other room's logo. Only a path inside this room's own folder, in the
+ * exact shape this route writes, is ever removed.
+ */
+export function ownLogoStoragePath(url, venueId) {
+  if (typeof url !== 'string' || venueId === undefined || venueId === null || venueId === '') return null;
+  const parts = url.split(`/${BUCKET}/`);
+  if (parts.length !== 2) return null;
+  const path = parts[1].split(/[?#]/)[0];
+  const own = new RegExp(`^${String(venueId).replace(/[^A-Za-z0-9_-]/g, '')}/logo-\\d+\\.[a-z0-9]+$`);
+  return own.test(path) ? path : null;
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -90,9 +109,9 @@ export default async function handler(req, res) {
               if (fetchErr) console.warn('Logo fetch error:', fetchErr?.message || fetchErr);
 
               if (settings?.club_logo_url) {
-                  const urlParts = settings.club_logo_url.split(`/${BUCKET}/`);
-                  if (urlParts[1]) {
-                      const { error: rmErr } = await getSupabase().storage.from(BUCKET).remove([urlParts[1]]);
+                  const ownPath = ownLogoStoragePath(settings.club_logo_url, staff.venue_id);
+                  if (ownPath) {
+                      const { error: rmErr } = await getSupabase().storage.from(BUCKET).remove([ownPath]);
                       if (rmErr) console.warn('Logo storage delete warning:', rmErr?.message || rmErr);
                   }
               }
@@ -151,9 +170,9 @@ export default async function handler(req, res) {
               if (existingErr) console.warn('Existing logo lookup warning:', existingErr?.message || existingErr);
 
               if (existingSettings?.club_logo_url) {
-                  const urlParts = existingSettings.club_logo_url.split(`/${BUCKET}/`);
-                  if (urlParts[1]) {
-                      const { error: rmErr } = await getSupabase().storage.from(BUCKET).remove([urlParts[1]]);
+                  const ownPath = ownLogoStoragePath(existingSettings.club_logo_url, staff.venue_id);
+                  if (ownPath) {
+                      const { error: rmErr } = await getSupabase().storage.from(BUCKET).remove([ownPath]);
                       if (rmErr) console.warn('Old logo storage delete warning:', rmErr?.message || rmErr);
                   }
               }

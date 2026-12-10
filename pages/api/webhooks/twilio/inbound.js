@@ -13,6 +13,8 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
+import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../../src/lib/commander/venueSettings';
 
 let _supabase = null;
 function getSupabase() {
@@ -444,6 +446,36 @@ export default async function handler(req, res) {
           res,
           `You Are Already On The ${gameLabel} Waitlist. Reply STATUS For Your Position Or LEAVE To Cancel.`
         );
+      }
+
+      // 2026-12-10 route audit: a text message put the sender straight onto
+      // the list. A self-excluded or banned player joined by texting JOIN, and
+      // the room's Max Waitlist Size did not apply. These are the two checks
+      // the public join route runs (waitlist/public-join). The reply for an
+      // excluded player says only to see the desk.
+      // The member row is found by the last ten digits, as everywhere else in
+      // this route: the stored phone is rarely in the format the carrier sends.
+      const { data: roomMembers, error: roomMembersErr } = await supabase
+        .from('commander_members')
+        .select('id, phone')
+        .eq('venue_id', matchedGame.venue_id)
+        .limit(5000);
+      if (roomMembersErr) {
+        console.warn('[twilio-inbound] Member lookup for exclusion check failed:', roomMembersErr.message);
+        return sendTwiml(res, 'We Could Not Add You To The Waitlist Right Now. Please See The Front Desk.');
+      }
+      const roomMember = (roomMembers || []).find((m) => normalizePhoneLast10(m.phone) === last10) || null;
+      const excl = await checkPlayerSelfExclusion(supabase, {
+        venueId: matchedGame.venue_id,
+        memberId: roomMember?.id || null,
+        playerPhone: fromPhone,
+      });
+      if (excl && excl.excluded) {
+        return sendTwiml(res, 'We Could Not Add You To The Waitlist. Please See The Front Desk.');
+      }
+      const cap = await waitlistCapacity(supabase, matchedGame.venue_id);
+      if (cap.full) {
+        return sendTwiml(res, WAITLIST_FULL_MESSAGE);
       }
 
       const { error: insertErr } = await supabase

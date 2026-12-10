@@ -11,6 +11,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { addDaysToKey, businessDateKey, venueTimeZone } from '../../../../src/lib/commander/businessDate';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { homeGameForViewer } from '../../../../src/lib/commander/homeGameLocation';
 
 let _supabase = null;
 function getSupabase() {
@@ -72,7 +73,7 @@ async function listEvents(req, res) {
     // Get user's group memberships
     const { data: memberships, error: membershipsErr } = await getSupabase()
       .from('commander_home_members')
-      .select('group_id')
+      .select('group_id, role')
       .eq('user_id', user.id)
       .eq('status', 'approved')
       .limit(100);
@@ -94,7 +95,7 @@ async function listEvents(req, res) {
         *,
         commander_home_groups (id, name, timezone, state),
         profiles:host_id (id, display_name, avatar_url),
-        commander_home_rsvps (id, user_id, response)
+        commander_home_rsvps (id, user_id, response, is_confirmed)
       `)
       .in('group_id', groupIds)
       .neq('status', 'cancelled')
@@ -124,15 +125,24 @@ async function listEvents(req, res) {
       data = (data || []).filter(event => isUpcomingHomeGame(event));
     }
 
-    // Add user's RSVP status
-    data?.forEach(event => {
+    // The exact location of each game follows its host's address rule, as on
+    // the event page (homeGameLocation.js). This list used to send the
+    // address, the location notes and the notes for attendees of every game
+    // to every member of the group. The RSVP list is not sent, only the
+    // caller's own reply.
+    const adminGroupIds = new Set((memberships || [])
+      .filter(m => m.role === 'owner' || m.role === 'admin')
+      .map(m => String(m.group_id)));
+    const events = (data || []).map(event => {
       const myRsvp = event.commander_home_rsvps?.find(r => r.user_id === user.id);
-      event.my_rsvp = myRsvp?.response || null;
-      // Clean up the full rsvp list (just keep count)
-      delete event.commander_home_rsvps;
+      const { commander_home_rsvps: _rsvps, ...rest } = event;
+      return {
+        ...homeGameForViewer(rest, user.id, myRsvp, { mayEdit: adminGroupIds.has(String(event.group_id)) }),
+        my_rsvp: myRsvp?.response || null,
+      };
     });
 
-    return res.status(200).json({ events: data });
+    return res.status(200).json({ events });
   } catch (error) {
     console.warn('List events error:', error);
     return res.status(500).json({ error: 'Internal Server Error' });
