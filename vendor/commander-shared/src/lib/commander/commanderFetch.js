@@ -95,6 +95,13 @@ function buildHeaders(opts) {
   return mergedHeaders;
 }
 
+function sessionContext(raw) {
+  try {
+    const staff = JSON.parse(raw);
+    return JSON.stringify([String(staff.venue_id), staff.user_id, staff.id, staff.role]);
+  } catch { return raw; }
+}
+
 function announceUnauthorized(url) {
   if (typeof window === 'undefined') return;
   try {
@@ -129,6 +136,7 @@ function isRetryable(opts) {
  * @returns {Promise<Response>}
  */
 export async function commanderFetch(url, opts = {}) {
+  const initialSession = getStaffSession();
   let response = await fetch(url, { ...opts, headers: buildHeaders(opts) });
 
   // 401 = token expired, invalid, or the route requires a session this client
@@ -148,8 +156,10 @@ export async function commanderFetch(url, opts = {}) {
   // password: re-mint it from the live session and retry the request once.
   // Only if THAT fails do we announce the 401.
   if (response.status === 401 && typeof window !== 'undefined' && !opts.__commanderRetried) {
+    if (sessionContext(initialSession) !== sessionContext(getStaffSession())) return response;
     let healed = false;
     try { healed = await refreshStaffSession(); } catch { healed = false; }
+    if (initialSession && sessionContext(initialSession) !== sessionContext(getStaffSession())) return response;
     if (healed && isRetryable(opts)) {
       const retryOpts = { ...opts, __commanderRetried: true };
       response = await fetch(url, { ...retryOpts, headers: buildHeaders(retryOpts) });

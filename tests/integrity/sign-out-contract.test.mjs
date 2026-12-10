@@ -130,9 +130,10 @@ test('cross-origin API calls use the /api/commander prefix', () => {
   // 404s whenever Commander is reached through smarter.poker — which is how
   // `Switch Account` silently vanished for multi-club owners on the main domain,
   // and how bare `/api/health` hit World Hub's SHA and caused a reload loop.
-  assert.doesNotMatch(LAYOUT, /commanderFetch\('\/api\/my-commander-accounts'\)/,
+  const picker = stripComments(read('vendor/commander-shared/src/components/commander/shared/AccountSwitcher.jsx'));
+  assert.doesNotMatch(picker, /commanderFetch\('\/api\/my-commander-accounts'\)/,
     'use /api/commander/my-commander-accounts');
-  assert.match(LAYOUT, /commanderFetch\('\/api\/commander\/my-commander-accounts'\)/);
+  assert.match(picker, /commanderFetch\('\/api\/commander\/my-commander-accounts'\)/);
 
   const VERSION_SKEW = stripComments(read('src/lib/commander/versionSkew.js'));
   assert.doesNotMatch(VERSION_SKEW, /fetch\(\s*['"`]\/api\/health['"`]/,

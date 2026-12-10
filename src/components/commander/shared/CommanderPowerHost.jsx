@@ -221,6 +221,20 @@ function formatFloorCallDescription(raw) {
 
 export default function CommanderPowerHost() {
   const router = useRouter();
+  useEffect(() => {
+    const onStaffChange = (event) => {
+      if (event.key !== 'commander_staff' || !event.oldValue || !event.newValue) return;
+      try {
+        const before = JSON.parse(event.oldValue);
+        const after = JSON.parse(event.newValue);
+        if (String(before.venue_id) !== String(after.venue_id) || before.user_id !== after.user_id) {
+          window.location.replace('/commander/dashboard');
+        }
+      } catch { /* Ignore invalid storage events. */ }
+    };
+    window.addEventListener('storage', onStaffChange);
+    return () => window.removeEventListener('storage', onStaffChange);
+  }, []);
   const [staff, setStaff] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
