@@ -2,12 +2,13 @@
 // Print a read-only PostgreSQL qualification query for the exact maintained
 // constraint expression. No account, venue, table or financial row is written.
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 const migration = readFileSync(new URL('../../supabase/migrations/20261210155300_commander_room_open_requires_recorded_opening.sql', import.meta.url), 'utf8');
 const predicate = migration.match(/\bCHECK\s*\(([\s\S]+)\) NOT VALID;/)?.[1];
 if (!predicate) throw new Error('Recorded room opening constraint was not found');
 const record = { business_date: '2026-12-10', opened_at: '2026-12-10T08:00:00-06:00', opening_bank: 0 };
-const fixtures = [
+export const fixtures = [
   ['closed without record', false, {}, true],
   ['unknown room state without record', null, {}, true],
   ['legacy open alias without record', null, { tc_config: { room_status: 'OPEN' } }, false],
@@ -33,7 +34,7 @@ const fixtures = [
 ];
 const literal = value => `'${String(value).replaceAll("'", "''")}'`;
 const values = fixtures.map(([name, open, desk, expected]) => `(${literal(name)},${open === null ? 'NULL' : open},${literal(JSON.stringify(desk))}::jsonb,${expected})`).join(',\n');
-process.stdout.write(`BEGIN READ ONLY;
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.stdout.write(`BEGIN READ ONLY;
 SET LOCAL statement_timeout = '15s';
 WITH fixtures(name,room_open,desk_customization,expected) AS (VALUES
 ${values}

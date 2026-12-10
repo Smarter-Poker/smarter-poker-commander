@@ -116,6 +116,11 @@ jobs:
       # forgery, the login-bridge law) and this step gates on it.
       - name: Test
         run: npm test
+      - name: Recorded room opening PostgreSQL invariants
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+          TMPDIR: ${{ runner.temp }}
+        run: node scripts/ci/test-room-opening-invariants.mjs
       - name: Global header ownership
         run: npm run test:global-header
       - name: Build

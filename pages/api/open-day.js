@@ -12,7 +12,6 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, zonedTimeToDate } from '../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
-import { setDeskKey } from '../../src/lib/commander/deskCustomizationWrite';
 
 const OPEN_ROOM_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin'];
 // 2026-12-10 (lane CMD-C): who is sent the cage bank and the jackpot pools on
@@ -146,21 +145,7 @@ function isMissingColumnError(err) {
   );
 }
 
-async function applySelectedPreset(supabase, venueId, presetId, timeZone, staffName) {
-  const { data: rawPreset, error: presetErr } = await supabase
-    .from('commander_room_presets')
-    .select('*')
-    .eq('id', presetId)
-    .eq('venue_id', venueId)
-    .maybeSingle();
-
-  if (presetErr) {
-    throw presetErr;
-  }
-  if (!rawPreset) {
-    return { notFound: true };
-  }
-
+async function applySelectedPreset(supabase, venueId, rawPreset, timeZone, staffName) {
   const preset = normalizePreset(rawPreset);
   const summary = {
     id: preset.id,
@@ -626,25 +611,28 @@ async function handlePost(req, res, staff) {
   const staffId = staff.id || staff.user_id || staff.linked_user_id || null;
   const staffName = staff.display_name || staff.name || 'Floor Manager';
 
-  // Optional preset launch
+  // Verify selection without creating any games before opening is committed.
   let presetApplied = null;
+  let selectedPreset = null;
   if (presetId) {
-    const applyOutcome = await applySelectedPreset(supabase, venueId, presetId, timeZone, staffName);
-    if (applyOutcome.notFound) {
+    const { data, error } = await supabase.from('commander_room_presets')
+      .select('*').eq('id', presetId).eq('venue_id', venueId).maybeSingle();
+    if (error) throw error;
+    if (!data) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Selected Room Preset Not Found' },
       });
     }
-    presetApplied = applyOutcome.presetApplied || null;
+    selectedPreset = data;
   }
 
   const openDayRecord = {
     opened_at: openedAt,
     business_date: businessDate,
     opening_bank: openingBank,
-    preset_id: presetApplied ? presetApplied.id : presetId,
-    preset_name: presetApplied ? presetApplied.name : null,
+    preset_id: presetId,
+    preset_name: selectedPreset?.name || null,
     verified_devices: verifiedDevices,
     verified_promos: verifiedPromos,
     verified_staff: verifiedStaff,
@@ -653,28 +641,30 @@ async function handlePost(req, res, staff) {
     opened_by_name: staffName,
   };
 
-  // 2026-12-10 (lane CMD-RPC): the two keys open day sets are patched one by
-  // one under the row lock (fn_commander_desk_patch); nothing else inside
-  // desk_customization is rewritten, so a chip fill or a marker saved at the
-  // same moment is kept. Both are set outright: neither is computed from the
-  // value read.
-  let upsertErr = null;
-  for (const [key, value] of [['room_status', 'open'], ['last_open_day', openDayRecord]]) {
-    const saved = await setDeskKey(supabase, { venueId, path: ['tc_config', key], value, updatedBy: staffId });
-    if (saved.error) { upsertErr = saved.error; break; }
-  }
-  if (!upsertErr) {
-    ({ error: upsertErr } = await supabase
-      .from('commander_venue_settings')
-      .upsert({ venue_id: venueId, room_open: true, updated_at: openedAt, updated_by: staffId }, { onConflict: 'venue_id' }));
-  }
-
-  if (upsertErr) {
-    console.warn('[open-day] settings upsert error:', upsertErr.message || upsertErr);
+  // Both desk keys and the flag commit under the existing desk owner's row
+  // lock in one transaction. A failure cannot leave a partially opened room.
+  const { data: savedOpening, error: openingError } = await supabase.rpc('fn_commander_open_day', {
+    p_venue_id: venueId, p_opening_record: openDayRecord, p_updated_by: staffId,
+  });
+  if (openingError || savedOpening?.ok !== true) {
+    console.warn('[open-day] opening transaction error:', openingError?.message || savedOpening?.reason || 'Opening Was Not Confirmed');
     return res.status(500).json({
       success: false,
       error: { code: 'SETTINGS_UPDATE_FAILED', message: 'Failed To Update Room Open Status' },
     });
+  }
+
+  // Opening is committed. Existing preset operations report partial results as
+  // warnings; a transport error must not falsely report that the room stayed
+  // closed or invite an automatic repeat of already-created games.
+  if (selectedPreset) {
+    try {
+      presetApplied = (await applySelectedPreset(supabase, venueId, selectedPreset, timeZone, staffName)).presetApplied || null;
+    } catch (error) {
+      console.warn('[open-day] preset launch could not be confirmed:', error?.message || error);
+      presetApplied = { id: presetId, name: selectedPreset.name, unconfirmed: true,
+        warnings: ['Room Opened. Preset Launch Could Not Be Confirmed. Check Tables And Events Before Launching It Again.'] };
+    }
   }
 
   try {
@@ -713,7 +703,8 @@ async function handlePost(req, res, staff) {
     verified_promos: verifiedPromos,
     verified_staff: verifiedStaff,
     notes: cleanNotes,
-    games_opened: presetApplied ? presetApplied.games_opened : 0,
+    games_opened: presetApplied?.unconfirmed ? null : presetApplied ? presetApplied.games_opened : 0,
+    preset_application_unconfirmed: presetApplied?.unconfirmed === true,
     promotions_activated: presetApplied ? presetApplied.promotions_activated : 0,
     tournaments_created: presetApplied ? presetApplied.tournaments_created : 0,
     warnings: presetApplied ? presetApplied.warnings : [],

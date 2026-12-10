@@ -7,7 +7,7 @@ test.describe.configure({ retries: 0 });
 
 const preset = { id: 'fixture-opening-preset', name: 'Fixture Morning', tables: [{ game_type: 'nlh', stakes: '1/2', count: 1 }], promotions: [], tournaments: [] };
 
-async function fixture(page: Page, context: BrowserContext, baseURL: string | undefined, rejectOpen = false) {
+async function fixture(page: Page, context: BrowserContext, baseURL: string | undefined, rejectOpen = false, unconfirmedPreset = false) {
   const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
   if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) throw new Error('Opening tests require an isolated local app');
   const writes: { path: string; method: string; body: Record<string, unknown> | null }[] = [];
@@ -31,7 +31,7 @@ async function fixture(page: Page, context: BrowserContext, baseURL: string | un
         if (path === '/open-day') {
           if (rejectOpen) return route.fulfill({ status: 503, headers, json: { success: false, error: 'Opening Record Could Not Be Saved' } });
           open = true;
-          return route.fulfill({ status: 200, headers, json: { success: true, data: { business_date: '2026-12-10', opened_at: '2026-12-10T15:00:00Z', ...request.postDataJSON() } } });
+          return route.fulfill({ status: 200, headers, json: { success: true, data: { business_date: '2026-12-10', opened_at: '2026-12-10T15:00:00Z', ...request.postDataJSON(), ...(unconfirmedPreset ? { summary: { games_opened: null, preset_application_unconfirmed: true, warnings: ['Room Opened. Preset Launch Could Not Be Confirmed. Check Tables And Events Before Launching It Again.'] } } : {}) } } });
         }
       }
       const data = path === '/settings' ? { venue_id: 990001, room_open: open, venue_profile: { id: 990001, name: 'Opening Fixture Room' } }
@@ -106,6 +106,19 @@ test('a rejected opening record cannot display room-open success', async ({ page
   await expect(page.getByRole('heading', { name: 'Room Closed', exact: true })).toBeVisible();
   await expect(dialog.getByRole('heading', { name: 'Poker Room Is Open', exact: true })).toHaveCount(0);
   expect(state.writes.map(w => w.path)).toEqual(['/open-day']);
+  expect(state.uncaught).toEqual([]);
+});
+
+test('a committed opening with unconfirmed preset shows its warning without claiming zero games', async ({ page, context, baseURL }) => {
+  const state = await fixture(page, context, baseURL, false, true);
+  await page.goto('/commander/room-presets');
+  await page.getByRole('button', { name: 'Launch Now', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Launch Now', exact: true }).click();
+  const dialog = await completeWizard(page);
+  await expect(dialog.getByRole('heading', { name: 'Poker Room Is Open', exact: true })).toBeVisible();
+  await expect(dialog.getByText('Not Confirmed', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Room Opened. Preset Launch Could Not Be Confirmed. Check Tables And Events Before Launching It Again.', { exact: true })).toBeVisible();
+  expect(state.writes.map(w => w.path)).toEqual(['/room-presets', '/open-day']);
   expect(state.uncaught).toEqual([]);
 });
 

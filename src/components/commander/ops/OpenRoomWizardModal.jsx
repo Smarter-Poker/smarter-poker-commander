@@ -382,7 +382,7 @@ export default function OpenRoomWizardModal({
                 <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
                   <p className="text-xs text-[#9FB3C8] font-medium">Tables Opened</p>
                   <p className="text-lg font-bold text-[#10B981] mt-1">
-                    {asNumber(asObject(launchResult.summary).games_opened, 0)}
+                    {asObject(launchResult.summary).preset_application_unconfirmed ? 'Not Confirmed' : asNumber(asObject(launchResult.summary).games_opened, 0)}
                   </p>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">

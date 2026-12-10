@@ -2515,6 +2515,10 @@
         "p_venue_id"
       ]
     },
+    "fn_commander_open_day": {
+      "params": ["p_venue_id", "p_opening_record", "p_updated_by"],
+      "sourceMigration": "20261210155200_commander_open_day_uses_atomic_desk_owner.sql"
+    },
     "fn_commander_record_tournament_payouts": {
       "params": [
         "p_ceiling",

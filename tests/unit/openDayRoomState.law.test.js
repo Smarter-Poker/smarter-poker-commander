@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSchemaAwareSupabaseMock } from '../helpers/schemaAwareSupabaseMock.js';
-import { deskPatch } from './helpers/cmdRpcHarness';
+import { deskPatch, openDay as openDayRpc } from './helpers/cmdRpcHarness';
 import { isDayClosedForWrites } from '../../src/lib/commander/closedDayGuard';
 
 const boundary = vi.hoisted(() => ({
@@ -95,12 +95,25 @@ function database() {
     // desk_customization keys are written through fn_commander_desk_patch since
     // 2026-12-10 (lane CMD-RPC); the stand-in patches the stored row.
     rpcHandlers: {
+      fn_commander_open_day: (args) => {
+        if (store.openingError) return { data: null, error: store.openingError };
+        const db = { tables: { commander_venue_settings: store.settings ? [store.settings] : [] } };
+        const data = openDayRpc(db, args);
+        store.settings = db.tables.commander_venue_settings[0];
+        return { data, error: null };
+      },
       fn_commander_desk_patch: (args) => {
         store.settings = store.settings || { venue_id: VENUE_ID };
-        return { data: deskPatch({ tables: { commander_venue_settings: [store.settings] } }, args), error: null };
+        const data = deskPatch({ tables: { commander_venue_settings: [store.settings] } }, args);
+        return { data, error: null };
       },
     },
     fixtures: {
+      commander_room_presets: () => ({ data: store.preset || null, error: null }),
+      commander_tables: () => {
+        if (store.presetTransportError) throw new Error('Fixture Preset Connection Lost');
+        return { data: [], error: null };
+      },
       commander_venue_settings: (query) => {
         if (query.op === 'upsert') {
           expect(query.payload.venue_id).toBe(VENUE_ID);
@@ -259,6 +272,45 @@ describe('legacy rows without an authoritative boolean', () => {
 });
 
 describe('actual open, close and owner-reopen handlers agree', () => {
+  it.each([null, { venue_id: VENUE_ID, room_open: null }])('first opening commits through one owning transaction: %s', async (settings) => {
+    store.settings = structuredClone(settings);
+    const opened = mockRes();
+    await openDay({ method: 'POST', headers: {}, body: { opening_bank: 1250 } }, opened);
+    expect(opened.statusCode).toBe(200);
+    expect(store.settings.room_open).toBe(true);
+    expect(store.settings.desk_customization.tc_config.last_open_day).toMatchObject({
+      opening_bank: 1250, opened_at: NOW, business_date: BUSINESS_DATE,
+    });
+    expectStatus(await preflight(), true);
+    expect(boundary.client.recordedCalls.filter((call) => call.op === 'rpc').map((call) => call.fnName)).toEqual(['fn_commander_open_day']);
+    expect(boundary.client.recordedCalls.filter((call) => call.op !== 'rpc' && call.op !== 'select')).toEqual([]);
+  });
+
+  it('a rejected opening transaction cannot launch a selected preset or report success', async () => {
+    store.preset = { id: 'fixture-preset', name: 'Fixture Preset', tables: { tables: [{ count: 1 }], tournaments: [], promotions: [] } };
+    store.openingError = { code: '23514', message: 'Opening Transaction Refused' };
+    const before = structuredClone(store.settings);
+    const res = mockRes();
+    await openDay({ method: 'POST', headers: {}, body: { opening_bank: 1250, preset_id: 'fixture-preset' } }, res);
+    expect(res.statusCode).toBe(500);
+    expect(store.settings).toEqual(before);
+    expect(boundary.client.recordedCalls.filter((call) => call.table === 'commander_tables' || call.op === 'insert')).toEqual([]);
+    expect(boundary.logAction).not.toHaveBeenCalled();
+  });
+
+  it('a preset transport failure preserves the committed opening and reports unconfirmed launch', async () => {
+    store.preset = { id: 'fixture-preset', name: 'Fixture Preset', tables: { tables: [{ count: 1 }], tournaments: [], promotions: [] } };
+    store.presetTransportError = true;
+    const res = mockRes();
+    await openDay({ method: 'POST', headers: {}, body: { opening_bank: 1250, preset_id: 'fixture-preset' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(store.settings.room_open).toBe(true);
+    expect(res.body.data.summary).toMatchObject({ room_open: true, games_opened: null, preset_application_unconfirmed: true });
+    expect(res.body.data.summary.warnings).toEqual(['Room Opened. Preset Launch Could Not Be Confirmed. Check Tables And Events Before Launching It Again.']);
+    const writes = boundary.client.recordedCalls.filter((call) => call.op === 'rpc');
+    expect(writes.map((call) => call.fnName)).toEqual(['fn_commander_open_day']);
+  });
+
   it.each(['close_day', 'force_close'])('reads closed after %s leaves an older open alias', async (action) => {
     const priorCloses = structuredClone(store.closes);
     const opened = mockRes();

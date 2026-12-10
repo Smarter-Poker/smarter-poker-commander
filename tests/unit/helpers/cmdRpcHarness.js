@@ -50,7 +50,20 @@ export function deskPatch(db, a) {
 
 export function installDeskPatch(db) {
   db.rpcHandlers.fn_commander_desk_patch = (a) => ({ data: deskPatch(db, a), error: null });
+  db.rpcHandlers.fn_commander_open_day = (a) => ({ data: openDay(db, a), error: null });
   return db;
+}
+
+// Actual transaction/constraint/rollback behavior is qualified separately on
+// native PostgreSQL. This stand-in supplies the API's documented RPC result.
+export function openDay(db, a) {
+  const record = a.p_opening_record;
+  if (!record || !a.p_venue_id) return { ok: false, reason: 'invalid_opening' };
+  deskPatch(db, { p_venue_id: a.p_venue_id, p_path: ['tc_config', 'last_open_day'], p_value: record, p_updated_by: a.p_updated_by });
+  const saved = deskPatch(db, { p_venue_id: a.p_venue_id, p_path: ['tc_config', 'room_status'], p_value: 'open', p_updated_by: a.p_updated_by });
+  const row = db.tables.commander_venue_settings.find((r) => String(r.venue_id) === String(a.p_venue_id));
+  row.room_open = true;
+  return { ok: true, updated_at: saved.updated_at };
 }
 
 const UUIDISH = /^[0-9a-zA-Z-]+$/;
