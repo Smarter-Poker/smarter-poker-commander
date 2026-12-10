@@ -8,14 +8,14 @@
   --sd-ice: #86daff;
   --sd-line: #445e77;
 
-  /* Broad upper-left light and a dark lower lip give satin surfaces depth. */
-  --sd-grain: repeating-linear-gradient(118deg, #c9e4ff04 0 1px, transparent 1px 3px);
-  --sd-navy: var(--sd-grain), radial-gradient(ellipse at 4% 0%, #37557466, transparent 62%), linear-gradient(158deg, #1b334b, #102439 50%, #081726);
-  --sd-control: linear-gradient(175deg, #385571, #223b55 20%, #142b42 55%, #102236 88%, #0a192a);
-  --sd-cobalt: linear-gradient(175deg, #379bff, #1978e5 23%, #105bbf 58%, #0b469d);
-  --sd-panel-depth: inset 0 1px 0 #b2cee096, inset 1px 0 1px #68829970, inset 0 -3px 3px #020b16bf, 0 3px 7px #010813b5;
-  --sd-key-depth: inset 0 1px 0 #c0dff5b5, inset 0 -3px 2px #041120aa, 0 2px 3px #020a14bf;
-  --sd-field-depth: inset 0 2px 5px #010811ba, 0 1px 0 #87acc328;
+  /* Light strikes the top lip; the lower face rolls into navy and a cast shadow. */
+  --sd-grain: repeating-linear-gradient(119deg, #acd3f006 0 1px, transparent 1px 3px);
+  --sd-navy: var(--sd-grain), radial-gradient(ellipse at 8% -18%, #395d82a8, transparent 64%), linear-gradient(162deg, #19334d, #0f2238 48%, #061423);
+  --sd-control: linear-gradient(177deg, #57799b 0%, #304f70 7%, #1c3550 27%, #0c1c30 57%, #071220 84%, #16324f 96%, #294b6d);
+  --sd-cobalt: linear-gradient(177deg, #59baff 0%, #1689ff 8%, #0062e7 31%, #003dae 54%, #042b81 81%, #0641ad 96%, #1979ff);
+  --sd-panel-depth: inset 0 1px 0 #94b9d9c9, inset 1px 0 1px #456782aa, inset -1px -2px 2px #020711, 0 2px 0 #010712, 0 5px 9px #000a;
+  --sd-key-depth: inset 0 1px 0 #d3e7fac9, inset 1px 0 1px #6583a39c, inset 0 -2px 1px #112b49, 0 2px 0 #020813, 0 4px 6px #000b;
+  --sd-field-depth: inset 0 3px 5px #000c, inset 1px 0 2px #020914, 0 1px 0 #5a83a6, 0 3px 4px #0009;
   --sd-type: var(--font-rajdhani, 'Arial Narrow'), 'Arial Narrow', sans-serif;
 }
 
@@ -45,7 +45,7 @@ body.cmd-sd {
   padding: clamp(8px, 1.6vw, 16px) clamp(8px, 2vw, 24px) clamp(6px, 1vw, 10px);
 }
 .cmd-sd-header.cmd-sd-header {
-  --seal-size: clamp(62px, 8.5vw, 96px);
+  --seal-size: clamp(62px, 8vw, 110px);
   isolation: isolate;
   position: relative;
   box-sizing: border-box;
@@ -58,12 +58,23 @@ body.cmd-sd {
   gap: clamp(9px, 1.8vw, 23px);
   padding: clamp(13px, 2vw, 23px) clamp(13px, 2.5vw, 30px);
   overflow: hidden;
-  background: radial-gradient(ellipse at 10% 2%, #668bb66b, transparent 48%), var(--sd-navy);
+  background: url("./materials/satin-face.webp") left center / 66% 100% no-repeat, #071627;
   border: clamp(3px, .35vw, 5px) solid #213b55;
-  border-color: #567797 #27435d #102236 #3a5873;
+  border-color: transparent;
   box-shadow: inset 0 1px 2px #a1c5e575, inset 0 -2px 3px #010914, 0 2px 5px #010813bf;
   --sd-help-rim: 4px;
   --sd-help-border: 4px;
+}
+/* Paint the reference bezel separately so scene art cannot cover the bevel.
+   The transparent center leaves all text, help and hit targets in the DOM. */
+.cmd-sd-header::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border: 13px solid transparent;
+  border-image: url("./materials/satin-bezel.webp") 25 32 / 17px 23px stretch;
 }
 .cmd-sd-header__scene {
   position: absolute;
@@ -76,8 +87,8 @@ body.cmd-sd {
   max-width: none;
   object-fit: cover;
   object-position: 63% 53%;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #0002 18%, #0006 43%, #0009 68%, #000);
-  mask-image: linear-gradient(90deg, transparent, #0002 18%, #0006 43%, #0009 68%, #000);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000b 17%, #000 36%);
+  mask-image: linear-gradient(90deg, transparent, #000b 17%, #000 36%);
   pointer-events: none;
 }
 .cmd-sd-header__seal {
@@ -85,11 +96,11 @@ body.cmd-sd {
   place-items: center;
   width: var(--seal-size);
   height: var(--seal-size);
-  padding: clamp(3px, .4vw, 5px);
+  padding: clamp(3px, .45vw, 6px);
   box-sizing: border-box;
   border-radius: 50%;
-  background: linear-gradient(145deg, #a3bed3, #4c708b 30%, #152f47 66%, #57728b);
-  box-shadow: 0 0 0 1px #09121c, 0 0 0 2px #92aac0, 0 2px 9px #01060fbb;
+  background: linear-gradient(135deg, #c4ebff 0%, #6c9bbd 13%, #345778 32%, #061321 58%, #142b44 78%, #6588ac);
+  box-shadow: inset 1px 1px 1px #c4e7ff, inset -2px -2px 2px #010610, 0 2px 0 #010713, 2px 6px 9px #000b;
 }
 .cmd-sd-header__seal img {
   display: block;
@@ -113,23 +124,26 @@ body.cmd-sd {
   max-width: 100%;
   margin: 0;
   color: #f3f7fc;
-  -webkit-text-fill-color: #f3f7fc;
-  background: none;
-  font-family: var(--sd-type);
+  background: linear-gradient(180deg, #fff 16%, #ecf3fb 48%, #aec0d2 74%, #f0f5fb 94%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-family: Arial, sans-serif;
   font-weight: 700;
   font-style: italic;
-  font-size: clamp(1.85rem, 4.5vw, 3.45rem);
+  font-size: clamp(1.85rem, 4.5vw, 3.85rem);
   line-height: 1.02;
   letter-spacing: -.03em;
   overflow-wrap: anywhere;
-  text-shadow: 0 1px 0 #c1cfdb, 0 2px 0 #647789, 0 3px 1px #223345, 0 5px 6px #010812;
+  text-shadow: none;
+  filter: drop-shadow(0 1px 0 #7d92a8) drop-shadow(0 2px 0 #20354a) drop-shadow(1px 4px 2px #000);
 }
 @media (max-width: 600px) {
   .cmd-sd-header.cmd-sd-header { --seal-size: clamp(49px, 14vw, 75px); gap: 10px; padding: 13px 12px; }
   .cmd-sd-header__scene {
     width: 58%;
-    -webkit-mask-image: linear-gradient(90deg, transparent, #0002 22%, #0006 52%, #0009 76%, #000f);
-    mask-image: linear-gradient(90deg, transparent, #0002 22%, #0006 52%, #0009 76%, #000f);
+    -webkit-mask-image: linear-gradient(90deg, transparent, #0009 24%, #000 48%);
+    mask-image: linear-gradient(90deg, transparent, #0009 24%, #000 48%);
   }
   .cmd-sd-header .cmd-sd-header__title { font-size: clamp(1.7rem, 7vw, 2.55rem); }
   .cmd-sd-header__copy { padding-right: 49px; }
@@ -250,7 +264,30 @@ body.cmd-sd {
 .cmd-sd .wl-desk :is(.wl-toolbar, .wl-tools, .wl-operations) { box-shadow: var(--sd-panel-depth); }
 .cmd-sd .wl-desk :is(.wl-toolbar, .wl-tools) button { box-shadow: var(--sd-key-depth); }
 .cmd-sd table thead { background-image: var(--sd-control); }
-.cmd-sd table tbody tr { background-image: linear-gradient(172deg, #a5c9eb09, transparent 65%); }
+.cmd-sd table tbody tr {
+  background-image: linear-gradient(100deg, #25476555, transparent 48%, #020b1690), url("./materials/satin-row.webp");
+  background-size: 100% 100%;
+}
+.cmd-sd table tbody tr:hover { background-color: #203e58; }
+.cmd-sd table tbody td {
+  box-shadow: inset 0 1px 0 #7399b737, inset 0 -1px 0 #020b15bc;
+}
+.cmd-sd table tbody td:first-child { border-radius: 7px 0 0 7px; }
+.cmd-sd table tbody td:last-child { border-radius: 0 7px 7px 0; }
+.cmd-sd .cmd-satin-table {
+  padding: 5px;
+  background: linear-gradient(155deg, #416484, #132c44 16%, #091726 64%, #1c3852);
+  border-color: #354e66;
+  box-shadow: var(--sd-panel-depth);
+}
+.cmd-sd .cmd-satin-table table { border-collapse: separate; border-spacing: 0 1px; }
+.cmd-sd .cmd-satin-table tbody td { color: #d4e1ee; }
+.cmd-sd :is(.fixed, [role="dialog"]) :is(form, section, div)[class*="rounded"][class*="bg-[#0A1829]"],
+.cmd-sd .cmd-tutorial-panel { background-image: var(--sd-navy); box-shadow: var(--sd-panel-depth); }
+.cmd-sd .fixed .sticky[class*="bg-[#0A1829]"] { background: var(--sd-control); box-shadow: var(--sd-key-depth); }
+@media (forced-colors: active) {
+  .cmd-sd-header .cmd-sd-header__title { -webkit-text-fill-color: CanvasText; filter: none; }
+}
 .cmd-sd .mp-plan { background: var(--sd-navy); border-radius: 9px; box-shadow: var(--sd-panel-depth); }
 .cmd-sd .mp-plan + .mp-plan { margin-top: 4px; }
 

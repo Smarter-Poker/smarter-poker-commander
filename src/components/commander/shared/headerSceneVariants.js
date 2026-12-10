@@ -10,6 +10,8 @@
  * tests/unit/headerSceneVariants.law.test.js keeps it in step with the files.
  */
 export const HEADER_SCENE_640 = {
+  'players': 990,
+  'vip': 882,
   'cashier': 1170,
   'commander-chip-counts': 1080,
   'commander-close-day': 1080,

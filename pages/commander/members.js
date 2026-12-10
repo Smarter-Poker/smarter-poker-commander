@@ -603,7 +603,7 @@ export default function MembersPage() {
               ) : (
                 <>
                   {/* Desktop Table */}
-                  <div className="hidden md:block bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
+                  <div className="cmd-satin-table hidden md:block bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                     <table className="w-full">
                       <thead>
                         <tr className="border-b border-[#445E77]">
