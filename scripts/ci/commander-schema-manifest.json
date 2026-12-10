@@ -131,6 +131,8 @@
       "notes": "string | null",
       "payment_method": "string | null",
       "player_name": "string",
+      "prepaid_receipt_id": "string | null",
+      "prepaid_void_receipt_id": "string | null",
       "processed_by": "string | null",
       "seat_number": "number | null",
       "session_id": "string | null",
@@ -2461,6 +2463,19 @@
         "p_ended_by"
       ]
     },
+    "commander_purchase_card_time": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_minutes",
+        "p_price",
+        "p_method",
+        "p_actor",
+        "p_actor_name",
+        "p_operation",
+        "p_day"
+      ]
+    },
     "commander_seat_waitlist_atomic": {
       "params": [
         "p_buyin",
@@ -2538,6 +2553,17 @@
         "p_player_name",
         "p_processed_by",
         "p_idempotency_key"
+      ]
+    },
+    "commander_void_card_time_purchase": {
+      "params": [
+        "p_venue",
+        "p_sale",
+        "p_actor",
+        "p_actor_name",
+        "p_reason",
+        "p_today",
+        "p_original_day"
       ]
     },
     "complete_stripe_webhook_event": {
@@ -2723,5 +2749,5 @@
       ]
     }
   },
-  "rpcCount": 44
+  "rpcCount": 46
 }

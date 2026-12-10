@@ -163,7 +163,7 @@ export function CashierTransactionLogPanel({
                         const minsMatch = (tx.notes || '').match(/Time Purchase:\s*(\d+)\s*minutes/);
                         const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
                         onVoidTransaction(tx.id, voidKind, {
-                          member_id: tx.member_id,
+                          member_id: tx.member_id, session_id: tx.session_id, prepaid_receipt_id: tx.prepaid_receipt_id,
                           player_name: tx.player_name,
                           amount: parseFloat(tx.amount) || 0,
                           payment_method: tx.payment_method,
@@ -366,7 +366,7 @@ export function CashierAddTimeModal({
                       <button
                         type="button"
                         onClick={() => onVoidTransaction(tx.id, 'time', {
-                          member_id: tx.member_id,
+                          member_id: tx.member_id, session_id: tx.session_id, prepaid_receipt_id: tx.prepaid_receipt_id,
                           player_name: tx.player_name,
                           amount: parseFloat(tx.amount) || 0,
                           payment_method: tx.payment_method,
@@ -844,7 +844,7 @@ export function CashierMembershipModal({
                     <button
                       type="button"
                       onClick={() => onVoidTransaction(tx.id, 'membership', {
-                        member_id: tx.member_id,
+                        member_id: tx.member_id, session_id: tx.session_id, prepaid_receipt_id: tx.prepaid_receipt_id,
                         player_name: tx.player_name,
                         amount: parseFloat(tx.amount) || 0,
                         payment_method: tx.payment_method,
