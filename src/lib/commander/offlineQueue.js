@@ -55,6 +55,27 @@ export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
 const ADDITIVE_ACTION_SET = new Set(ADDITIVE_OFFLINE_ACTIONS);
 
 let activeFlushPromise = null;
+
+// Capture identity before a write starts. A late network failure can arrive
+// after the operator has already moved to another room.
+export function offlineWriteContext() {
+  try {
+    const session = JSON.parse(window.localStorage.getItem('commander_staff'));
+    return session ? JSON.stringify([String(session.venue_id), session.user_id, session.id, session.role]) : '';
+  } catch { return ''; }
+}
+
+function canReplayHere(item) {
+  const active = offlineWriteContext();
+  if (item.staff_context !== undefined) return item.staff_context === active;
+  // Older queues carry no captured operator. Only replay when the original
+  // request itself identifies the signed operator and room.
+  const header = Object.entries(item.headers || {}).find(([key]) => key.toLowerCase() === 'x-staff-session');
+  try {
+    const staff = JSON.parse(header?.[1]);
+    return staff.venue_id != null && JSON.stringify([String(staff.venue_id), staff.user_id, staff.id, staff.role]) === active;
+  } catch { return false; }
+}
 let memoryIdbFallback = [];
 
 function generateActionId() {
@@ -235,6 +256,7 @@ function normalizeIdbMutation(input = {}) {
 
   return {
     id,
+    staff_context: input.staff_context ?? offlineWriteContext(),
     idempotency_key: idempotencyKey,
     url: resolvedUrl,
     method: String(input.method || 'POST').toUpperCase(),
@@ -593,6 +615,7 @@ export function enqueueOfflineAction({
 
   const item = {
     id: generateActionId(),
+    staff_context: offlineWriteContext(),
     url: url.trim(),
     method: String(method || 'POST').toUpperCase(),
     body: body === undefined ? null : body,
@@ -670,6 +693,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
     // 1. Drain IndexedDB / IDB-fallback mutations
     for (const item of idbSnapshot) {
       processedIdbIds.add(item.id);
+      if (!canReplayHere(item)) continue;
       const resolvedUrl = resolveOfflineActionUrl(item.action_type, item.url);
       if (!resolvedUrl) {
         failed += 1;
@@ -713,6 +737,10 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
 
     for (const item of legacySnapshot) {
       if (processedIdbIds.has(item.id)) continue;
+      if (!canReplayHere(item)) {
+        keptLegacy.push(item);
+        continue;
+      }
       const resolvedUrl = resolveOfflineActionUrl(item.action_type, item.url);
       if (!resolvedUrl) {
         failed += 1;

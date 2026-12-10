@@ -844,3 +844,54 @@ test('switching venues updates tier locks and hides the prior room closing time 
   await expect(dialog.getByRole('button', { name: 'Revenue Report', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 });
+
+base('both staff menus switch accounts and open staff tabs follow the selected club', async ({ page, context, baseURL }) => {
+  const origin = localOrigin(baseURL);
+  const clubs = [{ venue_id: 10, venue: { name: 'First Club' } }, { venue_id: 20, venue: { name: 'Second Club' } }];
+  let discoveryAvailable = false;
+  await context.routeWebSocket('**/*', socket => socket.close());
+  await context.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/my-commander-accounts')) {
+      return route.fulfill({ status: discoveryAvailable ? 200 : 503, json: { clubs, staff_venues: [] } });
+    }
+    if (url.pathname.endsWith('/check-subscription')) {
+      const id = route.request().postDataJSON().preferred_venue_id;
+      const club = clubs.find(c => c.venue_id === Number(id))!;
+      return route.fulfill({ json: {
+        subscription: { ...club, tier: 'club', status: 'active' },
+        staff_session: { user_id: 'fixture', venue_id: club.venue_id, role: 'owner', sig: 'fixture', session_ts: Date.now() },
+      } });
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { success: true, data: {} } });
+    if (url.origin !== origin) return route.abort();
+    return route.continue();
+  });
+  await context.addInitScript(() => {
+    if (localStorage.getItem('commander_staff')) return;
+    localStorage.setItem('commander_staff', JSON.stringify({ user_id: 'fixture', venue_id: 10, role: 'owner', venue_name: 'First Club', sig: 'fixture', session_ts: Date.now() }));
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: 10, tier: 'club', status: 'active' }));
+    localStorage.setItem('commander_venue', JSON.stringify({ id: 10, name: 'First Club' }));
+    localStorage.setItem('smarter-poker-auth', JSON.stringify({ access_token: 'fixture', refresh_token: 'fixture', expires_at: Math.floor(Date.now()/1000)+3600, user: { id: 'fixture' } }));
+  });
+  const other = await context.newPage();
+  await other.goto(origin + '/commander/waitlist/desk');
+  await page.goto(origin + '/commander/waitlist/desk');
+  const menu = page.getByRole('button', { name: /open menu|open navigation/i }).first();
+  const picker = page.getByRole('button', { name: 'Change Accounts' });
+  await menu.click();
+  await picker.click();
+  await expect(page.getByText(/Could Not Load Accounts/i)).toBeVisible();
+  await picker.click();
+  discoveryAvailable = true;
+  await picker.click();
+  await expect(page.getByRole('button', { name: 'First Club (current)' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Second Club', exact: true }).click();
+  await expect(page).toHaveURL(/\/commander\/dashboard$/);
+  await expect(other).toHaveURL(/\/commander\/dashboard$/);
+  await menu.click();
+  await picker.click();
+  await expect(page.getByRole('button', { name: 'Second Club (current)' })).toBeDisabled();
+  await page.getByRole('button', { name: 'First Club', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff')!).venue_id)).toBe(10);
+});

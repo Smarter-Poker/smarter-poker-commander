@@ -85,3 +85,12 @@ describe('POST /api/my-commander-accounts (club switcher)', () => {
     expect(res.body.subscription.stripe_customer_id).toBe('cus_ROOM12');
   });
 });
+
+describe('account discovery', () => {
+  it('reports a staff access lookup failure even when owned clubs loaded', async () => {
+    harness.db.failTables.commander_staff = true;
+    const res = await call(myAccounts, { headers: auth('tok-owner') });
+    expect(res.statusCode).toBe(503);
+    expect(res.body).not.toHaveProperty('clubs');
+  });
+});
