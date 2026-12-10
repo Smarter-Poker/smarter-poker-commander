@@ -203,7 +203,7 @@ export function storeCommanderSession({ subscription, staff_session, user, remem
  * @returns {Promise<{ok: true, staff: object, subscription: object} |
  *                   {ok: false, status: number, error: string}>}
  */
-export async function mintStaffSession(accessToken, { user, preferredVenueId, timeoutMs = 15000, remember } = {}) {
+export async function mintStaffSession(accessToken, { user, preferredVenueId, requirePreferredVenue = false, timeoutMs = 15000, remember } = {}) {
   if (!accessToken) return { ok: false, status: 0, error: 'No Smarter.Poker Session Token Available.' };
 
   const venuePref = preferredVenueId ?? lsGet('commander_active_venue_id') ?? null;
@@ -245,6 +245,11 @@ export async function mintStaffSession(accessToken, { user, preferredVenueId, ti
           : 'Could Not Verify Your Club Commander Subscription.';
     }
     return { ok: false, status: res.status, error };
+  }
+
+  if (requirePreferredVenue && (String(data.subscription.venue_id) !== String(preferredVenueId)
+    || String(data.staff_session?.venue_id) !== String(preferredVenueId))) {
+    return { ok: false, status: 403, error: 'This Club Is No Longer Available To Your Account.' };
   }
 
   const staff = storeCommanderSession({
