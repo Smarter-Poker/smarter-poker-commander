@@ -200,6 +200,16 @@ describe('check-subscription issues the signed owner session (pin 6)', () => {
 });
 
 describe('CommanderLayout never invalidates or abandons a live session (pin 7)', () => {
+  it('exposes Change Accounts before discovering how many clubs the user can access', () => {
+    const layout = code(read(LAYOUT));
+    const menu = layout.slice(layout.indexOf('className="cmd-menu-tier-badge"'), layout.indexOf('Back To Hub', layout.indexOf('className="cmd-menu-tier-badge"')));
+    expect(menu).toContain('Change Accounts');
+    expect(menu).toMatch(/staff\?\.user_id &&/);
+    expect(menu).not.toMatch(/commanderAccounts\.length\s*>\s*1/);
+    expect(menu).toContain('aria-expanded={showAccountSwitcher}');
+    expect(menu).toContain('switchAccount(account)');
+  });
+
   it('the club switcher asks the server for a signed session instead of editing the signed payload', () => {
     const src = code(read(LAYOUT));
     const fn = src.slice(src.indexOf('const switchAccount'), src.indexOf('const [showClubPagePopup'));
