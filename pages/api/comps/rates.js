@@ -59,6 +59,8 @@ export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (!applyRateLimit(req, res, LIMITS.read)) {
+      return;
     }
 
     const staff = await guardStaff(req, res);
@@ -157,12 +159,54 @@ async function listRates(req, res, staff) {
 
 function normalizeGameTypes(raw) {
   if (Array.isArray(raw)) {
-    return raw.map(s => String(s).trim()).filter(Boolean);
+    return raw.map(s => String(s).trim().slice(0, 40)).filter(Boolean).slice(0, 30);
   }
   if (typeof raw === 'string' && raw.trim()) {
-    return raw.split(',').map(s => s.trim()).filter(Boolean);
+    return raw.split(',').map(s => s.trim().slice(0, 40)).filter(Boolean).slice(0, 30);
   }
   return [];
+}
+
+// Bounds on what a comp rate may hold (CMD-H, 2026-12-10). A rate's value and
+// multipliers drive comp accrual; any number, negative multipliers included,
+// was stored. The bounds are far past any room's real rate.
+export const COMP_RATE_LIMITS = Object.freeze({
+  comp_value: 10000,
+  multiplier: 100,
+  per_unit: 1000,
+  min_session_hours: 48,
+  name: 120,
+  description: 1000,
+  unit_label: 20,
+  min_stakes: 40,
+});
+
+/** Returns an error message, or null when every supplied field is in bounds. Pure. */
+export function compRateFieldError(b) {
+  const L = COMP_RATE_LIMITS;
+  const num = (v) => (typeof v === 'number' || typeof v === 'string') ? Number(v) : NaN;
+  if (b.comp_value !== undefined) {
+    const v = num(b.comp_value);
+    if (!Number.isFinite(v) || v < 0 || v > L.comp_value) return `Comp Value Must Be Between 0 And ${L.comp_value}`;
+  }
+  for (const key of ['weekday_multiplier', 'weekend_multiplier', 'happy_hour_multiplier', 'vip_multiplier']) {
+    if (b[key] === undefined || b[key] === null || b[key] === '') continue;
+    const v = num(b[key]);
+    if (!Number.isFinite(v) || v <= 0 || v > L.multiplier) return `Multipliers Must Be Greater Than 0 And At Most ${L.multiplier}`;
+  }
+  if (b.per_unit !== undefined && b.per_unit !== null && b.per_unit !== '') {
+    const v = num(b.per_unit);
+    if (!Number.isFinite(v) || v <= 0 || v > L.per_unit) return `Per Unit Must Be Greater Than 0 And At Most ${L.per_unit}`;
+  }
+  if (b.min_session_hours !== undefined && b.min_session_hours !== null && b.min_session_hours !== '') {
+    const v = num(b.min_session_hours);
+    if (!Number.isFinite(v) || v < 0 || v > L.min_session_hours) return `Minimum Session Hours Must Be Between 0 And ${L.min_session_hours}`;
+  }
+  for (const key of ['name', 'description', 'unit_label', 'min_stakes']) {
+    if (b[key] === undefined || b[key] === null) continue;
+    if (String(b[key]).trim().length > L[key]) return `${key === 'min_stakes' ? 'Minimum Stakes' : key === 'unit_label' ? 'Unit Label' : key === 'name' ? 'Rate Name' : 'Description'} Is Too Long`;
+  }
+  return null;
 }
 
 async function createRate(req, res, staff) {
@@ -172,6 +216,9 @@ async function createRate(req, res, staff) {
         && String(req.body.venue_id) !== String(venueId)) {
       return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
     }
+
+    const fieldError = compRateFieldError(req.body || {});
+    if (fieldError) return res.status(400).json({ success: false, error: fieldError });
 
     const {
       name,
@@ -261,6 +308,8 @@ async function updateRate(req, res, staff) {
     }
 
     const b = req.body || {};
+    const fieldError = compRateFieldError(b);
+    if (fieldError) return res.status(400).json({ success: false, error: fieldError });
     const updates = {};
 
     if (b.name !== undefined) {

@@ -56,6 +56,15 @@ export function applyHomeGameAddressShield(game, rsvp, { isHost = false } = {}) 
 }
 
 // Auth: USER - requires authenticated host or group admin/owner
+/** True when approving `rsvp` would put the game past `maxPlayers` seats. Pure. */
+export function approvalExceedsCap(otherYesRows, rsvp, maxPlayers) {
+  const cap = Number(maxPlayers);
+  if (!Number.isFinite(cap)) return false;
+  const seats = (r) => 1 + Math.max(0, Number(r?.bringing_guests) || 0);
+  const taken = (otherYesRows || []).reduce((sum, r) => sum + seats(r), 0);
+  return taken + seats(rsvp) > cap;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   const timer = createServerTimer(res);
@@ -99,7 +108,7 @@ export default async function handler(req, res) {
 
     const { data: rsvp, error: rsvpErr } = await supabase
       .from('commander_home_rsvps')
-      .select('id, game_id, user_id, response, is_confirmed, message, seat_number')
+      .select('id, game_id, user_id, response, is_confirmed, message, seat_number, bringing_guests')
       .eq('id', rsvpId)
       .maybeSingle();
 
@@ -179,8 +188,39 @@ export default async function handler(req, res) {
       });
     }
 
-    const nowIso = new Date().toISOString();
     const isApproving = action === 'approve';
+
+    // CMD-H 2026-12-10: refuse an approval past the game's seat cap, counted
+    // as the database trigger fn_hg_enforce_rsvp_capacity counts it (every
+    // other "yes" RSVP plus its guests, plus this one and its guests). Before,
+    // the trigger silently turned such an approval into a waitlist entry while
+    // this route answered "Approved, Address Unlocked". No screen sends an
+    // override, so none is offered.
+    if (isApproving && game.max_players !== null && game.max_players !== undefined) {
+      const { data: yesRows, error: yesErr } = await supabase
+        .from('commander_home_rsvps')
+        .select('id, bringing_guests')
+        .eq('game_id', game.id)
+        .eq('response', 'yes')
+        .neq('id', rsvp.id);
+      if (yesErr) {
+        console.error('[home-games/approve-rsvp] Seat count error:', yesErr.message || yesErr);
+        timer.flush();
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Count Seats' },
+        });
+      }
+      if (approvalExceedsCap(yesRows || [], rsvp, game.max_players)) {
+        timer.flush();
+        return res.status(409).json({
+          success: false,
+          error: { code: 'GAME_FULL', message: 'This Game Is Full. Free A Seat Before Approving Another Player.' },
+        });
+      }
+    }
+
+    const nowIso = new Date().toISOString();
     const nextPatch = {
       response: isApproving ? 'yes' : 'no',
       is_confirmed: isApproving,
@@ -206,6 +246,16 @@ export default async function handler(req, res) {
     // Return the guest-scoped shielded view of the game so callers immediately see
     // whether exact address + gate notes are now unlocked for this guest
     const guestGameView = applyHomeGameAddressShield(game, updatedRsvp, { isHost: false });
+    // The database is the last word on capacity (another approval can land
+    // between the count above and this write): report what it kept.
+    if (isApproving && !(updatedRsvp.response === 'yes' && updatedRsvp.is_confirmed === true)) {
+      timer.flush();
+      return res.status(409).json({
+        success: false,
+        error: { code: 'GAME_FULL', message: 'This Game Filled Up. The Player Is On The Waitlist.' },
+        data: { action, rsvp: updatedRsvp, guest_game_view: guestGameView, address_unlocked_for_guest: false },
+      });
+    }
 
     timer.flush();
     return res.status(200).json({
@@ -217,8 +267,8 @@ export default async function handler(req, res) {
         address_unlocked_for_guest: guestGameView.address_unlocked,
       },
       message: isApproving
-        ? 'Guest Seat Approved — Exact Address Unlocked For Player'
-        : 'Guest Seat Request Declined — Address Remains Shielded',
+        ? 'Guest Seat Approved. Exact Address Unlocked For Player'
+        : 'Guest Seat Request Declined. Address Remains Shielded',
     });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[home-games/approve-rsvp] Error reporting failed:', _loggingErr?.message || _loggingErr); }

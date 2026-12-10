@@ -96,6 +96,11 @@ export const VALID_TYPES = [
 
 // Upper bound on a single cashier transaction (column is numeric(10,2)).
 const MAX_TXN_AMOUNT = 1000000;
+// Text a cashier types (CMD-H, 2026-12-10): stored on every ledger row and
+// shown on the cage, ledger and day-close screens; bounded like the other
+// cage routes.
+export const MAX_PLAYER_NAME_LENGTH = 120;
+export const MAX_NOTES_LENGTH = 500;
 
 function roundMoney(value) {
   const n = Number(value);
@@ -356,6 +361,12 @@ async function handlePost(req, res, staff) {
       ? parseInt(table_number, 10)
       : null;
 
+    if (typeof rawPlayerName === 'string' && rawPlayerName.trim().length > MAX_PLAYER_NAME_LENGTH) {
+      return res.status(400).json({ success: false, error: `Player Name Must Be ${MAX_PLAYER_NAME_LENGTH} Characters Or Fewer` });
+    }
+    if (typeof rawNotes === 'string' && rawNotes.trim().length > MAX_NOTES_LENGTH) {
+      return res.status(400).json({ success: false, error: `Notes Must Be ${MAX_NOTES_LENGTH} Characters Or Fewer` });
+    }
     const player_name = (typeof rawPlayerName === 'string' && rawPlayerName.trim())
       ? rawPlayerName.trim()
       : (isTableChipOp ? (parsedTableNumber ? `Table ${parsedTableNumber}` : 'Floor Cage') : '');
@@ -444,6 +455,17 @@ async function handlePost(req, res, staff) {
     const parsedSeatNumber = seat_number !== undefined && seat_number !== null && seat_number !== ''
       ? parseInt(seat_number, 10)
       : null;
+    if (parsedSeatNumber !== null && Number.isInteger(parsedSeatNumber) && (parsedSeatNumber < 1 || parsedSeatNumber > 99)) {
+      return res.status(400).json({ success: false, error: 'Invalid Seat Number' });
+    }
+    let parsedChipCount = parsedAmount;
+    if (chip_count !== undefined && chip_count !== null && chip_count !== '') {
+      const n = (typeof chip_count === 'number' || typeof chip_count === 'string') ? Number(chip_count) : NaN;
+      if (!Number.isFinite(n) || n < 0 || n > MAX_TXN_AMOUNT) {
+        return res.status(400).json({ success: false, error: 'Invalid Chip Count' });
+      }
+      parsedChipCount = n || parsedAmount;
+    }
 
     const baseRow = {
       venue_id,
@@ -453,9 +475,7 @@ async function handlePost(req, res, staff) {
       seat_number: Number.isInteger(parsedSeatNumber) ? parsedSeatNumber : null,
       type,
       amount: roundMoney(parsedAmount),
-      chip_count: chip_count !== undefined && chip_count !== null && chip_count !== ''
-        ? roundMoney(parseFloat(chip_count) || parsedAmount)
-        : roundMoney(parsedAmount),
+      chip_count: roundMoney(parsedChipCount),
       payment_method: normalizedMethod,
       processed_by: actorStaff.id,
       notes,
@@ -607,9 +627,16 @@ function refuseWithoutDualCustody(res, args) {
 
 async function handlePatch(req, res, staff) {
   try {
-    const { transaction_id, void_reason } = req.body || {};
+    const { transaction_id, void_reason: rawVoidReason } = req.body || {};
     if (!transaction_id) {
       return res.status(400).json({ success: false, error: 'Transaction ID Required' });
+    }
+    if (rawVoidReason !== undefined && rawVoidReason !== null && typeof rawVoidReason !== 'string') {
+      return res.status(400).json({ success: false, error: 'Void Reason Must Be Text' });
+    }
+    const void_reason = typeof rawVoidReason === 'string' ? rawVoidReason.trim() : '';
+    if (void_reason.length > MAX_NOTES_LENGTH) {
+      return res.status(400).json({ success: false, error: `Void Reason Must Be ${MAX_NOTES_LENGTH} Characters Or Fewer` });
     }
 
     const { data: existing, error: fetchErr } = await getSupabase()

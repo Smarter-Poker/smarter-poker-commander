@@ -214,14 +214,28 @@ async function updateEvent(req, res, id) {
     }
 
     if (action === 'complete') {
+      // CMD-H 2026-12-10: complete a game once. increment_home_game_stats adds
+      // a game to every attendee's games_attended and to the host's and the
+      // group's games_hosted each time it runs, and nothing stopped a second
+      // "complete" (or a completed game being completed again) from counting
+      // the same game twice. The status change is the claim: only the request
+      // that moves the game out of a live state records the stats.
+      if (event.status === 'completed' || event.status === 'cancelled') {
+        return res.status(409).json({ success: false, error: event.status === 'completed' ? 'Game Already Completed' : 'Game Was Cancelled' });
+      }
       const { data: updated, error } = await getSupabase()
         .from('commander_home_games')
         .update({ status: 'completed', updated_at: new Date().toISOString() })
         .eq('id', id)
+        .neq('status', 'completed')
+        .neq('status', 'cancelled')
         .select()
         .maybeSingle();
 
       if (error) throw error;
+      if (!updated) {
+        return res.status(409).json({ success: false, error: 'Game Already Completed' });
+      }
 
       // XP system removed
 

@@ -7,7 +7,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { denyUnlessRole, HIGH_HAND_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, hasRole, HIGH_HAND_VIEW_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../src/lib/commander/businessDate';
@@ -116,7 +116,10 @@ async function listHighHands(req, res, staff) {
     }
 
     if (search && String(search).trim()) {
-      const term = String(search).trim().replace(/[%_,]/g, '');
+      // Letters, digits, spaces, apostrophes and hyphens only: the term goes
+      // inside an .or() filter string, where commas, dots and parentheses are
+      // grammar (CMD-H, 2026-12-10).
+      const term = String(search).trim().replace(/[^\p{L}\p{N}\s'-]/gu, '').slice(0, 60);
       if (term) {
         query = query.or(`player_name.ilike.%${term}%,notes.ilike.%${term}%`);
       }
@@ -221,6 +224,26 @@ async function createHighHand(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Player Name Or ID Required' });
     }
 
+    if (trimmedName.length > 120 || descriptionText.length > 500) {
+      return res.status(400).json({ success: false, error: 'Player Name Or Hand Description Is Too Long' });
+    }
+
+    // CMD-H 2026-12-10: a dealer or brush tablet files a high-hand ALERT (no
+    // prize, not verified) for the floor to confirm. Recording a hand already
+    // verified, or with a prize, is the floor's call: the High Hands and
+    // Promotions pages (owner, manager, admin, dual rate, floor). Any staff
+    // session could record a verified hand with any prize, which then stands
+    // as the period's leader on the room's TVs and in the pay flow.
+    const wantsPrize = prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== ''
+      && Number(prize_amount) !== 0;
+    if ((auto_verify || wantsPrize) && !hasRole(staff, SUPERVISOR_ROLES)) {
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'Verifying A High Hand Or Setting Its Prize Is Not Available For Your Role',
+      });
+    }
+
     if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'High Hand')) return;
 
     // Validate promotion_id belongs to this venue when supplied
@@ -248,6 +271,9 @@ async function createHighHand(req, res, staff) {
     const parsedPrize = prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== ''
       ? Number(prize_amount)
       : null;
+    if (parsedPrize !== null && (!Number.isFinite(parsedPrize) || parsedPrize < 0 || parsedPrize > 1000000)) {
+      return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
+    }
 
     const insertData = {
       venue_id: resolvedVenueId,

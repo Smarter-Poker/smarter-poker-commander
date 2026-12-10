@@ -12,6 +12,7 @@ import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, DISPLAY_ROLES } from '../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -43,6 +44,17 @@ export function sortAnnouncementsByPriority(list) {
 }
 
 // Auth: STAFF - PIN and owner session compatible, fail-closed venue scoped
+/** Bounds on announcement text (CMD-H, 2026-12-10). Pure. */
+export function announcementTextError(b) {
+  const limits = { title: 200, message: 2000, type: 40 };
+  for (const [key, max] of Object.entries(limits)) {
+    const v = b[key];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== 'string' || v.length > max) return `Announcement ${key.charAt(0).toUpperCase() + key.slice(1)} Is Too Long`;
+  }
+  return null;
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -97,6 +109,15 @@ export default async function handler(req, res) {
     // Write operations require staff auth (PIN or owner session)
     const staff = await guardWriteStaff(req, res);
     if (!staff) return;
+
+    // CMD-H 2026-12-10: announcements run on the room's TVs, the dealer ticker
+    // and the staff banner. Their writers (Notifications, Promotions,
+    // Announcements, Displays) are open to owner, manager, admin, dual rate,
+    // floor and brush; a dealer, cashier or security session could post,
+    // rewrite or delete them.
+    if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Room Announcements')) return;
+    const textError = announcementTextError(req.body || {});
+    if (textError) return res.status(400).json({ success: false, error: textError });
 
     // POST - Create announcement
     if (req.method === 'POST') {
