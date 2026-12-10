@@ -470,7 +470,9 @@ export default async function handler(req, res) {
         memberId: roomMember?.id || null,
         playerPhone: fromPhone,
       });
-      if (excl && excl.excluded) {
+      // An exclusion record that could not be read is "could not check",
+      // never "not excluded": the join is refused, as public-join does.
+      if (!excl || excl.excluded || excl.unavailable) {
         return sendTwiml(res, 'We Could Not Add You To The Waitlist. Please See The Front Desk.');
       }
       const cap = await waitlistCapacity(supabase, matchedGame.venue_id);

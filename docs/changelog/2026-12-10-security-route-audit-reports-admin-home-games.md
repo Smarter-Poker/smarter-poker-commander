@@ -369,3 +369,12 @@ that this lane did not reach, are `ai`, `auth`, `billing`, `broadcasts`,
 `marketplace`, `memberships`, `onboarding`, `player`, `print-jobs`, `profile`,
 `public`, `responsible-gaming`, `squads`, `staff`, `tax`, `venues`. Some of
 those have files read in part by lanes A, B and D; their tables say which.
+
+## Integration Note (2026-12-10)
+
+When lanes C, E and F were combined, two cross-lane points were settled:
+
+- `pages/api/members/seed-member-data.js` is deleted outright instead of kept as a 410 stub. The route laws (try/catch, method check, rate limit, guarded mutation) apply to every file under `pages/api`, and a route that no longer exists answers 404 with nothing to guard. Its retirement test went with it.
+- The SMS JOIN command in `pages/api/webhooks/twilio/inbound.js` now refuses when the exclusion record cannot be read (`unavailable`), the verdict lane C added to `checkPlayerSelfExclusion`. Lane E's call predated it and would have let the join through.
+
+The pre-fix failure total for lane E's tests is 47, not 42.
