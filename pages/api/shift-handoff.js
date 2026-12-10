@@ -177,6 +177,9 @@ async function resolveIncomingStaff(supabase, venueId, incomingStaffId) {
   return { staff: data };
 }
 
+const MAX_HANDOFF_NAME = 120;
+const MAX_HANDOFF_TEXT = 4000;
+
 const INCOMING_REFUSED = { code: 'INVALID_INCOMING_STAFF', message: 'Incoming Staff Must Be Active Staff Of This Room' };
 const INCOMING_UNAVAILABLE = { code: 'STAFF_CHECK_UNAVAILABLE', message: 'Could Not Verify The Incoming Staff Member, Try Again' };
 
@@ -208,7 +211,6 @@ export default async function handler(req, res) {
 async function createHandoff(req, res, staff) {
   const {
     venue_id,
-    staff_name,
     notes,
     issues,
     vip_alerts,
@@ -220,8 +222,20 @@ async function createHandoff(req, res, staff) {
   } = req.body || {};
 
   const effectiveVenueId = venue_id ?? staff.venue_id;
-  if (!effectiveVenueId || !String(staff_name || '').trim()) {
-    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID And Staff Name Required' } });
+  if (!effectiveVenueId) {
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' } });
+  }
+  // 2026-12-10 route audit (CMD-J): the outgoing name came from the body, so
+  // a handoff could be filed under another person's name (the id beside it
+  // was already the session's). The name is the signed session's staff row
+  // (guardStaff re-reads it); the body's staff_name is no longer read.
+  const outgoingName = String(
+    staff.display_name || staff.name || 'Floor Staff'
+  ).trim().slice(0, MAX_HANDOFF_NAME) || 'Floor Staff';
+  for (const [label, value] of [['Notes', notes], ['Issues', issues], ['VIP Alerts', vip_alerts], ['Pending Actions', pending_actions]]) {
+    if (value !== undefined && value !== null && String(value).length > MAX_HANDOFF_TEXT) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: `${label} Must Be At Most ${MAX_HANDOFF_TEXT} Characters` } });
+    }
   }
 
   if (denyCrossVenue(res, staff, { venue_id: effectiveVenueId }, 'Venue')) return;
@@ -273,10 +287,10 @@ async function createHandoff(req, res, staff) {
     const insertRow = {
       venue_id: effectiveVenueId,
       outgoing_staff_id: outgoingStaffId,
-      outgoing_staff_name: String(staff_name).trim(),
+      outgoing_staff_name: outgoingName,
       incoming_staff_name: incomingStaffRow
         ? (incomingStaffRow.display_name || 'Floor Staff')
-        : (incoming_staff_name ? String(incoming_staff_name).trim() : null),
+        : (incoming_staff_name ? String(incoming_staff_name).trim().slice(0, MAX_HANDOFF_NAME) : null),
       shift_date: businessDateKey(new Date(), handoffTimeZone),
       open_tables_count: live.tables_count,
       active_players_count: live.total_players,

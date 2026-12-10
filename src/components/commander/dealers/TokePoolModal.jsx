@@ -266,6 +266,8 @@ export default function TokePoolModal({
   const [periodLabel, setPeriodLabel] = useState('');
   const [dealers, setDealers] = useState([]);
   const [savedRuns, setSavedRuns] = useState([]);
+  // 'own' when the session may see only its own share (the route decides).
+  const [ownView, setOwnView] = useState(false);
 
   const [cashPoolInput, setCashPoolInput] = useState('');
   const [tournamentPoolInput, setTournamentPoolInput] = useState('');
@@ -307,6 +309,7 @@ export default function TokePoolModal({
       const payload = apiData(json);
       setDealers(asArray(payload.dealers));
       setSavedRuns(asArray(payload.saved_runs));
+      setOwnView(payload.view === 'own');
       if (payload.start_date) setStartDate(String(payload.start_date));
       if (payload.end_date) setEndDate(String(payload.end_date));
       setPeriodLabel(String(payload.period_label || payload.business_date || ''));
@@ -760,6 +763,9 @@ export default function TokePoolModal({
             </div>
 
             <div className="flex items-center gap-2 ml-auto">
+              {ownView && (
+                <span className="text-xs text-[#A9BDD1]">Showing Your Own Share</span>
+              )}
               <button
                 type="button"
                 onClick={onClose}
@@ -767,6 +773,7 @@ export default function TokePoolModal({
               >
                 Close
               </button>
+              {!ownView && (
               <button
                 type="submit"
                 disabled={saving || loading}
@@ -784,6 +791,7 @@ export default function TokePoolModal({
                   </>
                 )}
               </button>
+              )}
             </div>
           </div>
 

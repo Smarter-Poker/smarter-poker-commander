@@ -78,6 +78,25 @@ export default async function handler(req, res) {
           });
       }
 
+      // 2026-12-10 (CMD-J): media_url was stored as any value (any scheme,
+      // any length) and rendered as the story's image. Only an https address
+      // of at most 1000 characters is kept.
+      if (media_url !== undefined && media_url !== null && media_url !== '') {
+          let okUrl = false;
+          try {
+              okUrl = typeof media_url === 'string' && media_url.length <= 1000
+                  && new URL(media_url).protocol === 'https:';
+          } catch {
+              okUrl = false;
+          }
+          if (!okUrl) {
+              return res.status(400).json({
+                  success: false,
+                  error: { code: 'VALIDATION_ERROR', message: 'Media Must Be An Https Address' }
+              });
+          }
+      }
+
       try {
           // Get tournament details
           const { data: tournament, error: tErr } = await getSupabase()

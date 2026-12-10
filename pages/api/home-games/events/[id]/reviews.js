@@ -24,6 +24,9 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, no-store');
   if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      // 2026-12-10 (CMD-J): reads had no rate limit.
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
 
@@ -99,7 +102,15 @@ async function handleCreate(req, res, eventId, _user) {
     });
   }
 
-  if (rating < 1 || rating > 5) {
+  // 2026-12-10 (CMD-J): a fractional or non-number rating and an unbounded
+  // comment were stored as sent.
+  if (comment !== undefined && comment !== null && (typeof comment !== 'string' || comment.length > 2000)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_COMMENT', message: 'Comment Must Be Text Of At Most 2000 Characters' }
+    });
+  }
+  if (!Number.isInteger(Number(rating)) || typeof rating === 'boolean' || rating < 1 || rating > 5) {
     return res.status(400).json({
       success: false,
       error: { code: 'INVALID_RATING', message: 'Rating Must Be 1-5' }
@@ -166,7 +177,7 @@ async function handleCreate(req, res, eventId, _user) {
       .insert({
         game_id: eventId,
         reviewer_id: player_id,
-        rating,
+        rating: Number(rating),
         review_text: comment
       })
       .select()

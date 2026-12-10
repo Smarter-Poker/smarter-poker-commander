@@ -10,6 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { hasRole, CASHIER_VIEW_ROLES, INCIDENT_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -214,13 +215,21 @@ export default async function handler(req, res) {
         seatedByTable[seat.table_number] = (seatedByTable[seat.table_number] || 0) + 1;
       }
 
+      // 2026-12-10 route audit (CMD-J): the brief went to any staff session,
+      // tax events (W-2G amounts) and the floor's incident log included. Tax
+      // events go to the roles that read cage records (CASHIER_VIEW_ROLES:
+      // the Floor Calls page's floor and dual rate keep them), incident logs
+      // to the incident roles (security keeps them). Others get the room
+      // counts, calls and high hand only.
+      const mayReadTax = hasRole(staff, CASHIER_VIEW_ROLES);
+      const mayReadIncidents = hasRole(staff, INCIDENT_ROLES);
       const brief = buildShiftHandoverBrief({
         tables: (tablesRes.data || []).map((t) => ({ ...t, player_count: seatedByTable[t.table_number] || 0 })),
         waitlist: waitlistRes.data || [],
         floorCalls: callsRes.data || [],
-        taxEvents: taxRes.data || [],
+        taxEvents: mayReadTax ? (taxRes.data || []) : [],
         highHands: hhRes.data || [],
-        incidentLogs: incidentsRes.data || [],
+        incidentLogs: mayReadIncidents ? (incidentsRes.data || []) : [],
       });
 
       timer.flush();

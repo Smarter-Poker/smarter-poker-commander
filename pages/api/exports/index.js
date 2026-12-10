@@ -130,6 +130,32 @@ async function listExports(req, res, staff) {
   }
 }
 
+// 2026-12-10 route audit (CMD-J): `filters` was stored as whatever JSON the
+// request carried (any depth, any size). No screen sends filters and the
+// export processor does not read them, so they are bounded to a small flat
+// object of labels: at most 20 keys of 64 characters, each value a string of
+// at most 200 characters, a finite number, a boolean or null, 2,000 bytes in
+// all. Anything else is refused.
+export const MAX_EXPORT_FILTER_KEYS = 20;
+export const MAX_EXPORT_FILTER_BYTES = 2000;
+export function exportFiltersError(filters) {
+  if (filters === undefined || filters === null) return null;
+  if (typeof filters !== 'object' || Array.isArray(filters)) return 'Filters Must Be An Object';
+  const keys = Object.keys(filters);
+  if (keys.length > MAX_EXPORT_FILTER_KEYS) return `Filters May Have At Most ${MAX_EXPORT_FILTER_KEYS} Keys`;
+  for (const key of keys) {
+    if (key.length > 64) return 'Filter Names Must Be At Most 64 Characters';
+    const v = filters[key];
+    const ok = v === null
+      || typeof v === 'boolean'
+      || (typeof v === 'number' && Number.isFinite(v))
+      || (typeof v === 'string' && v.length <= 200);
+    if (!ok) return 'Each Filter Must Be Short Text, A Number, True, False Or Empty';
+  }
+  if (Buffer.byteLength(JSON.stringify(filters), 'utf8') > MAX_EXPORT_FILTER_BYTES) return 'Filters Are Too Large';
+  return null;
+}
+
 async function createExport(req, res, staff) {
   try {
     const {
@@ -143,6 +169,10 @@ async function createExport(req, res, staff) {
 
     if (!venue_id || !export_type) {
       return res.status(400).json({ success: false, error: 'Venue ID And Export Type Required' });
+    }
+    const filtersError = exportFiltersError(filters);
+    if (filtersError) {
+      return res.status(400).json({ success: false, error: filtersError });
     }
 
     if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
@@ -176,7 +206,7 @@ async function createExport(req, res, staff) {
         export_type,
         date_from: date_from || null,
         date_to: date_to || null,
-        filters: filters && typeof filters === 'object' ? filters : {},
+        filters: filters || {},
         format: normalizedFormat,
         status: 'pending',
         expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),

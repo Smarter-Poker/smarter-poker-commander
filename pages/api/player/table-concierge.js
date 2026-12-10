@@ -153,6 +153,42 @@ async function writeConciergeAudit(supabase, { venueId, staff, action, requestId
   }
 }
 
+// Per table: 10 new requests in 10 minutes (a full table asking for chips,
+// service and a floor call stays under it). Per room: 60 in 10 minutes, so
+// no run of tables can push the room's 100-entry queue over.
+export const CONCIERGE_LIMITS = Object.freeze({
+  table: { endpoint: 'player/table-concierge:table', max: 10, windowMinutes: 10, lockoutMinutes: 10 },
+  room: { endpoint: 'player/table-concierge:room', max: 60, windowMinutes: 10, lockoutMinutes: 10 },
+});
+
+/** { ok: true } | { ok: false, retry } | { unavailable: true } */
+async function conciergeDurableLimit(supabase, venueId, tableNumber) {
+  try {
+    let worst = 0;
+    for (const [identifier, limit] of [
+      [`table:${venueId}:${tableNumber}`, CONCIERGE_LIMITS.table],
+      [`room:${venueId}`, CONCIERGE_LIMITS.room],
+    ]) {
+      const { data, error } = await supabase.rpc('fn_rate_limit_hit', {
+        p_identifier: identifier,
+        p_endpoint: limit.endpoint,
+        p_max_requests: limit.max,
+        p_window_minutes: limit.windowMinutes,
+        p_lockout_minutes: limit.lockoutMinutes,
+      });
+      if (error || !data || typeof data.allowed !== 'boolean') {
+        console.error('[TableConcierge] limiter unavailable:', error?.message || error || 'no answer');
+        return { unavailable: true };
+      }
+      if (data.allowed === false) worst = Math.max(worst, Number(data.retry_after) || limit.lockoutMinutes * 60);
+    }
+    return worst > 0 ? { ok: false, retry: worst } : { ok: true };
+  } catch (e) {
+    console.error('[TableConcierge] limiter unavailable:', e?.message || e);
+    return { unavailable: true };
+  }
+}
+
 // Auth: PUBLIC (GET/POST player QR table-side requests; PATCH guarded by guardStaff + denyCrossVenue)
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -252,6 +288,21 @@ export default async function handler(req, res) {
       }
       if (!tableRow) {
         return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
+      }
+
+      // 2026-12-10 route audit (CMD-J): this POST is public (the table QR) and
+      // its only limit was in memory per network address, so anyone could
+      // fill the room's 100-entry queue (pushing real requests out) from many
+      // addresses or server instances. New requests are counted in Postgres
+      // (fn_rate_limit_hit) per table and per room before the queue is read.
+      // When the limiter cannot answer, the request is refused.
+      const limited = await conciergeDurableLimit(supabase, normalized.venue_id, normalized.table_number);
+      if (limited.unavailable) {
+        return res.status(503).json({ success: false, error: 'Could Not Take The Request Right Now, Please Ask The Floor' });
+      }
+      if (!limited.ok) {
+        res.setHeader('Retry-After', String(limited.retry));
+        return res.status(429).json({ success: false, error: 'Too Many Requests From This Table, A Floor Person Is On The Way' });
       }
 
       const { data: settingsRow, error: settingsErr } = await supabase

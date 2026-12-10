@@ -33,7 +33,7 @@ import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { runLoginBridgeProbe } from '../../../src/lib/probe/loginBridgeProbe.mjs';
 import { runLoginBridgeObservation } from '../../../src/lib/probe/domainHealth.mjs';
-import { verifyProbeTicket } from '../../../src/lib/probe/ticket.js';
+import { verifyProbeTicket, mintProbeTicket } from '../../../src/lib/probe/ticket.js';
 
 /**
  * The hub's cron routes record every run in `cron_execution_log` (job_name =
@@ -117,6 +117,11 @@ export default async function handler(req, res) {
     password: process.env.PROBE_LOGIN_PASSWORD,
     timeoutMs: 15000,
     requestId,
+    // /api/health serves its per-secret rows only to the probe (CMD-J,
+    // 2026-12-10): prove it the same way the hub proved this request.
+    healthHeaders: ticketSecret
+      ? { 'x-probe-ticket': mintProbeTicket(ticketSecret) }
+      : (cronSecret ? { authorization: `Bearer ${cronSecret}` } : {}),
     log: (line) => lines.push(line),
   }, (probeOptions) => runLoginBridgeProbe(probeOptions));
   const elapsedMs = Date.now() - startedAt;

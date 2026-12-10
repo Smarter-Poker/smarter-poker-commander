@@ -154,6 +154,10 @@ repair on 2026-09-05 lost a restart cycle to that. See the World Hub changelog
      in `src/lib/commander/auth.js` was weakened. Security issue; fix first.
    - `signing secret configured` / `service-role key configured` -> Vercel env
      vars removed. See `staff-session-secret-rotation.md`.
+   - `auth configuration ready ...` (CLI run) -> since 2026-12-10 the public
+     `/api/health` answers only `auth.ready`; the per-secret rows go to the
+     Open Claw run, which presents the probe ticket (or `Bearer CRON_SECRET`).
+     Read that run's rows to see which secret is missing.
 2. **Run it yourself:** `node scripts/probe-login-bridge.mjs` (add
    `PROBE_EMAIL`/`PROBE_PASSWORD` for the signed-in leg). It prints a table.
 3. **Reproduce in a browser:** `CI=1 PLAYWRIGHT_BASE_URL=https://commander.smarter.poker npx playwright test tests/e2e/login-bridge.spec.ts`.

@@ -10,6 +10,9 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
+export const MAX_RESOLUTION_NOTES = 4000;
+export const MAX_ACTION_TAKEN = 2000;
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -58,6 +61,17 @@ export default async function handler(req, res) {
         error: { code: 'MISSING_FIELDS', message: 'Resolution Notes Required' },
       });
     }
+    // 2026-12-10 route audit (CMD-J): both texts were stored at any length.
+    const actionText = action_taken !== undefined && action_taken !== null ? String(action_taken).trim() : '';
+    if (notes.length > MAX_RESOLUTION_NOTES || actionText.length > MAX_ACTION_TAKEN) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: `Resolution Notes Must Be At Most ${MAX_RESOLUTION_NOTES} Characters And Action Taken At Most ${MAX_ACTION_TAKEN}`,
+        },
+      });
+    }
 
     try {
       const supabase = getSupabase();
@@ -83,8 +97,8 @@ export default async function handler(req, res) {
         follow_up_required: Boolean(follow_up_required),
         resolved_at: new Date().toISOString(),
       };
-      if (action_taken !== undefined && String(action_taken).trim()) {
-        updateFields.action_taken = String(action_taken).trim();
+      if (actionText) {
+        updateFields.action_taken = actionText;
       }
 
       const { data: incident, error } = await supabase

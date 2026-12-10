@@ -29,10 +29,16 @@ const DUPLICATE_WINDOW_MS = 30 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Auth: STAFF - requires valid staff session
+export const MAX_CALLED_BY = 80;
+export const MAX_CALL_DESCRIPTION = 1000;
+
 export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      // 2026-12-10 (CMD-J): reads had no rate limit.
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const staffResult = await guardStaff(req, res);
@@ -190,7 +196,15 @@ export default async function handler(req, res) {
           }
         }
 
-        const callerName = called_by || staffResult.display_name || staffResult.name || 'Staff';
+        // 2026-12-10 (CMD-J): the label and description were stored at any length.
+        if ((called_by !== undefined && called_by !== null && String(called_by).length > MAX_CALLED_BY)
+            || (description !== undefined && description !== null && String(description).length > MAX_CALL_DESCRIPTION)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: `Caller Must Be At Most ${MAX_CALLED_BY} Characters And Description At Most ${MAX_CALL_DESCRIPTION}` },
+          });
+        }
+        const callerName = (called_by ? String(called_by) : '') || staffResult.display_name || staffResult.name || 'Staff';
 
         const { data, error } = await getSupabase()
           .from('commander_floor_calls')
@@ -198,7 +212,7 @@ export default async function handler(req, res) {
             venue_id: callVenueId,
             table_number: parsedTable,
             reason: safeReason,
-            description: description || '',
+            description: description ? String(description) : '',
             priority: safePriority,
             called_by: callerName,
             status: 'pending',

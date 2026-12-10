@@ -22,12 +22,17 @@ function getSupabase() {
   return _supabase;
 }
 
+export const INCIDENT_STATUSES = ['open', 'investigating', 'resolved', 'closed'];
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      // 2026-12-10 (CMD-J): reads had no rate limit.
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     // IN-P0-6: Use guardStaff so PIN-terminal staff & unlinked owners are NEVER locked out!
@@ -248,6 +253,20 @@ async function handlePatch(req, res, id, staff) {
       updates.description = composed;
     }
 
+    // 2026-12-10 (CMD-J): any string was stored as the status, and the
+    // resolution text at any length.
+    if (incident_status !== undefined && !INCIDENT_STATUSES.includes(incident_status)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: `Status Must Be One Of: ${INCIDENT_STATUSES.join(', ')}` },
+      });
+    }
+    if (resolution !== undefined && resolution !== null && String(resolution).length > 4000) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Resolution Must Be At Most 4000 Characters' },
+      });
+    }
     if (incident_status !== undefined) {
       updates.incident_status = incident_status;
       if (incident_status === 'resolved') {

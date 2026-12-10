@@ -60,6 +60,9 @@ export default async function handler(req, res) {
 
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      // 2026-12-10 (CMD-J): reads had no rate limit.
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     // GET is readable by any authenticated staff at the venue (Open Game, Table Assignments, Tables, Waitlist);

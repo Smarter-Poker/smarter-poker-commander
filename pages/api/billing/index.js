@@ -67,6 +67,8 @@ function describe(venue, sub) {
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.method === 'POST' && !applyRateLimit(req, res, LIMITS.write)) return;
+  // 2026-12-10 (CMD-J): reads had no rate limit.
+  if (req.method === 'GET' && !applyRateLimit(req, res, LIMITS.read)) return;
   if (!['GET', 'POST'].includes(req.method)) {
     res.setHeader('Allow', 'GET, POST');
     return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });

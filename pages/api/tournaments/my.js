@@ -49,7 +49,10 @@ export default async function handler(req, res) {
     }
 
     try {
-      const { status, limit = 20, offset = 0 } = req.query;
+      // 2026-12-10 (CMD-J): page size had no ceiling.
+      const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+      const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+      const { status } = req.query;
 
       // 2026-07-25 audit fix: select real columns payout_amount/rebuy_count
       // (prize_amount/reentry_number do not exist and made the query fail)
@@ -77,7 +80,7 @@ export default async function handler(req, res) {
         `, { count: 'exact' })
         .eq('player_id', user.id)
         .order('registered_at', { ascending: false })
-        .range(parseInt(offset), parseInt(offset) + parseInt(limit) - 1);
+        .range(offset, offset + limit - 1);
 
       if (status) {
         query = query.eq('status', status);
@@ -114,7 +117,7 @@ export default async function handler(req, res) {
         data: {
           registrations: formattedRegistrations,
           total: count,
-          limit: parseInt(limit),
+          limit,
           offset: parseInt(offset)
         }
       });

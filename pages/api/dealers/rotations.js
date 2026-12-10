@@ -496,6 +496,15 @@ async function handlePushString(req, res, venue_id) {
   });
 }
 
+/**
+ * The rotation actions a dealer tablet sends (pages/commander/dealer/[tableNumber].js
+ * and table-tablets.js): break, return, and push with no destination table.
+ */
+export function isDealerTabletRotationAction(action, tableId) {
+  if (action === 'break' || action === 'return') return true;
+  return action === 'push' && !tableId;
+}
+
 async function createRotation(req, res) {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const { venue_id, dealer_id, table_id, action } = body;
@@ -530,6 +539,16 @@ async function createRotation(req, res) {
         error: { code: 'MISSING_FIELDS', message: 'Dealer ID Is Required' },
       });
     }
+
+    // 2026-12-10 route audit (CMD-J): assigning a dealer to a table, pushing
+    // one onto a table and clocking one off answered any staff session
+    // (cashier and security included), while the screens that send them are
+    // the Dealers page (owner, manager), Dealer Rotation and the Floor (dual
+    // rate, floor). Those moves are floor and above. A dealer tablet still
+    // sends break, return and a push OFF its own table (no table_id), so
+    // those stay open to the tablet's session.
+    if (!isDealerTabletRotationAction(action, table_id)
+        && denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Moving Dealers')) return;
 
     // Verify dealer belongs to venue and is active
     const { data: dealer, error: dealerError } = await getSupabase()
