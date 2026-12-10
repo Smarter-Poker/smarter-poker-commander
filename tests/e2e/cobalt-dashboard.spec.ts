@@ -499,6 +499,19 @@ test('the header Back restores tournament tools and query-specific pages', async
   }
 });
 
+test('both Back controls return a PIN-gated report to its tool menu', async ({ page, dashboard }) => {
+  await dashboard.open('/commander/dashboard?card=reports');
+  const menu = roomDialog(page, 'Reports & System');
+  for (const name of ['Go Back', '← Back']) {
+    await menu.getByRole('button', { name: 'Reports Hub', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Access Restricted' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Unlock', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
+    await expect(menu).toBeVisible();
+    await expect(page).toHaveURL(/dashboard\?card=reports$/);
+  }
+});
+
 test('native tools dialog traps keyboard focus and restores its opener after Escape or Close', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 393, height: 900 });
   await dashboard.open();

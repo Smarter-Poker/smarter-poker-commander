@@ -288,6 +288,25 @@ test.describe('signed-in staff pages', () => {
         await expect.soft(masthead, path).toHaveCSS('border-image-source', 'none');
         await expect.soft(masthead, path).toHaveCSS('box-shadow', /inset/);
         if (route === '/commander/members' || route === '/commander/membership-plans') {
+          const members = route === '/commander/members';
+          for (const width of [390, 1440]) {
+            await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+            await expect.poll(() => masthead.evaluate(el => getComputedStyle(el, '::after').borderImageSource)).toMatch(/satin-bezel/);
+            const trigger = page.getByRole('button', { name: members ? 'Add Member' : 'Add Custom Plan', exact: true });
+            await expect(trigger).toBeVisible();
+            if (!FAKE) {
+              const populated = members ? page.getByRole('button', { name: /Full Profile/i }) : page.locator('.mp-plan__name');
+              await expect(populated.first()).toBeVisible();
+            }
+            await page.evaluate(() => document.fonts.ready);
+            await page.screenshot({ path: shotFile(path + '-page-' + width) });
+            await trigger.click();
+            const title = page.getByRole('heading', { name: members ? 'New Club Member' : 'Add Custom Membership Plan' });
+            await expect(title).toBeVisible();
+            await page.screenshot({ path: shotFile(path + '-form-' + width) });
+            await page.goto(path);
+            await expect(masthead).toBeVisible();
+          }
           await masthead.locator('button[data-page-help]').click();
           const sheet = page.locator('.cmd-tutorial-panel[role="dialog"]');
           await expect(sheet).toBeVisible();

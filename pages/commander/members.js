@@ -432,7 +432,7 @@ export default function MembersPage() {
             <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
           </div>
         ) : (
-          <div className="min-h-screen bg-[#040D18]">
+          <div className="cmd-members min-h-screen bg-[#040D18]">
             {/* Header */}
             <PageBar
               title="Members"
@@ -603,7 +603,7 @@ export default function MembersPage() {
               ) : (
                 <>
                   {/* Desktop Table */}
-                  <div className="hidden md:block bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
+                  <div className="cmd-satin-table hidden md:block bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                     <table className="w-full">
                       <thead>
                         <tr className="border-b border-[#445E77]">
