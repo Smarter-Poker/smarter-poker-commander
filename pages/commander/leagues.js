@@ -4,7 +4,7 @@
  * Staff page for managing inter-club leagues, seasons, standings,
  * AND freeroll events with member autocomplete, edit/close controls, and CSV export.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -12,6 +12,8 @@ import {
   Gift, Target, UserPlus, Trash2, Check, RefreshCw, Edit2, Download, Search, X
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import FreerollRoster from '../../src/components/commander/FreerollRoster';
+import { qualificationReason, rosterStatus } from '../../src/lib/commander/freerollRoster';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
@@ -146,6 +148,8 @@ export default function LeaguesAndFreerollsManagement() {
   const [freerollsDisabled, setFreerollsDisabled] = useState(false);
   const [showCreateFreeroll, setShowCreateFreeroll] = useState(false);
   const [freerollExpandedId, setFreerollExpandedId] = useState(null);
+  const [rosterErrors, setRosterErrors] = useState({});
+  const rosterRequests = useRef({});
   const [qualifications, setQualifications] = useState({});
   const [qualsLoadingId, setQualsLoadingId] = useState(null);
   const [freerollSubmitting, setFreerollSubmitting] = useState(false);
@@ -233,7 +237,7 @@ export default function LeaguesAndFreerollsManagement() {
     return () => c.abort();
   }, [staff, fetchLeagues, fetchFreerolls]);
 
-  useCommanderSync(staff?.venue_id || '', () => { fetchAll(); }, { entities: ['tournaments', 'settings'] });
+
 
   /* ── Member autocomplete for Add Freeroll Qualifier (P1-08) ── */
   useEffect(() => {
@@ -391,30 +395,40 @@ export default function LeaguesAndFreerollsManagement() {
   };
 
   /* ── Freeroll qualifications ── */
-  const fetchQualifications = async (freerollId) => {
-    setQualsLoadingId(freerollId);
+  const fetchQualifications = async (freerollId, background = false) => {
+    const request = Symbol();
+    rosterRequests.current[freerollId] = request;
+    if (!background) setQualsLoadingId(freerollId);
+    setRosterErrors(prev => ({ ...prev, [freerollId]: null }));
     try {
       const res = await commanderFetch(`/api/commander/freerolls/${freerollId}/qualifications`);
       const json = await readJson(res);
+      if (rosterRequests.current[freerollId] !== request) return;
       if (!apiFailed(res, json)) {
         setQualifications(prev => ({ ...prev, [freerollId]: asArray(apiData(json).qualifications) }));
       } else {
-        showToast('error', extractError(json, 'Could Not Load Qualifications'));
+        setRosterErrors(prev => ({ ...prev, [freerollId]: extractError(json, 'Could Not Load Qualifications') }));
       }
     } catch (err) {
+      if (rosterRequests.current[freerollId] !== request) return;
       console.warn(err);
-      showToast('error', 'Could Not Load Qualifications');
+      setRosterErrors(prev => ({ ...prev, [freerollId]: 'Could Not Load Qualifications' }));
     } finally {
-      setQualsLoadingId(null);
+      if (rosterRequests.current[freerollId] === request) setQualsLoadingId(current => current === freerollId ? null : current);
     }
   };
+
+  useCommanderSync(staff?.venue_id || '', entity => {
+    if (entity !== 'freeroll-attendance') fetchAll();
+    if (freerollExpandedId) fetchQualifications(freerollExpandedId, true);
+  }, { entities: ['tournaments', 'settings', 'freeroll-attendance'] });
 
   const handleFreerollExpand = (id) => {
     if (freerollExpandedId === id) {
       setFreerollExpandedId(null);
     } else {
       setFreerollExpandedId(id);
-      if (!qualifications[id]) fetchQualifications(id);
+      fetchQualifications(id);
     }
   };
 
@@ -503,7 +517,6 @@ export default function LeaguesAndFreerollsManagement() {
   const handleSyncQualifications = async (freerollId) => {
     setSyncingFreeroll(freerollId);
     try {
-      showToast('info', 'Qualification Sync Runs Automatically Every 6 Hours. Re-Fetching Latest Snapshot.');
       await fetchQualifications(freerollId);
       broadcastChange('settings');
     } catch {
@@ -571,13 +584,14 @@ export default function LeaguesAndFreerollsManagement() {
     }
     triggerCsvDownload(
       `${String(fr.name || 'freeroll').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-qualifiers.csv`,
-      ['Player Name', 'Linked Account', 'Hours Logged', 'Custom Value', 'Status', 'Manual Override'],
+      ['Player Name', 'Linked Account', 'Hours Logged', 'Custom Value', 'Status', 'Qualification Reason', 'Manual Override'],
       rows.map(q => [
         q.player_name || 'Player',
         q.player_id ? 'Yes' : 'Walk-In',
         q.hours_logged ?? 0,
         q.custom_value || '',
-        q.is_qualified ? 'Qualified' : 'In Progress',
+        rosterStatus(q),
+        qualificationReason(fr, q),
         q.manually_added ? 'Yes' : 'No'
       ])
     );
@@ -1164,7 +1178,7 @@ export default function LeaguesAndFreerollsManagement() {
                                         className="flex items-center gap-1 px-3 py-1.5 bg-[#0C55C0]/10 text-[#86DAFF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors disabled:opacity-50"
                                       >
                                         <RefreshCw className={`w-3.5 h-3.5 ${syncingFreeroll === fr.id ? 'animate-spin' : ''}`} />
-                                        {syncingFreeroll === fr.id ? 'Syncing...' : 'Sync Qualifications'}
+                                        {syncingFreeroll === fr.id ? 'Refreshing...' : 'Refresh Qualifications'}
                                       </button>
                                     )}
                                     <button
@@ -1282,76 +1296,15 @@ export default function LeaguesAndFreerollsManagement() {
                                   <div className="p-6 flex items-center justify-center bg-[#0D192E] rounded-lg">
                                     <Loader2 className="w-5 h-5 animate-spin text-[#86DAFF]" />
                                   </div>
+                                ) : rosterErrors[fr.id] ? (
+                                  <LoadError message={rosterErrors[fr.id]} onRetry={() => fetchQualifications(fr.id)} />
                                 ) : frQuals.length > 0 ? (
-                                  <div className="space-y-1">
-                                    {frQuals.map((q, i) => {
-                                      const progressValue = q.hours_logged || 0;
-                                      const progress = fr.qualification_threshold > 0
-                                        ? Math.min(100, (progressValue / fr.qualification_threshold) * 100)
-                                        : (q.is_qualified ? 100 : 0);
-
-                                      return (
-                                        <div key={q.id || i} className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm ${q.is_qualified ? 'bg-[#31A24C]/5 border border-[#31A24C]/20' : 'bg-[#0D192E]'}`}>
-                                          <span className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 ${q.is_qualified ? 'bg-[#31A24C]/20' : 'bg-[#1E3A5F]'}`}>
-                                            {q.is_qualified
-                                              ? <Check className="w-3.5 h-3.5 text-[#31A24C]" />
-                                              : <span className="text-xs font-bold text-[#9FB3C8]">{i + 1}</span>
-                                            }
-                                          </span>
-
-                                          <div className="flex-1 min-w-0">
-                                            <p className="font-medium text-white text-sm truncate">
-                                              {q.player_name || 'Unknown Player'}
-                                              {q.manually_added && <span className="ml-1 text-xs text-[#86DAFF]">(Manual)</span>}
-                                            </p>
-                                            {!qualificationRetired && fr.qualification_threshold > 0 && (
-                                              <div className="mt-1 flex items-center gap-2">
-                                                <div className="flex-1 h-1.5 bg-[#1E3A5F] rounded-full overflow-hidden">
-                                                  <div
-                                                    className="h-full rounded-full transition-all duration-500"
-                                                    style={{
-                                                      width: `${progress}%`,
-                                                      background: progress >= 100 ? '#31A24C' : '#1981EC'
-                                                    }}
-                                                  />
-                                                </div>
-                                                <span className="text-xs text-[#9FB3C8] font-mono whitespace-nowrap">
-                                                  {fr.qualification_type === 'cash_hours'
-                                                    ? `${q.hours_logged || 0}/${fr.qualification_threshold}h`
-                                                    : fr.qualification_type === 'custom'
-                                                      ? (q.custom_value || `${q.hours_logged || 0}/${fr.qualification_threshold}`)
-                                                      : `${q.hours_logged || 0}/${fr.qualification_threshold}`
-                                                  }
-                                                </span>
-                                              </div>
-                                            )}
-                                          </div>
-
-                                          <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase ${q.is_qualified
-                                            ? 'bg-[#31A24C]/10 text-[#31A24C]'
-                                            : 'bg-[#0C55C0]/10 text-[#86DAFF]'
-                                            }`}>
-                                            {q.is_qualified ? 'Qualified' : 'In Progress'}
-                                          </span>
-
-                                          {(q.player_id || q.id) && (
-                                            <button
-                                              onClick={() => handleRemovePlayer(fr.id, q)}
-                                              className="p-1.5 rounded hover:bg-[#EF4444]/10 text-[#9FB3C8] hover:text-[#EF4444] transition-colors ml-1"
-                                              title="Remove Player"
-                                              aria-label="Remove Player"
-                                            >
-                                              <Trash2 className="w-3.5 h-3.5" />
-                                            </button>
-                                          )}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
+                                  <FreerollRoster key={fr.id} event={fr} rows={frQuals}
+                                    onRefresh={id => fetchQualifications(id, true)} onRemove={handleRemovePlayer} />
                                 ) : (
                                   <div className="p-4 text-center text-[#9FB3C8] text-sm bg-[#0D192E] rounded-lg">
                                     {fr.qualification_type === 'cash_hours'
-                                      ? 'No Players Tracked Yet, Tap "Sync Qualifications" To Auto-Pull From Player Sessions'
+                                      ? 'No Players Tracked Yet. Add A Player To Record Qualifying Hours.'
                                       : 'No Players Tracked Yet, Use "Add Player" To Start Tracking Qualification'}
                                   </div>
                                 )}

@@ -6,6 +6,7 @@
  * Tap table -> detail modal with player list, chip counts, break button
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -867,10 +868,10 @@ export default function TDTablesMap() {
             onRetry={() => { setLoading(true); setLoadError(null); fetchFloor(); }}
           >
             <button
-              onClick={() => navigateTo('')}
+              onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
               className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium"
             >
-              Back To Control Center
+              Back
             </button>
           </LoadError>
         </div>

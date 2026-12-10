@@ -1,0 +1,150 @@
+import { test, expect, type BrowserContext } from '@playwright/test';
+
+test.use({ serviceWorkers: 'block', video: 'off' });
+const a = 'a0000000-0000-4000-8000-000000000001';
+const b = 'b0000000-0000-4000-8000-000000000002';
+const blinds = [
+  { small_blind: 75, big_blind: 150, ante: 150, duration: 12 },
+  { is_break: true, duration: 7, label: 'Color up' },
+  { small_blind: 100, big_blind: 200, ante: 200, duration: 14 },
+];
+const events = [a, b].map((id, i) => ({ id, venue_id: 990001, name: ['Thursday Open', 'Night Flight'][i], status: 'running', blind_structure: blinds, settings: { clock_preset_id: 'navy' } }));
+
+async function screens(context: BrowserContext, baseURL?: string, publicScreen = false) {
+  const origin = new URL(baseURL!).origin;
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic screen fixtures require a local server.');
+  const device = { device_id: 'rail-tv', device_type: 'tv', device_name: 'Rail TV', venue_id: 990001, display_mode: 'clock', clock_tournament_id: a, reported_screen: 'clock', reported_tournament_id: b as string | null, reported_at: new Date().toISOString(), is_online: true, last_heartbeat: new Date().toISOString() };
+  const observedEvents: string[] = [];
+  const state = { offline: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null };
+  const writes: string[] = [];
+  await context.routeWebSocket('**/*', socket => socket.close());
+  await context.addInitScript(({ origin, publicScreen }) => {
+    if (location.origin !== origin || publicScreen) return;
+    const venue = { id: 990001, name: 'Screen Test Room', timezone: 'America/Chicago' };
+    localStorage.setItem('commander_staff', JSON.stringify({ id: 'screen-fixture', role: 'owner', venue_id: venue.id, venue_name: venue.name, auth_type: 'pin', pin_verified: true, sig: 'synthetic', session_ts: Date.now(), expires_at: new Date(Date.now()+864e5).toISOString() }));
+    localStorage.setItem('commander_venue', JSON.stringify(venue));
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: venue.id, status: 'active', tier: 'enterprise' }));
+  }, {origin, publicScreen});
+  await context.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    const headers = {'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,PATCH,POST,OPTIONS'};
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.pathname.startsWith('/api/')) {
+      if (state.offline) return route.abort('internetdisconnected');
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      let data: unknown = {};
+      if (req.method() !== 'GET') writes.push(path);
+      if (path === '/tournaments') data = { tournaments: events };
+      if (path === '/clock-presets') data = [{ id: 'navy', name: 'Navy', is_default: true, theme: { text: '#86DAFF' }, display_options: {} }];
+      if (path === '/displays') data = { displays: [device] };
+      if (path === '/displays/status') data = [device];
+      if (path === '/settings') data = { venue_profile: { id: 990001, name: 'Screen Test Room' } };
+      if (path === '/displays/rail-tv/config') {
+        if (req.method() === 'PATCH') Object.assign(device, req.postDataJSON());
+        data = { display: device };
+      }
+      if (path === '/displays/heartbeat') {
+        const body = req.postDataJSON();
+        if (body.screen === 'clock') observedEvents.push(body.tournament_id);
+        Object.assign(device, { reported_tournament_id: body.tournament_id, reported_screen: body.screen, reported_at: new Date().toISOString() });
+      }
+      const event = events.find(t => path === '/tournaments/' + t.id || path === '/tournaments/' + t.id + '/floor-view');
+      if (publicScreen && path.endsWith('/floor-view')) return route.fulfill({status:403,headers,json:{success:false}});
+      if (publicScreen && path === '/tournaments/' + b + '/clock' && url.searchParams.get('include')?.includes('preset')) {
+        data = {tournament:events[1],server_now_ms:Date.now(),clock:{isPaused:true,timeRemaining:43},
+          currentBlind:{smallBlind:75,bigBlind:150,ante:150,duration:12},
+          preset:{id:'navy',theme:{text:'#86DAFF'},display_options:{}}};
+      }
+      if (event) data = path.endsWith('/floor-view') ? {
+        server_now_ms: Date.now(), tournament: event,
+        clock: { current_level: state.level, current_blinds: blinds[state.level], next_blinds: blinds[state.level+1], clock_state: { status: state.status, remaining_seconds: state.seconds } },
+        alerts: { on_break: Boolean(state.breakEnd), break_ends_at: state.breakEnd }, stats: {},
+      } : { tournament: event };
+      return route.fulfill({ headers, json: { success:true, data } });
+    }
+    if (url.origin !== origin) return route.fulfill({ headers, json: [] });
+    return route.continue();
+  });
+  return { device, state, writes, observedEvents };
+}
+
+test('a selected event and saved preset render the level and scheduled break without clock writes', async ({ page, context, baseURL }) => {
+  const { writes } = await screens(context, baseURL);
+  await page.goto('/commander/clock-setup');
+  const panel = page.getByRole('region', { name: 'Clock Preview' });
+  await panel.getByRole('combobox', {name:'Event', exact:true}).selectOption(b);
+  for (const scene of ['level','break']) {
+    await panel.getByRole('combobox', {name:'Preview', exact:true}).selectOption(scene);
+    const opened = context.waitForEvent('page');
+    await panel.getByRole('button', {name:'Preview Clock'}).click();
+    const clock = await opened;
+    await expect(clock).toHaveURL(new RegExp(b + '.*preset=navy'));
+    await expect(clock.getByText('Night Flight · Preview', {exact:true})).toBeVisible();
+    if (scene === 'level') {
+      await expect(clock.getByText('75 / 150', {exact:true})).toBeVisible();
+      await expect(clock.getByText(/BBA 150/).first()).toBeVisible();
+      await expect(clock.getByText(/Break \(7 Min\)/)).toBeVisible();
+    } else {
+      await expect(clock.getByText('BREAK', {exact:true})).toBeVisible();
+      await expect(clock.getByText(/^(7:00|6:5\d)$/)).toBeVisible();
+    }
+    await expect(clock.getByText(/^(12:00|11:5\d|7:00|6:5\d)$/).first()).toHaveCSS('color', 'rgb(134, 218, 255)');
+    await clock.close();
+  }
+  expect(writes.filter(p => p.endsWith('/clock') || p.includes('/displays/heartbeat'))).toEqual([]);
+});
+
+test('a paired TV reports the rendered event and recovers pause, resume and break after a disconnect', async ({ page, context, baseURL }) => {
+  const { device, state, writes, observedEvents } = await screens(context, baseURL);
+  await page.goto('/commander/displays?filter=clock');
+  const card = page.getByRole('region', {name:'Paired Clock Screens'});
+  await expect(card.getByText(/Assigned Event Is Unconfirmed/)).toBeVisible();
+  await expect(card.getByText(/Last Reported Screen: Night Flight/)).toBeVisible();
+  await card.getByLabel('Assigned Event For Rail TV').selectOption(b);
+  await expect.poll(() => device.clock_tournament_id).toBe(b);
+  const tv = await context.newPage();
+  await tv.goto('/commander/tournaments/' + a + '/clock-display?device_id=rail-tv&venue_id=990001');
+  await expect(tv).toHaveURL(new RegExp(b + '/clock-display'));
+  await expect(tv.getByText('Night Flight', {exact:true})).toBeVisible();
+  await expect.poll(() => observedEvents).toContain(b);
+  await page.reload();
+  await expect(card.getByText(/Showing Assigned Event/)).toBeVisible();
+  state.offline = true;
+  await context.setOffline(true);
+  await expect(tv.getByText(/Connection Interrupted/)).toBeVisible();
+  Object.assign(state, {status:'paused',seconds:43,level:2});
+  state.offline = false;
+  await context.setOffline(false);
+  await expect(tv.getByText('PAUSED',{exact:true})).toBeVisible();
+  await expect(tv.getByText('0:43',{exact:true})).toBeVisible();
+  await expect(tv.getByText('100 / 200',{exact:true})).toBeVisible();
+  await tv.reload();
+  await expect(tv.getByText('0:43',{exact:true})).toBeVisible();
+  state.offline = true;
+  await context.setOffline(true);
+  Object.assign(state, {status:'running',seconds:83});
+  state.offline = false;
+  await context.setOffline(false);
+  await expect(tv.getByText('PAUSED',{exact:true})).toHaveCount(0);
+  await expect(tv.getByText(/^1:2[0-3]$/)).toBeVisible();
+  state.offline = true;
+  await context.setOffline(true);
+  Object.assign(state, {status:'paused',seconds:35,breakEnd:new Date(Date.now()+79000).toISOString()});
+  state.offline = false;
+  await context.setOffline(false);
+  await expect(tv.getByText(/BREAK - PLAY RESUMES IN/)).toBeVisible();
+  await expect(tv.getByText(/^1:1\d$/)).toBeVisible();
+  await tv.reload();
+  await expect(tv.getByText(/BREAK - PLAY RESUMES IN/)).toBeVisible();
+  expect(writes.filter(p => p.endsWith('/clock'))).toEqual([]);
+});
+
+test('an unauthenticated wall clock renders the assigned public preset from the event clock response', async ({page,context,baseURL}) => {
+  const { writes } = await screens(context, baseURL, true);
+  await page.goto('/commander/tournaments/' + b + '/clock-display');
+  await expect(page.getByText('Night Flight',{exact:true})).toBeVisible();
+  const timer = page.getByRole('timer', {name:'Tournament Countdown'});
+  await expect(timer).toHaveText('0:43');
+  await expect(timer).toHaveCSS('color','rgb(134, 218, 255)');
+  expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
+});

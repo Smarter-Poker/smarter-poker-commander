@@ -47,7 +47,7 @@ export default async function handler(req, res) {
       try {
           const { data, error } = await getSupabase()
               .from('commander_table_displays')
-              .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, last_heartbeat')
+              .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, last_heartbeat, clock_tournament_id, reported_screen, reported_tournament_id, reported_at')
               .eq('venue_id', resolvedVenueId)
               .order('device_name', { ascending: true })
               .limit(100);

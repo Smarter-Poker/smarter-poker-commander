@@ -3,7 +3,7 @@
  * Full CRUD wired to /api/commander/tournaments/templates + custom Date/Time & Multi-Flight launch
  * UI: Dark industrial sci-fi gaming theme, no emojis, Inter font
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -14,16 +14,20 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import TemplateComparison, { TemplateFacts } from '../../src/components/commander/tournaments/TemplateComparison';
+import TournamentSetupReview from '../../src/components/commander/tournaments/TournamentSetupReview';
+import { isBountyFormat } from '../../src/lib/commander/tournamentFormat';
 import BlindStructureEditor from '../../src/components/commander/tournaments/BlindStructureEditor';
-import { TOURNAMENT_TEMPLATES, TOURNAMENT_TYPES, formatBuyin, formatChips } from '../../src/components/commander/tournaments/tournamentTemplates';
+import { TOURNAMENT_TEMPLATES, TOURNAMENT_TYPES, formatChips } from '../../src/components/commander/tournaments/tournamentTemplates';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { validateBlindStructure } from '../../src/lib/commander/structureValidation';
+import { normalizeStructure, validateBlindStructure } from '../../src/lib/commander/structureValidation';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
-import { toDateTimeLocalValue } from '../../src/lib/commander/businessDate';
+import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
+import { addDaysToKey, businessDateKey, zonedTimeToDate, zonedParts } from '../../src/lib/commander/businessDate';
 
 const ICON_MAP = {
     Trophy, Zap, Crown, Target, RefreshCw, Rocket, Crosshair
@@ -63,25 +67,10 @@ function extractError(json, fallback) {
     return fallback;
 }
 
-function defaultTomorrow7PM() {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    d.setHours(19, 0, 0, 0);
-    return toDateTimeLocalValue(d);
-}
-
-function formatTemplateBuyin(tpl) {
-    const buyin = Number(tpl?.buyin_amount);
-    const fee = Number(tpl?.buyin_fee) || 0;
-    if (!Number.isFinite(buyin)) return '$0';
-    if (buyin === 0 && fee === 0) return 'Freeroll';
-    if (buyin === 0 && fee > 0) return `Freeroll +$${fee}`;
-    return formatBuyin(buyin, fee, 0);
-}
-
 export default function TournamentSettingsPage() {
     useEffect(() => { busEmit.sessionStart('commander-tournament-settings'); }, []);
     const router = useRouter();
+    const timeZone = useVenueTimeZone();
     const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
     const [staff, setStaff] = useState(null);
@@ -94,6 +83,23 @@ export default function TournamentSettingsPage() {
     const [createSuccess, setCreateSuccess] = useState(null);
     const [clockPresets, setClockPresets] = useState([]);
     const [selectedPreset, setSelectedPreset] = useState('');
+    const [screens, setScreens] = useState([]);
+    const [screensError, setScreensError] = useState('');
+    const [presetError, setPresetError] = useState('');
+    const [review, setReview] = useState(false);
+    const [editTarget, setEditTarget] = useState('');
+    const [launchError, setLaunchError] = useState('');
+    const [createdEvent, setCreatedEvent] = useState(null);
+    const submittedPayload = useRef(null);
+    const submitting = useRef(false);
+
+    useEffect(() => {
+        if (review || !editTarget) return;
+        const field = document.getElementById(editTarget);
+        if (field?.tagName === 'DETAILS') field.open = true;
+        field?.focus();
+        setEditTarget('');
+    }, [review, editTarget]);
     const [shotClockEnabled, setShotClockEnabled] = useState(false);
     const [shotClockSeconds, setShotClockSeconds] = useState(30);
     const [parentEvents, setParentEvents] = useState([]);
@@ -181,11 +187,24 @@ export default function TournamentSettingsPage() {
             if (!apiFailed(res, json)) {
                 const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).presets);
                 setClockPresets(list);
+                setPresetError('');
                 const def = list.find(p => p.is_default);
                 if (def) setSelectedPreset(def.id);
-            }
+            } else setPresetError('Clock Presets Could Not Be Loaded.');
         } catch (err) {
-            if (err?.name !== 'AbortError') console.warn(err);
+            if (err?.name !== 'AbortError') setPresetError('Clock Presets Could Not Be Loaded.');
+        }
+    }, []);
+
+    const fetchScreens = useCallback(async (signal) => {
+        try {
+            const res = await commanderFetch('/api/commander/displays/status', { signal });
+            const json = await readJson(res);
+            if (apiFailed(res, json) || !Array.isArray(json?.data)) throw new Error('Display List Unavailable');
+            setScreens(asArray(json?.data).filter(d => ['tv', 'monitor', 'projector'].includes(d.device_type)));
+            setScreensError('');
+        } catch (err) {
+            if (err?.name !== 'AbortError') setScreensError('Paired Displays Could Not Be Loaded.');
         }
     }, []);
 
@@ -245,13 +264,14 @@ export default function TournamentSettingsPage() {
             setStaff(staffData);
             setVenue({ id: staffData.venue_id, name: staffData.venue_name });
             fetchClockPresets(controller.signal);
+            fetchScreens(controller.signal);
             fetchVenueTemplates(staffData.venue_id, controller.signal);
             fetchParentEvents(staffData.venue_id, controller.signal);
         } catch {
             router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
         }
         return () => controller.abort();
-    }, [router, fetchClockPresets, fetchVenueTemplates, fetchParentEvents]);
+    }, [router, fetchClockPresets, fetchScreens, fetchVenueTemplates, fetchParentEvents]);
 
     /* ── Open Configurable Launch Modal ── */
     const openLaunchModal = (template) => {
@@ -264,10 +284,20 @@ export default function TournamentSettingsPage() {
             });
             return;
         }
+        submittedPayload.current = null;
+        setCreatedEvent(null);
+        setReview(false);
+        setLaunchError('');
         setLaunchTemplate(template);
         setLaunchForm({
+            setup_request_id: window.crypto.randomUUID(),
+            broadcast_to_smarter: true,
+            blind_structure: normalizeStructure(template.blind_structure),
+            late_registration_levels: template.late_registration_levels ?? 6,
+            clock_preset_id: template.settings?.clock_preset_id ?? selectedPreset,
+            device_id: '',
             name: (template.name || 'Tournament').replace(/\s+Template$/i, ''),
-            scheduled_start: defaultTomorrow7PM(),
+            scheduled_start: addDaysToKey(businessDateKey(new Date(), timeZone), 1) + 'T19:00',
             buyin_amount: String(template.buyin_amount ?? 0),
             buyin_fee: String(template.buyin_fee ?? 0),
             bounty_amount: template.bounty_amount != null ? String(template.bounty_amount) : '',
@@ -282,27 +312,49 @@ export default function TournamentSettingsPage() {
 
     /* ── Submit Launch Event (P0-09 fixed: parse JSON before status check, handle $0 freeroll) ── */
     async function confirmLaunchTournament() {
+        if (submitting.current) return;
         if (!launchTemplate || !venue?.id) return;
         if (!launchForm.name.trim() || !launchForm.scheduled_start) {
-            setToast({ type: 'error', text: 'Event Name And Start Date/Time Are Required.' });
+            setLaunchError('Event Name And Start Time Are Required.');
             return;
         }
-        const startDate = new Date(launchForm.scheduled_start);
-        if (Number.isNaN(startDate.getTime())) {
-            setToast({ type: 'error', text: 'Enter A Valid Start Date And Time.' });
+        const [startDay, wallTime] = launchForm.scheduled_start.split('T');
+        const [hour, minute] = (wallTime || '').split(':').map(Number);
+        const startDate = zonedTimeToDate(startDay, timeZone, hour, minute);
+        const wall = startDate && zonedParts(startDate, timeZone);
+        if (!wall || wall.hour !== hour || wall.minute !== minute) {
+            setLaunchError('Enter A Valid Start Date And Time.');
             return;
         }
         const buyinNum = Number(launchForm.buyin_amount);
         const feeNum = Number(launchForm.buyin_fee);
         if (!Number.isFinite(buyinNum) || buyinNum < 0 || !Number.isFinite(feeNum) || feeNum < 0) {
-            setToast({ type: 'error', text: 'Buy-In And House Fee Must Be Zero Or Greater.' });
+            setLaunchError('Buy-In And House Fee Must Be Zero Or Greater.');
             return;
         }
 
+        const structureError = validateBlindStructure(launchForm.blind_structure).errors.find(e => e.severity === 'error');
+        const cutoff = Number(launchForm.late_registration_levels);
+        if (structureError || launchForm.late_registration_levels === '' || !Number.isInteger(cutoff) || cutoff < 0 || cutoff > launchForm.blind_structure.filter(l => !l.is_break).length) {
+            setLaunchError(structureError?.message || 'Choose A Registration Cutoff Within The Playing Levels.');
+            return;
+        }
+        if (launchForm.clock_preset_id && !clockPresets.some(preset => String(preset.id) === String(launchForm.clock_preset_id))) {
+            setLaunchError('The saved clock preset is unavailable. Choose a clock preset or the default theme.');
+            return;
+        }
+        setLaunchError('');
+        if (!review) {
+            setReview(true);
+            return;
+        }
+
+        submitting.current = true;
         setCreating(true);
         setCreateSuccess(null);
         try {
-            const payload = {
+            const payload = submittedPayload.current || {
+                setup_request_id: launchForm.setup_request_id,
                 venue_id: venue.id,
                 name: launchForm.name.trim(),
                 tournament_type: launchTemplate.tournament_type || 'freezeout',
@@ -310,9 +362,11 @@ export default function TournamentSettingsPage() {
                 buyin_fee: feeNum,
                 starting_chips: launchTemplate.starting_chips || 15000,
                 scheduled_start: startDate.toISOString(),
-                blind_structure: launchTemplate.blind_structure,
+                blind_structure: launchForm.blind_structure,
+                break_schedule: launchTemplate.break_schedule || [],
+                leaderboard_id: launchTemplate.leaderboard_id ?? null,
                 payout_structure: launchTemplate.payout_structure || [],
-                late_registration_levels: launchTemplate.late_registration_levels ?? 6,
+                late_registration_levels: cutoff,
                 allows_rebuys: Boolean(launchTemplate.allows_rebuys),
                 rebuy_amount: launchTemplate.rebuy_amount ?? null,
                 rebuy_chips: launchTemplate.rebuy_chips ?? null,
@@ -323,7 +377,7 @@ export default function TournamentSettingsPage() {
                 addon_chips: launchTemplate.addon_chips ?? null,
                 addon_at_break: launchTemplate.addon_at_break ?? null,
                 max_entries: launchTemplate.max_entries ?? null,
-                bounty_amount: launchForm.bounty_amount !== '' ? Number(launchForm.bounty_amount) : (launchTemplate.bounty_amount ?? null),
+                bounty_amount: !isBountyFormat(launchTemplate.tournament_type) ? null : (launchForm.bounty_amount !== '' ? Number(launchForm.bounty_amount) : (launchTemplate.bounty_amount ?? null)),
                 is_multi_day: launchForm.is_multi_day,
                 total_days: launchForm.is_multi_day ? Math.max(2, Number(launchForm.total_days) || 2) : 1,
                 day_number: launchForm.is_multi_day ? Math.max(1, Number(launchForm.day_number) || 1) : 1,
@@ -331,55 +385,68 @@ export default function TournamentSettingsPage() {
                 parent_tournament_id: launchForm.is_multi_day && launchForm.parent_tournament_id ? launchForm.parent_tournament_id : null,
                 bag_and_tag_level: launchForm.is_multi_day && launchForm.bag_and_tag_level ? Number(launchForm.bag_and_tag_level) : null,
                 status: 'scheduled',
-                broadcast_to_smarter: true,
+                broadcast_to_smarter: launchForm.broadcast_to_smarter,
                 settings: {
                     ...((launchTemplate.settings && typeof launchTemplate.settings === 'object') ? launchTemplate.settings : {}),
-                    ...(selectedPreset ? { clock_preset_id: selectedPreset } : {}),
+                    clock_preset_id: launchForm.clock_preset_id || null,
                     ...(shotClockEnabled ? { shot_clock_enabled: true, shot_clock_seconds: shotClockSeconds } : {})
                 }
             };
 
-            const res = await commanderFetch('/api/commander/tournaments', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            const data = await readJson(res);
-            if (apiFailed(res, data)) {
-                setToast({ type: 'error', text: extractError(data, 'Failed To Create Tournament.') });
-                return;
-            }
-
-            const created = apiData(data).tournament;
-            setCreateSuccess({ id: created?.id || null, name: launchForm.name.trim() });
-            setLaunchTemplate(null);
-            broadcastChange('tournaments');
-            setToast({ type: 'success', text: `"${launchForm.name.trim()}" Created.` });
-
-            // Auto-sync to Club Page (non-fatal)
-            try {
-                const syncPayload = {
-                    venue_id: venue.id,
-                    tournament: created || {
-                        name: launchForm.name.trim(),
-                        tournament_type: launchTemplate.tournament_type,
-                        buyin_amount: buyinNum,
-                        buyin_fee: feeNum,
-                        scheduled_start: startDate.toISOString(),
-                        starting_chips: launchTemplate.starting_chips,
-                        guaranteed_pool: null
-                    }
-                };
-                await commanderFetch('/api/commander/sync-tournament-to-club', {
+            let created = createdEvent;
+            if (!created) {
+                submittedPayload.current = payload;
+                const res = await commanderFetch('/api/commander/tournaments', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(syncPayload)
+                    body: JSON.stringify(payload)
                 });
-            } catch (e) { console.warn('[App] Club sync skipped:', e?.message || e); }
+                const data = await readJson(res);
+                if (apiFailed(res, data)) {
+                    if (res.status >= 400 && res.status < 500 && res.status !== 409) submittedPayload.current = null;
+                    setLaunchError(extractError(data, 'Schedule could not be confirmed. Retry this setup to check the same event.'));
+                    return;
+                }
+                created = apiData(data).tournament;
+                if (!created?.id || String(created.id) !== launchForm.setup_request_id) {
+                    setLaunchError('Schedule could not be confirmed. Retry this setup to check the same event.');
+                    return;
+                }
+                setCreatedEvent(created);
+                broadcastChange('tournaments');
+                if (payload.broadcast_to_smarter) {
+                    try {
+                        await commanderFetch('/api/commander/sync-tournament-to-club', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ venue_id: venue.id, tournament: created })
+                        });
+                    } catch (err) { console.warn('[App] Club page sync skipped:', err?.message || err); }
+                }
+            }
+
+            if (launchForm.device_id) {
+                const res = await commanderFetch('/api/commander/displays/' + encodeURIComponent(launchForm.device_id) + '/config', {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ display_mode: 'clock', clock_tournament_id: created.id })
+                });
+                const json = await readJson(res);
+                const display = apiData(json).display;
+                if (apiFailed(res, json) || display?.display_mode !== 'clock' || String(display?.clock_tournament_id) !== String(created.id)) {
+                    setLaunchError('Event scheduled. Screen assignment could not be confirmed. Retry the screen assignment or open Tournament Clocks.');
+                    return;
+                }
+            }
+
+            setCreateSuccess({ id: created.id, name: launchForm.name.trim() });
+            setLaunchTemplate(null);
+            setToast({ type: 'success', text: `"${launchForm.name.trim()}" Created.` });
+
         } catch (err) {
             console.warn('Failed to create tournament:', err);
-            setToast({ type: 'error', text: 'Failed To Create Tournament. Please Try Again.' });
+            setLaunchError('Setup Could Not Be Confirmed. Retry To Finish The Same Event.');
         } finally {
+            submitting.current = false;
             setCreating(false);
         }
     }
@@ -470,7 +537,7 @@ export default function TournamentSettingsPage() {
                 buyin_fee: feeNum,
                 bounty_amount: tplForm.bounty_amount !== '' ? Number(tplForm.bounty_amount) : null,
                 starting_chips: chipsNum,
-                late_registration_levels: Number(tplForm.late_registration_levels) || 6,
+                late_registration_levels: tplForm.late_registration_levels === '' ? roomDefaults.late_registration_levels : Number(tplForm.late_registration_levels),
                 max_entries: tplForm.max_entries ? parseInt(tplForm.max_entries, 10) : null,
                 allows_rebuys: tplForm.allows_rebuys,
                 rebuy_amount: tplForm.allows_rebuys && tplForm.rebuy_amount !== '' ? Number(tplForm.rebuy_amount) : null,
@@ -587,6 +654,8 @@ export default function TournamentSettingsPage() {
                         </button>
                     </PageBar>
 
+                    <TemplateComparison templates={[...venueTemplates, ...TOURNAMENT_TEMPLATES]} onLaunch={openLaunchModal} />
+
                     {/* Saved Venue Templates Section (P1-04 Full CRUD) */}
                     <div className="space-y-3" data-tour="tt-venue-templates">
                         <div className="flex items-center justify-between">
@@ -643,20 +712,7 @@ export default function TournamentSettingsPage() {
                                                     </div>
                                                 </div>
 
-                                                <div className="grid grid-cols-3 gap-2 mt-3">
-                                                    <div className="text-center">
-                                                        <p className="text-xs text-[#9FB3C8]">Buy-In</p>
-                                                        <p className="text-sm font-medium text-white">{formatTemplateBuyin(tpl)}</p>
-                                                    </div>
-                                                    <div className="text-center">
-                                                        <p className="text-xs text-[#9FB3C8]">Chips</p>
-                                                        <p className="text-sm font-medium text-white">{formatChips(tpl.starting_chips || 0)}</p>
-                                                    </div>
-                                                    <div className="text-center">
-                                                        <p className="text-xs text-[#9FB3C8]">Late Reg</p>
-                                                        <p className="text-sm font-medium text-[#22D3EE]">L{tpl.late_registration_levels ?? 6}</p>
-                                                    </div>
-                                                </div>
+                                                <TemplateFacts template={tpl} />
 
                                                 {(tpl.bounty_amount > 0 || tpl.allows_rebuys || tpl.allows_addon) && (
                                                     <div className="mt-2 flex gap-2 flex-wrap">
@@ -736,26 +792,7 @@ export default function TournamentSettingsPage() {
                                                 </div>
                                             </div>
 
-                                            <div className="grid grid-cols-4 gap-2 mt-3">
-                                                <div className="text-center">
-                                                    <p className="text-xs text-[#9FB3C8]">Buy-In</p>
-                                                    <p className="text-sm font-medium text-white">{formatTemplateBuyin(template)}</p>
-                                                </div>
-                                                <div className="text-center">
-                                                    <p className="text-xs text-[#9FB3C8]">Chips</p>
-                                                    <p className="text-sm font-medium text-white">{formatChips(template.starting_chips)}</p>
-                                                </div>
-                                                <div className="text-center">
-                                                    <p className="text-xs text-[#9FB3C8]">Duration</p>
-                                                    <p className="text-sm font-medium text-[#22D3EE]">{template.estimated_duration}</p>
-                                                </div>
-                                                <div className="text-center">
-                                                    <p className="text-xs text-[#9FB3C8]">Type</p>
-                                                    <p className="text-sm font-medium capitalize" style={{ color: template.color }}>
-                                                        {template.tournament_type}
-                                                    </p>
-                                                </div>
-                                            </div>
+                                            <TemplateFacts template={template} />
 
                                             {(template.bounty_amount > 0 || template.allows_rebuys) && (
                                                 <div className="mt-2 flex gap-2 flex-wrap">
@@ -950,9 +987,9 @@ export default function TournamentSettingsPage() {
                     className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
                     onClick={() => !creating && setLaunchTemplate(null)}
                 >
-                    <div className="cmd-panel w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 space-y-4" onClick={e => e.stopPropagation()}>
+                    <div role="dialog" aria-modal="true" aria-labelledby="setup-title" className="cmd-panel w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 space-y-4" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-between">
-                            <h2 className="text-base font-bold text-white">Launch Tournament From Template</h2>
+                            <h2 id="setup-title" className="text-base font-bold text-white">{review ? 'Review Tournament Setup' : 'Set Up Tournament'}</h2>
                             <button
                                 onClick={() => !creating && setLaunchTemplate(null)}
                                 aria-label="Close Launch Modal"
@@ -962,20 +999,27 @@ export default function TournamentSettingsPage() {
                             </button>
                         </div>
 
-                        <div className="space-y-3">
+                        {review ? <TournamentSetupReview template={launchTemplate} form={launchForm} timeZone={timeZone}
+                            presetName={clockPresets.find(p => String(p.id) === String(launchForm.clock_preset_id))?.name}
+                            displayName={screens.find(d => d.device_id === launchForm.device_id)?.device_name || launchForm.device_id}
+                            locked={Boolean(submittedPayload.current) || creating}
+                            onEdit={id => { setEditTarget(id); setReview(false); setLaunchError(''); }} />
+                        : <div className="space-y-3">
                             <div>
-                                <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Event Name</label>
+                                <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1" htmlFor="event-name">Event Name</label>
                                 <input
                                     type="text"
+                                    id="event-name"
                                     value={launchForm.name}
                                     onChange={e => setLaunchForm(f => ({ ...f, name: e.target.value }))}
                                     className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Start Date And Time</label>
+                                <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1" htmlFor="event-start">Start Date And Time ({timeZone})</label>
                                 <input
                                     type="datetime-local"
+                                    id="event-start"
                                     value={launchForm.scheduled_start}
                                     onChange={e => setLaunchForm(f => ({ ...f, scheduled_start: e.target.value }))}
                                     className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
@@ -987,7 +1031,8 @@ export default function TournamentSettingsPage() {
                                     <input
                                         type="number"
                                         min="0"
-                                        value={launchForm.buyin_amount}
+                                        id="event-buyin"
+                                    value={launchForm.buyin_amount}
                                         onChange={e => setLaunchForm(f => ({ ...f, buyin_amount: e.target.value }))}
                                         className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
                                     />
@@ -1002,7 +1047,7 @@ export default function TournamentSettingsPage() {
                                         className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
                                     />
                                 </div>
-                                <div>
+                                {isBountyFormat(launchTemplate.tournament_type) && <div>
                                     <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Bounty ($)</label>
                                     <input
                                         type="number"
@@ -1012,9 +1057,42 @@ export default function TournamentSettingsPage() {
                                         placeholder="0"
                                         className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
                                     />
-                                </div>
+                                </div>}
                             </div>
 
+                            <label className="flex items-center gap-2 text-sm">
+                                <input id="event-publish" type="checkbox" checked={launchForm.broadcast_to_smarter}
+                                    onChange={e => setLaunchForm(f => ({ ...f, broadcast_to_smarter: e.target.checked }))} />
+                                Announce On Smarter.Poker
+                            </label>
+                            <details id="event-structure" tabIndex={-1} className="cmd-panel p-3">
+                                <summary className="cursor-pointer font-semibold">Edit Blind Structure</summary>
+                                <BlindStructureEditor structure={launchForm.blind_structure}
+                                    onChange={rows => setLaunchForm(f => ({ ...f, blind_structure: rows }))}
+                                    startingChips={launchTemplate.starting_chips} lateRegLevels={Number(launchForm.late_registration_levels)} />
+                            </details>
+                            <label className="block text-sm">Close Registration After Level (0 Closes At Start)
+                                <input id="event-cutoff" className="block w-full p-2 bg-[#132A42] rounded" type="number" min="0"
+                                    value={launchForm.late_registration_levels}
+                                    onChange={e => setLaunchForm(f => ({ ...f, late_registration_levels: e.target.value }))} />
+                            </label>
+                            <label className="block text-sm">Clock Preset
+                                <select id="event-preset" className="block w-full p-2 bg-[#132A42] rounded" value={launchForm.clock_preset_id}
+                                    onChange={e => setLaunchForm(f => ({ ...f, clock_preset_id: e.target.value }))}>
+                                    <option value="">Default Theme</option>
+                                    {clockPresets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                                </select>
+                            </label>
+                            {presetError && <LoadError message={presetError} onRetry={() => fetchClockPresets()} />}
+                            <label className="block text-sm">Assigned Screen
+                                <select id="event-screen" className="block w-full p-2 bg-[#132A42] rounded" value={launchForm.device_id}
+                                    onChange={e => setLaunchForm(f => ({ ...f, device_id: e.target.value }))}>
+                                    <option value="">Assign Later</option>
+                                    {screens.map(d => <option key={d.device_id} value={d.device_id}>{d.device_name || d.device_id} ({d.is_online ? 'online' : 'offline'})</option>)}
+                                </select>
+                            </label>
+                            {launchForm.device_id && <p className="text-xs text-[#BDD0E2]">Scheduling Switches This Screen To The Event Clock.</p>}
+                            {screensError && <LoadError message={screensError} onRetry={() => fetchScreens()} />}
                             <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] space-y-2">
                                 <label className="flex items-center gap-2 text-sm text-white font-medium cursor-pointer">
                                     <input
@@ -1076,8 +1154,10 @@ export default function TournamentSettingsPage() {
                                     </div>
                                 )}
                             </div>
-                        </div>
+                        </div>}
 
+                        {launchError && <p role="alert">{launchError}</p>}
+                        {createdEvent && <a className="underline" href="/commander/displays?filter=clock">Open Tournament Clocks</a>}
                         <div className="flex gap-2 pt-2">
                             <button
                                 onClick={() => setLaunchTemplate(null)}
@@ -1092,7 +1172,7 @@ export default function TournamentSettingsPage() {
                                 className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
                             >
                                 {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                                {creating ? 'Creating...' : 'Create Tournament'}
+                                {creating ? 'Saving…' : createdEvent ? 'Retry Screen Assignment' : review ? 'Schedule Tournament' : 'Review Tournament'}
                             </button>
                         </div>
                     </div>

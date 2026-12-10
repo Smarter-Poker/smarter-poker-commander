@@ -27,14 +27,16 @@ const SCREEN_TO_PATH = {
   combined: '/commander/displays/combined',
 };
 
-function buildScreenUrl(screen, deviceId, venueId) {
+export function buildScreenUrl(screen, deviceId, venueId, tournamentId) {
   const slug = String(screen || '').trim().toLowerCase();
-  const basePath = SCREEN_TO_PATH[slug];
+  const basePath = slug === 'clock' && tournamentId
+    ? `/commander/tournaments/${encodeURIComponent(tournamentId)}/clock-display`
+    : SCREEN_TO_PATH[slug];
   if (!basePath) return null;
   const params = new URLSearchParams();
   if (deviceId) params.set('device_id', String(deviceId));
   if (venueId) params.set('venue_id', String(venueId));
-  if (slug === 'clock') params.set('layout', 'clock');
+  if (slug === 'clock' && !tournamentId) params.set('layout', 'clock');
   const qs = params.toString();
   return qs ? `${basePath}?${qs}` : basePath;
 }
@@ -42,6 +44,8 @@ function buildScreenUrl(screen, deviceId, venueId) {
 export default function useDisplayHeartbeat({
   venueId = null,
   currentScreen = '',
+  tournamentId = null,
+  screenReady = true,
   disabled = false,
   onConfig = null,
 } = {}) {
@@ -58,7 +62,7 @@ export default function useDisplayHeartbeat({
 
   // 45s heartbeat + remote /config polling
   useEffect(() => {
-    if (disabled || !deviceId) return undefined;
+    if (disabled || isPreview || !deviceId) return undefined;
 
     let cancelled = false;
     const controller = new AbortController();
@@ -67,7 +71,7 @@ export default function useDisplayHeartbeat({
       if (cancelled) return;
 
       // 1. Send heartbeat when venueId is known
-      if (venueId) {
+      if (venueId && screenReady) {
         try {
           // 2026-12-08: the heartbeat route needs a staff session (or a paired
           // floor device), so it goes through commanderFetch like the config
@@ -75,7 +79,7 @@ export default function useDisplayHeartbeat({
           await commanderFetch('/api/commander/displays/heartbeat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ device_id: deviceId, venue_id: venueId }),
+            body: JSON.stringify({ device_id: deviceId, venue_id: venueId, screen: currentScreen || undefined, tournament_id: tournamentId }),
             signal: controller.signal,
           });
         } catch { /* non-fatal network blip */ }
@@ -99,10 +103,11 @@ export default function useDisplayHeartbeat({
 
         // Follow remote pinned display_mode changes on non-preview TVs
         const mode = String(display.display_mode || '').trim().toLowerCase();
-        if (!isPreview && mode && mode !== 'rotation' && currentScreen && mode !== currentScreen) {
-          const target = buildScreenUrl(mode, deviceId, venueId || display.venue_id);
+        const wrongEvent = mode === 'clock' && display.clock_tournament_id && display.clock_tournament_id !== tournamentId;
+        if (mode && mode !== 'rotation' && currentScreen && (mode !== currentScreen || wrongEvent)) {
+          const target = buildScreenUrl(mode, deviceId, venueId || display.venue_id, display.clock_tournament_id);
           const currentPath = router.pathname || '';
-          if (target && !target.startsWith(currentPath)) {
+          if (target && (wrongEvent || !target.startsWith(currentPath))) {
             router.replace(target).catch(() => {});
           }
         }
@@ -117,7 +122,7 @@ export default function useDisplayHeartbeat({
       controller.abort();
       clearInterval(timer);
     };
-  }, [disabled, deviceId, venueId, currentScreen, isPreview, router]);
+  }, [disabled, deviceId, venueId, currentScreen, tournamentId, screenReady, isPreview, router]);
 
   // Remote rotation playlist cycling when display_mode === 'rotation'
   useEffect(() => {
@@ -135,7 +140,7 @@ export default function useDisplayHeartbeat({
     if (!nextScreen || nextScreen === String(currentScreen || '').toLowerCase()) return undefined;
 
     const timer = setTimeout(() => {
-      const target = buildScreenUrl(nextScreen, deviceId, venueId || deviceConfig.venue_id);
+      const target = buildScreenUrl(nextScreen, deviceId, venueId || deviceConfig.venue_id, deviceConfig.clock_tournament_id);
       if (target) {
         router.replace(target).catch(() => {});
       }

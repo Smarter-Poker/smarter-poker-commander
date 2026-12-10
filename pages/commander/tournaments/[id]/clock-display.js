@@ -16,6 +16,8 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import { calculateICM, calculateChipChop } from '../../../../src/lib/commander/icm-utils';
 import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
+import useDisplayHeartbeat from '../../../../src/hooks/useDisplayHeartbeat';
+import { clockRehearsal } from '../../../../src/lib/commander/clockRehearsal';
 import useWakeLock from '../../../../src/hooks/useWakeLock';
 import useClientNow from '../../../../src/hooks/useClientNow';
 import { busEmit } from '../../../../src/engine/EventBus';
@@ -243,6 +245,7 @@ export default function ClockDisplay() {
   const router = useRouter();
   const { id } = router.query;
   const previewParam = router.query.preview === '1' || router.query.preview === 'true';
+  const rehearsalScene = previewParam && ['level', 'break'].includes(router.query.scene) ? router.query.scene : null;
   const mutedParam = router.query.muted === '1' || router.query.muted === 'true';
   const voiceParam = router.query.voice === '1' || router.query.voice === 'true';
   const presetQueryParam = typeof router.query.preset === 'string' ? router.query.preset : null;
@@ -269,6 +272,16 @@ export default function ClockDisplay() {
   const [publicOrigin, setPublicOrigin] = useState('');
   const [isPublicMode, setIsPublicMode] = useState(false);
   const [actionError, setActionError] = useState(null);
+
+  useDisplayHeartbeat({
+    venueId: venueId || router.query.venue_id,
+    currentScreen: 'clock',
+    tournamentId: id,
+    disabled: previewParam,
+    screenReady: Boolean(data?.tournament?.id === id && !loadError),
+  });
+  const nextRead = useRef(0);
+  const appliedRead = useRef(0);
 
   // Configurable TV multi-screen auto-rotation (defaults initialized from preset or manual toggle)
   const [rotationEnabled, setRotationEnabled] = useState(false);
@@ -420,7 +433,9 @@ export default function ClockDisplay() {
   const loadingPresetRef = useRef(null);
   const fetchPreset = useCallback(async (presetId) => {
     try {
+      loadingPresetRef.current = presetId;
       const json = await commanderFetchJSON('/api/commander/clock-presets', {});
+      if (loadingPresetRef.current !== presetId) return;
       if (json?.success) {
         const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).presets);
         const found = list.find(p => p.id === presetId);
@@ -446,9 +461,30 @@ export default function ClockDisplay() {
   // Fetch floor-view data with unauthenticated public TV fallback on 401/403
   const fetchData = useCallback(async (signal) => {
     if (!id) return;
+    const readNumber = ++nextRead.current;
     const fetchOpts = signal ? { signal } : {};
     const reqStartMs = Date.now();
     try {
+      if (rehearsalScene) {
+        const result = await commanderFetchJSON(`/api/commander/tournaments/${id}`, fetchOpts);
+        if (!result?.success) throw new Error('Could Not Read Tournament For Preview');
+        if (signal?.aborted || readNumber < appliedRead.current) return;
+        appliedRead.current = readNumber;
+        const event = apiData(result).tournament;
+        const now = Date.now();
+        const preview = event && clockRehearsal(event, rehearsalScene, now);
+        if (!preview) {
+          setData(null);
+          setLoadError(rehearsalScene === 'break' ? 'This Tournament Has No Scheduled Break.' : 'This Tournament Has No Blind Levels.');
+          return;
+        }
+        setData(preview);
+        setLoadError(null);
+        const remaining = preview.clock.clock_state.remaining_seconds;
+        clockAnchorRef.current = { remainingSeconds: remaining, syncedServerMs: now };
+        setSeconds(remaining);
+        return;
+      }
       const res = await commanderFetch(
         `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables`,
         fetchOpts
@@ -466,7 +502,7 @@ export default function ClockDisplay() {
         const fallbackStartMs = Date.now();
         const [tRes, cRes] = await Promise.all([
           fetch(`/api/commander/tournaments/${id}`, fetchOpts).then(r => r.json()).catch(() => null),
-          fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts`, fetchOpts).then(r => r.json()).catch(() => null),
+          fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts,preset`, fetchOpts).then(r => r.json()).catch(() => null),
         ]);
         reqEndMs = Date.now();
         const tData = apiData(tRes);
@@ -474,9 +510,12 @@ export default function ClockDisplay() {
         const tObj = asObject(tData.tournament);
         const cTourney = asObject(cData.tournament);
         const mergedTourney = { ...cTourney, ...tObj };
-        if ((tRes?.success || cRes?.success) && (mergedTourney.id || mergedTourney.name)) {
+        if (cRes?.success && (mergedTourney.id || mergedTourney.name)) {
           publicFallbackUsed = true;
           setIsPublicMode(true);
+          if (signal?.aborted || readNumber < appliedRead.current) return;
+          loadingPresetRef.current = null;
+          setPreset(cData.preset ? normalizeClockPreset(cData.preset) : null);
           const clockInfo = asObject(cData.clock);
           const curBlind = cData.currentBlind || null;
           const nxtBlind = cData.nextBlind || null;
@@ -543,6 +582,8 @@ export default function ClockDisplay() {
         }
       }
 
+      if (signal?.aborted || readNumber < appliedRead.current) return;
+      appliedRead.current = readNumber;
       if (!payload) {
         const errMsg = typeof json?.error === 'string'
           ? json.error
@@ -568,7 +609,7 @@ export default function ClockDisplay() {
         setServerOffsetMs(drift.offsetMs);
       }
 
-      if (cs.remaining_seconds !== undefined && cs.remaining_seconds > 0) {
+      if (Number.isFinite(cs.remaining_seconds) && (cs.remaining_seconds > 0 || (cs.remaining_seconds === 0 && cs.status !== 'not_started'))) {
         const adjustedSec = (cs.status === 'running' && drift)
           ? Math.max(0, Math.round(cs.remaining_seconds - drift.oneWaySec))
           : cs.remaining_seconds;
@@ -668,28 +709,38 @@ export default function ClockDisplay() {
       // Wave 2: a preset chosen (or changed) while the TV is on now applies on
       // the next poll. It used to load once, so a live clock kept the old look
       // until somebody reloaded the screen.
+      if (!publicFallbackUsed && !presetId) {
+        loadingPresetRef.current = null;
+        if (presetRef.current) setPreset(null);
+      }
       if (!publicFallbackUsed && presetId && presetRef.current?.id !== presetId && loadingPresetRef.current !== presetId) {
         loadingPresetRef.current = presetId;
         fetchPreset(presetId);
       }
     } catch (err) {
-      if (err.name !== 'AbortError') {
+      if (!signal?.aborted && readNumber >= appliedRead.current && err.name !== 'AbortError') {
         console.warn(err);
         setLoadError('Connection Error Loading Tournament Clock.');
       }
     }
-  }, [id, presetQueryParam, fetchPreset, playAlert]);
+  }, [id, rehearsalScene, presetQueryParam, fetchPreset, playAlert]);
 
   // Initial fetch
   useEffect(() => {
     if (!router.isReady || !id) return;
     const controller = new AbortController();
     fetchData(controller.signal);
-    return () => { controller.abort(); };
+    const disconnected = () => setLoadError('Clock Connection Lost.');
+    window.addEventListener('offline', disconnected);
+    return () => {
+      controller.abort();
+      appliedRead.current = ++nextRead.current;
+      window.removeEventListener('offline', disconnected);
+    };
   }, [router.isReady, id, fetchData]);
 
   // Instant Real-Time Synchronization + adaptive fallback poll
-  useCommanderSync(venueId, () => fetchData(), {
+  useCommanderSync(rehearsalScene ? null : venueId, () => { if (!rehearsalScene) fetchData(); }, {
     entities: ['tournaments'],
     poll: { fastMs: 3000, slowMs: 15000 }
   });
@@ -708,8 +759,6 @@ export default function ClockDisplay() {
           const elapsedSec = Math.max(0, Math.floor((estServerNowMs - anchor.syncedServerMs) / 1000));
           const computed = Math.max(0, anchor.remainingSeconds - elapsedSec);
           setSeconds(prev => (prev !== computed ? computed : prev));
-        } else {
-          setSeconds(prev => (prev > 0 ? prev - 1 : 0));
         }
       }, 250);
     }
@@ -718,7 +767,7 @@ export default function ClockDisplay() {
 
   // Auto-advance level when timer hits 0 (suppressed in ?preview=1 iframe mode or public read-only TV mode)
   useEffect(() => {
-    if (previewParam || isPublicMode) return;
+    if (previewParam || isPublicMode || loadError || router.query.device_id || data?.tournament?.id !== id) return;
     if (seconds === 0 && isRunningRef.current && !actionLoading && data?.clock?.clock_state?.status === 'running') {
       const blindStructure = parseBlinds(data?.tournament?.blind_structure);
       const currentLevelIdx = data?.clock?.current_level ?? 0;
@@ -743,7 +792,7 @@ export default function ClockDisplay() {
         }
       });
     }
-  }, [previewParam, isPublicMode, seconds, actionLoading, data?.clock?.clock_state?.status]);
+  }, [previewParam, isPublicMode, loadError, router.query.device_id, seconds, actionLoading, data?.clock?.clock_state?.status]);
 
   // Hand timer tick
   useEffect(() => {
@@ -765,7 +814,7 @@ export default function ClockDisplay() {
 
   // Clock action handler - returns true on success/409, false on failure
   const clockAction = async (action, skipSecondsOverride = false, extraBody = {}) => {
-    if (!id || actionLoading) return false;
+    if (!id || actionLoading || previewParam || isPublicMode || router.query.device_id || loadError || data?.tournament?.id !== id) return false;
     setActionLoading(true);
     setActionError(null);
     try {
@@ -1078,6 +1127,7 @@ export default function ClockDisplay() {
         }}
         onClick={goFullscreen}
       >
+        {loadError && <div role="status" style={{ position: 'absolute', top: 8, right: 8, zIndex: 5, background: '#071220', padding: 8, color: '#fff' }}>Connection Interrupted · Last Known Clock</div>}
         {/* ===== CLOCK ACTION ERROR NOTICE ===== */}
         {actionError && (
           <div
@@ -1114,7 +1164,7 @@ export default function ClockDisplay() {
         )}
 
         {/* ===== MANAGEMENT & TV KIOSK CONTROLS ===== */}
-        {showControls && (
+        {showControls && !previewParam && !isPublicMode && !router.query.device_id && (
           <div style={S.controlBar} onClick={e => e.stopPropagation()}>
             <button
               type="button"
@@ -1301,7 +1351,7 @@ export default function ClockDisplay() {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
             {displayOpts.logo_url && <img src={displayOpts.logo_url} alt="Venue Logo" style={{ height: 36 }} loading="lazy" />}
             <div style={{ ...S.headerTitle, fontSize: 42, textTransform: 'uppercase', color: theme.text }}>
-              {t.name || 'Tournament'}
+              {t.name || 'Tournament'}{rehearsalScene ? ' · Preview' : ''}
             </div>
             {rotationEnabled && (
               <span style={{
@@ -1377,7 +1427,7 @@ export default function ClockDisplay() {
                   {isH4H && <div style={S.h4hBanner}>HAND FOR HAND</div>}
                   {isBreak && !isH4H && <div style={S.breakBanner}>{manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : 'BREAK'}</div>}
 
-                  <div style={{ ...S.timer, color: theme.text, cursor: 'pointer' }} onClick={toggleControls}>
+                  <div role="timer" aria-label="Tournament Countdown" style={{ ...S.timer, color: theme.text, cursor: 'pointer' }} onClick={toggleControls}>
                     {formatClock(displaySeconds)}
                   </div>
 

@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 109,
+  "tableCount": 110,
   "tables": {
     "commander_activity_log": {
       "actor_id": "string | null",
@@ -422,6 +422,11 @@
       "status": "string | null",
       "table_number": "number",
       "venue_id": "number"
+    },
+    "commander_freeroll_attendance": {
+      "checked_in_at": "string | null",
+      "qualification_id": "string",
+      "registered_at": "string"
     },
     "commander_freeroll_qualifications": {
       "created_at": "string | null",
@@ -1428,6 +1433,7 @@
       "venue_id": "number | null"
     },
     "commander_table_displays": {
+      "clock_tournament_id": "string | null",
       "config": "Json | null",
       "created_at": "string | null",
       "device_id": "string | null",
@@ -1437,6 +1443,9 @@
       "id": "string",
       "is_online": "boolean | null",
       "last_heartbeat": "string | null",
+      "reported_at": "string | null",
+      "reported_screen": "string | null",
+      "reported_tournament_id": "string | null",
       "rotation_interval": "number | null",
       "rotation_screens": "string[] | null",
       "table_id": "string | null",
@@ -2463,6 +2472,15 @@
         "p_ended_by"
       ]
     },
+    "commander_freeroll_mark_attendance": {
+      "params": [
+        "p_action",
+        "p_freeroll_id",
+        "p_qualification_id",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261210235510_commander_freeroll_attendance.sql"
+    },
     "commander_purchase_card_time": {
       "params": [
         "p_venue",
@@ -2749,5 +2767,5 @@
       ]
     }
   },
-  "rpcCount": 46
+  "rpcCount": 49
 }

@@ -899,7 +899,7 @@ export default function DealerTablet() {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/move-player`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entry_id: entryId, to_table: toTable, to_seat: toSeat })
+        body: JSON.stringify({ entry_id: entryId, to_table: toTable, to_seat: toSeat, expected_seat: { table: Number(player.from_table ?? player.table_number ?? tableNumber), seat: player.seat_number } })
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {

@@ -78,9 +78,8 @@ async function listFreerolls(req, res, staff) {
             .order('scheduled_date', { ascending: false, nullsFirst: false })
             .limit(Math.min(parseInt(limit) || 50, 500));
 
-        if (venueId) {
-            query = query.eq('venue_id', venueId);
-        }
+        if (!venueId) return res.status(403).json({ success: false, error: 'Venue Required' });
+        query = query.eq('venue_id', venueId);
 
         if (status) {
             query = query.eq('status', status);
@@ -107,26 +106,22 @@ async function listFreerolls(req, res, staff) {
 
         // Get qualification counts per freeroll
         const freerollIds = (freerolls || []).map(f => f.id);
-        let qualCounts = {};
-
-        if (freerollIds.length > 0) {
-            // ASI fix 2026-04-28: missing semicolon caused next line `(quals||[])`
-            // to be parsed as `chain(quals||[])`, throwing TypeError. Added explicit ;.
-            const { data: quals, error: qualsErr } = await getSupabase()
-                .from('commander_freeroll_qualifications')
-                .select('freeroll_id, is_qualified')
-                .in('freeroll_id', freerollIds);
-            if (qualsErr) {
-                console.error('[freerolls] qualifications lookup error:', qualsErr.message || qualsErr);
-            }
-
-            (quals || []).forEach(q => {
-                if (!qualCounts[q.freeroll_id]) {
-                    qualCounts[q.freeroll_id] = { total: 0, qualified: 0 };
+        const qualCounts = {};
+        if (freerollIds.length) {
+            const pageSize = 500;
+            for (let offset = 0; ; offset += pageSize) {
+                const { data: rows, error: countError } = await getSupabase()
+                    .from('commander_freeroll_qualifications')
+                    .select('freeroll_id, is_qualified').in('freeroll_id', freerollIds)
+                    .order('id').range(offset, offset + pageSize - 1);
+                if (countError) throw countError;
+                for (const row of rows || []) {
+                    const counts = qualCounts[row.freeroll_id] ||= { total: 0, qualified: 0 };
+                    counts.total++;
+                    if (row.is_qualified) counts.qualified++;
                 }
-                qualCounts[q.freeroll_id].total++;
-                if (q.is_qualified) qualCounts[q.freeroll_id].qualified++;
-            });
+                if (!rows || rows.length < pageSize) break;
+            }
         }
 
         const enriched = (freerolls || []).map(fr => ({

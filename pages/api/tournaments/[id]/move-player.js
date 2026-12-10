@@ -13,6 +13,8 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
+import { seatHasChanged, matchEntrySnapshot, rejectChangedEntry } from '../../../../src/lib/commander/tournamentTicket';
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -103,6 +105,8 @@ export default async function handler(req, res) {
       if (eErr || !entry) {
         return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
       }
+      if (seatHasChanged(entry, req.body?.expected_seat)) return rejectChangedEntry(res, entry);
+
       // Only live players hold seats. 'eliminated' was the only status blocked,
       // so a cancelled, cashed, bagged or winner entry could still be parked on
       // a live seat that the floor then could not fill.
@@ -159,7 +163,7 @@ export default async function handler(req, res) {
         : entry.status;
 
       // Execute move
-      const { data: updated, error: uErr } = await getSupabase()
+      const write = getSupabase()
         .from('commander_tournament_entries')
         .update({
           table_number: to_table,
@@ -172,8 +176,8 @@ export default async function handler(req, res) {
           }
         })
         .eq('id', entry_id)
-        .select()
-        .maybeSingle();
+        .eq('tournament_id', tournamentId);
+      const { data: updated, error: uErr } = await matchEntrySnapshot(write, entry).select().maybeSingle();
 
       if (uErr) {
         // The occupancy probe above is a read. Between it and this write another
@@ -187,6 +191,8 @@ export default async function handler(req, res) {
         });
         return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Move Player' } });
       }
+
+      if (!updated) return rejectChangedEntry(res);
 
       return res.status(200).json({
         success: true,

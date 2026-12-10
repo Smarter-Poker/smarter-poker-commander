@@ -181,6 +181,17 @@ async function handlePatch(req, res, deviceId, staff) {
     // display_mode, so only the known device types, modes and screens are
     // stored (the same lists POST /api/displays applies).
     const bad = (message) => res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message } });
+    if (body.clock_tournament_id !== undefined) {
+      const eventId = body.clock_tournament_id;
+      if (eventId !== null) {
+        if (typeof eventId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(eventId)) return bad('Invalid Tournament');
+        const { data: event, error } = await getSupabase().from('commander_tournaments')
+          .select('id').eq('id', eventId).eq('venue_id', existing.venue_id).maybeSingle();
+        if (error) throw error;
+        if (!event) return bad('Tournament Is Unavailable In This Venue');
+      }
+      updates.clock_tournament_id = eventId;
+    }
     if (device_name !== undefined) updates.device_name = cleanDeviceName(device_name, `Display ${String(deviceId).slice(-4)}`);
     if (device_type !== undefined) {
       const safe = cleanDeviceType(device_type);

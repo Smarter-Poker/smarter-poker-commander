@@ -14,6 +14,7 @@ test('director previews a recurring venue-time change and confirms it before the
     { id: 'e1100000-0000-0000-0000-000000000002', name: event.name, before: '2099-12-11T23:00:00Z', after: '2099-12-12T00:00:00Z' },
   ];
   const requests: Record<string, unknown>[] = [];
+  const listFilters: (string | null)[] = [];
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.addInitScript(({ zone, venue }) => {
     const now = Date.now();
@@ -30,7 +31,10 @@ test('director previews a recurring venue-time change and confirms it before the
     if (url.pathname.startsWith('/api/')) {
       const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
       let data: unknown = {};
-      if (path === '/tournaments') data = { tournaments: [event] };
+      if (path === '/tournaments') {
+        listFilters.push(url.searchParams.get('test_data'));
+        data = { tournaments: [event] };
+      }
       if (path === '/tournaments/templates') data = { templates: [] };
       if (path === '/settings') data = { venue_id: venue, room_open: true, venue_profile: { id: venue, name: 'Qualification Club' } };
       if (path === `/tournaments/${id}/schedule`) {
@@ -47,6 +51,12 @@ test('director previews a recurring venue-time change and confirms it before the
   });
   await page.goto('/commander/tournaments');
   await expect(page.getByText('6:00 PM EST venue · 5:00 PM CST local')).toBeVisible();
+  await page.getByLabel('Filter Test Data').selectOption('only');
+  await expect.poll(() => listFilters.at(-1)).toBe('only');
+  await page.getByRole('button', { name: /From Template/i }).click();
+  await expect(page).toHaveURL(/\/commander\/tournament-settings/);
+  await page.goBack();
+  await expect(page.getByLabel('Filter Test Data')).toHaveValue('only');
   await page.getByRole('button', { name: /^Edit Schedule$/i }).click();
   const dialog = page.getByRole('dialog', { name: /^Edit Schedule$/i });
   await dialog.getByLabel(/New Start/i).fill('2099-12-10T19:00');

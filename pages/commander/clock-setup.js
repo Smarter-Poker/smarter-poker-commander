@@ -145,7 +145,10 @@ export default function ClockSetup() {
     const [formTheme, setFormTheme] = useState({ ...DEFAULT_THEME });
     const [formDisplay, setFormDisplay] = useState({ ...DEFAULT_DISPLAY_OPTIONS });
     const [formDefault, setFormDefault] = useState(false);
-    const [previewTournamentId, setPreviewTournamentId] = useState(null);
+    const [previewTournamentId, setPreviewTournamentId] = useState('');
+    const [previewEvents, setPreviewEvents] = useState([]);
+    const [previewScene, setPreviewScene] = useState('level');
+    const [previewEventError, setPreviewEventError] = useState('');
     const [toast, setToast] = useState(null);
 
     useEffect(() => {
@@ -191,20 +194,26 @@ export default function ClockSetup() {
         if (!staff?.venue_id) return;
         const controller = new AbortController();
         fetchPresets(controller.signal);
-        // Find one active/upcoming tournament for live TV clock preview link (P1-07)
-        (async () => {
-            try {
-                const res = await commanderFetch(
-                    `/api/commander/tournaments?venue_id=${encodeURIComponent(staff.venue_id)}&status=current_future&limit=5`,
-                    { signal: controller.signal }
-                );
+        async function loadPreviewEvents() {
+            const listEvents = async filter => {
+                const res = await commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(staff.venue_id)}&${filter}`, { signal: controller.signal });
                 const json = await readJson(res);
-                if (!apiFailed(res, json)) {
-                    const list = asArray(apiData(json).tournaments);
-                    if (list.length > 0) setPreviewTournamentId(list[0].id);
+                if (apiFailed(res, json)) throw new Error('Could Not Load Events For Preview.');
+                return asArray(apiData(json).tournaments);
+            };
+            try {
+                let events = await listEvents('status=current_future&limit=500');
+                if (!events.length) events = await listEvents('status=completed&sort=desc&limit=25');
+                if (!controller.signal.aborted) {
+                    setPreviewEventError('');
+                    setPreviewEvents(events);
+                    setPreviewTournamentId(events[0]?.id || '');
                 }
-            } catch { /* optional preview link */ }
-        })();
+            } catch (err) {
+                if (!controller.signal.aborted) setPreviewEventError('Events For Preview Are Unavailable.');
+            }
+        }
+        loadPreviewEvents();
         return () => controller.abort();
     }, [staff, fetchPresets]);
 
@@ -342,11 +351,12 @@ export default function ClockSetup() {
     };
 
     const openLiveClockPreview = (presetId) => {
-        if (previewTournamentId) {
-            window.open(`/commander/tournaments/${previewTournamentId}/clock-display?preset=${encodeURIComponent(presetId)}`, '_blank');
-        } else {
-            router.push('/commander/tournament-controls');
-        }
+        if (!previewTournamentId) return;
+        const params = new URLSearchParams({ preview: '1', muted: '1', scene: previewScene });
+        const event = previewEvents.find(item => item.id === previewTournamentId);
+        const selectedPreset = presetId || event?.settings?.clock_preset_id;
+        if (selectedPreset) params.set('preset', selectedPreset);
+        window.open(`/commander/tournaments/${encodeURIComponent(previewTournamentId)}/clock-display?${params}`, '_blank', 'noopener');
     };
 
     if (!staff) {
@@ -407,7 +417,7 @@ export default function ClockSetup() {
 
                         {/* Live Preview (reflects every display toggle live) */}
                         <div style={{ ...panelStyle, overflow: 'hidden' }} data-tour="cs-preview">
-                            <p style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Live Preview</p>
+                            <p style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Sample Theme</p>
                             <div style={{
                                 background: formDisplay.background_image_url ? `url(${formDisplay.background_image_url}) center/cover` : formTheme.background,
                                 borderRadius: 12, padding: 24, textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)'
@@ -698,6 +708,25 @@ export default function ClockSetup() {
 
                         {loadError && <LoadError message={loadError} onRetry={() => fetchPresets()} />}
 
+                        <section aria-label="Clock Preview" style={{ ...panelStyle, marginBottom: 16 }}>
+                            <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Preview Tournament Clock</h2>
+                            {previewEvents.length ? (
+                                <div style={{ display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: 10 }}>
+                                    <label>Event
+                                        <select style={{ ...inputStyle, display: 'block' }} value={previewTournamentId} onChange={e => setPreviewTournamentId(e.target.value)}>
+                                            {previewEvents.map(event => <option key={event.id} value={event.id}>{event.name} ({event.status})</option>)}
+                                        </select>
+                                    </label>
+                                    <label>Preview
+                                        <select style={{ ...inputStyle, display: 'block' }} value={previewScene} onChange={e => setPreviewScene(e.target.value)}>
+                                            <option value="level">Blind Level</option><option value="break">Scheduled Break</option>
+                                        </select>
+                                    </label>
+                                    <button style={btnPrimary} onClick={() => openLiveClockPreview()}>Preview Clock</button>
+                                </div>
+                            ) : <p role="status">{previewEventError || 'A scheduled or completed event is needed to preview its structure.'}</p>}
+                        </section>
+
                         <div data-tour="cs-list">
                             {loading ? (
                                 <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
@@ -767,6 +796,7 @@ export default function ClockSetup() {
                                                     )}
                                                     <button
                                                         onClick={() => openLiveClockPreview(preset.id)}
+                                                        disabled={!previewTournamentId}
                                                         title="Preview Live TV Clock"
                                                         aria-label="Preview Live Clock"
                                                         style={{ ...iconBtn, color: '#86DAFF' }}
