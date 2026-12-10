@@ -7,6 +7,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager, requireAuth } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -89,6 +90,10 @@ export default async function handler(req, res) {
 async function handleList(req, res) {
   const staff = await guardStaff(req, res);
   if (!staff) return;
+  // Route audit 2026-12-10 (CMD-G): the registry (names, reasons, expiry) is
+  // the Responsible Gaming page, owner and manager. Any staff session read it.
+  // The floor still sees who is excluded through member search and check-in.
+  if (denyUnlessRole(res, staff, MANAGER_ROLES, 'The Self-Exclusion Registry')) return;
 
   const staffVenueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
     ? staff.venue_id

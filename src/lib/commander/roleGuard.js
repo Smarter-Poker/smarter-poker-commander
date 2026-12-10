@@ -99,6 +99,14 @@ export function denyUnlessAnyPermission(res, staff, keys, label = 'This Action')
 export const WAITLIST_DESK_KEYS = ['manage_waitlist'];
 export const WAITLIST_FLOOR_KEYS = ['manage_waitlist', 'manage_games'];
 
+// The Displays page (pair a TV, choose what it shows) is open to these roles
+// (ROLE_ROUTE_ACCESS '/commander/displays'), CMD-G 2026-12-10.
+export const DISPLAY_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'brush'];
+
+// Who sets a table's live house rules (CMD-G, 2026-12-10): the dealer and
+// table tablets (dealer PIN, brush on the tablets page) and the floor.
+export const TABLE_HOUSE_RULE_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'brush', 'dealer'];
+
 // Print queue (CMD-F, 2026-12-10). The Print Station page is open to these
 // roles; it reads the queue with its payloads and claims, voids and reprints.
 export const PRINT_STATION_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'brush'];

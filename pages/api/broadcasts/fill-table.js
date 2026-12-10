@@ -10,6 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -60,6 +61,11 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // Route audit 2026-12-10 (CMD-G): this posts to the room's public social
+    // page and pushes to every subscribed player. Any staff session (dealer,
+    // cashier, security) could post, with its own text. It needs Send
+    // Notifications, as the Notifications page does.
+    if (denyUnlessPermission(res, staff, 'send_notifications', 'Fill This Table Broadcasts')) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const targetVenueId = body.venue_id ?? staff.venue_id;

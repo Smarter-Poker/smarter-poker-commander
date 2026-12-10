@@ -9,6 +9,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { getUser, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { hasPermission } from '../../../src/lib/commander/roleGuard';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -76,6 +77,11 @@ export default async function handler(req, res) {
 
       if (staff) {
         query = query.eq('venue_id', staff.venue_id);
+        // Route audit 2026-12-10 (CMD-G): the room's whole log (texts sent to
+        // players, with their wording) is the Notifications page, which needs
+        // Send Notifications. Any other staff session gets the room-wide rows
+        // only, the same rows its unread count already counts.
+        if (!hasPermission(staff, 'send_notifications')) query = query.is('player_id', null);
       } else {
         query = query.eq('player_id', user.id);
       }

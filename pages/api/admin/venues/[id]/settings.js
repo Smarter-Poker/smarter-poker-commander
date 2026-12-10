@@ -14,6 +14,7 @@
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { resolveAdminScope, isVenueAllowedInScope } from '../../../../../src/lib/commander/adminAuth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
+import { cleanAdminSettingsFields } from '../../../../../src/lib/commander/adminSettingsFields';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../../../src/lib/commander/sdPalette';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
@@ -168,6 +169,14 @@ export default async function handler(req, res) {
           filtered[key] = body[key];
         }
       }
+
+      // Route audit 2026-12-10 (CMD-G): the price list, logo address, house
+      // rules, hard stop time and venue type were stored exactly as sent.
+      const cleaned = cleanAdminSettingsFields(filtered);
+      if (cleaned.error) {
+        return res.status(400).json({ success: false, error: cleaned.error });
+      }
+      Object.assign(filtered, cleaned.fields);
 
       // 2026-12-10 route audit. This block used to merge the request's
       // `desk_customization.tc_config` and `.tax_payer` over the stored ones,

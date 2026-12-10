@@ -10,6 +10,7 @@ import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { leagueBelongsToVenue } from '../index';
+import { PUBLIC_LEAGUE_COLUMNS, PUBLIC_LEAGUE_STATUSES } from '../active';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -54,11 +55,15 @@ export default async function handler(req, res) {
       // Get league details
       const { data: league, error: leagueError } = await getSupabase()
         .from('commander_leagues')
-        .select('*')
+        // Route audit 2026-12-10 (CMD-G): this read needs no sign-in, so it
+        // sends the public columns the league list already sends, not every
+        // column (the organizer's account id was among them).
+        .select(PUBLIC_LEAGUE_COLUMNS)
         .eq('id', id)
         .maybeSingle();
 
-      if (leagueError || !league) {
+      // Same rule as the public list: a draft or cancelled league is not shown.
+      if (leagueError || !league || !PUBLIC_LEAGUE_STATUSES.includes(String(league.status || '').toLowerCase())) {
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'League Not Found' }

@@ -16,6 +16,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { exclusionAppliesToVenue } from '../../../../src/lib/commander/selfExclusionGuard';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -60,6 +61,12 @@ export default async function handler(req, res) {
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Only GET Allowed' }
       });
     }
+
+    // Route audit 2026-12-10 (CMD-G): the two screens that ask (Responsible
+    // Gaming, a member's page) are open to owner, manager, dual rate, floor and
+    // cashier. A dealer, brush or security session got a player's limits and
+    // spend figures.
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Responsible Gaming Checks')) return;
 
     const safePlayerId = sanitizeId(req.query.playerId);
     if (!safePlayerId) {
@@ -171,6 +178,12 @@ export default async function handler(req, res) {
       let dailyMinutes = 0;
       let dailyCashOuts = 0;
       let dailyNetLoss = 0;
+      // Route audit 2026-12-10 (CMD-G): the verdict (limit_reached) follows the
+      // player across rooms, as the limits do. The dollar and hour figures sent
+      // back are this room's only: another room's buy-ins are not this room's
+      // to read.
+      const ownRoom = { daily: 0, weekly: 0, monthly: 0, latest: 0, minutes: 0, netLoss: 0 };
+      const isOwnRoom = (row) => venueId === null || venueId === undefined || String(row.venue_id) === String(venueId);
 
       if (activeLimits) {
         const thirtyDaysAgo = new Date(nowMs - 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -180,7 +193,7 @@ export default async function handler(req, res) {
 
         const { data: sessions, error: sessionsErr } = await supabase
           .from('commander_player_sessions')
-          .select('id, total_buyin, check_in_at, check_out_at, total_time_minutes')
+          .select('id, venue_id, total_buyin, check_in_at, check_out_at, total_time_minutes')
           .in('player_id', candidateIds)
           .gte('check_in_at', thirtyDaysAgo)
           .order('check_in_at', { ascending: false })
@@ -193,26 +206,35 @@ export default async function handler(req, res) {
         if (rows.length > 0) {
           latestSessionBuyin = Number(rows[0].total_buyin) || 0;
         }
+        const latestOwn = rows.find(isOwnRoom);
+        if (latestOwn) ownRoom.latest = Number(latestOwn.total_buyin) || 0;
 
         for (const s of rows) {
           const buyin = Number(s.total_buyin) || 0;
           const checkInMs = s.check_in_at ? new Date(s.check_in_at).getTime() : 0;
           const ageMs = nowMs - checkInMs;
 
+          const own = isOwnRoom(s);
           monthlyTotal += buyin;
-          if (ageMs <= sevenDaysMs) weeklyTotal += buyin;
+          if (own) ownRoom.monthly += buyin;
+          if (ageMs <= sevenDaysMs) {
+            weeklyTotal += buyin;
+            if (own) ownRoom.weekly += buyin;
+          }
           if (ageMs <= oneDayMs) {
             dailyTotal += buyin;
+            if (own) ownRoom.daily += buyin;
             if (s.id) todaySessionIds.push(s.id);
+            let minutes = 0;
             const recordedMinutes = Number(s.total_time_minutes);
             if (Number.isFinite(recordedMinutes) && recordedMinutes > 0) {
-              dailyMinutes += recordedMinutes;
+              minutes = recordedMinutes;
             } else if (checkInMs > 0) {
               const endMs = s.check_out_at ? new Date(s.check_out_at).getTime() : nowMs;
-              if (endMs > checkInMs) {
-                dailyMinutes += Math.round((endMs - checkInMs) / 60000);
-              }
+              if (endMs > checkInMs) minutes = Math.round((endMs - checkInMs) / 60000);
             }
+            dailyMinutes += minutes;
+            if (own) ownRoom.minutes += minutes;
           }
         }
 
@@ -277,6 +299,7 @@ export default async function handler(req, res) {
 
         const effectiveDailyBuyin = Math.max(dailyTotal, dailyCashBuyins);
         dailyNetLoss = Math.max(0, Math.round((effectiveDailyBuyin - dailyCashOuts) * 100) / 100);
+        ownRoom.netLoss = Math.max(0, Math.round((Math.max(ownRoom.daily, dailyCashBuyins) - dailyCashOuts) * 100) / 100);
 
         if (Number(activeLimits.daily_limit) > 0 && dailyTotal >= Number(activeLimits.daily_limit)) {
           limitReached = true;
@@ -315,13 +338,13 @@ export default async function handler(req, res) {
           limit_type: limitType,
           limits: activeLimits,
           spending: {
-            daily_total: dailyTotal,
-            weekly_total: weeklyTotal,
-            monthly_total: monthlyTotal,
-            latest_session_buyin: latestSessionBuyin,
+            daily_total: ownRoom.daily,
+            weekly_total: ownRoom.weekly,
+            monthly_total: ownRoom.monthly,
+            latest_session_buyin: ownRoom.latest,
             daily_cash_outs: dailyCashOuts,
-            daily_net_loss: dailyNetLoss,
-            daily_hours: Math.round((dailyMinutes / 60) * 100) / 100
+            daily_net_loss: ownRoom.netLoss,
+            daily_hours: Math.round((ownRoom.minutes / 60) * 100) / 100
           },
           can_play: !isExcluded && !limitReached
         }

@@ -218,7 +218,10 @@ export default async function handler(req, res) {
       .from('commander_tournament_entries')
       .select('id, status')
       .eq('tournament_id', tournament.id)
-      .ilike('player_name', resolvedName)
+      // Route audit 2026-12-10 (CMD-G): the name is typed at the kiosk. In a
+      // pattern match `%` and `_` stand for any text, so "%" matched every
+      // entry and "Jo_n" matched "John". They are matched as themselves.
+      .ilike('player_name', String(resolvedName).replace(/[\\%_]/g, (c) => `\\${c}`))
       .in('status', ['registered', 'seated', 'active'])
       .limit(1);
     if (existingErr) throw existingErr;

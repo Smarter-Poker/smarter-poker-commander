@@ -14,6 +14,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { denyUnlessRole, TABLE_HOUSE_RULE_ROLES } from '../../../src/lib/commander/roleGuard';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -139,6 +140,11 @@ export default async function handler(req, res) {
       ? await guardStaff(req, res)
       : await guardWriteStaff(req, res);
     if (!staff) return;
+    // Route audit 2026-12-10 (CMD-G): a table's live rules (straddle, bomb
+    // pots, run it twice) are set from the dealer and table tablets and the
+    // floor. A cashier or security session could change them. Reading stays
+    // open: the room TVs show them.
+    if (req.method === 'POST' && denyUnlessRole(res, staff, TABLE_HOUSE_RULE_ROLES, 'Changing Table House Rules')) return;
 
     const rawVenueId = req.method === 'GET'
       ? req.query?.venue_id

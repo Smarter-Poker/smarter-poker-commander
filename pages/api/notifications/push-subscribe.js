@@ -16,6 +16,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isBrowserPushEndpoint } from '../../../src/lib/commander/pushEndpoint';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_SUBSCRIPTIONS_PER_VENUE = 500;
@@ -63,14 +64,6 @@ function hashEndpoint(endpoint) {
   return crypto.createHash('sha256').update(String(endpoint || '')).digest('hex').slice(0, 24);
 }
 
-function isValidHttpsEndpoint(endpoint) {
-  try {
-    const u = new URL(String(endpoint || ''));
-    return u.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -96,11 +89,14 @@ export default async function handler(req, res) {
       ? subscription.endpoint.trim()
       : (typeof body.endpoint === 'string' ? body.endpoint.trim() : '');
 
-    if (!endpoint || !isValidHttpsEndpoint(endpoint)) {
+    // Route audit 2026-12-10 (CMD-G): any https address was stored and the
+    // server later posted to it. Only a browser push service is accepted. An
+    // unsubscribe (DELETE) only removes by hash, so it accepts any address.
+    if (!endpoint || (req.method === 'POST' && !isBrowserPushEndpoint(endpoint))) {
       timer.flush();
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Valid HTTPS Push Endpoint Is Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Browser Push Endpoint Is Required' },
       });
     }
 

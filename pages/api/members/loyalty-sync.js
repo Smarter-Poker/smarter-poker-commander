@@ -11,6 +11,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -288,6 +289,10 @@ export default async function handler(req, res) {
       ? await guardStaff(req, res)
       : await guardWriteStaff(req, res);
     if (!staff) return;
+    // Route audit 2026-12-10 (CMD-G): the loyalty card sits on a member's page
+    // (owner, manager, dual rate, floor, cashier). Any staff session could
+    // read a member's comp balance here and store online points for them.
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Member Loyalty')) return;
 
     const supabase = getSupabase();
 

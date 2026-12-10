@@ -212,13 +212,13 @@ describe('Wave T.1 — End-to-End WebPush Delivery', () => {
                     push_subscriptions: [
                       {
                         endpoint_hash: 'h-live',
-                        endpoint: 'https://push.example.com/live',
+                        endpoint: 'https://fcm.googleapis.com/fcm/send/live',
                         keys: subKeys,
                         waitlist_entry_id: 'wl-1',
                       },
                       {
                         endpoint_hash: 'h-dead',
-                        endpoint: 'https://push.example.com/dead',
+                        endpoint: 'https://fcm.googleapis.com/fcm/send/dead',
                         keys: subKeys,
                         waitlist_entry_id: 'wl-1',
                       },
