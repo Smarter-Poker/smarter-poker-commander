@@ -247,3 +247,38 @@ describe('seating returns the other games affected', () => {
     });
   }
 });
+
+describe('explicit other list choices and competing seat assignments', () => {
+  it('clears only the selected matching active entry and preserves unseen, foreign and namesake rows', async () => {
+    const [primary] = harness.db.tables.commander_waitlist;
+    const add = (id, extra) => ({...primary, id, game_type:'plo', stakes:'2/5', position:7, ...extra});
+    const remove = add('w-remove'), keep = add('w-keep', { stakes:'5/10' }), unseen = add('w-new');
+    const foreign = add('w-foreign', {venue_id:44}), namesake = add('w-namesake', {player_phone:'+12025550199'});
+    harness.db.tables.commander_waitlist.push(remove, keep, unseen, foreign, namesake);
+    const result = await call(routes.seatBody, { method:'POST', headers:await staffHeader(S.floor),
+      body:{waitlist_id:primary.id,table_id:'tb-1',seat_number:3,clear_other_lists:false,remove_other_ids:[remove.id,foreign.id,namesake.id]} });
+    expect(result.statusCode).toBe(200);
+    expect(result.body.data.other_lists.confirmed).toBe(true);
+    expect(result.body.data.other_lists.removed.map(r=>r.id)).toEqual([remove.id]);
+    expect(result.body.data.other_lists.remaining.map(r=>r.id).sort()).toEqual([keep.id,unseen.id].sort());
+    for (const row of [keep,unseen,foreign,namesake]) expect(row).toMatchObject({status:'waiting',position:7});
+  });
+
+  it('refuses a malformed selection before claiming the seat', async () => {
+    const before = waitlistSnapshot();
+    const result = await call(routes.seatBody, { method:'POST', headers:await staffHeader(S.floor),
+      body:{waitlist_id:'w-1',table_id:'tb-1',seat_number:3,remove_other_ids:'w-2'} });
+    expect(result.statusCode).toBe(400);
+    expect(waitlistSnapshot()).toBe(before);
+  });
+
+  it('returns the exact table and seat when the atomic write loses the race, without clearing any list', async () => {
+    const before = waitlistSnapshot();
+    harness.db.rpcHandlers.commander_seat_waitlist_atomic = () => ({data:null,error:{message:'SEAT_TAKEN'}});
+    const result = await call(routes.seatBody, {method:'POST', headers:await staffHeader(S.floor),
+      body:{waitlist_id:'w-1',table_id:'tb-1',seat_number:3,remove_other_ids:['w-2']} });
+    expect(result.statusCode).toBe(409);
+    expect(result.body.error).toEqual({code:'SEAT_TAKEN',table_number:1,seat_number:3,message:'Table 1 Seat 3 Is Already Occupied'});
+    expect(waitlistSnapshot()).toBe(before);
+  });
+});

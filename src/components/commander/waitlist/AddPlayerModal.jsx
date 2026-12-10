@@ -7,9 +7,7 @@ import { X, Check, UserPlus, PhoneCall, Smartphone, ArrowRightLeft, Footprints, 
 
 import { isSamePlayer, normalizePlayerPhone } from '../../../lib/commander/playerIdentity';
 
-function gameKey(label) {
-  return String(label || '').toUpperCase().replace(/::/g, ' ').replace(/[$\s]+/g, '');
-}
+import { choiceKey as gameKey, parseGameLabel, gameChoiceTitles, gameLabelFromParts } from '../../../lib/commander/waitlistGameChoices';
 
 const SIGNUP_SOURCES = [
   { id: 'walk_in', label: 'Walk-In', icon: Footprints, hint: 'In-Room Arrival' },
@@ -22,10 +20,10 @@ const SIGNUP_SOURCES = [
 function extractTableGameLabel(table) {
   const games = Array.isArray(table?.commander_games) ? table.commander_games : [];
   const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
-  const gt = String(table?.game_type || activeGame?.game_type || '').trim().toUpperCase();
-  const st = String(table?.stakes || activeGame?.stakes || '').trim();
+  const gt = String(table?.game_type || table?.current_game_type || activeGame?.game_type || '').trim().toUpperCase();
+  const st = String(table?.stakes || table?.current_stakes || activeGame?.stakes || '').trim();
   if (!gt) return null;
-  return st ? `${gt} ${st}` : null;
+  return st ? gameLabelFromParts(gt, st) : null;
 }
 
 export default function AddPlayerModal({
@@ -55,7 +53,8 @@ export default function AddPlayerModal({
     const seen = new Map();
     const addOpt = (label) => {
       const clean = String(label || '').trim();
-      if (!clean || !clean.includes(' ')) return;
+      const { gameType, stakes } = parseGameLabel(clean);
+      if (!gameType || !stakes) return;
       const normKey = gameKey(clean);
       if (!seen.has(normKey)) seen.set(normKey, clean);
     };
@@ -64,12 +63,15 @@ export default function AddPlayerModal({
     if (Array.isArray(custom.gameTypes)) {
       custom.gameTypes.forEach(addOpt);
     }
+    for (const entry of entries) {
+      if (entry?.game_type) addOpt(gameLabelFromParts(entry.game_type, entry.stakes));
+    }
     if (Array.isArray(venueGameTypes)) {
       venueGameTypes.forEach(gt => {
         if (gt && gt.is_active !== false) {
           const code = String(gt.short_code || gt.game_type || gt.name || '').trim().toUpperCase();
           const st = String(gt.stakes || '').trim();
-          if (code && st) addOpt(`${code} ${st}`);
+          if (code && st) addOpt(gameLabelFromParts(code, st));
         }
       });
     }
@@ -85,11 +87,13 @@ export default function AddPlayerModal({
       addOpt('PLO $1/$2');
     }
     return Array.from(seen.values());
-  }, [activeTables, venueGameTypes, custom.gameTypes, defaultGame]);
+  }, [activeTables, venueGameTypes, custom.gameTypes, defaultGame, entries]);
+
+  const choiceTitles = useMemo(() => gameChoiceTitles(gameOptions, venueGameTypes), [gameOptions, venueGameTypes]);
 
   const initialSelected = useMemo(() => {
-    if (defaultGame && gameOptions.includes(defaultGame)) return [defaultGame];
-    return gameOptions.length > 0 ? [gameOptions[0]] : ['NLH $1/$3'];
+    if (defaultGame) return gameOptions.includes(defaultGame) ? [defaultGame] : [];
+    return gameOptions.slice(0, 1);
   }, [defaultGame, gameOptions]);
 
   const [selectedGames, setSelectedGames] = useState(initialSelected);
@@ -108,13 +112,13 @@ export default function AddPlayerModal({
   const text = custom.textColor || '#F2F7FF';
 
   const possibleMatches = entries.filter(row => {
-    if (!selectedGames.some(label => gameKey(label) === gameKey(`${row.game_type} ${row.stakes || ''}`))) return false;
+    if (!selectedGames.some(label => gameKey(label) === gameKey(gameLabelFromParts(row.game_type, row.stakes)))) return false;
     if (!['waiting', 'called'].includes(row.status)) return false;
     const digits = normalizePlayerPhone(phone);
     return isSamePlayer({ player_name: name, player_phone: phone }, row) ||
       (digits.length >= 10 && digits === normalizePlayerPhone(row.player_phone));
   });
-  const matchedKeys = new Set(possibleMatches.map(row => gameKey(`${row.game_type} ${row.stakes || ''}`)));
+  const matchedKeys = new Set(possibleMatches.map(row => gameKey(gameLabelFromParts(row.game_type, row.stakes))));
   const unmatchedGames = selectedGames.filter(label => !matchedKeys.has(gameKey(label)));
   const failedAttempts = outcomes?.filter(row => row.status === 'Failed') || [];
   const signup = async (labels, attempts) => {
@@ -316,7 +320,7 @@ export default function AddPlayerModal({
                 const isOn = selectedGames.includes(g);
                 return (
                   <button
-                    key={g}
+                    key={choiceTitles.get(g)}
                     type="button"
                     onClick={() => toggleGame(g)}
                     aria-pressed={isOn}
@@ -330,7 +334,7 @@ export default function AddPlayerModal({
                     }}
                   >
                     {isOn && <Check size={13} />}
-                    {g}
+                    {choiceTitles.get(g)}
                   </button>
                 );
               })}
@@ -369,14 +373,14 @@ export default function AddPlayerModal({
           {outcomes && (
             <div role="status" className="wl-signup-result">
               {outcomes.map(row => (
-                <div key={row.label}><strong>{row.label}</strong> · {row.status}{row.status === 'Failed' && row.error ? ` · ${row.error}` : ''}</div>
+                <div key={row.label}><strong>{choiceTitles.get(row.label) || row.label}</strong> · {row.status}{row.status === 'Failed' && row.error ? ` · ${row.error}` : ''}</div>
               ))}
             </div>
           )}
           {!outcomes && possibleMatches.length && !unmatchedGames.length ? null : outcomes && !failedAttempts.length ? (
             <button type="button" className="wl-signup-submit" onClick={onClose}>Done</button>
           ) : (
-            <button type="submit" className="wl-signup-submit" disabled={!name.trim() || submitting}>
+            <button type="submit" className="wl-signup-submit" disabled={!name.trim() || !selectedGames.length || submitting}>
               {submitting && <Loader2 size={16} className="animate-spin" />}
               {submitting ? 'Adding Player...' : outcomes ? 'Retry Failed Lists' : possibleMatches.length ? 'Add To Other Selected Lists' :
                 selectedGames.length > 1 ? `Add To ${selectedGames.length} Waitlists` : 'Add To Waitlist'}

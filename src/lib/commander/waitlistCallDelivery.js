@@ -36,6 +36,15 @@ export async function deliveryReceipts(db, rows) {
 export async function withCallDelivery(db, venueId, rows) {
   const called = rows.filter(row => row.status === 'called');
   if (!called.length) return rows;
+  const enriched = new Map();
+  for (let start = 0; start < called.length; start += 60) {
+    const batch = called.slice(start, start + 60);
+    for (const row of await calledWithReceipts(db, venueId, batch)) enriched.set(row.id, row);
+  }
+  return rows.map(row => enriched.get(row.id) || row);
+}
+
+async function calledWithReceipts(db, venueId, called) {
   const { data, error } = await db.from('commander_notifications').select('id,status,metadata')
     .eq('venue_id', venueId).eq('channel', 'sms').eq('notification_type', 'called_for_seat')
     .in('metadata->>waitlist_id', called.map(row => row.id))
@@ -43,8 +52,7 @@ export async function withCallDelivery(db, venueId, rows) {
     .order('created_at', { ascending: false });
   if (error) console.warn('Waitlist SMS status lookup failed:', error.code);
   const receipts = await deliveryReceipts(db, data || []);
-  return rows.map(row => {
-    if (row.status !== 'called') return row;
+  return called.map(row => {
     const notice = data?.find(item => item.metadata?.waitlist_id === row.id &&
       Date.parse(item.metadata.called_at) === Date.parse(row.last_called_at));
     return { ...row, call_delivery: callDelivery(row, notice, receipts.find(r => r.sid === notice?.metadata?.message_sid)) };

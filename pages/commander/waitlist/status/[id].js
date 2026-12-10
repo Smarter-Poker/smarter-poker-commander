@@ -28,6 +28,7 @@ import { apiData } from '../../../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, SUPPORTED_LANGS, LANG_LABELS, t } from '../../../../src/lib/commander/i18n';
 import { subscribeToCommanderPush } from '../../../../src/lib/commander/webPushClient';
 
+import { deadlineElapsed } from '../../../../src/lib/commander/waitlistDeadline';
 import useClientNow from '../../../../src/hooks/useClientNow';
 
 function formatGameHeader(gameType, stakes) {
@@ -37,6 +38,17 @@ function formatGameHeader(gameType, stakes) {
     ? rawStakes.split('/').map(p => `$${p.trim()}`).join('/')
     : rawStakes;
   return formattedStakes ? `${formattedStakes} ${g}` : g;
+}
+
+function showVenueTime(timestamp, timeZone, lang) {
+  if (!Number.isFinite(Date.parse(timestamp))) return '';
+  return new Intl.DateTimeFormat(lang, { timeZone: timeZone || 'UTC', month: 'short', day: 'numeric',
+    hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(timestamp));
+}
+
+function callDestination(entry, lang) {
+  if (!entry.called_table_number) return t(lang, 'reportToFrontDesk', 'Please Report To The Front Desk Immediately');
+  return t(lang, 'reportToCalledTable', 'Go To Table {table}').replace('{table}', entry.called_table_number);
 }
 
 function formatCallCountdown(seconds) {
@@ -173,7 +185,7 @@ export default function WaitlistStatus() {
         try {
           if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
             new Notification('Your Seat Is Ready!', {
-              body: `Please Report To The Front Desk For ${formatGameHeader(nextEntry.game_type, nextEntry.stakes)}.`
+              body: `${formatGameHeader(nextEntry.game_type, nextEntry.stakes)} · ${callDestination(nextEntry, getCommanderLang())}`
             });
           }
         } catch { /* notification unsupported */ }
@@ -463,9 +475,10 @@ export default function WaitlistStatus() {
   );
 
   const status = entry?.status;
-  const isCalled = status === 'called';
+  const elapsed = nowMs && deadlineElapsed(entry, nowMs);
+  const isCalled = status === 'called' && !elapsed;
   const isSeated = status === 'seated';
-  const isWaiting = status === 'waiting';
+  const isWaiting = status === 'waiting' && !elapsed;
   const isPassed = status === 'passed' || status === 'removed' || status === 'expired' || status === 'cancelled' || status === 'no_show';
   const callDeadline = Date.parse(entry?.call_expires_at);
   const holdDeadline = Date.parse(entry?.hold_expires_at);
@@ -557,12 +570,16 @@ export default function WaitlistStatus() {
             </div>
           )}
 
+          {Boolean(elapsed) && <p role="status" className="rounded-xl bg-[#0A1829] p-4 text-center">
+            {t(lang, 'deadlineEnded', 'Your Deadline Has Passed. Check With The Desk.')}
+          </p>}
+
           {/* CALLED - Urgent Notification With Live Countdown */}
           {isCalled && (
             <div className="bg-[#31A24C] rounded-2xl p-6 text-center shadow-lg">
               <Bell className="w-12 h-12 text-white mx-auto mb-3 animate-bounce" />
               <h2 className="text-2xl font-bold text-white mb-2">{t(lang, 'seatReady', 'Your Seat Is Ready!')}</h2>
-              <p className="text-white/90 text-sm">{t(lang, 'reportToFrontDesk', 'Please Report To The Front Desk Immediately')}</p>
+              <p className="text-white/90 text-sm">{callDestination(entry, lang)}</p>
               <div className="mt-4 py-3 px-4 rounded-xl bg-black/25 inline-block">
                 <p className="text-xs text-white/80 uppercase tracking-wider">{t(lang, 'timeToRespond', 'Time To Respond')}</p>
                 <p className="text-4xl font-mono font-bold text-white tabular-nums mt-0.5">
@@ -570,7 +587,7 @@ export default function WaitlistStatus() {
                 </p>
               </div>
               {Number.isFinite(callDeadline) && <p className="text-white/75 text-xs mt-3">
-                Respond By <time dateTime={entry.call_expires_at}>{new Date(callDeadline).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
+                {t(lang, 'respondBy', 'Respond By')} <time dateTime={entry.call_expires_at}>{showVenueTime(entry.call_expires_at, entry.venue_time_zone, lang)}</time>
               </p>}
             </div>
           )}
@@ -602,6 +619,13 @@ export default function WaitlistStatus() {
                       ? `${position - 1} ${t(lang, 'aheadOfYou', 'Ahead Of You')}`
                       : t(lang, 'calculating', 'Calculating...')}
                 </p>
+                {!entry.checked_in_at && Number.isFinite(holdDeadline) ? (
+                  <p className="mt-3 text-sm font-semibold text-[#86DAFF]">
+                    {t(lang, 'checkInAtDeskBy', 'Check In At The Desk By')} <time dateTime={entry.hold_expires_at}>{showVenueTime(entry.hold_expires_at, entry.venue_time_zone, lang)}</time>
+                  </p>
+                ) : (
+                  <p className="mt-3 text-sm text-[#BDD0E2]">{t(lang, 'watchForSeatCall', 'Watch This Page For Your Seat Call')}</p>
+                )}
               </div>
 
               {estWait && (
@@ -610,11 +634,7 @@ export default function WaitlistStatus() {
                   <div>
                     <p className="text-base font-semibold text-white">~{estWait} Min · {t(lang, 'estimatedWait', 'Estimated Wait')}</p>
                     <p className="text-xs text-[#BDD0E2]">{t(lang, 'weWillNotifyYou', 'We Will Notify You When Called')}</p>
-                    {entry?.hold_expires_at && !entry?.checked_in_at && (
-                      <p className="text-xs font-semibold text-[#22D3EE] mt-1">
-                        Check In By {new Date(entry.hold_expires_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} To Keep Your Place
-                      </p>
-                    )}
+
                   </div>
                 </div>
               )}
@@ -877,7 +897,7 @@ export default function WaitlistStatus() {
           {/* Join Time */}
           {entry?.created_at && (
             <p className="text-center text-xs text-[#BDD0E2]">
-              Joined At {new Date(entry.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+              Joined At {showVenueTime(entry.created_at, entry.venue_time_zone, lang)}
             </p>
           )}
 
