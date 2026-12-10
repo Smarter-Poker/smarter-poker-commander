@@ -4,6 +4,7 @@
  * POST: Create a new member (preserves supplied member_number or auto-generates PREFIX-NNNNN + qr_code)
  */
 import crypto from 'crypto';
+import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -121,7 +122,9 @@ async function handleList(req, res, staff) {
     .from('commander_members')
     .select('*', { count: 'exact' })
     .eq('venue_id', venue_id)
-    .order(sortCol, { ascending, nullsFirst: false });
+    .order(sortCol, { ascending, nullsFirst: false })
+    .order('id', { ascending: true });
+  query = filterBatchQuery(query, 'test_batch', req.query.test_data);
 
   if (status === 'suspended_banned') {
     query = query.in('membership_status', ['suspended', 'banned']);

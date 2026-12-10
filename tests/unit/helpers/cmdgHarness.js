@@ -39,6 +39,17 @@ export function resetCmdg(seed = {}) {
   const baseFrom = db.client.from;
   db.client.from = (name) => {
     const b = baseFrom(name);
+    const baseOr = b.or;
+    b.or = (expression) => {
+      const filters = expression.split(',').map(part => /^(\w+)\.ilike\.(.+)$/.exec(part));
+      if (filters.every(Boolean)) {
+        const ids = (db.tables[name] || []).filter(row =>
+          filters.some(([,field,pattern]) => likeToRegExp(pattern).test(row[field] || ''))
+        ).map(row => row.id);
+        return b.in('id', ids);
+      }
+      return baseOr.call(b, expression);
+    };
     b.ilike = (col, pattern) => {
       const re = likeToRegExp(pattern);
       return b.in(col, predicate((cell) => cell !== 'null' && cell !== 'undefined' && re.test(cell)));

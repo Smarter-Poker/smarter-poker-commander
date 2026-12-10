@@ -21,7 +21,9 @@ import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
-import { buildCloneRows, flightLinkForClone } from '../../../../src/lib/commander/tournamentClone';
+import { addDaysToKey, businessDateKey } from '../../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { buildCloneRows, flightLinkForClone, shiftStartToDay } from '../../../../src/lib/commander/tournamentClone';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -79,13 +81,8 @@ export default async function handler(req, res) {
           error: { code: 'VALIDATION_ERROR', message: 'A Valid Scheduled Start Is Required' }
         });
       }
-      const count = Math.min(12, Math.max(1, Number(req.body?.count) || 1));
-      const intervalDays = Math.min(31, Math.max(1, Number(req.body?.interval_days) || 7));
-      for (let i = 0; i < count; i++) {
-        targetDates.push(new Date(start.getTime() + i * intervalDays * 24 * 60 * 60 * 1000));
-      }
+      targetDates = [start];
     }
-    const count = targetDates.length;
     const intervalDays = Math.min(31, Math.max(1, Number(req.body?.interval_days) || 7));
     const start = targetDates[0];
 
@@ -115,6 +112,15 @@ export default async function handler(req, res) {
     // this one fell OPEN on a null or 0 venue_id.
     if (denyCrossVenue(res, staff, source)) return;
 
+    if (!dates?.length && Number(req.body?.count) > 1) {
+      const repeats = Math.min(12, Math.floor(Number(req.body.count)));
+      const zone = await fetchVenueTimeZone(getSupabase(), source.venue_id);
+      const firstDay = businessDateKey(start, zone);
+      for (let i = 1; i < repeats; i++) {
+        targetDates.push(shiftStartToDay(start, firstDay, addDaysToKey(firstDay, i * intervalDays), zone));
+      }
+    }
+    const count = targetDates.length;
     let parentEvent = null;
     if (source.is_multi_day && source.parent_tournament_id) {
       const { data: parentRow, error: parentErr } = await getSupabase()
@@ -130,6 +136,7 @@ export default async function handler(req, res) {
       name,
       flightLabel: cloneFlightLabel,
       parentEvent,
+      recurring: count > 1,
       staff,
     });
 

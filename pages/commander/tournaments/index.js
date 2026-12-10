@@ -3,7 +3,7 @@
  * List, create, launch from venue templates, clone recurring schedules, and manage tournaments
  * SmarterPoker Dark theme • Club Commander standard
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -17,6 +17,7 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession } from '../../../src/lib/commander/clientAuth';
+import TestDataFilter from '../../../src/components/commander/shared/TestDataFilter';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
@@ -24,6 +25,9 @@ import { apiData, asArray, apiFailed, readJson } from '../../../src/lib/commande
 import { businessDateKey, toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import dynamic from 'next/dynamic';
+import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
+import { tournamentStartLabel } from '../../../src/lib/commander/tournamentSchedule';
+const TournamentScheduleDialog = dynamic(() => import('../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 
 // 2026-12-07 QA sweep: only a bounty or PKO event carves a bounty out of the
 // buy-in (bountyPortionPerEntry in payout.js). A rebuy event launched with a
@@ -98,15 +102,6 @@ function formatDate(dateStr, timeZone) {
   return d.toLocaleDateString('en-US', opts);
 }
 
-function formatTime(dateStr, timeZone) {
-  if (!dateStr) return '';
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return '';
-  const opts = { hour: 'numeric', minute: '2-digit' };
-  if (timeZone) opts.timeZone = timeZone;
-  return d.toLocaleTimeString('en-US', opts);
-}
-
 function formatBuyinSummary(t) {
   const buyin = Number(t?.buyin_amount);
   const fee = Number(t?.buyin_fee) || 0;
@@ -174,12 +169,15 @@ export default function CommanderTournamentsPage() {
   const [loadError, setLoadError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState('current_future');
+  const [testData, setTestData] = useState('all');
+  const tournamentRequest = useRef(0);
   const [formatFilter, setFormatFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showCreateModal, setShowCreate] = useState(false);
   const [page, setPage] = useState(1);
 
   // Clone modal state
+  const [editSchedule, setEditSchedule] = useState(null);
   const [cloneModal, setCloneModal] = useState(null);
   const [copyDayOpen, setCopyDayOpen] = useState(false);
   const [cloneStart, setCloneStart] = useState('');
@@ -236,11 +234,14 @@ export default function CommanderTournamentsPage() {
   /* ─── Fetch all venue tournaments (unfiltered so KPI counters are always exact) ─── */
   const fetchTournaments = useCallback(async (showRefreshing = false, signal = undefined) => {
     if (!venueId) return;
+    const request = ++tournamentRequest.current;
     if (showRefreshing) setRefreshing(true);
     try {
       const params = new URLSearchParams({ venue_id: String(venueId), limit: '250', sort: 'desc' });
+      if (testData !== 'all') params.set('test_data', testData);
       const res = await commanderFetch(`/api/commander/tournaments?${params}`, signal ? { signal } : {});
       const json = await readJson(res);
+      if (signal?.aborted || request !== tournamentRequest.current) return;
       if (apiFailed(res, json)) {
         setLoadError(extractError(json, 'Could Not Load Tournaments'));
         return;
@@ -248,14 +249,16 @@ export default function CommanderTournamentsPage() {
       setLoadError(null);
       setTournaments(asArray(apiData(json).tournaments));
     } catch (err) {
-      if (err?.name === 'AbortError') return;
+      if (err?.name === 'AbortError' || request !== tournamentRequest.current) return;
       console.warn('Fetch tournaments:', err);
       setLoadError('Could Not Load Tournaments');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === tournamentRequest.current && !signal?.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [venueId]);
+  }, [venueId, testData]);
 
   /* ─── Fetch saved venue templates ─── */
   const fetchTemplates = useCallback(async (signal = undefined) => {
@@ -687,6 +690,7 @@ export default function CommanderTournamentsPage() {
               )}
             </div>
 
+            <TestDataFilter value={testData} onChange={value => { setLoading(true); setTournaments([]); setTestData(value); setPage(1); }} />
             {/* Status Filter Pills */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto', paddingBottom: 2 }}>
               <Filter size={14} style={{ color: '#93A9C0', flexShrink: 0 }} />
@@ -873,7 +877,7 @@ export default function CommanderTournamentsPage() {
                     {/* Stats grid */}
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 8 }}>
                       {[
-                        { icon: Calendar, label: isTodayEvt ? 'Today' : formatDate(t.scheduled_start, venueTz), sub: formatTime(t.scheduled_start, venueTz), color: '#BDD0E2' },
+                        { icon: Calendar, label: isTodayEvt ? 'Today' : formatDate(t.scheduled_start, venueTz), sub: tournamentStartLabel(t.scheduled_start, venueTz), color: '#BDD0E2' },
                         { icon: Users, label: `${t.current_entries || 0}${t.max_entries ? `/${t.max_entries}` : ''}`, sub: 'Entries', color: '#1981EC' },
                         { icon: DollarSign, label: `$${(prize || 0).toLocaleString()}`, sub: 'Prize Pool', color: '#31A24C' },
                         { icon: Clock, label: t.starting_chips ? `${(t.starting_chips / 1000).toFixed(0)}K` : '--', sub: startingBB > 0 ? `${startingBB} BB Start` : 'Chips', color: '#BDD0E2' },
@@ -888,6 +892,13 @@ export default function CommanderTournamentsPage() {
                       ))}
                     </div>
 
+                    {isTournamentDirector(staff) && UPCOMING_STATUSES.includes(t.status) && Date.parse(t.scheduled_start) > Date.now() && (
+                      <span role="button" tabIndex={0} className="mt-3 inline-block rounded border border-slate-600 px-3 py-1 text-sm"
+                        onClick={e => { e.stopPropagation(); setEditSchedule(t); }}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setEditSchedule(t); } }}>
+                        Edit schedule
+                      </span>
+                    )}
                     {/* Active live bar */}
                     {isActive && (
                       <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -928,6 +939,10 @@ export default function CommanderTournamentsPage() {
         @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.45; } }
       `} />
 
+      {editSchedule && String(editSchedule.venue_id) === String(venueId) && (
+        <TournamentScheduleDialog event={editSchedule} zone={venueTz} onClose={() => setEditSchedule(null)}
+          onDone={count => { setEditSchedule(null); fetchTournaments(true); broadcastChange('tournaments'); setToast({ type: 'success', text: `Updated ${count} event(s).` }); }} />
+      )}
       <CreateTournamentModal
         isOpen={showCreateModal}
         onClose={() => setShowCreate(false)}
@@ -1014,7 +1029,7 @@ export default function CommanderTournamentsPage() {
                 </div>
 
                 <div>
-                  <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>Start Date And Time</label>
+                  <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>Start Date And Time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</label>
                   <input
                     type="datetime-local"
                     value={tplLaunchForm.scheduled_start}
@@ -1182,7 +1197,7 @@ export default function CommanderTournamentsPage() {
               Copies The Full Setup Of {cloneModal.name || 'This Tournament'}
             </p>
 
-            <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>New Start Date And Time</label>
+            <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>New Start Date And Time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</label>
             <input
               type="datetime-local"
               value={cloneStart}

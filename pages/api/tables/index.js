@@ -135,6 +135,7 @@ async function handleGet(req, res, staff) {
             stakes,
             status,
             current_players,
+            test_batch:settings->>test_batch,
             max_players
           )
         `)
@@ -206,7 +207,7 @@ async function handleGet(req, res, staff) {
         if (tournamentIds.length > 0) {
           const { data: tournaments, error: tournamentsErr } = await getSupabase()
             .from('commander_tournaments')
-            .select('id, name, status, buyin_amount, buyin_fee, current_level, players_remaining, current_entries, starting_chips, tournament_type')
+            .select('id, name, status, buyin_amount, buyin_fee, current_level, players_remaining, current_entries, starting_chips, tournament_type, test_batch:settings->>test_batch')
             .in('id', tournamentIds)
             .limit(100);
           if (tournamentsErr) console.error('[tables] tournaments lookup failed:', tournamentsErr.message || tournamentsErr);

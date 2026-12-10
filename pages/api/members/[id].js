@@ -4,6 +4,7 @@
  * PUT: Update member fields (coerces empty DATE strings to null, validates status & dates)
  * DELETE: Deactivate member (soft delete -> suspended)
  */
+import { randomUUID } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import * as commanderAuth from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -141,7 +142,15 @@ async function handleGet(req, res, id, staff) {
     return res.status(404).json({ success: false, error: 'Member Not Found' });
   }
 
-  return res.status(200).json({ success: true, data: { member: memberRowFor(staff, member) } });
+  let receipts;
+  if (req.query.card_time_receipts === '1' && hasRole(staff, PAID_FIELD_ROLES)) {
+    const history = await getSupabase().from('commander_card_time_receipts')
+      .select('id,member_number,before_minutes,after_minutes,actor_name,reason,kind,reverses_id,created_at')
+      .eq('venue_id', member.venue_id).eq('member_id', id).order('created_at', { ascending: false }).limit(50);
+    if (history.error) return res.status(500).json({ success: false, error: 'Card Time History Unavailable' });
+    receipts = history.data;
+  }
+  return res.status(200).json({ success: true, data: { member: memberRowFor(staff, member), receipts } });
 }
 
 async function handleUpdate(req, res, id, existingMember, terminalStaff) {
@@ -232,13 +241,34 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     }
   }
 
-  // Optional additive time delta so concurrent edits don't stomp balances
-  if (body.time_balance_delta !== undefined) {
+  if (body.time_balance_delta !== undefined || body.reverse_receipt_id !== undefined) {
+    const reverse = body.reverse_receipt_id !== undefined;
+    const manual = body.card_action === 'manual';
+    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+    if (reverse && !isManagerActor) {
+      return res.status(403).json({ success: false, error: 'Manager Role Required To Reverse Card Time' });
+    }
     const delta = Number(body.time_balance_delta);
-    if (!Number.isFinite(delta) || Math.abs(delta) > 100000) {
+    const reason = typeof body.card_reason === 'string' ? body.card_reason.trim() : '';
+    const op = body.card_operation_id;
+    if ((reverse && (!uuid.test(body.reverse_receipt_id) || body.time_balance_delta !== undefined)) ||
+        (!reverse && (!Number.isInteger(delta) || Math.abs(delta) > 100000)) ||
+        (manual && delta <= 0) || ((manual || reverse) && (!reason || !op || Object.keys(updates).length)) ||
+        (op !== undefined && !uuid.test(op)) || reason.length > 240 || updates.time_balance_minutes !== undefined) {
       return res.status(400).json({ success: false, error: 'Invalid Time Balance Adjustment' });
     }
-    updates.time_balance_minutes = Math.max(0, Math.round((existingMember?.time_balance_minutes || 0) + delta));
+    const { data, error } = await getSupabase().rpc('commander_adjust_card_minutes', {
+      p_member: id, p_venue: existingMember.venue_id, p_delta: reverse ? null : delta,
+      p_actor: actorStaff?.id || null, p_actor_name: actorStaff?.display_name || 'Staff',
+      p_kind: reverse ? 'reversal' : manual ? 'manual' : 'adjustment', p_reason: reason || 'Card time adjustment',
+      p_operation: op || randomUUID(), p_reverses: reverse ? body.reverse_receipt_id : null, p_updates: updates,
+    });
+    if (error) {
+      if (['22023', '23505'].includes(error.code)) return res.status(409).json({ success: false, error: error.code === '23505' ? 'Card Operation Already Recorded' : error.message });
+      console.warn('Card adjustment failed:', error.code);
+      return res.status(500).json({ success: false, error: 'Card Time Adjustment Failed' });
+    }
+    return res.status(200).json({ success: true, data: { member: memberRowFor(terminalStaff, data.member), receipt: data.receipt } });
   }
 
   if (Object.keys(updates).length === 0) {

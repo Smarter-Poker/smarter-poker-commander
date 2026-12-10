@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 108,
+  "tableCount": 109,
   "tables": {
     "commander_activity_log": {
       "actor_id": "string | null",
@@ -105,6 +105,22 @@
       "user_agent": "string | null",
       "user_id": "string | null",
       "venue_id": "number | null"
+    },
+    "commander_card_time_receipts": {
+      "actor_id": "string | null",
+      "actor_name": "string | null",
+      "after_minutes": "number",
+      "before_minutes": "number",
+      "created_at": "string",
+      "id": "string",
+      "kind": "string",
+      "member_id": "string",
+      "member_number": "string | null",
+      "operation_id": "string | null",
+      "reason": "string",
+      "request_hash": "string | null",
+      "reverses_id": "string | null",
+      "venue_id": "number"
     },
     "commander_cash_transactions": {
       "amount": "number",
@@ -854,6 +870,7 @@
       "venue_id": "number"
     },
     "commander_members": {
+      "test_batch": "string | null",
       "address": "Json | null",
       "comp_balance": "number | null",
       "comp_lifetime_earned": "number | null",
@@ -2376,6 +2393,20 @@
         "p_lease_seconds"
       ]
     },
+    "commander_adjust_card_minutes": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_delta",
+        "p_updates",
+        "p_actor",
+        "p_actor_name",
+        "p_kind",
+        "p_reason",
+        "p_operation",
+        "p_reverses"
+      ]
+    },
     "commander_adjust_member_balances": {
       "params": [
         "p_member_id",
@@ -2533,6 +2564,10 @@
         "p_venue_id"
       ]
     },
+    "commander_test_batch_review": {
+      "params": ["p_venue", "p_batch", "p_operator", "p_confirm"],
+      "sourceMigration": "20261211002000_commander_test_batch_retirement.sql"
+    },
     "fn_commander_open_day": {
       "params": ["p_venue_id", "p_opening_record", "p_updated_by"],
       "sourceMigration": "20261210155200_commander_open_day_uses_atomic_desk_owner.sql"
@@ -2683,5 +2718,5 @@
       ]
     }
   },
-  "rpcCount": 43
+  "rpcCount": 44
 }

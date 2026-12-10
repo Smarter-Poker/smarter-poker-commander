@@ -25,6 +25,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -106,6 +107,7 @@ export default function MembersPage() {
   // Filters & Sorting
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
+  const [testData, setTestData] = useState('all');
   const [quickFilter, setQuickFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('');
   const [tierFilter, setTierFilter] = useState('');
@@ -155,6 +157,7 @@ export default function MembersPage() {
       sort: sortBy,
       dir: sortDir,
     });
+    if (testData !== 'all') params.set('test_data', testData);
     if (search) params.set('search', search);
 
     // Quick chip filters
@@ -171,7 +174,7 @@ export default function MembersPage() {
     if (tierFilter) params.set('tier', tierFilter);
 
     return params;
-  }, [venueId, page, sortBy, sortDir, search, quickFilter, statusFilter, tierFilter]);
+  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, statusFilter, tierFilter]);
 
   const membersKey = venueId ? `/api/commander/members?${buildMembersParams().toString()}` : null;
 
@@ -358,14 +361,23 @@ export default function MembersPage() {
     if (!venueId || exporting) return;
     setExporting(true);
     try {
-      const params = buildMembersParams({ page: 1, limit: 500 });
-      const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: extractErrText(json, 'Export Failed') });
-        return;
+      const list = [];
+      const pageSize = 500;
+      let expectedTotal;
+      for (let exportPage = 1; ; exportPage += 1) {
+        const params = buildMembersParams({ page: exportPage, limit: pageSize });
+        const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
+        const json = await readJson(res);
+        if (!res.ok || !json?.success) {
+          setToast({ type: 'error', text: extractErrText(json, 'Export Failed') });
+          return;
+        }
+        const payload = apiData(json);
+        const rows = asArray(payload.members);
+        if (exportPage === 1) expectedTotal = payload.total;
+        list.push(...rows);
+        if (rows.length < pageSize || list.length >= expectedTotal) break;
       }
-      const list = asArray(apiData(json).members);
       if (list.length === 0) {
         setToast({ type: 'error', text: 'No Members To Export' });
         return;
@@ -501,6 +513,7 @@ export default function MembersPage() {
 
               {/* Quick Status Filter Chips */}
               <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Quick Member Filters">
+                <TestDataFilter value={testData} onChange={value => { setTestData(value); setPage(1); }} />
                 {QUICK_CHIPS.map((chip) => {
                   const active = quickFilter === chip.id;
                   const isAlertChip = chip.id === 'suspended_banned' || chip.id === 'expired';
