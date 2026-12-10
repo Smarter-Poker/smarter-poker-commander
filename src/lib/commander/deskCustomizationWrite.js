@@ -1,65 +1,116 @@
 /**
- * Conditional write of commander_venue_settings.desk_customization
- * (2026-12-10, lane CMD-C).
+ * The one way Commander writes commander_venue_settings.desk_customization
+ * (2026-12-10, lanes CMD-C and CMD-RPC).
  *
- * Chip fill tickets, the vault, player markers, drop reconciliations and the
- * jackpot pool ledger all live inside ONE jsonb value, and each route read
- * it, changed its own part and upserted the whole value back. Two saves at
- * the same moment both started from the same copy, so the second write
- * silently erased the first: a marker that was issued, a repayment that was
- * taken or a fill that was signed could vanish with no error anywhere.
+ * Chip fill tickets, the vault, player markers, drop reconciliations, the
+ * jackpot pool ledger, display takeovers, push subscriptions, the device
+ * credential version and more all live inside ONE jsonb value. Each route used
+ * to read the whole value, change its own part and write the whole value back.
+ * Two saves at the same moment both started from the same copy, so the second
+ * write silently erased the first: a marker that was issued, a fill that was
+ * signed or a credential version that was raised could vanish with no error.
  *
- * The write here only applies to the value that was read: the row's
- * updated_at is the version (every writer of this value stamps it), and the
- * update matches zero rows when it has moved. The caller answers 409 and
- * writes nothing, the way promotions add_drop and the drawing route do.
- * commander_venue_settings has no trigger (catalog read 2026-12-10), so the
- * stamp is whatever the writer sets: this helper always sets a new one.
+ * Every write now goes through public.fn_commander_desk_patch (Club Arena
+ * migration 20261210071232): under the room row's lock it sets, or for a null
+ * value removes, ONE top-level or second-level key and stamps a new
+ * updated_at, in one transaction. Every other key is whatever was committed
+ * last, so two routes that change different keys can no longer erase each
+ * other.
+ *
+ *  - setDeskKey: the route sets a key outright (a config it was sent, a flag).
+ *    No version is compared.
+ *  - patchDeskKeyIfUnchanged: the route computed the new value from the old one
+ *    (appended to a list, added to a balance, advanced a ticket). The patch is
+ *    applied only to the version that was read (updated_at); otherwise nothing
+ *    is written and the caller answers 409 with DESK_CONFLICT_BODY.
+ *
+ * Both answer { ok: true, updated_at } | { conflict: true } | { error }.
+ * The function is executable by the service role only; routes call it after
+ * their own staff and venue checks.
  */
 
 export const DESK_VERSION_COLUMNS = 'desk_customization, updated_at';
-
-function nextStamp(previous, nowIso) {
-  const now = new Date(nowIso || Date.now());
-  const prevMs = previous ? new Date(previous).getTime() : NaN;
-  // The stamp IS the version, so it must change on every write.
-  if (Number.isFinite(prevMs) && now.getTime() <= prevMs) return new Date(prevMs + 1).toISOString();
-  return now.toISOString();
-}
-
-/**
- * @param readRow the row as read with DESK_VERSION_COLUMNS, or null when the
- *                room had no settings row.
- * @returns {{ ok: true, updated_at: string } | { conflict: true } | { error: object }}
- */
-export async function writeDeskCustomizationIfUnchanged(supabase, { venueId, readRow, nextDesk, updatedBy = null, nowIso = null }) {
-  const stamp = nextStamp(readRow?.updated_at || null, nowIso);
-
-  if (!readRow) {
-    const { data, error } = await supabase
-      .from('commander_venue_settings')
-      .insert({ venue_id: venueId, desk_customization: nextDesk, updated_at: stamp, updated_by: updatedBy })
-      .select('venue_id')
-      .maybeSingle();
-    if (error) {
-      if (String(error.code) === '23505') return { conflict: true };
-      return { error };
-    }
-    return data ? { ok: true, updated_at: stamp } : { conflict: true };
-  }
-
-  let query = supabase
-    .from('commander_venue_settings')
-    .update({ desk_customization: nextDesk, updated_at: stamp, updated_by: updatedBy })
-    .eq('venue_id', venueId);
-  query = readRow.updated_at ? query.eq('updated_at', readRow.updated_at) : query.is('updated_at', null);
-  const { data, error } = await query.select('venue_id').maybeSingle();
-  if (error) return { error };
-  return data ? { ok: true, updated_at: stamp } : { conflict: true };
-}
 
 export const DESK_CONFLICT_BODY = {
   success: false,
   code: 'DESK_CHANGED',
   error: 'Another Change Was Saved At The Same Time. Nothing Was Recorded, Please Try Again',
 };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalisePath(path) {
+  const list = Array.isArray(path) ? path : [path];
+  if (list.length < 1 || list.length > 2) throw new Error('deskCustomizationWrite: a path names one or two keys');
+  for (const k of list) {
+    if (typeof k !== 'string' || !k) throw new Error('deskCustomizationWrite: every path key is a non-empty string');
+  }
+  return list;
+}
+
+function venueIdOf(venueId) {
+  const n = Number(venueId);
+  return Number.isSafeInteger(n) ? n : venueId;
+}
+
+async function callPatch(supabase, { venueId, path, value, expectedUpdatedAt, updatedBy }) {
+  const { data, error } = await supabase.rpc('fn_commander_desk_patch', {
+    p_venue_id: venueIdOf(venueId),
+    p_path: normalisePath(path),
+    // undefined is "remove the key" to the function as well (SQL NULL).
+    p_value: value === undefined ? null : value,
+    p_expected_updated_at: expectedUpdatedAt || null,
+    p_updated_by: typeof updatedBy === 'string' && UUID_RE.test(updatedBy) ? updatedBy : null,
+  });
+  if (error) return { error };
+  if (data && data.ok === true) return { ok: true, updated_at: data.updated_at || null };
+  if (data && data.reason === 'desk_changed') return { conflict: true };
+  return { error: { message: `fn_commander_desk_patch refused: ${data && data.reason ? data.reason : 'no answer'}` } };
+}
+
+/** Set (null or undefined: remove) one key outright. */
+export async function setDeskKey(supabase, { venueId, path, value, updatedBy = null }) {
+  return callPatch(supabase, { venueId, path, value, expectedUpdatedAt: null, updatedBy });
+}
+
+function valueAt(desk, path) {
+  let cur = desk;
+  for (const k of path) {
+    if (!cur || typeof cur !== 'object') return undefined;
+    cur = cur[k];
+  }
+  return cur;
+}
+
+/**
+ * Patch one key only onto the version that was read.
+ *
+ * @param readRow the row as read with DESK_VERSION_COLUMNS, or null when the
+ *                room had no settings row. With no row there is no version to
+ *                compare, so the row is created empty first and the patch is
+ *                made against that row's version, provided the key the caller
+ *                computed from is still absent in it.
+ */
+export async function patchDeskKeyIfUnchanged(supabase, { venueId, readRow, path, value, updatedBy = null }) {
+  const keys = normalisePath(path);
+  let expected = readRow ? readRow.updated_at || null : null;
+
+  if (!readRow) {
+    const { error: insErr } = await supabase
+      .from('commander_venue_settings')
+      .insert({ venue_id: venueIdOf(venueId), desk_customization: {}, updated_at: new Date().toISOString() });
+    if (insErr && String(insErr.code) !== '23505') return { error: insErr };
+    const { data: fresh, error: readErr } = await supabase
+      .from('commander_venue_settings')
+      .select(DESK_VERSION_COLUMNS)
+      .eq('venue_id', venueId)
+      .maybeSingle();
+    if (readErr) return { error: readErr };
+    if (!fresh) return { conflict: true };
+    const there = valueAt(fresh.desk_customization, keys);
+    if (there !== undefined && there !== null) return { conflict: true };
+    expected = fresh.updated_at || null;
+  }
+
+  return callPatch(supabase, { venueId, path: keys, value, expectedUpdatedAt: expected, updatedBy });
+}

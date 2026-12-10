@@ -18,6 +18,7 @@ import { pickIncomingDealer } from '../../src/lib/commander/dealerString';
 import { isSettableStaffPin, isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../src/lib/commander/staffPinRules';
 import { buildStaffActivityRow } from '../../src/lib/commander/staffAudit';
 import { isSeedListing, SEED_DEALER_LISTING_IDS, SEED_EQUIPMENT_LISTING_IDS } from '../../src/lib/commander/marketplaceSeed';
+import { deskPatch } from './helpers/cmdRpcHarness';
 
 const read = (p) => fs.readFileSync(p, 'utf8');
 
@@ -69,7 +70,14 @@ function q(table) {
   return chain;
 }
 let currentStaff = null;
-vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({ from: q, rpc: async () => ({ data: null, error: null }) }) }));
+// desk_customization keys are written through fn_commander_desk_patch since
+// 2026-12-10 (lane CMD-RPC); the stand-in patches db.row as the database would.
+vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({
+  from: q,
+  rpc: async (fn, args) => (fn === 'fn_commander_desk_patch'
+    ? { data: deskPatch({ tables: { commander_venue_settings: [db.row] } }, args), error: null }
+    : { data: null, error: null }),
+}) }));
 vi.mock('../../src/lib/commander/auth', () => ({
   guardStaff: async () => currentStaff,
   guardManager: async (req, res) => {
@@ -132,7 +140,8 @@ describe('D-4 settings GET by role, A9/A11 interest list', () => {
     const res = mockRes();
     await handler({ method: 'PUT', headers: {}, body: { desk_customization: { gameTypes: ['NLH 1/3', 'PLO 1/2'], headerColor: '#EF4444' } } }, res);
     expect(res.statusCode).toBe(200);
-    const saved = db.upserts.at(-1).desk_customization;
+    const saved = db.row.desk_customization;
+    expect(db.upserts.at(-1).desk_customization).toBeUndefined();
     expect(saved.gameTypes).toEqual(['NLH 1/3', 'PLO 1/2']);
     expect(saved.headerColor).toBe('#1981EC');
     expect(saved.tc_config.vault_state).toEqual({ cash: 5000 });
@@ -156,7 +165,7 @@ describe('D-4 settings GET by role, A9/A11 interest list', () => {
     const res = mockRes();
     await handler({ method: 'PUT', headers: {}, body: { game_rate_overrides: { 'PLO 2/5': { time_rate: 15, comp_rate: 2 } } } }, res);
     expect(res.statusCode).toBe(200);
-    const saved = db.upserts.at(-1).desk_customization.tc_config.game_rate_overrides;
+    const saved = db.row.desk_customization.tc_config.game_rate_overrides;
     expect(saved).toHaveLength(1);
     expect(saved[0]).toMatchObject({ game: 'PLO', stakes: '2/5', time_rate: 15, comp_rate: 2 });
   });

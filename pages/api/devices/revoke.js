@@ -11,6 +11,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const MAX_DEVICES_PER_VENUE = 150;
 
@@ -59,7 +60,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const { data: settingsRow, error: readErr } = await supabase
       .from('commander_venue_settings')
-      .select('venue_id, desk_customization')
+      .select('venue_id, desk_customization, updated_at')
       .eq('venue_id', venueId)
       .maybeSingle();
 
@@ -173,22 +174,22 @@ export default async function handler(req, res) {
       });
     }
 
-    const { error: saveErr } = await supabase
-      .from('commander_venue_settings')
-      .upsert(
-        {
-          venue_id: venueId,
-          desk_customization: {
-            ...desk,
-            tc_config: {
-              ...tcConfig,
-              device_registry: nextDevices,
-            },
-          },
-          updated_at: nowIso,
-        },
-        { onConflict: 'venue_id' }
-      );
+    // 2026-12-10 (lane CMD-RPC): the registry was changed on the copy read,
+    // so it is patched onto that version only (409 when another save landed in
+    // between). The device credential version and the rest of
+    // desk_customization are no longer rewritten by this save.
+    const deskSave = await patchDeskKeyIfUnchanged(supabase, {
+      venueId,
+      readRow: settingsRow || null,
+      path: ['tc_config', 'device_registry'],
+      value: nextDevices,
+      updatedBy: null,
+    });
+    if (deskSave.conflict) {
+      timer.flush();
+      return res.status(409).json(DESK_CONFLICT_BODY);
+    }
+    const saveErr = deskSave.error || null;
 
     if (saveErr) {
       timer.flush();

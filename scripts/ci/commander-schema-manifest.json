@@ -2506,6 +2506,22 @@
         "p_session_id"
       ]
     },
+    "fn_commander_desk_patch": {
+      "params": [
+        "p_expected_updated_at",
+        "p_path",
+        "p_updated_by",
+        "p_value",
+        "p_venue_id"
+      ]
+    },
+    "fn_commander_record_tournament_payouts": {
+      "params": [
+        "p_ceiling",
+        "p_rows",
+        "p_tournament_id"
+      ]
+    },
     "fn_rate_limit_blocked": {
       "params": [
         "p_identifier",
@@ -2645,5 +2661,5 @@
       ]
     }
   },
-  "rpcCount": 39
+  "rpcCount": 41
 }

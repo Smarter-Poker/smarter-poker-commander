@@ -17,6 +17,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { isBrowserPushEndpoint } from '../../../src/lib/commander/pushEndpoint';
+import { DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_SUBSCRIPTIONS_PER_VENUE = 500;
@@ -176,7 +177,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: settingsErr } = await supabase
       .from('commander_venue_settings')
-      .select('venue_id, desk_customization')
+      .select('venue_id, desk_customization, updated_at')
       .eq('venue_id', authorizedVenueId)
       .maybeSingle();
 
@@ -218,24 +219,18 @@ export default async function handler(req, res) {
       nextSubs = trimSubscriptions([record, ...existingSubs.filter((s) => s?.endpoint_hash !== endpointHash)]);
     }
 
-    const nextDesk = {
-      ...desk,
-      tc_config: {
-        ...tcConfig,
-        push_subscriptions: nextSubs,
-      },
-    };
-
-    const { error: saveErr } = await supabase
-      .from('commander_venue_settings')
-      .upsert(
-        {
-          venue_id: authorizedVenueId,
-          desk_customization: nextDesk,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'venue_id' }
-      );
+    // 2026-12-10 (lane CMD-RPC): one key, patched under the row lock onto the
+    // version read (the new value was computed from it; 409 when another save
+    // landed in between). The rest of desk_customization is not rewritten.
+    const deskSave = await patchDeskKeyIfUnchanged(supabase, {
+      venueId: authorizedVenueId,
+      readRow: settingsRow || null,
+      path: ['tc_config', 'push_subscriptions'],
+      value: nextSubs,
+      updatedBy: null,
+    });
+    if (deskSave.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
+    const saveErr = deskSave.error || null;
 
     if (saveErr) {
       timer.flush();

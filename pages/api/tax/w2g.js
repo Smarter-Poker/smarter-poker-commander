@@ -16,6 +16,7 @@ import { businessDateKey, isDateKey, yearOfKey } from '../../../src/lib/commande
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 
 let _supabase = null;
 function getSupabase() {
@@ -380,23 +381,19 @@ async function generateW2G(req, res, staff) {
 
     // Persist payer EIN / legal business name into venue settings JSONB if requested
     if (save_payer_info && (resolvedPayerEin || resolvedPayerName || resolvedPayerAddress)) {
-      const nextCustomization = {
-        ...(settingsRes.data?.desk_customization && typeof settingsRes.data.desk_customization === 'object'
-          ? settingsRes.data.desk_customization
-          : {}),
-        tax_payer: {
+      // 2026-12-10 (lane CMD-RPC): only tax_payer is set, under the row lock
+      // (fn_commander_desk_patch); the rest of desk_customization is not
+      // rewritten from the copy read above.
+      const { error: savePayerErr } = await setDeskKey(getSupabase(), {
+        venueId: event.venue_id,
+        path: ['tax_payer'],
+        value: {
           payer_name: resolvedPayerName,
           payer_ein: resolvedPayerEin,
           payer_address: resolvedPayerAddress,
         },
-      };
-      const { error: savePayerErr } = await getSupabase()
-        .from('commander_venue_settings')
-        .upsert({
-          venue_id: event.venue_id,
-          desk_customization: nextCustomization,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'venue_id' });
+        updatedBy: null,
+      });
       if (savePayerErr) throw savePayerErr;
     }
 

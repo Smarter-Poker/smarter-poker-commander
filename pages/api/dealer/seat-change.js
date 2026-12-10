@@ -29,6 +29,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 let _supabase = null;
 function getSupabase() {
@@ -141,7 +142,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: fetchErr } = await supabase
       .from('commander_venue_settings')
-      .select('venue_id, desk_customization')
+      .select('venue_id, desk_customization, updated_at')
       .eq('venue_id', venueId)
       .maybeSingle();
 
@@ -171,26 +172,19 @@ export default async function handler(req, res) {
     }
 
     const nextList = [...existingList.slice(-199), entry];
-    const nextDesk = {
-      ...desk,
-      tc_config: {
-        ...tcConfig,
-        table_changes: nextList,
-      },
-    };
-
-    if (settingsRow) {
-      const { error: updErr } = await supabase
-        .from('commander_venue_settings')
-        .update({ desk_customization: nextDesk, updated_at: new Date().toISOString() })
-        .eq('venue_id', venueId);
-      if (updErr) throw updErr;
-    } else {
-      const { error: insErr } = await supabase
-        .from('commander_venue_settings')
-        .insert({ venue_id: venueId, desk_customization: nextDesk });
-      if (insErr) throw insErr;
-    }
+    // 2026-12-10 (lane CMD-RPC): the queue was appended to on the copy read,
+    // so it is patched onto that version only (409 when another save landed in
+    // between, the floor's table-change route writes the same queue), and
+    // nothing else in desk_customization is rewritten.
+    const deskSave = await patchDeskKeyIfUnchanged(supabase, {
+      venueId,
+      readRow: settingsRow || null,
+      path: ['tc_config', 'table_changes'],
+      value: nextList,
+      updatedBy: null,
+    });
+    if (deskSave.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
+    if (deskSave.error) throw deskSave.error;
 
     try {
       noteWrite(await supabase.from('commander_audit_logs').insert({

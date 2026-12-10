@@ -23,6 +23,7 @@ import {
   toVenueIdInt,
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const VALID_ACTIONS = ['deposit', 'withdraw', 'close'];
 const MIN_BOX_AMOUNT = 0.01;
@@ -136,7 +137,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: fetchErr } = await supabase
       .from('commander_venue_settings')
-      .select('desk_customization')
+      .select(DESK_VERSION_COLUMNS)
       .eq('venue_id', venue_id)
       .maybeSingle();
 
@@ -373,25 +374,18 @@ export default async function handler(req, res) {
       });
     }
 
-    const nextDesk = {
-      ...currentDesk,
-      tc_config: {
-        ...currentTcConfig,
-        player_boxes: nextBoxes,
-      },
-    };
-
-    const { error: upsertErr } = await supabase
-      .from('commander_venue_settings')
-      .upsert(
-        {
-          venue_id,
-          desk_customization: nextDesk,
-          updated_at: nowIso,
-          updated_by: staff.id || null,
-        },
-        { onConflict: 'venue_id' }
-      );
+    // 2026-12-10 (lane CMD-RPC): one key, patched under the row lock onto the
+    // version read (the new value was computed from it; 409 when another save
+    // landed in between). The rest of desk_customization is not rewritten.
+    const deskSave = await patchDeskKeyIfUnchanged(supabase, {
+      venueId: venue_id,
+      readRow: settingsRow || null,
+      path: ['tc_config', 'player_boxes'],
+      value: nextBoxes,
+      updatedBy: staff.id || null,
+    });
+    if (deskSave.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
+    const upsertErr = deskSave.error || null;
 
     if (upsertErr) {
       console.warn('Player boxes upsert error:', upsertErr);

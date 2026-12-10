@@ -228,10 +228,6 @@ describe('Wave T.1 — End-to-End WebPush Delivery', () => {
               },
               error: null,
             }),
-            update(payload) {
-              updatedDeskPayloads.push(payload);
-              return { eq: async () => ({ error: null }) };
-            },
           };
         }
         return {
@@ -239,6 +235,13 @@ describe('Wave T.1 — End-to-End WebPush Delivery', () => {
           eq() { return this; },
           limit: async () => ({ data: [], error: null }),
         };
+      },
+      // The prune patches only tc_config.push_subscriptions through
+      // fn_commander_desk_patch (2026-12-10, lane CMD-RPC).
+      rpc: async (fn, args) => {
+        if (fn !== 'fn_commander_desk_patch') return { data: null, error: null };
+        updatedDeskPayloads.push(args);
+        return { data: { ok: true, updated_at: '2026-12-10T18:00:01.000Z' }, error: null };
       },
     };
 
@@ -263,7 +266,8 @@ describe('Wave T.1 — End-to-End WebPush Delivery', () => {
     expect(result.expired_removed).toBe(1);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(updatedDeskPayloads.length).toBe(1);
-    const remaining = updatedDeskPayloads[0].desk_customization.tc_config.push_subscriptions;
+    expect(updatedDeskPayloads[0].p_path).toEqual(['tc_config', 'push_subscriptions']);
+    const remaining = updatedDeskPayloads[0].p_value;
     expect(remaining.map((s) => s.endpoint_hash)).toEqual(['h-live']);
   });
 

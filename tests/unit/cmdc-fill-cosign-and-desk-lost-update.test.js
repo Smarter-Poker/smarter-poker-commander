@@ -16,6 +16,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { raceOnRead } from './helpers/cmdcHarness';
+import { installDeskPatch } from './helpers/cmdRpcHarness';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -61,6 +62,7 @@ function seed(tcConfig = {}) {
   });
   db.uniqueKeys = { commander_venue_settings: ['venue_id'] };
   installPinLimiter(db);
+  installDeskPatch(db);
   return db;
 }
 

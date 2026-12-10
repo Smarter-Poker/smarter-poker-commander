@@ -14,6 +14,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const VALID_CYCLES = ['daily', 'weekly', 'monthly', 'yearly'];
 const CYCLE_META = {
@@ -297,7 +298,7 @@ export default async function handler(req, res) {
         .maybeSingle(),
       supabase
         .from('commander_venue_settings')
-        .select('desk_customization')
+        .select(DESK_VERSION_COLUMNS)
         .eq('venue_id', venueId)
         .maybeSingle(),
     ]);
@@ -342,28 +343,18 @@ export default async function handler(req, res) {
       updated_by: staff.id || null,
     };
 
-    const nextDesk = {
-      ...currentDesk,
-      tc_config: {
-        ...currentTcConfig,
-        membership_auto_renew: {
-          ...currentMap,
-          [planId]: persistedEntry,
-        },
-      },
-    };
-
-    const { error: upsertErr } = await supabase
-      .from('commander_venue_settings')
-      .upsert(
-        {
-          venue_id: venueId,
-          desk_customization: nextDesk,
-          updated_at: nowIso,
-          updated_by: staff.id || null,
-        },
-        { onConflict: 'venue_id' }
-      );
+    // 2026-12-10 (lane CMD-RPC): the plan map was merged from the copy read,
+    // so it is patched onto that version only (409 when another save landed in
+    // between), and nothing else in desk_customization is rewritten.
+    const deskSave = await patchDeskKeyIfUnchanged(supabase, {
+      venueId,
+      readRow: settingsRes.data || null,
+      path: ['tc_config', 'membership_auto_renew'],
+      value: { ...currentMap, [planId]: persistedEntry },
+      updatedBy: staff.id || null,
+    });
+    if (deskSave.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
+    const upsertErr = deskSave.error || null;
 
     if (upsertErr) {
       console.warn('[AutoRenew] Settings upsert error:', upsertErr.message || upsertErr);

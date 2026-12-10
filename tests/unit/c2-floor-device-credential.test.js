@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { makeRes, makeDb, filterValue, staffRows } from '../helpers/c2Harness';
+import { deskPatch } from './helpers/cmdRpcHarness';
 
 process.env.COMMANDER_STAFF_SESSION_SECRET = 'c2-test-staff-session-secret';
 // The server client refuses to run without its service key (never the anon key), so the tests name one.
@@ -252,14 +253,16 @@ describe('POST / DELETE /api/dealer/device-token', () => {
     expect(dealer.statusCode).toBe(403);
     expect(db.writes('commander_venue_settings')).toHaveLength(0);
 
-    let stored = { other_setting: true, tc_config: { device_registry: [{ device_id: 'd1' }], device_credential_version: 4 } };
-    db.on('commander_venue_settings', (calls, op) => {
-      if (op === 'upsert') { stored = calls[0][1].desk_customization; return { data: null, error: null }; }
-      return { data: { venue_id: ROOM_A, desk_customization: stored }, error: null };
-    });
+    // The version is raised through fn_commander_desk_patch (2026-12-10, lane
+    // CMD-RPC): one key under the row lock, onto the version read.
+    const room = { tables: { commander_venue_settings: [{ venue_id: ROOM_A, updated_at: '2026-12-10T18:00:00.000Z',
+      desk_customization: { other_setting: true, tc_config: { device_registry: [{ device_id: 'd1' }], device_credential_version: 4 } } }] } };
+    db.on('commander_venue_settings', () => ({ data: { ...room.tables.commander_venue_settings[0] }, error: null }));
+    db.rpcHandler = (fn, params) => (fn === 'fn_commander_desk_patch' ? { data: deskPatch(room, params), error: null } : { data: null, error: null });
     const res = await call('DELETE', { headers: { 'x-staff-session': staffHeader(MANAGER_A) } });
     expect(res.statusCode).toBe(200);
     expect(res.body.data.version).toBe(5);
+    const stored = room.tables.commander_venue_settings[0].desk_customization;
     expect(stored.tc_config.device_credential_version).toBe(5);
     // The rest of the settings document is carried over untouched.
     expect(stored.other_setting).toBe(true);

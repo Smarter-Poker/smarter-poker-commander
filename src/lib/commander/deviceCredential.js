@@ -33,6 +33,7 @@
  */
 import crypto from 'crypto';
 import { deriveSessionSubkey, verifyStaffSession } from './auth';
+import { patchDeskKeyIfUnchanged } from './deskCustomizationWrite';
 
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 export const DEVICE_CREDENTIAL_TTL_MS = 180 * 24 * 60 * 60 * 1000;
@@ -146,7 +147,7 @@ export async function readDeviceCredentialVersion(supabase, venueId) {
   try {
     const { data, error } = await supabase
       .from('commander_venue_settings')
-      .select('venue_id, desk_customization')
+      .select('venue_id, desk_customization, updated_at')
       .eq('venue_id', venueId)
       .maybeSingle();
     if (error) return { error };
@@ -158,8 +159,8 @@ export async function readDeviceCredentialVersion(supabase, venueId) {
 
 /**
  * Raise a room's credential version by one, refusing every credential issued
- * before. Read, write, then read back: the value is reported as raised only
- * when the store shows it (other routes rewrite the same JSON document).
+ * before. Read, patch the one key onto the version read, then read back: the
+ * value is reported as raised only when the store shows it.
  * Returns { version } or { error }.
  */
 export async function raiseDeviceCredentialVersion(supabase, venueId) {
@@ -167,21 +168,18 @@ export async function raiseDeviceCredentialVersion(supabase, venueId) {
     const current = await readDeviceCredentialVersion(supabase, venueId);
     if (current.error) return { error: current.error };
     const next = current.version + 1;
-    const desk = current.row?.desk_customization && typeof current.row.desk_customization === 'object'
-      ? current.row.desk_customization
-      : {};
-    const tcConfig = desk.tc_config && typeof desk.tc_config === 'object' ? desk.tc_config : {};
-    const { error: saveErr } = await supabase
-      .from('commander_venue_settings')
-      .upsert(
-        {
-          venue_id: venueId,
-          desk_customization: { ...desk, tc_config: { ...tcConfig, device_credential_version: next } },
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'venue_id' }
-      );
-    if (saveErr) return { error: saveErr };
+    // 2026-12-10 (lane CMD-RPC): only this key, under the row lock, and only
+    // onto the version read (the new number is the old one plus one). An
+    // unrelated save of desk_customization can no longer lower it again, and
+    // a save that landed in between is retried from a fresh read.
+    const saved = await patchDeskKeyIfUnchanged(supabase, {
+      venueId,
+      readRow: current.row,
+      path: ['tc_config', 'device_credential_version'],
+      value: next,
+    });
+    if (saved.conflict) continue;
+    if (saved.error) return { error: saved.error };
     const after = await readDeviceCredentialVersion(supabase, venueId);
     if (after.error) return { error: after.error };
     if (after.version >= next) return { version: after.version };

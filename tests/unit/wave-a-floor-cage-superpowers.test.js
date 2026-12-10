@@ -402,14 +402,7 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
 
     mockState.fromImpl = (table) => {
       if (table === 'commander_venue_settings') {
-        return makeQueryChain((calls) => {
-          const ups = calls.find((c) => c[0] === 'upsert');
-          if (ups) {
-            storedBoxes = ups[1].desk_customization.tc_config.player_boxes;
-            return { data: ups[1], error: null };
-          }
-          return { data: { desk_customization: { tc_config: { player_boxes: storedBoxes } } }, error: null };
-        });
+        return makeQueryChain(() => ({ data: { desk_customization: { tc_config: { player_boxes: storedBoxes } } }, error: null }));
       }
       if (table === 'commander_activity_log') {
         return makeQueryChain((calls) => {
@@ -419,6 +412,14 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
         });
       }
       return makeQueryChain({ data: null, error: null });
+    };
+    // The boxes are written through fn_commander_desk_patch (2026-12-10, lane
+    // CMD-RPC): only tc_config.player_boxes, under the row lock.
+    mockState.rpcImpl = (name, args) => {
+      if (name !== 'fn_commander_desk_patch') return { data: null, error: null };
+      expect(args.p_path).toEqual(['tc_config', 'player_boxes']);
+      storedBoxes = args.p_value;
+      return { data: { ok: true, updated_at: new Date().toISOString() }, error: null };
     };
 
     // Deposit $5,000 into Box #12
@@ -451,6 +452,7 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     expect(wd.res.body.data.box.balance).toBe(3000);
     expect(wd.res.body.data.box.history).toHaveLength(2);
     expect(wd.res.body.data.total_vault_balance).toBe(3000);
+    mockState.rpcImpl = null;
   });
 
   it('POST /api/time-billing/sessions/[id]/stop awards idempotent auto-comps when auto_comp_rate > 0', async () => {

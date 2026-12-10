@@ -856,18 +856,31 @@ export function payoutCeilingFor(tournament, entries) {
 }
 
 /**
- * `changes` maps entry id to the payout amount this request would record.
- * Returns true when it has answered (refused); false to carry on. A pool that
- * cannot be read is a refusal (503), never a pass.
+ * RECORD PAYOUTS UNDER ONE LOCK (2026-12-10, lane CMD-RPC).
+ *
+ * The check above used to read the recorded total, compare it with the
+ * ceiling and then write the rows in separate requests, so two saves for the
+ * same tournament at the same moment both read the total before either wrote,
+ * both passed, and together recorded more than the pool. Every payout write
+ * now goes through public.fn_commander_record_tournament_payouts (Club Arena
+ * migration 20261210071238): under a per-tournament lock it re-reads the
+ * recorded total, refuses a rise above the ceiling, and writes all the rows or
+ * none. The ceiling stays payoutCeilingFor, computed here from the tournament
+ * and its entries: one prize-pool definition.
+ *
+ * `rows` are [{ entry_id, payout_amount, payout_position?, finish_position?,
+ * status? }]. Returns { entries } (the written rows) or { refused: { status,
+ * body } } with nothing written. A pool that cannot be read is a refusal
+ * (503), never a pass. A database error throws.
  */
-async function refuseIfOverPrizePool(res, tournamentId, changes) {
+export async function recordPayoutsLocked(supabase, tournamentId, rows) {
   const [poolRes, entriesRes] = await Promise.all([
-    getSupabase()
+    supabase
       .from('commander_tournaments')
       .select(PAYOUT_POOL_COLUMNS)
       .eq('id', tournamentId)
       .maybeSingle(),
-    getSupabase()
+    supabase
       .from('commander_tournament_entries')
       .select('id, status, rebuy_count, addon_taken, payout_amount')
       .eq('tournament_id', tournamentId)
@@ -879,43 +892,62 @@ async function refuseIfOverPrizePool(res, tournamentId, changes) {
       tournament: poolRes.error?.message || null,
       entries: entriesRes.error?.message || null
     });
-    res.status(503).json({
+    return { refused: { status: 503, body: {
       success: false,
       error: { code: 'PRIZE_POOL_CHECK_UNAVAILABLE', message: 'Could Not Read The Prize Pool, Try Again' }
-    });
-    return true;
+    } } };
   }
+  const ceiling = payoutCeilingFor(poolRes.data, entriesRes.data || []);
 
-  const entries = entriesRes.data || [];
-  const live = entries.filter(e => e.status !== 'cancelled');
-  const money = (v) => Math.max(0, Number(v) || 0);
-  const before = live.reduce((sum, e) => sum + money(e.payout_amount), 0);
-  const liveIds = new Set(live.map(e => String(e.id)));
-  let after = 0;
-  for (const e of live) {
-    const key = String(e.id);
-    after += changes.has(key) ? money(changes.get(key)) : money(e.payout_amount);
-  }
-  // A payout written onto a cancelled entry brings it back as a finisher, so
-  // it counts towards the total as well.
-  for (const [key, amount] of changes) {
-    if (!liveIds.has(key)) after += money(amount);
-  }
-
-  if (after <= before + PAYOUT_CEILING_EPSILON) return false;
-  const ceiling = payoutCeilingFor(poolRes.data, entries);
-  if (after <= ceiling + PAYOUT_CEILING_EPSILON) return false;
-
-  res.status(400).json({
-    success: false,
-    error: {
-      code: 'PAYOUTS_EXCEED_PRIZE_POOL',
-      message: `Recorded Payouts Of ${after.toLocaleString()} Would Exceed The Prize Pool Of ${ceiling.toLocaleString()}. A Manager Can Raise The Prize Pool Or The Guarantee First.`,
-      prize_pool: ceiling,
-      recorded_total: Math.round((after + Number.EPSILON) * 100) / 100
-    }
+  const { data, error } = await supabase.rpc('fn_commander_record_tournament_payouts', {
+    p_tournament_id: tournamentId,
+    p_rows: rows,
+    p_ceiling: ceiling
   });
-  return true;
+  if (error) throw error;
+  if (data && data.ok === true) return { entries: Array.isArray(data.entries) ? data.entries : [] };
+
+  const reason = data && data.reason ? data.reason : 'no_answer';
+  if (reason === 'payouts_exceed_prize_pool') {
+    const recorded = Math.round(((Number(data.recorded_total) || 0) + Number.EPSILON) * 100) / 100;
+    const limit = Number(data.ceiling ?? ceiling) || 0;
+    return { refused: { status: 400, body: {
+      success: false,
+      error: {
+        code: 'PAYOUTS_EXCEED_PRIZE_POOL',
+        message: `Recorded Payouts Of ${recorded.toLocaleString()} Would Exceed The Prize Pool Of ${limit.toLocaleString()}. A Manager Can Raise The Prize Pool Or The Guarantee First.`,
+        prize_pool: limit,
+        recorded_total: recorded
+      }
+    } } };
+  }
+  if (reason === 'tournament_not_found') {
+    return { refused: { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } } } };
+  }
+  if (reason === 'entry_not_in_tournament') {
+    return { refused: { status: 404, body: { success: false, error: { code: 'ENTRY_NOT_FOUND', message: 'That Player Has No Entry In This Tournament' } } } };
+  }
+  if (reason === 'invalid_row' || reason === 'an_entry_is_named_twice' || reason === 'rows_required' || reason === 'too_many_rows') {
+    return { refused: { status: 400, body: { success: false, error: { code: 'VALIDATION_ERROR', message: 'Payout Rows Are Not Valid' } } } };
+  }
+  throw new Error(`fn_commander_record_tournament_payouts refused: ${reason}`);
+}
+
+/** recordPayoutsLocked, answering the request itself when it is refused. */
+export async function recordPayoutsUnderLock(supabase, res, tournamentId, rows) {
+  const out = await recordPayoutsLocked(supabase, tournamentId, rows);
+  if (out.refused) {
+    res.status(out.refused.status).json(out.refused.body);
+    return { answered: true };
+  }
+  return out;
+}
+
+/** A position as the function takes it: a number, null, or invalid (undefined). */
+function positionValue(v) {
+  if (v === null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
 }
 
 async function handlePayout(req, res, tournamentId, staff) {
@@ -983,21 +1015,22 @@ async function handlePayout(req, res, tournamentId, staff) {
       });
     }
 
-    if (await refuseIfOverPrizePool(res, tournamentId, new Map([[String(targetEntryId), amount]]))) return;
-
-    const { data: entry, error } = await getSupabase()
-      .from('commander_tournament_entries')
-      .update({
-        finish_position: place,
-        payout_amount: amount,
-        payout_position: place,
-        // Only 1st place is the winner; every other paid finish is 'cashed'.
-        status: Number(place) === 1 ? 'winner' : 'cashed'
-      })
-      .eq('id', targetEntryId)
-      .eq('tournament_id', tournamentId)
-      .select()
-      .maybeSingle();
+    const placeNum = positionValue(place);
+    if (placeNum === undefined || placeNum === null) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'player_id Or entry_id, place, And A Non-Negative amount Required' } });
+    }
+    // Check and write in one transaction under the tournament's payout lock.
+    const recorded = await recordPayoutsUnderLock(getSupabase(), res, tournamentId, [{
+      entry_id: String(targetEntryId),
+      finish_position: placeNum,
+      payout_amount: amount,
+      payout_position: placeNum,
+      // Only 1st place is the winner; every other paid finish is 'cashed'.
+      status: placeNum === 1 ? 'winner' : 'cashed'
+    }]);
+    if (recorded.answered) return;
+    const entry = recorded.entries[0] || null;
+    const error = null;
 
     if (error) throw error;
 
@@ -1216,18 +1249,47 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       }
     }
 
-    // Update each entry
-    // Resolve every row to its entry once, so the prize pool check below and
-    // the writes that follow act on exactly the same entries.
+    // Resolve every row to its entry once, then record every row that has an
+    // entry in ONE call: the prize pool check and the writes happen in one
+    // transaction under the tournament's payout lock (recordPayoutsUnderLock),
+    // so all of them land or none do.
     const resolvedEntryIds = new Map();
-    const poolChanges = new Map();
+    const rowsByEntry = new Map();
+    const preSkipped = new Map();
     for (const p of payouts) {
       if (!p || p.is_projected) continue;
       const rowId = await resolvePayoutEntryId(tournamentId, p);
       resolvedEntryIds.set(p, rowId);
-      if (rowId) poolChanges.set(String(rowId), Number(p.amount) || 0);
+      if (!rowId) continue;
+      const amount = Number(p.amount);
+      const position = p.position === undefined ? undefined : positionValue(p.position);
+      if (!Number.isFinite(amount) || amount < 0 || (p.position !== undefined && position === undefined)) {
+        preSkipped.set(p, 'Amount Or Position Is Not A Valid Number. Not Saved.');
+        continue;
+      }
+      const statusPatch = Number(p.position) === 1
+        ? { status: 'winner' }
+        : (amount > 0 ? { status: 'cashed' } : {});
+      const row = { entry_id: String(rowId), payout_amount: amount };
+      if (p.position !== undefined) row.payout_position = position;
+      if (!dealOnly) {
+        if (p.position !== undefined) row.finish_position = position;
+        Object.assign(row, statusPatch);
+      }
+      // The same entry named twice: the later row is the one saved, as the
+      // row-by-row updates used to leave it.
+      const earlier = rowsByEntry.get(String(rowId));
+      if (earlier) preSkipped.set(earlier.p, 'Same Entry Named Again Below. The Later Row Was Saved.');
+      rowsByEntry.set(String(rowId), { p, row });
     }
-    if (poolChanges.size > 0 && await refuseIfOverPrizePool(res, tournamentId, poolChanges)) return;
+    const writtenById = new Map();
+    if (rowsByEntry.size > 0) {
+      const recorded = await recordPayoutsUnderLock(
+        getSupabase(), res, tournamentId, [...rowsByEntry.values()].map(v => v.row)
+      );
+      if (recorded.answered) return;
+      for (const e of recorded.entries) writtenById.set(String(e.id), e);
+    }
 
     const results = [];
     // Rows this finalize could NOT write. Reported in the response instead of
@@ -1249,18 +1311,6 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       // 1st place is the winner, any other finish is 'cashed' only when money
       // actually changed hands. Everyone else keeps the status they had.
       const paidAmount = Number(p.amount) || 0;
-      const statusPatch = Number(p.position) === 1
-        ? { status: 'winner' }
-        : (paidAmount > 0 ? { status: 'cashed' } : {});
-
-      const updatePayload = dealOnly
-        ? { payout_amount: p.amount, payout_position: p.position }
-        : {
-            finish_position: p.position,
-            payout_amount: p.amount,
-            payout_position: p.position,
-            ...statusPatch
-          };
 
       // A PROJECTED slot is the calculator's GUESS at who will finish where,
       // matched to still-active players by current chip count (see
@@ -1301,13 +1351,19 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         continue;
       }
 
-      const { data: entry, error } = await getSupabase()
-        .from('commander_tournament_entries')
-        .update(updatePayload)
-        .eq('id', rowEntryId)
-        .eq('tournament_id', tournamentId)
-        .select()
-        .maybeSingle();
+      if (preSkipped.has(p)) {
+        skipped.push({
+          entry_id: rowEntryId,
+          player_id: p.player_id || null,
+          position: p.position ?? null,
+          reason: preSkipped.get(p)
+        });
+        continue;
+      }
+
+      // Written above, in the one locked call.
+      const entry = writtenById.get(String(rowEntryId)) || null;
+      const error = null;
 
       if (error || !entry) {
         // A failure here is REPORTED, never swallowed.

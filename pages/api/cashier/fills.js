@@ -17,7 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, writeDeskCustomizationIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 export const VALID_TICKET_TYPES = ['table_fill', 'table_credit', 'chip_runner'];
 export const VALID_FILL_STATUSES = [
@@ -526,22 +526,15 @@ export default async function handler(req, res) {
       auditAction = `chip_fill_requested_${cleanType}`;
     }
 
-    const nextDesk = {
-      ...currentDesk,
-      tc_config: {
-        ...currentTcConfig,
-        chip_fills: nextTickets,
-      },
-    };
-
-    // 2026-12-10 (lane CMD-C): only onto the value that was read. See
-    // deskCustomizationWrite.js. A lost race writes nothing and says so.
-    const saved = await writeDeskCustomizationIfUnchanged(supabase, {
+    // 2026-12-10 (lanes CMD-C, CMD-RPC): patch tc_config.chip_fills only,
+    // and only onto the version that was read (the list was computed from
+    // it). See deskCustomizationWrite.js. A lost race writes nothing.
+    const saved = await patchDeskKeyIfUnchanged(supabase, {
       venueId: venue_id,
       readRow: settingsRow || null,
-      nextDesk,
+      path: ['tc_config', 'chip_fills'],
+      value: nextTickets,
       updatedBy: staff.id || null,
-      nowIso,
     });
     if (saved.conflict) {
       return res.status(409).json(DESK_CONFLICT_BODY);
