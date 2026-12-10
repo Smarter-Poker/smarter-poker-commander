@@ -705,16 +705,16 @@ export default function ClockSetup() {
                                 </div>
                             ) : !loadError && presets.length === 0 ? (
                                 <div style={{ ...panelStyle, textAlign: 'center', padding: 40 }}>
-                                    <Palette size={40} color="#445E77" style={{ margin: '0 auto 12px' }} />
+                                    <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/training-goals-seal.webp`} width="80" height="80" className="rounded-full mx-auto mb-3" />
                                     <p style={{ color: '#9FB3C8', marginBottom: 4 }}>No Clock Presets Yet</p>
-                                    <p style={{ color: '#7F97B0', fontSize: 12, marginBottom: 16 }}>Create One Or Start From A Template Below</p>
+                                    <p style={{ color: '#7F97B0', fontSize: 12, marginBottom: 16 }}>Choose A Starting Theme Or Create A Custom Preset</p>
                                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
                                         {STARTER_THEMES.map(st => (
                                             <button
                                                 key={st.name}
                                                 onClick={() => startNew(st)}
                                                 style={{
-                                                    padding: '6px 14px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)',
+                                                    minHeight: 44, padding: '8px 14px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)',
                                                     background: st.theme.background, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer'
                                                 }}
                                             >

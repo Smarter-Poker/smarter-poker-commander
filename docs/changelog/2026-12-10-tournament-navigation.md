@@ -1,0 +1,1 @@
+Opening a dashboard tool preserves the category in browser history. Tournament Manager handles the event schedule, filters and archive. Tournament Director links to the existing live console, ticket registration, player corrections and table moves. Tournament Clocks and Free Rolls honor their dashboard deep links. Tournament tools use the existing Smarter.Poker illustrated seals.

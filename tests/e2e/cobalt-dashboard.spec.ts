@@ -395,7 +395,7 @@ for (const viewport of [
       const dialog = roomDialog(page, card.title);
       await expect(dialog).toBeVisible();
       await expect(dialog.locator('[data-cobalt-tool-title]')).toHaveText(card.features.map(([label]) => label));
-      if (card.id === 'floor') {
+      if (card.id === 'floor' || card.id === 'tournaments') {
         const seals = dialog.locator('[data-cobalt-tool-card] img[alt=""]');
         await expect(seals).toHaveCount(card.features.length);
         await expect.poll(() => seals.evaluateAll(images => images.every(image => (image as HTMLImageElement).naturalWidth > 0))).toBeTruthy();
@@ -473,10 +473,27 @@ test('every one of the 64 preserved tools is reachable through its category dial
       for (const [label, href] of card.features) {
         await roomTrigger(page, card.title).click();
         await expectNavigation(page, href, () => dialog.getByRole('button', { name: label, exact: true }).click());
-        await expect(dialog).toHaveCount(0);
+        await expect(dialog).toBeVisible(); // The recorder intercepted navigation. The origin must still be the category.
+        await dialog.getByRole('button', { name: 'Close Tools', exact: true }).click();
         await expect(page).toHaveURL(dashboardUrl);
       }
     });
+  }
+});
+
+test('the header Back restores tournament tools and query-specific pages', async ({ page, dashboard }) => {
+  await dashboard.open();
+  await roomTrigger(page, 'Tournaments & Events').click();
+  const dialog = roomDialog(page, 'Tournaments & Events');
+  for (const [label, href] of EXPECTED_CARDS.find(card => card.id === 'tournaments')!.features) {
+    await dialog.getByRole('button', { name: label, exact: true }).click();
+    await expect(page).toHaveURL(url => url.pathname + url.search === href);
+    if (label === 'Free Rolls' || label === 'Tournament Clocks') {
+      await expect(page.getByRole('heading', { name: label, exact: true, level: 1 })).toBeVisible();
+    }
+    await page.getByRole('button', { name: 'Go Back', exact: true }).first().click();
+    await expect(dialog).toBeVisible();
+    await expect(page).toHaveURL(/dashboard\?card=tournaments$/);
   }
 });
 

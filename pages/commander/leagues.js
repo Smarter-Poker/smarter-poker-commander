@@ -103,7 +103,14 @@ export default function LeaguesAndFreerollsManagement() {
   useEffect(() => { busEmit.sessionStart('commander-leagues'); }, []);
   const router = useRouter();
   const [staff, setStaff] = useState(null);
-  const [activeTab, setActiveTab] = useState('leagues');
+  const activeTab = router.query.tab === 'freerolls' ? 'freerolls' : 'leagues';
+  const setActiveTab = (tab) => {
+    if (tab === activeTab) return;
+    const query = { ...router.query };
+    if (tab === 'freerolls') query.tab = tab;
+    else delete query.tab;
+    router.push({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
+  };
   const [toast, setToast] = useState(null);
 
   // Single authoritative toast timer (P0-12: removed duplicate setTimeout race)
@@ -579,7 +586,7 @@ export default function LeaguesAndFreerollsManagement() {
 
   if (!staff) {
     return (
-      <CommanderLayout title="Leagues & Free Rolls | Commander" backHref="/commander/dashboard?card=tournaments">
+      <CommanderLayout title={activeTab === 'freerolls' ? 'Free Rolls | Commander' : 'Leagues | Commander'} backHref="/commander/dashboard?card=tournaments">
         <SEOHead title="Commander - Leagues & Free Rolls" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className="cmd-page flex items-center justify-center">
           <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
@@ -589,13 +596,13 @@ export default function LeaguesAndFreerollsManagement() {
   }
 
   return (
-    <CommanderLayout title="Leagues & Free Rolls | Commander" backHref="/commander/dashboard?card=tournaments">
+    <CommanderLayout title={activeTab === 'freerolls' ? 'Free Rolls | Commander' : 'Leagues | Commander'} backHref="/commander/dashboard?card=tournaments">
       <SEOHead title="Commander - Leagues & Free Rolls" description="Club Commander Poker Room Management Tool." noindex={true} />
       <div className="cmd-page">
         <div className="max-w-3xl mx-auto px-4 py-6 space-y-4">
 
           <PageBar
-            title="Leagues & Free Rolls"
+            title={activeTab === 'freerolls' ? 'Free Rolls' : 'Leagues'}
             summary="Manage Leagues, Seasons, And Freeroll Qualification."
             steps={LEAGUE_STEPS}
           >
@@ -756,11 +763,12 @@ export default function LeaguesAndFreerollsManagement() {
                     return (
                       <div key={league.id} className="cmd-panel overflow-hidden">
                         <button
+                          aria-expanded={isExpanded}
                           onClick={() => handleLeagueExpand(league.id)}
                           className="w-full p-4 flex items-center gap-3 text-left hover:bg-[#132240] transition-colors"
                         >
                           <div className="w-10 h-10 rounded-xl bg-[#0C55C0]/10 flex items-center justify-center flex-shrink-0">
-                            <Trophy className="w-5 h-5 text-[#86DAFF]" />
+                            <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/series-seal.webp`} width="40" height="40" className="rounded-full" />
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="font-semibold text-white truncate">{league.name}</p>
@@ -1085,11 +1093,12 @@ export default function LeaguesAndFreerollsManagement() {
                       return (
                         <div key={fr.id} className="cmd-panel overflow-hidden">
                           <button
+                            aria-expanded={isExpanded}
                             onClick={() => handleFreerollExpand(fr.id)}
                             className="w-full p-4 flex items-center gap-3 text-left hover:bg-[#132240] transition-colors"
                           >
                             <div className="w-10 h-10 rounded-xl bg-[#0C55C0]/10 flex items-center justify-center flex-shrink-0">
-                              <Gift className="w-5 h-5 text-[#86DAFF]" />
+                              <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/poker_mtt-seal.webp`} width="40" height="40" className="rounded-full" />
                             </div>
                             <div className="flex-1 min-w-0">
                               <p className="font-semibold text-white truncate">{fr.name}</p>
