@@ -1,0 +1,3 @@
+The Midway Club home game and The Felt Society test club use distinct Commander venue IDs. Both use the verified Club Jaqk claimant's existing no-charge account configuration. Midway links to its existing home group. Both added venues are suppressed from public venue listings. Club Jaqk keeps its membership, employees and dealers on venue 1996.
+
+The setup requires the venue-1996 rename to have been installed. Isolated PostgreSQL qualification verified three active accounts, owner-scoped staff records, the home-game group link, a second application with no duplicates and rejection of a conflicting claimant.
