@@ -110,6 +110,7 @@ export default function DealerRotation() {
   const [loadError, setLoadError] = useState(null);
   const [now, setNow] = useClientNow({ asNumber: true });
   const [pushTarget, setPushTarget] = useState(null);      // dealerId expanding Push picker
+  const [dealerQuery, setDealerQuery] = useState('');
   const [assignTarget, setAssignTarget] = useState(null);  // dealerId expanding Assign picker
   const [actionLoading, setActionLoading] = useState(null); // dealerId or 'push_string'
   const [showHistory, setShowHistory] = useState(false);
@@ -176,8 +177,14 @@ export default function DealerRotation() {
         readJson(gamesResp),
       ]);
 
-      if (apiFailed(dealersResp, dealersJson) && apiFailed(rotationsResp, rotationsJson)) {
-        setLoadError(apiError(dealersResp, dealersJson, 'Dealer Rotation'));
+      const failedSource = [
+        [dealersResp, dealersJson, 'Dealer Roster'],
+        [tablesResp, tablesJson, 'Tables'],
+        [rotationsResp, rotationsJson, 'Dealer Rotations'],
+        [gamesResp, gamesJson, 'Active Games'],
+      ].find(([response, payload]) => apiFailed(response, payload));
+      if (failedSource) {
+        setLoadError(apiError(...failedSource));
         return;
       }
       setLoadError(null);
@@ -493,6 +500,11 @@ export default function DealerRotation() {
 
   /* ─── Loading / Auth Guards ────────────────────────────────── */
 
+  const matchingDealers = availableDealers.filter(dealer =>
+    [dealer.name, dealer.display_name, ...(Array.isArray(dealer.certified_games) ? dealer.certified_games : [])]
+      .join(' ').toLowerCase().includes(dealerQuery.trim().toLowerCase())
+  );
+
   if (!staff || loading) {
     return (
       <CommanderLayout title="Dealer Rotation" backHref="/commander/dashboard?card=floor">
@@ -513,9 +525,12 @@ export default function DealerRotation() {
 
       <InlineStyle css={`
         .dr-page { min-height: 100vh; background: #040D18; color: #F2F7FF; font-family: 'Inter', sans-serif; }
-        .dr-grid { display: grid; grid-template-columns: 1fr 340px; gap: 0; }
+        .dr-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(290px, 2fr); gap: 0; }
         @media (max-width: 820px) { .dr-grid { grid-template-columns: 1fr; } }
 
+        .dr-grid.dr-idle { grid-template-columns: 1fr; }
+        .dr-roster { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 8px; }
+        .dr-roster .dr-side-card { margin: 0; }
         .dr-main { padding: 16px; border-right: 1px solid #2A4560; }
         .dr-sidebar { padding: 16px; }
 
@@ -653,7 +668,7 @@ export default function DealerRotation() {
                 />
               </div>
             )}
-            <div className="dr-grid">
+            <div className={`dr-grid${activeTables.length || dealingDealers.length ? '' : ' dr-idle'}`}>
 
             {/* ── LEFT: Push String + Currently Dealing ── */}
             <div className="dr-main">
@@ -766,7 +781,11 @@ export default function DealerRotation() {
               </div>
 
               {dealingDealers.length === 0 ? (
-                <div className="dr-empty">No Dealers Currently Assigned</div>
+                <div className="dr-empty">
+                  <strong>No Dealers At Tables</strong>
+                  <p>{activeTables.length ? 'Choose An Available Dealer And Assign A Table.' : 'Open A Game To Add A Table To The Rotation.'}</p>
+                  {activeTables.length === 0 && <Link className="inline-flex mt-2 rounded-lg bg-[#0C55C0] px-4 py-3 text-white" href="/commander/open-game">Open Cash Game</Link>}
+                </div>
               ) : (
                 dealingDealers.map(dealer => {
                   const rotation = getActiveRotation(dealer.id);
@@ -947,10 +966,11 @@ export default function DealerRotation() {
               <div className="dr-section-title" style={{ marginTop: 20 }}>
                 <CheckCircle2 style={{ width: 14, height: 14, color: '#31A24C' }} /> Available ({availableDealers.length})
               </div>
-              {availableDealers.length === 0 ? (
-                <div className="dr-empty" style={{ fontSize: 12, padding: 12 }}>No Dealers Available</div>
+              <input type="search" aria-label="Find Available Dealers" placeholder="Find Dealer Or Game" value={dealerQuery} onChange={event => setDealerQuery(event.target.value)} className="w-full mb-3 rounded-lg border border-[#445E77] bg-[#091a2a] px-3 py-2 text-white" />
+              {matchingDealers.length === 0 ? (
+                <div className="dr-empty" style={{ fontSize: 12, padding: 12 }}>{dealerQuery ? 'No Matching Dealers' : 'No Dealers Available'}</div>
               ) : (
-                availableDealers.map(d => {
+                <div className="dr-roster">{matchingDealers.map(d => {
                   const downsCount = shiftStatsByDealer[String(d.id)]?.downs || 0;
                   const isPicking = assignTarget === d.id;
                   return (
@@ -1043,7 +1063,7 @@ export default function DealerRotation() {
                       )}
                     </div>
                   );
-                })
+                })}</div>
               )}
 
               {/* Off Duty (Collapsible) */}

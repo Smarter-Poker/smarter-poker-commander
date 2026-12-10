@@ -8,6 +8,7 @@
  * - Persistent Link / Unlink controls and Main-Table promotion
  */
 import { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -931,15 +932,16 @@ export default function MustMoveManager() {
             }) : (
               <div style={{
                 background: '#0A1829', border: '1px solid #2A4560',
-                borderRadius: 14, padding: 40, textAlign: 'center'
+                borderRadius: 14, padding: 'clamp(24px, 4vw, 54px)', textAlign: 'center'
               }}>
                 <ArrowRightLeft size={40} color="#445E77" style={{ margin: '0 auto 12px' }} />
                 <p style={{ color: '#BDD0E2', fontSize: 15, fontWeight: 700, margin: '0 0 6px' }}>
                   No Must-Move Games Active
                 </p>
                 <p style={{ color: '#9FB3C8', fontSize: 13, margin: 0 }}>
-                  Must-Move Groups Appear Automatically When 2+ Tables Run The Same Game And Stakes
+                  Open two tables with the same game and stakes to manage feeder seats here.
                 </p>
+                <Link href="/commander/open-game" className="inline-flex mt-4 rounded-lg bg-[#0C55C0] px-4 py-3 text-white font-semibold">Open Cash Game</Link>
               </div>
             )}
 

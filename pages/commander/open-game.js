@@ -514,7 +514,7 @@ export default function OpenGame() {
           title="Open Cash Game"
           summary="Launch A New Cash Table From Your Venue Game Catalog, Link As Must-Move When Opening A Second Table, And Call Top Interest-List Players In One Tap."
           steps={OPEN_GAME_STEPS}
-          status={`Step ${step} Of 3`}
+          status={selectedGame?.name || 'Choose A Cash Game'}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <button
@@ -553,7 +553,7 @@ export default function OpenGame() {
           </div>
         </div>
 
-        <div className="p-4 space-y-5 max-w-2xl mx-auto">
+        <div className="p-4 space-y-5" style={{ maxWidth: 880, margin: '16px auto', fontFamily: 'var(--font-inter), sans-serif' }}>
           {loadError && (
             <LoadError message={loadError} onRetry={() => fetchRoomState()} />
           )}
@@ -609,8 +609,9 @@ export default function OpenGame() {
                     return (
                       <button
                         key={game.type}
+                        aria-pressed={isSelected}
                         type="button"
-                        onClick={() => { setSelectedGame(game); setSelectedStakes(null); }}
+                        onClick={() => { setSelectedGame(game); setSelectedStakes(game.stakesList?.length === 1 ? game.stakesList[0] : null); setCustomStakes(''); }}
                         className="w-full px-4 py-3.5 rounded-xl text-left flex items-center justify-between gap-3 border-2 transition-colors bg-[#0A1829]"
                         style={isSelected
                           ? { borderColor: game.color, backgroundColor: `${game.color}18` }
@@ -644,6 +645,7 @@ export default function OpenGame() {
                       return (
                         <button
                           key={s}
+                          aria-pressed={picked}
                           type="button"
                           onClick={() => { setSelectedStakes(s); setCustomStakes(''); }}
                           className={`py-3 px-3 rounded-xl text-sm font-semibold border transition-colors flex flex-col items-center gap-0.5 ${
@@ -663,7 +665,7 @@ export default function OpenGame() {
                     })}
                   </div>
                   <input
-                    type="text"
+                    type="text" aria-label="Custom Stakes"
                     value={customStakes}
                     onChange={e => { setCustomStakes(e.target.value); setSelectedStakes(null); }}
                     placeholder="Custom Stakes (E.g. $5/$10/$25)"

@@ -4,6 +4,7 @@
  * Staff actions: start/close game, set status, add/delete tables, direct seat actions
  * UI: #SMARTERDESIGN navy + Club Arena Ocean Suite felt, Inter font
  */
+import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
@@ -1066,9 +1067,9 @@ export default function CommanderTablesPage() {
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '6px' }}>
                               <div>
                                 <div style={{ color: '#fff', fontWeight: 700, fontSize: '15px' }}>
-                                  Table {table.table_number}
+                                  <FloorTableNumber number={table.table_number} />
                                 </div>
-                                {table.table_name && (
+                                {table.table_name && table.table_name !== `Table ${table.table_number}` && (
                                   <div style={{ color: '#BDD0E2', fontSize: '12px', marginTop: '2px' }}>{table.table_name}</div>
                                 )}
                               </div>
