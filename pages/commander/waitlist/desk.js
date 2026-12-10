@@ -9,7 +9,7 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../../src/lib/commander/cl
  * - Live 1-second Call-In Hold Countdown Timer + Re-Call SMS, Hold +5m, Mark Arrived, Seat Player, Pass, No-Show, Remove
  * - Split-brain-free exact table seating & normalized stakes matching
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { busEmit } from '../../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -1159,11 +1159,11 @@ export default function WaitlistDesk() {
   };
 
   // ── FILTER & GROUP WITH NORMALIZED STAKES ───────────────────────
-  const activeWaitlist = waitlists.filter(w => {
+  const activeWaitlist = useMemo(() => waitlists.filter(w => {
     if (!w || !['waiting', 'called'].includes(w.status)) return false;
     const expiresAt = Date.parse(w.status === 'called' ? w.call_expires_at : w.hold_expires_at);
     return !Number.isFinite(expiresAt) || expiresAt > nowMs;
-  });
+  }), [waitlists, nowMs]);
 
   // Dedicated Table Change queue entries (FIFO sorted)
   const tableChangeEntries = activeWaitlist
@@ -1191,54 +1191,57 @@ export default function WaitlistDesk() {
   };
 
   // Canonicalize column keys by normalized (game_type + stakes) so "$1/$3" and "1/3" merge cleanly!
-  const canonicalLabelByNormKey = {};
-  const waitlistByGame = {};
-  const ensureColumn = (rawLabel) => {
-    const { gameType: gt, stakes: st } = parseGameLabel(rawLabel);
-    if (!gt) return null;
-    const normKey = `${gt}|${normStakes(st)}`;
-    if (!canonicalLabelByNormKey[normKey]) {
-      canonicalLabelByNormKey[normKey] = st ? `${gt} ${st}` : gt;
+  const { canonicalLabelByNormKey, waitlistByGame } = useMemo(() => {
+    const canonicalLabelByNormKey = {};
+    const waitlistByGame = {};
+    const ensureColumn = (rawLabel) => {
+      const { gameType: gt, stakes: st } = parseGameLabel(rawLabel);
+      if (!gt) return null;
+      const normKey = `${gt}|${normStakes(st)}`;
+      if (!canonicalLabelByNormKey[normKey]) {
+        canonicalLabelByNormKey[normKey] = st ? `${gt} ${st}` : gt;
+      }
+      const label = canonicalLabelByNormKey[normKey];
+      if (!waitlistByGame[label]) waitlistByGame[label] = [];
+      return label;
+    };
+
+    if (Array.isArray(custom.gameTypes)) {
+      custom.gameTypes.forEach(label => ensureColumn(label));
     }
-    const label = canonicalLabelByNormKey[normKey];
-    if (!waitlistByGame[label]) waitlistByGame[label] = [];
-    return label;
-  };
-
-  if (Array.isArray(custom.gameTypes)) {
-    custom.gameTypes.forEach(label => ensureColumn(label));
-  }
-  tables.forEach(t => {
-    if (!t || t.is_active === false || t.status === 'maintenance') return;
-    const games = Array.isArray(t.commander_games) ? t.commander_games : [];
-    const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
-    const gameType = (t.game_type || t.current_game_type || activeGame?.game_type || '').toUpperCase();
-    const stakes = (t.stakes || t.current_stakes || activeGame?.stakes || '').trim();
-    if (!gameType) return;
-    ensureColumn(stakes ? `${gameType} ${stakes}` : gameType);
-  });
-  activeWaitlist.forEach(w => {
-    const gt = (w.game_type || 'NLH').toUpperCase();
-    const st = (w.stakes || '').trim();
-    const label = ensureColumn(st ? `${gt} ${st}` : gt);
-    if (label) waitlistByGame[label].push(w);
-  });
-
-  // Sort entries in each column: Called first, then Table Change priority, then position, then created_at
-  Object.values(waitlistByGame).forEach(entries => {
-    entries.sort((a, b) => {
-      if (a.status === 'called' && b.status !== 'called') return -1;
-      if (b.status === 'called' && a.status !== 'called') return 1;
-      const aTc = resolveEntrySource(a) === 'table_change';
-      const bTc = resolveEntrySource(b) === 'table_change';
-      if (aTc && !bTc) return -1;
-      if (bTc && !aTc) return 1;
-      const posA = a.position ?? 9999;
-      const posB = b.position ?? 9999;
-      if (posA !== posB) return posA - posB;
-      return new Date(a.created_at) - new Date(b.created_at);
+    tables.forEach(t => {
+      if (!t || t.is_active === false || t.status === 'maintenance') return;
+      const games = Array.isArray(t.commander_games) ? t.commander_games : [];
+      const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
+      const gameType = (t.game_type || t.current_game_type || activeGame?.game_type || '').toUpperCase();
+      const stakes = (t.stakes || t.current_stakes || activeGame?.stakes || '').trim();
+      if (!gameType) return;
+      ensureColumn(stakes ? `${gameType} ${stakes}` : gameType);
     });
-  });
+    activeWaitlist.forEach(w => {
+      const gt = (w.game_type || 'NLH').toUpperCase();
+      const st = (w.stakes || '').trim();
+      const label = ensureColumn(st ? `${gt} ${st}` : gt);
+      if (label) waitlistByGame[label].push(w);
+    });
+
+    // Sort entries in each column: Called first, then Table Change priority, then position, then created_at
+    Object.values(waitlistByGame).forEach(entries => {
+      entries.sort((a, b) => {
+        if (a.status === 'called' && b.status !== 'called') return -1;
+        if (b.status === 'called' && a.status !== 'called') return 1;
+        const aTc = resolveEntrySource(a) === 'table_change';
+        const bTc = resolveEntrySource(b) === 'table_change';
+        if (aTc && !bTc) return -1;
+        if (bTc && !aTc) return 1;
+        const posA = a.position ?? 9999;
+        const posB = b.position ?? 9999;
+        if (posA !== posB) return posA - posB;
+        return new Date(a.created_at) - new Date(b.created_at);
+      });
+    });
+    return { canonicalLabelByNormKey, waitlistByGame };
+  }, [activeWaitlist, custom.gameTypes, tables]);
 
   const mmGroups = Array.isArray(mustMoveData?.must_move_groups) ? mustMoveData.must_move_groups : [];
   const tableRoles = new Map();
