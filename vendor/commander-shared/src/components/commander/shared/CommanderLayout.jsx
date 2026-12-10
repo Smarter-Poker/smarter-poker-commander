@@ -19,7 +19,6 @@ import { X, Users, Clock, Layout, Map, Bell, Trophy,
 , Printer } from 'lucide-react';
 import CommanderErrorBoundary from './CommanderErrorBoundary';
 import PageHeaderSlot from './PageHeaderSlot';
-import FloorCallAlert from './FloorCallAlert';
 import { canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES } from '../../../lib/commander/tierConfig';
 import { saveStaffOverride, readStaffOverride, clearStaffOverride } from '../../../lib/commander/staffOverride';
 import { canRoleAccessRoute, isSensitiveRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
@@ -30,12 +29,15 @@ import { useHeaderPortrait } from '../../../lib/commander/headerPortrait';
 import CommanderEffectsProvider from './CommanderEffectsProvider';
 import PushNotificationProvider from './PushNotificationProvider';
 import useBusBridge from '../../../lib/commander/useBusBridge';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { mintStaffSession, refreshStaffSession, readStaffSession, isStaffSessionHealthy, currentAccessToken } from '../../../lib/commander/staffSession';
+import dynamic from 'next/dynamic';
+import { refreshStaffSession, isStaffSessionHealthy } from '../../../lib/commander/staffSession';
 
 // Commander-only WebP header artwork must resolve to commander.smarter.poker
 // in production even when this page is proxied through smarter.poker/commander/*.
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+
+const FloorCallAlert = dynamic(() => import('./FloorCallAlert'));
+const AccountSwitcher = dynamic(() => import('./AccountSwitcher'));
 
 const NAV_ITEMS = [
   { label: 'Dashboard', href: '/commander/dashboard', essential: true, icon: Layout },
@@ -113,99 +115,11 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
       return next;
     });
   };
-  const [commanderAccounts, setCommanderAccounts] = useState(null);
-  const [accountsError, setAccountsError] = useState('');
-  const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
-
-
   const [staff, setStaff] = useState(null);
   // Same profile row and rule as the hub header (2026-11-27) - see
   // lib/commander/headerPortrait.js for why the storage guesses were wrong.
   const profileAvatar = useHeaderPortrait(supabase);
 
-  // Multi-club account switcher. Declared AFTER `staff` on purpose: this
-  // effect reads staff?.user_id in its dependency array, which is evaluated
-  // during render, so placing it above the useState hit the temporal dead
-  // zone and threw "Cannot access 'staff' before initialization" on every
-  // Commander page (2026-08-20 fix).
-  useEffect(() => {
-    if (!showAccountSwitcher || !menuOpen || !staff?.user_id) return;
-    let active = true;
-    setCommanderAccounts(null);
-    setAccountsError('');
-    async function fetchAccounts() {
-      try {
-        const res = await commanderFetch('/api/commander/my-commander-accounts');
-        if (!res.ok) throw new Error('Could Not Load Accounts. Close And Reopen Change Accounts To Retry.');
-        const { clubs, staff_venues } = await res.json();
-        const accounts = [...clubs, ...staff_venues].map(account => ({
-          venue_id: account.venue_id,
-          venue_name: account.venue?.name || 'Venue',
-          club_logo: account.logo_url,
-        }));
-        if (active) setCommanderAccounts(accounts);
-      } catch {
-        if (active) setAccountsError('Could Not Load Accounts. Close And Reopen Change Accounts To Retry.');
-      }
-    }
-    fetchAccounts();
-    return () => { active = false; };
-  }, [staff?.user_id, menuOpen, showAccountSwitcher]);
-
-  const [switchingAccount, setSwitchingAccount] = useState(false);
-  // Inline notice for a refused club switch. Was a window.alert(): a modal the
-  // user must dismiss, invisible to screen readers as a state, and it froze
-  // the page behind it. Auto-clears; the next attempt replaces it.
-  const [switchNotice, setSwitchNotice] = useState('');
-  const switchAccount = async (account) => {
-    // 2026-09-03 FIX: this used to spread the stored `commander_staff` and
-    // overwrite venue_id/role client-side. That session is HMAC-signed over
-    // exactly those fields, so the edited copy failed signature verification
-    // on the very next API call -> every panel 401'd -> "Your Session Is Not
-    // Valid For This Data" -> a login page that could not complete. The only
-    // thing that can issue a session for another venue is the server: ask
-    // check-subscription for one, scoped to the venue the user picked
-    // (`preferred_venue_id`, still filtered by ownership server-side).
-    if (switchingAccount) return;
-    setSwitchingAccount(true);
-    setSwitchNotice('');
-    try {
-
-      // Refreshed on demand - the cached token may be an hour stale.
-      const token = await currentAccessToken();
-      const current = readStaffSession() || {};
-      const result = await mintStaffSession(token, {
-        user: current.user_id ? { id: current.user_id, email: current.email } : undefined,
-        preferredVenueId: account.venue_id,
-        requirePreferredVenue: true,
-      });
-
-      if (!result.ok) {
-        // Staff (non-owner) accounts have no subscription of their own to
-        // switch to via check-subscription; the PIN terminal flow covers them.
-        console.warn('[Commander] account switch rejected:', result.error);
-        setSwitchNotice(result.error || 'Could Not Switch Clubs. Please Sign In To That Club Directly.');
-        setSwitchingAccount(false);
-        return;
-      }
-
-      // Cosmetic fields the server does not know about
-      try {
-        const venue = JSON.parse(localStorage.getItem('commander_venue') || '{}');
-        if (account.club_logo && !(venue.images || []).length) {
-          venue.images = [account.club_logo];
-          localStorage.setItem('commander_venue', JSON.stringify(venue));
-        }
-      } catch (_) { /* ignore */ }
-      try { localStorage.removeItem('commander_branding'); } catch (_) { /* ignore */ }
-
-      window.location.href = '/commander/dashboard';
-    } catch (err) {
-      console.warn('[Commander] account switch failed:', err);
-      setSwitchNotice('Could Not Change Accounts. Please Try Again.');
-      setSwitchingAccount(false);
-    }
-  };
   const [showClubPagePopup, setShowClubPagePopup] = useState(false);
   const [clubPageId, setClubPageId] = useState(null); // Set when venue has an existing club page
   const [showUpgradeModal, setShowUpgradeModal] = useState(null); // null or { label, requiredTier }
@@ -1272,36 +1186,6 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           </div>
         )}
 
-        {/* ── CLUB SWITCH NOTICE (inline; replaces a window.alert) ── */}
-        {switchNotice && (
-          <div
-            role="status"
-            aria-live="polite"
-            style={{
-              background: 'linear-gradient(90deg, #22D3EE22, #0EA5C622)',
-              borderBottom: '1px solid #22D3EE44',
-              padding: '8px 16px',
-              display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <AlertCircle size={16} color="#22D3EE" />
-              <span style={{ fontSize: 12, color: '#22D3EE', fontWeight: 600 }}>{switchNotice}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSwitchNotice('')}
-              aria-label="Dismiss"
-              style={{
-                background: 'transparent', color: '#22D3EE', border: '1px solid #22D3EE66', borderRadius: 6,
-                padding: '4px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-              }}
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
         {/* ── UNAUTHORIZED BANNER ── */}
         {unauthorized && !isOffline && (
           <div style={{
@@ -1374,35 +1258,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
               <div className="cmd-menu-tier-badge">
                 {currentTierLabel} Plan
               </div>
-              {staff?.user_id && (
-                <>
-                  <button
-                    type="button"
-                    className="cmd-menu-item"
-                    aria-expanded={showAccountSwitcher}
-                    onClick={() => setShowAccountSwitcher((open) => !open)}
-                  >
-                    <Users size={18} /> Change Accounts
-                  </button>
-                  {showAccountSwitcher && (accountsError || !commanderAccounts || !commanderAccounts.length) && (
-                    <div className="cmd-menu-item" role="status">
-                      {accountsError || (commanderAccounts ? 'No Club Accounts Available.' : 'Loading Accounts…')}
-                    </div>
-                  )}
-                  {showAccountSwitcher && commanderAccounts?.map((account) => (
-                    <button
-                      type="button"
-                      className="cmd-menu-item"
-                      key={account.venue_id}
-                      disabled={switchingAccount || (String(account.venue_id) === String(staff.venue_id) && account.venue_name === staff.venue_name)}
-                      onClick={() => switchAccount(account)}
-                    >
-                      {account.venue_name}{String(account.venue_id) === String(staff.venue_id) ? ' (current)' : ''}
-                    </button>
-                  ))}
-                  <div className="cmd-menu-divider" />
-                </>
-              )}
+              <AccountSwitcher />
               <button
                 className="cmd-menu-item"
                 style={{ color: '#22D3EE', fontWeight: 600 }}

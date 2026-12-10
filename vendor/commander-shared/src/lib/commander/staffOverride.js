@@ -76,7 +76,9 @@ export function readStaffOverride(path, now = Date.now()) {
   let record = null;
   try { record = JSON.parse(store.getItem(STAFF_OVERRIDE_KEY) || 'null'); } catch { record = null; }
   if (!record || !record.session || !record.scope) return null;
-  if (!(Number(record.expires_at) > now)) {
+  let activeVenue;
+  try { activeVenue = JSON.parse(localStorage.getItem('commander_staff'))?.venue_id; } catch { return null; }
+  if (String(record.session.venue_id) !== String(activeVenue) || !(Number(record.expires_at) > now)) {
     clearStaffOverride();
     return null;
   }

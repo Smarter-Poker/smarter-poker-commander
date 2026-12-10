@@ -13,7 +13,7 @@
  *     failing hard or faking server persistence.
  */
 import { commanderFetch } from './commanderFetch';
-import { enqueueIdbMutation, resolveOfflineActionUrl } from './offlineQueue';
+import { enqueueIdbMutation, offlineWriteContext, resolveOfflineActionUrl } from './offlineQueue';
 
 const MUTATION_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
@@ -94,6 +94,7 @@ function parseBodyForQueue(body) {
 export async function resilientWrite(url, init = {}, meta = {}) {
   const method = String(init.method || 'POST').toUpperCase();
   const headers = normalizeHeaders(init.headers);
+  const staffContext = offlineWriteContext();
   const allowOfflineQueue = meta.allowOfflineQueue !== false;
   const fetcher = typeof meta.fetchImpl === 'function' ? meta.fetchImpl : commanderFetch;
 
@@ -139,6 +140,7 @@ export async function resilientWrite(url, init = {}, meta = {}) {
     }
     const mutation = await enqueueIdbMutation({
       url: resolved,
+      staff_context: staffContext,
       method,
       body: parseBodyForQueue(init.body),
       headers,

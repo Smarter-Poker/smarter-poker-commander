@@ -12,6 +12,7 @@ import {
   QUEUE_TTL_MS,
   MAX_QUEUE_ITEMS,
   enqueueOfflineAction,
+  enqueueIdbMutation,
   getPendingOfflineActions,
   flushOfflineQueue,
   clearOfflineQueue,
@@ -140,6 +141,22 @@ describe('Wave B — offlineQueue.js (enqueue, TTL, flush 2xx/4xx/5xx, clear)', 
 
     const pending = getPendingOfflineActions();
     expect(pending.map((x) => x.id)).toEqual(['new-1']);
+  });
+
+  it('holds offline writes for the original club and operator', async () => {
+    const select = (venue_id, user_id) => window.localStorage.setItem('commander_staff', JSON.stringify({ venue_id, user_id, role: 'owner' }));
+    select(10, 'first');
+    enqueueOfflineAction({ url: '/api/commander/floor-calls', method: 'POST' });
+    await enqueueIdbMutation({ url: '/api/commander/waitlist', method: 'POST' });
+    const send = vi.fn(async () => ({ ok: true, status: 200 }));
+    select(20, 'first');
+    expect((await flushOfflineQueue(send)).remaining).toBe(2);
+    select(10, 'second');
+    expect((await flushOfflineQueue(send)).remaining).toBe(2);
+    expect(send).not.toHaveBeenCalled();
+    select(10, 'first');
+    expect((await flushOfflineQueue(send)).flushed).toBe(2);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('flushOfflineQueue removes 2xx successes, drops permanent 4xx errors, and retains 5xx / network failures', async () => {
