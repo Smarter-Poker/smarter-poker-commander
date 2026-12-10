@@ -1,3 +1,4 @@
+import { loginWithDeviceClub } from '../../src/lib/commander/deviceClub';
 /**
  * Commander SSO Landing Page - /auth/sso
  *
@@ -46,7 +47,7 @@ export default function SSOPage() {
     const { token, uid } = router.query;
 
     async function finish(user, accessToken) {
-      const result = await completeCommanderLogin(user, accessToken);
+      const result = await loginWithDeviceClub(user, options => completeCommanderLogin(user, accessToken, options));
       if (result === true) {
         setStatus('success');
         return true;

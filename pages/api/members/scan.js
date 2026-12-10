@@ -90,6 +90,11 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
 
+    const cardVenue = /^CMD-(\d+)-/i.exec(token)?.[1];
+    if (cardVenue && cardVenue !== String(effectiveVenueId)) {
+      return res.status(403).json({ success: false, code: 'CARD_OTHER_VENUE', error: 'This Card Belongs To A Different Club' });
+    }
+
     // 1. Primary lookup by qr_code
     let { data: members, error } = await getSupabase()
       .from('commander_members')
@@ -106,14 +111,16 @@ export default async function handler(req, res) {
     let member = members?.[0] || null;
 
     // 2. Fallback lookup by member_number (case-insensitive)
-    if (!member) {
+    if (!member && !token.includes('*')) {
       const { data: byNum, error: numErr } = await getSupabase()
         .from('commander_members')
         .select('*')
         .eq('venue_id', effectiveVenueId)
-        .ilike('member_number', token)
-        .limit(1);
-      if (!numErr && byNum?.length) {
+        .ilike('member_number', token.replace(/[%_\\]/g, (c) => '\\' + c))
+        .limit(2);
+      if (numErr) throw numErr;
+      if (byNum?.length > 1) return res.status(409).json({ success: false, error: 'Multiple Cards Match This Number' });
+      if (byNum?.length) {
         member = byNum[0];
       }
     }

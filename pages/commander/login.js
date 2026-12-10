@@ -1,3 +1,4 @@
+import { readDeviceClubPreference, loginWithDeviceClub } from '../../src/lib/commander/deviceClub';
 /**
  * Commander Owner/Manager Login Page
  * Email + Password for venue owners
@@ -103,8 +104,8 @@ export default function CommanderLogin() {
    * `true` when we are navigating away, `false` when the form should stay
    * (the specific reason is already in `error`).
    */
-  const completeLogin = useCallback(async (user, accessToken) => {
-    const result = await completeCommanderLogin(user, accessToken);
+  const completeLogin = useCallback(async (user, accessToken, remember = true) => {
+    const result = await loginWithDeviceClub(user, options => completeCommanderLogin(user, accessToken, { ...options, remember }), remember);
     if (result === true) return true;
     reportLoginFailure('login', result?.error || 'completion failed', { status: result?.status });
     setError(result?.error || 'Sign-In Could Not Be Completed. Please Try Again.');
@@ -185,6 +186,11 @@ export default function CommanderLogin() {
 
     async function checkExistingSession() {
       try {
+        if (router.query.manual === '1') {
+          stopTimers();
+          setCheckingSession(false);
+          return;
+        }
         // -- ?bridge=1: we were sent here from commander.smarter.poker to pick
         // up the hub session that only exists on THIS origin. If it is here,
         // hop straight back with a one-time SSO token. If it is not, the user
@@ -271,7 +277,7 @@ export default function CommanderLogin() {
           // A healthy staff session is only reusable when it belongs to THIS
           // Supabase user - a different account signed in on the same device
           // must get its own session, not the previous owner's venue.
-          if (isStaffSessionHealthy() && readStaffSession()?.user_id === session.user.id) {
+          if (isStaffSessionHealthy() && readStaffSession()?.user_id === session.user.id && !readDeviceClubPreference(session.user.id)) {
             window.location.href = '/commander/dashboard';
             return;
           }
@@ -285,7 +291,7 @@ export default function CommanderLogin() {
         const { data: { session: refreshed } } = await supabase.auth.refreshSession();
         if (refreshed?.user) {
           stopTimers();
-          if (isStaffSessionHealthy() && readStaffSession()?.user_id === refreshed.user.id) {
+          if (isStaffSessionHealthy() && readStaffSession()?.user_id === refreshed.user.id && !readDeviceClubPreference(refreshed.user.id)) {
             window.location.href = '/commander/dashboard';
             return;
           }
@@ -335,12 +341,7 @@ export default function CommanderLogin() {
 
       if (authError) throw authError;
 
-      const ok = await completeLogin(data.user, data.session.access_token);
-      // completeLogin stores commander_remember=true; honour an unticked box
-      // AFTER it has written (the navigation it started is still pending).
-      if (!rememberMe) {
-        try { localStorage.removeItem('commander_remember'); } catch { /* ignore */ }
-      }
+      const ok = await completeLogin(data.user, data.session.access_token, rememberMe);
       if (ok) return; // navigating
     } catch (err) {
       console.warn('Login error:', err);

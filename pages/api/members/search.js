@@ -67,7 +67,8 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, no-store');
 
     const { q, limit = '10', venue_id } = req.query;
-    const searchQuery = (q || '').trim();
+    const searchQuery = typeof q === 'string' ? q.trim() : '';
+    if (searchQuery.length > 160) return res.status(400).json({ success: false, error: 'Search Is Too Long' });
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 50);
 
     // Strict venue_id ownership check against authenticated staff session
@@ -129,20 +130,7 @@ export default async function handler(req, res) {
           const sfFirst = nameParts[0] || s.display_name || '';
           const sfLast = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
           const staffUid = s.user_id || s.linked_user_id || null;
-          let memberRec = staffUid ? memberByUserId.get(String(staffUid)) || null : null;
-
-          // Read-only fallback lookup by exact name if not matched by user_id
-          if (!memberRec && sfFirst) {
-            let mq = getSupabase()
-              .from('commander_members')
-              .select(MEMBER_SEARCH_SELECT)
-              .eq('venue_id', venueFilter)
-              .ilike('first_name', sfFirst)
-              .limit(1);
-            if (sfLast) mq = mq.ilike('last_name', sfLast);
-            const { data: memberMatch } = await mq.maybeSingle();
-            if (memberMatch) memberRec = memberMatch;
-          }
+          const memberRec = staffUid ? memberByUserId.get(String(staffUid)) || null : null;
 
           results.push({
             id: memberRec?.id || s.id,
@@ -181,12 +169,15 @@ export default async function handler(req, res) {
 
       if (isPhone) {
         const digits = searchQuery.replace(/\D/g, '');
-        query = query.ilike('phone', `%${escapeIlike(digits)}%`);
+        query = query.or(`phone.ilike.%${digits}%,member_number.ilike.%${digits}%`);
       } else {
-        const safeTerm = searchQuery.replace(/[,().]/g, ' ').trim();
-        if (safeTerm) {
+        const safeTerm = searchQuery.replace(/[^\p{L}\p{N} '@+-]+/gu, ' ').trim();
+        if (!safeTerm) return res.status(200).json({ success: true, data: [] });
+        {
+          const [first, ...rest] = safeTerm.split(/\s+/);
+          const fullName = rest.length ? `,and(first_name.ilike.${first}%,last_name.ilike.${rest.join(' ')}%)` : '';
           query = query.or(
-            `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,member_number.ilike.%${safeTerm}%,phone.ilike.%${safeTerm}%,email.ilike.%${safeTerm}%`
+            `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,member_number.ilike.%${safeTerm}%,phone.ilike.%${safeTerm}%,email.ilike.%${safeTerm}%${fullName}`
           );
         }
       }

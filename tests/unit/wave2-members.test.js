@@ -26,6 +26,7 @@ let mockManagerAuth = { id: 'staff-1', venue_id: 101, role: 'manager', display_n
 let mockTables = {};
 let mockInserts = [];
 let mockUpdates = [];
+const mockCardRpc = vi.fn();
 
 function createChain(tableName) {
   const state = {
@@ -33,6 +34,7 @@ function createChain(tableName) {
     op: 'select',
     payload: null,
     eqs: [],
+    predicates: [],
     ilikes: [],
     ins: [],
   };
@@ -50,14 +52,15 @@ function createChain(tableName) {
     neq: vi.fn(() => chain),
     ilike: vi.fn((col, val) => { state.ilikes.push([col, val]); return chain; }),
     in: vi.fn((col, vals) => { state.ins.push([col, vals]); return chain; }),
-    is: vi.fn(() => chain),
+    is: vi.fn((...args) => { state.predicates.push(['is', ...args]); return chain; }),
+    not: vi.fn((...args) => { state.predicates.push(['not', ...args]); return chain; }),
     or: vi.fn(() => chain),
     gt: vi.fn(() => chain),
     gte: vi.fn(() => chain),
     lt: vi.fn(() => chain),
     lte: vi.fn(() => chain),
     order: vi.fn(() => chain),
-    range: vi.fn(() => chain),
+    range: vi.fn((from, to) => { state.range = [from, to]; return chain; }),
     limit: vi.fn(() => chain),
     insert: vi.fn((payload) => {
       state.op = 'insert';
@@ -83,7 +86,7 @@ function createChain(tableName) {
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
-    from: (tableName) => createChain(tableName),
+    from: (tableName) => createChain(tableName), rpc: (...args) => mockCardRpc(...args),
   }),
 }));
 
@@ -169,6 +172,17 @@ describe('pages/api/members/search.js (Security & RG P0)', () => {
     expect(res.body.success).toBe(false);
   });
 
+  it('returns both same-name cards and never attaches one to an unlinked staff namesake', async () => {
+    const { default: handler } = await import('../../pages/api/members/search.js');
+    mockTables.commander_staff = { data: [{ id: 'staff-a', display_name: 'Alex Doe', role: 'floor' }] };
+    const cards = ['101','102'].map(member_number => ({ id: 'card-' + member_number, first_name: 'Alex', last_name: 'Doe', member_number }));
+    mockTables.commander_members = { data: cards };
+    const { req, res } = makeReqRes({ method: 'GET', query: { venue_id: '101', q: 'Alex Doe' } });
+    await handler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.find(m => m.id === 'staff-a').member_number).toBeNull();
+    expect(res.body.data.filter(m => !m._is_staff).map(m => m.member_number)).toEqual(['101','102']);
+  });
   it('returns user_id, qr_code, and ban/exclusion flags and NEVER inserts on GET', async () => {
     const { default: handler } = await import('../../pages/api/members/search.js');
     mockTables.commander_staff = {
@@ -234,6 +248,18 @@ describe('pages/api/members/search.js (Security & RG P0)', () => {
 // 2. pages/api/members/index.js & pages/api/members/[id].js
 // ═══════════════════════════════════════════════════════════════════════════
 describe('pages/api/members/index.js & [id].js (PII Preservation & DATE Coercion P0)', () => {
+  it.each([
+    ['all', []], ['hide', [['is', 'test_batch', null]]], ['only', [['not', 'test_batch', 'is', null]]],
+  ])('applies the %s test-data predicate before paginating members', async (filter, expected) => {
+    const { default: handler } = await import('../../pages/api/members/index.js');
+    let observed;
+    mockTables.commander_members = state => { observed = state; return { data: [], error: null, count: 51 }; };
+    const { req, res } = makeReqRes({ query: { venue_id: 101, test_data: filter, page: 2, limit: 50 } });
+    await handler(req, res);
+    expect(observed.predicates).toEqual(expected);
+    expect(observed.range).toEqual([50, 99]);
+  });
+
   it('GET /api/members preserves date_of_birth, id_number, id_type, id_state, id_expiry', async () => {
     const { default: handler } = await import('../../pages/api/members/index.js');
     mockTables.commander_members = {
@@ -329,10 +355,12 @@ describe('pages/api/members/index.js & [id].js (PII Preservation & DATE Coercion
     await handler(bad.req, bad.res);
     expect(bad.res.statusCode).toBe(400);
 
+    mockCardRpc.mockResolvedValueOnce({ data: { member: { id: 'mem-1', time_balance_minutes: 150 }, receipt: {} } });
     const delta = makeReqRes({ method: 'PUT', query: { id: 'mem-1' }, body: { time_balance_delta: 60 } });
     await handler(delta.req, delta.res);
     expect(delta.res.statusCode).toBe(200);
-    expect(mockUpdates[0].payload.time_balance_minutes).toBe(150);
+    expect(mockCardRpc).toHaveBeenCalledWith('commander_adjust_card_minutes', expect.objectContaining({ p_delta: 60, p_member: 'mem-1', p_venue: 101 }));
+    expect(delta.res.body.data.member.time_balance_minutes).toBe(150);
   });
 });
 
@@ -340,6 +368,14 @@ describe('pages/api/members/index.js & [id].js (PII Preservation & DATE Coercion
 // 3. pages/api/members/scan.js
 // ═══════════════════════════════════════════════════════════════════════════
 describe('pages/api/members/scan.js (Banned/Suspended Refusal & URL QR Payload P0)', () => {
+  it('rejects another club’s printed card before recording any visit', async () => {
+    const { default: handler } = await import('../../pages/api/members/scan.js');
+    const { req, res } = makeReqRes({ method: 'POST', body: { venue_id: 101, qr_code: '/check-in/CMD-999-valid' } });
+    await handler(req, res);
+    expect(res.statusCode).toBe(403);
+    expect(res.body.code).toBe('CARD_OTHER_VENUE');
+    expect(mockUpdates).toEqual([]);
+  });
   it('extracts code from /check-in/<code> URLs and raw codes cleanly', async () => {
     const { parseScanPayload } = await import('../../pages/api/members/scan.js');
     expect(parseScanPayload('https://commander.smarter.poker/check-in/CMD-101-abcd1234')).toBe('CMD-101-abcd1234');
