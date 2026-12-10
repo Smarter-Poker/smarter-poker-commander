@@ -970,7 +970,7 @@ test('Free Rolls roster searches by name and preserves registration and check-in
   await roster.getByRole('button', { name: 'Check In', exact: true }).click();
   await page.reload();
   await opener.click();
-  await roster.getByRole('combobox').selectOption('Checked in');
+  await roster.getByRole('combobox').selectOption('Checked In');
   await expect(roster.getByText('Jamie Lane')).toBeVisible();
   await expect(roster.getByText('Lee White')).toHaveCount(0);
 });

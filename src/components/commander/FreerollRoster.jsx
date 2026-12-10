@@ -36,7 +36,7 @@ export default function FreerollRoster({ event, rows, onRefresh, onRemove }) {
       <input type="search" aria-label="Search Roster By Player Name" placeholder="Search Player Name" value={search}
         onChange={e => setSearch(e.target.value)} className="cmd-input min-w-0 flex-1 p-2" />
       <select aria-label="Filter Roster Status" className="cmd-input p-2" value={filter} onChange={e => setFilter(e.target.value)}>
-        {['All', 'Qualified', 'Registered', 'Checked in', 'In progress'].map(status => <option key={status}>{status}</option>)}
+        {['All', 'Qualified', 'Registered', 'Checked In', 'In Progress'].map(status => <option key={status}>{status}</option>)}
       </select>
     </div>
     {error && <p role="alert">{error}</p>}

@@ -7,8 +7,8 @@ CREATE TABLE public.commander_freeroll_attendance (
   CONSTRAINT check_in_after_registration CHECK (checked_in_at IS NULL OR checked_in_at >= registered_at)
 );
 ALTER TABLE public.commander_freeroll_attendance ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.commander_freeroll_attendance FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.commander_freeroll_attendance TO service_role;
+REVOKE ALL ON public.commander_freeroll_attendance FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE ON public.commander_freeroll_attendance TO service_role;
 
 CREATE FUNCTION public.commander_freeroll_mark_attendance(
   p_venue_id integer, p_freeroll_id uuid, p_qualification_id uuid, p_action text
@@ -38,5 +38,5 @@ BEGIN
   RETURN 'ok';
 END
 $$;
-REVOKE ALL ON FUNCTION public.commander_freeroll_mark_attendance(integer,uuid,uuid,text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.commander_freeroll_mark_attendance(integer,uuid,uuid,text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.commander_freeroll_mark_attendance(integer,uuid,uuid,text) TO service_role;

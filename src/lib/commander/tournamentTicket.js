@@ -24,7 +24,7 @@ export function matchEntrySnapshot(write, entry) {
 }
 
 export function rejectChangedEntry(res, entry) {
-  const detail = entry ? ` Current assignment: ${assignmentLabel(entry.table_number, entry.seat_number)}.` : '';
+  const detail = entry ? ` Current Assignment: ${assignmentLabel(entry.table_number, entry.seat_number)}.` : '';
   return res.status(409).json({ success: false, error: {
     code: 'ENTRY_CHANGED', message: `This entry changed on another device.${detail} Reopen the player to review the latest record.`
   } });

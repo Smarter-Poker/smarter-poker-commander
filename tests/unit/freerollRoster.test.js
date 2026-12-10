@@ -68,9 +68,9 @@ it('refuses other venues and out-of-order transitions', async () => {
 it('reports recorded attendance and the reason a player qualified', () => {
   const event = { qualification_type: 'cash_hours', qualification_threshold: 10 };
   const row = { is_qualified: true, manually_added: true, hours_logged: 4 };
-  expect(qualificationReason(event, row)).toBe('Approved by staff');
+  expect(qualificationReason(event, row)).toBe('Approved By Staff');
   expect(qualificationReason(event, { ...row, hours_logged: 12 })).toBe('12 of 10 cash-game hours');
   expect(rosterStatus(row)).toBe('Qualified');
   expect(rosterStatus({ ...row, attendance: { registered_at: 'today' } })).toBe('Registered');
-  expect(rosterStatus({ ...row, attendance: { checked_in_at: 'today' } })).toBe('Checked in');
+  expect(rosterStatus({ ...row, attendance: { checked_in_at: 'today' } })).toBe('Checked In');
 });
