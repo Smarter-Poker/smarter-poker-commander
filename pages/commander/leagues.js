@@ -761,7 +761,7 @@ export default function LeaguesAndFreerollsManagement() {
                     const sc = STATUS_COLORS[league.status] || STATUS_COLORS.upcoming;
                     const leagueStandings = standings[league.id] || [];
                     return (
-                      <div key={league.id} className="overflow-hidden rounded-xl border border-[#37536C] bg-gradient-to-br from-[#162D43] to-[#081522]">
+                      <div key={league.id} className="cmd-panel overflow-hidden">
                         <button
                           aria-expanded={isExpanded}
                           onClick={() => handleLeagueExpand(league.id)}
@@ -1091,7 +1091,7 @@ export default function LeaguesAndFreerollsManagement() {
                       const qualLabel = QUAL_TYPES.find(t => t.value === fr.qualification_type)?.label || 'Archived Qualification';
 
                       return (
-                        <div key={fr.id} className="overflow-hidden rounded-xl border border-[#37536C] bg-gradient-to-br from-[#162D43] to-[#081522]">
+                        <div key={fr.id} className="cmd-panel overflow-hidden">
                           <button
                             aria-expanded={isExpanded}
                             onClick={() => handleFreerollExpand(fr.id)}

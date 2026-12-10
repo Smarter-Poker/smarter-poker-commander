@@ -721,7 +721,7 @@ export default function TournamentSettingsPage() {
                                 const isExpanded = viewingStructure === template.id;
 
                                 return (
-                                    <div key={template.id} className="overflow-hidden rounded-xl border border-[#37536C] bg-gradient-to-br from-[#162D43] to-[#081522]">
+                                    <div key={template.id} className="cmd-panel overflow-hidden">
                                         <div className="p-4">
                                             <div className="flex items-start gap-3">
                                                 <div

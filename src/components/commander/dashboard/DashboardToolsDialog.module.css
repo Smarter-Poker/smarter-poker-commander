@@ -116,8 +116,6 @@
 
 .dialog[data-tools-category="tournaments"] .toolArtwork {
   border-radius: 50%;
-  border: 2px solid #93aabd;
-  box-shadow: 0 1px 1px #e9f8ff inset, 0 4px 0 #273c50, 0 8px 14px #020912;
   object-fit: cover;
 }
 @media (min-width: 880px) {
