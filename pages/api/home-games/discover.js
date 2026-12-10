@@ -192,7 +192,9 @@ async function discoverPlayers(req, res, options) {
   let query = getSupabase()
     .from('commander_player_preferences')
     .select(`
-      *,
+      player_id,
+      preferred_games,
+      preferred_stakes,
       profiles:player_id (
         id,
         display_name,
@@ -248,8 +250,9 @@ async function discoverPlayers(req, res, options) {
     city: p.profiles?.city,
     state: p.profiles?.state,
     preferred_games: p.preferred_games,
-    preferred_stakes: p.preferred_stakes,
-    notes: p.notes
+    // 2026-12-10 route audit (CMD-D): `notes` is the player's own private
+    // preference note. It is no longer read or sent to other players.
+    preferred_stakes: p.preferred_stakes
   }));
 
   return res.status(200).json({

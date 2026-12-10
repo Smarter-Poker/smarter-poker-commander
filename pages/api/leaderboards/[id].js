@@ -7,6 +7,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
@@ -43,6 +44,10 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'PUT' || req.method === 'PATCH') {
+      // 2026-12-10 route audit (CMD-D): changing a leaderboard (prizes, dates,
+      // status, rules) answered any staff session. Only the Leaderboard
+      // Builder sends this: owner, manager, dual rate and floor.
+      if (denyUnlessRole(res, _g, SUPERVISOR_ROLES, 'Changing A Leaderboard')) return;
       return updateLeaderboard(req, res, id, _g);
     }
 

@@ -69,16 +69,25 @@ export default async function handler(req, res) {
     if (error) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: error } });
 
     const sb = getSupabase();
-    const ors = [`phone.ilike.%${value.phone}%`];
-    if (value.email) ors.push(`email.ilike.${escapeIlike(value.email)}`);
-    const [{ data: byContact, error: cErr }, { data: byName, error: nErr }] = await Promise.all([
-      sb.from('commander_members').select('id').eq('venue_id', venueId).or(ors.join(',')).limit(1),
+    // 2026-12-10 route audit (CMD-D): the typed email was written into a
+    // PostgREST `or` filter string. An address may contain commas and
+    // brackets, so a kiosk user could add conditions of their own on any
+    // member column whose name has no underscore (`a@b.co,address.like.10*`) and read the
+    // answer from "already registered" or not. Each value is now its own
+    // parameter; nothing typed at the kiosk reaches a filter string.
+    const none = Promise.resolve({ data: [], error: null });
+    const [{ data: byPhone, error: pErr }, { data: byEmail, error: eErr }, { data: byName, error: nErr }] = await Promise.all([
+      sb.from('commander_members').select('id').eq('venue_id', venueId).ilike('phone', `%${value.phone}%`).limit(1),
+      value.email
+        ? sb.from('commander_members').select('id').eq('venue_id', venueId).ilike('email', escapeIlike(value.email)).limit(1)
+        : none,
       sb.from('commander_members').select('id').eq('venue_id', venueId)
         .ilike('first_name', escapeIlike(value.first)).ilike('last_name', escapeIlike(value.last)).limit(1),
     ]);
-    if (cErr) throw cErr;
+    if (pErr) throw pErr;
+    if (eErr) throw eErr;
     if (nErr) throw nErr;
-    if ((byContact && byContact.length) || (byName && byName.length)) {
+    if ((byPhone && byPhone.length) || (byEmail && byEmail.length) || (byName && byName.length)) {
       return res.status(409).json({
         success: false,
         error: { code: 'ALREADY_REGISTERED', message: 'You Are Already Registered Here. Scan Your Card Or See The Front Desk.' },

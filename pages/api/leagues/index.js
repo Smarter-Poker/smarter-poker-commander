@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -32,7 +33,13 @@ export default async function handler(req, res) {
     const _g = await guardStaff(req, res); if (!_g) return;
     res.setHeader('Cache-Control', 'private, no-store');
 
-    if (req.method === 'POST') return createLeague(req, res, _g);
+    if (req.method === 'POST') {
+      // 2026-12-10 route audit (CMD-D): creating a league (name, season, prize
+      // pool) answered any staff session. Only the Leagues page sends this,
+      // and it is open to owner, manager, dual rate and floor.
+      if (denyUnlessRole(res, _g, SUPERVISOR_ROLES, 'Creating A League')) return;
+      return createLeague(req, res, _g);
+    }
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET', 'POST']);
       return res.status(405).json({

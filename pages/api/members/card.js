@@ -5,6 +5,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -69,7 +70,10 @@ export default async function handler(req, res) {
     return res.status(200).json({
       success: true,
       data: {
-        member,
+        // 2026-12-10 route audit (CMD-D): the whole row went to any staff
+        // session, identity documents and home address included. The card
+        // prints none of them; same rule as the member list and detail.
+        member: memberRowFor(_authResult, member),
         qrCodeUrl,
       },
     });
