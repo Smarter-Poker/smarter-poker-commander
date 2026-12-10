@@ -1,0 +1,1 @@
+The hamburger menu now shows Change Accounts for signed-in club users. Opening it loads current club access and identifies the active club. Switching requires a server-issued session for the selected venue. Venue 1996 keeps its existing membership and staff records under the owner-confirmed name Club Jaqk.
