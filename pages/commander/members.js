@@ -432,7 +432,7 @@ export default function MembersPage() {
             <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
           </div>
         ) : (
-          <div className="min-h-screen bg-[#040D18]">
+          <div className="cmd-members min-h-screen bg-[#040D18]">
             {/* Header */}
             <PageBar
               title="Members"

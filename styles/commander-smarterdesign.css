@@ -282,6 +282,13 @@ body.cmd-sd {
 }
 .cmd-sd .cmd-satin-table table { border-collapse: separate; border-spacing: 0 1px; }
 .cmd-sd .cmd-satin-table tbody td { color: #d4e1ee; }
+@media (min-width: 768px) {
+  .cmd-sd .cmd-members [aria-label="Quick Member Filters"] button,
+  .cmd-sd .cmd-satin-table tbody td:last-child button { font-size: .875rem; }
+  .cmd-sd .cmd-members [aria-label="Quick Member Filters"] button { padding-inline: 1rem; }
+  .cmd-sd .cmd-satin-table tbody td:first-child .text-sm { font-size: 1rem; }
+  .cmd-sd .cmd-members input[type="text"] { font-size: 1rem; }
+}
 .cmd-sd :is(.fixed, [role="dialog"]) :is(form, section, div)[class*="rounded"][class*="bg-[#0A1829]"],
 .cmd-sd .cmd-tutorial-panel { background-image: var(--sd-navy); box-shadow: var(--sd-panel-depth); }
 .cmd-sd .fixed .sticky[class*="bg-[#0A1829]"] { background: var(--sd-control); box-shadow: var(--sd-key-depth); }
