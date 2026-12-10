@@ -915,7 +915,7 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await picker.click();
   await expect(page.getByRole('button', { name: 'Second Club (current)' })).toBeDisabled();
   await page.getByRole('button', { name: 'First Club', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff')!).venue_id)).toBe(10);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.venue_id === 10);
   await page.getByRole('button', { name: 'Sign-In Club' }).click();
   await page.getByLabel('Sign-In Preference').selectOption('ask');
   await page.getByRole('button', { name: 'Save Preference' }).click();
@@ -925,14 +925,14 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await page.getByLabel('Club', { exact: true }).selectOption('20');
   await page.getByRole('button', { name: 'Open Club' }).click();
   await expect(page).toHaveURL(/\/commander\/dashboard$/);
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff')!).role)).toBe('floor');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.role === 'floor');
   await page.getByRole('button', { name: 'Sign-In Club' }).click();
   await page.getByLabel('Sign-In Preference').selectOption('10');
   await page.getByRole('button', { name: 'Save Preference' }).click();
   await expect(page).toHaveURL(/\/commander\/dashboard$/);
   await page.goto(origin + '/auth/sso');
   await expect(page).toHaveURL(/\/commander\/dashboard$/);
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff')!).venue_id)).toBe(10);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.venue_id === 10);
 });
 
 test('floor staff can open table details, edit the map, filter calls and inspect tablet pairing', async ({ page, dashboard }) => {
