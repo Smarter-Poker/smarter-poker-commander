@@ -331,7 +331,7 @@ async function handleGet(req, res, staff) {
   }
 }
 
-async function handlePost(req, res, staff) {
+export async function handlePost(req, res, staff) {
   try {
     const {
       venue_id: rawVenueId,
@@ -661,7 +661,7 @@ async function respondPrepaid(req,res,{data,error},actor,action) {
   });
 }
 
-async function handlePatch(req, res, staff) {
+export async function handlePatch(req, res, staff) {
   try {
     const { transaction_id, void_reason: rawVoidReason } = req.body || {};
     if (!transaction_id) {
