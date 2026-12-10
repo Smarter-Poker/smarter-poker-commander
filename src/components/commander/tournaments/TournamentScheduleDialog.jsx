@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiFailed, apiError, readJson } from '../../../lib/commander/apiShape';
+import { asArray, apiFailed, apiError, readJson } from '../../../lib/commander/apiShape';
 import { tournamentStartLabel, venueLocalStart } from '../../../lib/commander/tournamentSchedule';
 
 export default function TournamentScheduleDialog({ event, zone, onDone, onClose }) {
@@ -22,9 +22,10 @@ export default function TournamentScheduleDialog({ event, zone, onDone, onClose 
         body: JSON.stringify({ action: preview ? 'apply' : 'preview', scope, zone, local_start: start, venue_id: event.venue_id, expected: preview }),
       });
       const json = await readJson(response);
-      if (apiFailed(response, json) || !Array.isArray(json?.data) || !json.data.length) throw Error(apiError(json, 'Could not load the schedule'));
-      if (preview) onDone(json.data.length, json.data);
-      else setPreview(json.data);
+      const changes = asArray(json?.data);
+      if (apiFailed(response, json) || !changes.length || !changes.every(row => row && typeof row.id === 'string' && typeof row.name === 'string' && Number.isFinite(Date.parse(row.before)) && Number.isFinite(Date.parse(row.after)))) throw Error(apiError(json, 'Could Not Load The Schedule'));
+      if (preview) onDone(changes.length, changes);
+      else setPreview(changes);
     } catch (ex) { setError(ex.message); setPreview(null); }
     finally { setBusy(false); }
   }
@@ -32,25 +33,25 @@ export default function TournamentScheduleDialog({ event, zone, onDone, onClose 
   return <dialog ref={dialog} aria-labelledby="schedule-heading" onCancel={e => { if (busy) e.preventDefault(); else onClose(); }}
     className="w-[min(94vw,36rem)] max-h-[85vh] rounded-xl border border-slate-600 bg-slate-950 p-5 text-slate-100 backdrop:bg-black/70">
     <form onSubmit={submit} className="grid gap-4">
-      <h2 id="schedule-heading" className="text-lg font-bold">Edit schedule</h2>
+      <h2 id="schedule-heading" className="text-lg font-bold">Edit Schedule</h2>
       <p>{event.name}</p>
-      <label className="grid gap-1">New start ({zone})
+      <label className="grid gap-1">New Start ({zone})
         <input type="datetime-local" required disabled={busy} value={start} onChange={e => { setStart(e.target.value); setPreview(null); }}
           className="rounded border border-slate-600 bg-slate-900 p-2" />
       </label>
-      <label className="grid gap-1">Apply to
+      <label className="grid gap-1">Apply To
         <select disabled={busy} value={scope} onChange={e => { setScope(e.target.value); setPreview(null); }}
           className="rounded border border-slate-600 bg-slate-900 p-2">
-          <option value="one">This event</option><option value="future">This and future events in this series</option>
+          <option value="one">This Event</option><option value="future">This And Future Events In This Series</option>
         </select>
       </label>
-      {preview && <section aria-live="polite"><h3 className="font-bold">{preview.length} {preview.length === 1 ? 'event' : 'events'} will move</h3>
+      {preview && <section aria-live="polite"><h3 className="font-bold">{preview.length} {preview.length === 1 ? 'event' : 'events'} Will Move</h3>
         <ul className="grid gap-2">{preview.map(row => <li key={row.id}><strong>{row.name}</strong>
           <div>From {label(row.before)}</div><div>To {label(row.after)}</div></li>)}</ul>
-        <p className="mt-2">Registrations stay with each event.</p></section>}
+        <p className="mt-2">Registrations Stay With Each Event.</p></section>}
       {error && <p role="alert">{error}</p>}
       <div className="flex gap-3"><button type="button" disabled={busy} onClick={onClose} className="rounded border border-slate-600 px-3 py-2">Cancel</button>
-        <button disabled={busy || !start} className="rounded bg-blue-700 px-3 py-2">{busy ? 'Working…' : preview ? 'Apply changes' : 'Preview changes'}</button></div>
+        <button disabled={busy || !start} className="rounded bg-blue-700 px-3 py-2">{busy ? 'Working…' : preview ? 'Apply Changes' : 'Preview Changes'}</button></div>
     </form>
   </dialog>;
 }

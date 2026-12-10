@@ -416,7 +416,7 @@ export default function MembersPage() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      const totalMatched = typeof apiData(json).total === 'number' ? apiData(json).total : list.length;
+      const totalMatched = Number.isSafeInteger(expectedTotal) ? expectedTotal : list.length;
       setToast({
         type: 'success',
         text: totalMatched > list.length

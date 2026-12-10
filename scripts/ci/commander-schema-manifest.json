@@ -1649,6 +1649,7 @@
       "venue_id": "number"
     },
     "commander_tournaments": {
+      "schedule_group_id": "string | null",
       "actual_prizepool": "number | null",
       "actual_start": "string | null",
       "addon_amount": "number | null",
@@ -2563,6 +2564,10 @@
         "p_value",
         "p_venue_id"
       ]
+    },
+    "commander_reschedule_tournaments": {
+      "params": ["p_venue_id", "p_id", "p_scope", "p_local_start", "p_zone", "p_expected"],
+      "sourceMigration": "20261210234000_commander_tournament_schedule.sql"
     },
     "commander_test_batch_review": {
       "params": ["p_venue", "p_batch", "p_operator", "p_confirm"],

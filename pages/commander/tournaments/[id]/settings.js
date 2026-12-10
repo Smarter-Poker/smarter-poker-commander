@@ -1300,7 +1300,7 @@ export default function TournamentSettings() {
                   {['scheduled', 'registration', 'registering'].includes(tournament.status) && Date.parse(tournament.scheduled_start) > Date.now()
                     ? <button type="button" disabled={!venueZone} onClick={() => setEditSchedule(true)}
                         className="w-full rounded-lg border border-[#5A7590] bg-[#132A42] p-2 text-left">
-                        Edit schedule · {tournamentStartLabel(tournament.scheduled_start, venueZone)}
+                        Edit Schedule · {tournamentStartLabel(tournament.scheduled_start, venueZone)}
                       </button>
                     : <input type="datetime-local" value={scheduledStart} onChange={e => setScheduledStart(e.target.value)}
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />}
@@ -1799,7 +1799,7 @@ export default function TournamentSettings() {
             setScheduledStart(toLocalDateTimeInput(moved.after));
           }
           setEditSchedule(false);
-          setToast({ type: 'success', text: `Updated ${count} scheduled event${count === 1 ? '' : 's'}.` });
+          setToast({ type: 'success', text: `Updated ${count} Scheduled Event${count === 1 ? '' : 's'}.` });
           broadcastChange('tournaments');
         }} />}
     </CommanderLayout>

@@ -896,7 +896,7 @@ export default function CommanderTournamentsPage() {
                       <span role="button" tabIndex={0} className="mt-3 inline-block rounded border border-slate-600 px-3 py-1 text-sm"
                         onClick={e => { e.stopPropagation(); setEditSchedule(t); }}
                         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setEditSchedule(t); } }}>
-                        Edit schedule
+                        Edit Schedule
                       </span>
                     )}
                     {/* Active live bar */}
@@ -941,7 +941,7 @@ export default function CommanderTournamentsPage() {
 
       {editSchedule && String(editSchedule.venue_id) === String(venueId) && (
         <TournamentScheduleDialog event={editSchedule} zone={venueTz} onClose={() => setEditSchedule(null)}
-          onDone={count => { setEditSchedule(null); fetchTournaments(true); broadcastChange('tournaments'); setToast({ type: 'success', text: `Updated ${count} event(s).` }); }} />
+          onDone={count => { setEditSchedule(null); fetchTournaments(true); broadcastChange('tournaments'); setToast({ type: 'success', text: `Updated ${count} Event(s).` }); }} />
       )}
       <CreateTournamentModal
         isOpen={showCreateModal}

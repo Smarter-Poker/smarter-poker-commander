@@ -38,7 +38,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { resilientWrite, createIdempotencyKey } from '../../src/lib/commander/resilientWrite';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { browserTimeZone, businessDateKey } from '../../src/lib/commander/businessDate';
-import { apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 
 const loadCashierUtils = () => import('../../src/components/commander/cashier/cashierUtils');
 const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
@@ -49,19 +49,7 @@ const playCommanderSuccess = () => {
 };
 
 function extractErrorMessage(payload, fallback = 'Transaction Failed') {
-  if (!payload) return fallback;
-  if (typeof payload === 'string') return payload.trim() || fallback;
-  if (typeof payload === 'object') {
-    const err = payload.error;
-    if (typeof err === 'string' && err.trim()) return err.trim();
-    if (err && typeof err === 'object' && typeof err.message === 'string' && err.message.trim()) {
-      return err.message.trim();
-    }
-    if (typeof payload.message === 'string' && payload.message.trim()) {
-      return payload.message.trim();
-    }
-  }
-  return fallback;
+  return typeof payload === 'string' ? payload.trim() || fallback : apiMessage(payload, fallback);
 }
 
 function formatCurrency(amount) {
@@ -645,33 +633,12 @@ export default function Cashier() {
   const startScan = async () => {
     setScanning(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
-      }
-      if ('BarcodeDetector' in window) {
-        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-        const scanLoop = async () => {
-          if (!streamRef.current || !videoRef.current) return;
-          try {
-            const barcodes = await detector.detect(videoRef.current);
-            if (barcodes.length > 0) {
-              handleScanResult(barcodes[0].rawValue);
-              return;
-            }
-          } catch { /* keep scanning */ }
-          if (streamRef.current) requestAnimationFrame(scanLoop);
-        };
-        setTimeout(scanLoop, 500);
-      }
+      const { startCardCamera } = await loadCashierDeviceActions();
+      await startCardCamera({ streamRef, videoRef, handleScanResult });
     } catch (err) {
       console.warn('Camera Error:', err);
       setMessage({ type: 'error', text: 'Camera Access Denied Or Unavailable' });
-      setScanning(false);
+      stopScan();
     }
   };
 

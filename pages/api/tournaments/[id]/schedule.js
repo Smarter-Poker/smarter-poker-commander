@@ -21,7 +21,7 @@ export default async function handler(req, res) {
       || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(local_start) || !isDateKey(local_start.slice(0, 10))
       || (action === 'apply' && (!Array.isArray(expected) || !expected.length))) return fail(400, 'Invalid schedule request');
     const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL);
-    const { data: venue, error: venueError } = await db.from('poker_venues').select('timezone, state').eq('id', staff.venue_id).single();
+    const { data: venue, error: venueError } = await db.from('poker_venues').select('timezone, state').eq('id', staff.venue_id).maybeSingle();
     if (venueError || !venue) throw venueError || new Error('Venue unavailable');
     const venueZone = venueTimeZone(venue);
     if (zone !== venueZone) return fail(409, 'Venue time zone changed. Refresh the tournament list.');

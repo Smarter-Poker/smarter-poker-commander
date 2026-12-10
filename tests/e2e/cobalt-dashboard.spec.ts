@@ -947,8 +947,9 @@ test('floor staff can open table details, edit the map, filter calls and inspect
 
 test('owner reviews test data and this device’s offline history in the selected club', async ({ dashboard, page }) => {
   await dashboard.open();
+  let malformedReadiness = false;
   await page.route('**/api/commander/readiness?**', route => route.fulfill({
-    json: { success: true, data: { ready: true, items: [], blocking: [] } },
+    json: { success: true, data: malformedReadiness ? {} : { ready: true, items: [], blocking: [] } },
   }));
   const calls: string[] = [];
   await page.route('**/api/commander/test-batches*', route => {
@@ -964,11 +965,15 @@ test('owner reviews test data and this device’s offline history in the selecte
   await expect(page.locator('#offline-actions')).toContainText(/Cobalt Fixture Room/i);
   await page.getByRole('button', { name: /preview records/i }).click();
   await expect(page.getByText(/Thursday Freeroll/)).toBeVisible();
-  await page.getByLabel('Show', {exact: true}).selectOption('Cash game');
+  await page.getByRole('combobox', { name: 'Show', exact: true }).selectOption('Cash game');
   await expect(page.getByText(/Thursday Freeroll/)).toHaveCount(0);
   await expect(page.getByText(/NLH 1\/2 · running/)).toBeVisible();
   await expect(page.getByRole('button', {name: /confirm retirement/i})).toBeDisabled();
   expect(calls).toEqual(['GET']);
+  malformedReadiness = true;
+  await page.reload();
+  await expect(page.getByRole('alert').filter({ hasText: 'Readiness Data Is Incomplete' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Preview Records' })).toBeVisible();
 });
 
 test('members, CSV, tournaments and live tables honor the test data selector', async ({ page, dashboard }) => {
