@@ -7,6 +7,37 @@ import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { fieldsError } from '../../src/lib/commander/inputBounds';
+
+// 2026-12-10 (security leftovers): the only limit was in memory (5 a minute
+// per address, per server instance) and source / referrer / plan were stored
+// at any size. The network limit is now durable (fn_rate_limit_hit, the
+// limiter onboarding/request uses) and fails closed.
+export const LEADS_NETWORK_LIMIT = Object.freeze({ endpoint: 'leads:network', max: 20, windowMinutes: 60, lockoutMinutes: 60 });
+const LEAD_FIELD_RULES = Object.freeze({
+  email: { type: 'text', max: 254, required: true, label: 'Email' },
+  source: { type: 'text', max: 64 },
+  referrer: { type: 'text', max: 500 },
+  plan: { type: 'text', max: 40 },
+});
+
+/** { ok: true } | { ok: false, retry } | { unavailable: true } */
+async function durableLeadLimit(ip) {
+  try {
+    const { data, error } = await getSupabase().rpc('fn_rate_limit_hit', {
+      p_identifier: `network:${ip}`,
+      p_endpoint: LEADS_NETWORK_LIMIT.endpoint,
+      p_max_requests: LEADS_NETWORK_LIMIT.max,
+      p_window_minutes: LEADS_NETWORK_LIMIT.windowMinutes,
+      p_lockout_minutes: LEADS_NETWORK_LIMIT.lockoutMinutes,
+    });
+    if (error || !data || typeof data.allowed !== 'boolean') return { unavailable: true };
+    if (data.allowed === false) return { ok: false, retry: Number(data.retry_after) || LEADS_NETWORK_LIMIT.lockoutMinutes * 60 };
+    return { ok: true };
+  } catch {
+    return { unavailable: true };
+  }
+}
 // Note: No auth guard - public lead capture form protected by IP rate limiting.
 
 let _supabase = null;
@@ -42,6 +73,20 @@ export default async function handler(req, res) {
 
     try {
       const { email, source, referrer, plan } = req.body || {};
+
+      const leadFieldError = fieldsError(req.body, LEAD_FIELD_RULES);
+      if (leadFieldError) {
+        return res.status(400).json({ success: false, error: leadFieldError });
+      }
+      const limited = await durableLeadLimit(ip);
+      if (limited.unavailable) {
+        res.setHeader('Retry-After', 30);
+        return res.status(503).json({ success: false, error: 'Lead Capture Is Temporarily Unavailable' });
+      }
+      if (!limited.ok) {
+        res.setHeader('Retry-After', limited.retry);
+        return res.status(429).json({ success: false, error: 'Too Many Requests' });
+      }
 
       if (!email || typeof email !== 'string' || !email.trim()) {
         return res.status(400).json({ success: false, error: 'Email Is Required' });
@@ -91,7 +136,7 @@ export default async function handler(req, res) {
         .insert({
           email: normalizedEmail,
           source: source || 'landing_page',
-          referrer: referrer || req.headers.referer || null,
+          referrer: referrer || (typeof req.headers.referer === 'string' ? req.headers.referer.slice(0, 500) : null),
           interested_plan: plan || null,
           status: 'new',
           visit_count: 1,

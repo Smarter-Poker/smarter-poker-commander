@@ -4,6 +4,7 @@
  * Reference: Phase 2 - Session Tracking
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { fieldsError } from '../../../src/lib/commander/inputBounds';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -120,6 +121,17 @@ async function handleGet(req, res, sessionId) {
 async function handlePatch(req, res, sessionId) {
   try {
     const { action, games_played, total_buyin, comps_earned, notes } = req.body || {};
+    // 2026-12-10 (security leftovers): these were stored as sent (any type,
+    // any size; a negative or text buy-in reached the player's history).
+    const statsError = fieldsError(req.body, {
+      games_played: { type: 'number', integer: true, min: 0, max: 10000 },
+      total_buyin: { type: 'number', min: 0, max: 10000000 },
+      comps_earned: { type: 'number', min: 0, max: 1000000 },
+      notes: { type: 'text', max: 2000 },
+    });
+    if (statsError) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: statsError } });
+    }
 
     // Get current session
     const { data: session, error: fetchError } = await getSupabase()
@@ -176,9 +188,10 @@ async function handlePatch(req, res, sessionId) {
     }
 
     // Update stats
-    if (games_played !== undefined) updates.games_played = games_played;
-    if (total_buyin !== undefined) updates.total_buyin = total_buyin;
-    if (comps_earned !== undefined) updates.comps_earned = comps_earned;
+    const num = (v) => (v === null || v === '' ? null : Number(v));
+    if (games_played !== undefined) updates.games_played = num(games_played);
+    if (total_buyin !== undefined) updates.total_buyin = num(total_buyin);
+    if (comps_earned !== undefined) updates.comps_earned = num(comps_earned);
     if (notes !== undefined) updates.notes = notes;
 
     if (Object.keys(updates || {}).length === 0) {

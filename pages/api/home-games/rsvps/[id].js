@@ -245,7 +245,11 @@ export default async function handler(req, res) {
       }
       // Include address only if the RSVP belongs to the caller AND is confirmed
       // (mirrors the address_visible_to='rsvp' contract), or if caller is staff.
-      const includeAddress = isGroupStaff || isEventHost || (isSelf && rsvp.is_confirmed);
+      // 2026-12-10 (security leftovers): a declined or waitlisted RSVP that
+      // still carried is_confirmed (written by an older path) was shown the
+      // address. Approval is response 'yes' AND is_confirmed, as the approve
+      // action writes them.
+      const includeAddress = isGroupStaff || isEventHost || (isSelf && rsvp.is_confirmed === true && rsvp.response === 'yes');
       return res.json({
         success: true,
         data: {

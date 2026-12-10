@@ -7,6 +7,7 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { denyUnlessRole, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
@@ -67,6 +68,12 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // 2026-12-10 (security leftovers): any staff role (dealer, cashier,
+    // security) read and wrote player reputation. Player Reputation is a
+    // manager page (roleAccess.js lists it for no other role; a lower role
+    // reaches it with a manager PIN, whose override session carries the
+    // manager's role).
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Player Reputation')) return;
 
     if (req.method === 'GET') return getReputation(req, res, staff);
     if (req.method === 'POST') return submitReview(req, res, staff);

@@ -154,7 +154,12 @@ export default async function handler(req, res) {
 
     // Ensure only the billing owner (or an ACTIVE staff member with billing permission)
     // can manage the subscription.
-    if (String(sub.owner_id) !== String(user_id) && authReq.staff.role !== 'admin') {
+    // 2026-12-10 (security leftovers): a venue `admin` skipped this check, so
+    // an admin staff row opened the owner's Stripe billing portal without
+    // manage_billing. billing/index.js allows the owner only; here the billing
+    // owner, an owner staff row or an explicit manage_billing grant decide,
+    // for every role.
+    if (String(sub.owner_id) !== String(user_id)) {
       const uid = String(user_id);
       const [byUser, byLinked] = await Promise.all([
         getSupabase()

@@ -10,6 +10,9 @@ import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { jsonBytes } from '../../src/lib/commander/inputBounds';
+
+const MAX_ACTIVITY_METADATA_BYTES = 4000;
 
 let _supabase = null;
 function getSupabase() {
@@ -103,6 +106,31 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Venue ID Required' });
         }
 
+        // 2026-12-10 (security leftovers): member_id was stored as sent, so
+        // an entry could name another room's member; metadata had no size.
+        if (metadata !== undefined && metadata !== null) {
+          if (typeof metadata !== 'object' || Array.isArray(metadata) || jsonBytes(metadata) > MAX_ACTIVITY_METADATA_BYTES) {
+            return res.status(400).json({ success: false, error: 'Activity Details Are Too Large' });
+          }
+        }
+        let boundMemberId = null;
+        if (member_id !== undefined && member_id !== null && member_id !== '') {
+          if (typeof member_id !== 'string' && typeof member_id !== 'number') {
+            return res.status(400).json({ success: false, error: 'Invalid Member' });
+          }
+          const { data: memberRow, error: memberErr } = await getSupabase()
+            .from('commander_members')
+            .select('id')
+            .eq('id', member_id)
+            .eq('venue_id', effectiveVenueId)
+            .maybeSingle();
+          if (memberErr) throw memberErr;
+          if (!memberRow) {
+            return res.status(400).json({ success: false, error: 'Member Is Not In This Room' });
+          }
+          boundMemberId = memberRow.id;
+        }
+
         const { data, error } = await getSupabase()
           .from('commander_activity_log')
           .insert({
@@ -115,7 +143,7 @@ export default async function handler(req, res) {
             // an entry in the room's activity log under someone else's name.
             actor_id: staff.id || null,
             actor_name: staff.display_name || null,
-            member_id: member_id || null,
+            member_id: boundMemberId,
             table_number: table_number !== undefined && table_number !== null && table_number !== ''
               ? parseInt(table_number, 10)
               : null,

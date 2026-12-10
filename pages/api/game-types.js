@@ -11,6 +11,25 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { fieldsError } from '../../src/lib/commander/inputBounds';
+
+// 2026-12-10 (security leftovers): text and the PUT's sort_order / is_active
+// were stored exactly as sent (any length, any JSON type). Exported for tests.
+export const GAME_TYPE_FIELD_RULES = Object.freeze({
+  name: { type: 'text', max: 80 },
+  short_code: { type: 'text', max: 12 },
+  stakes: { type: 'text', max: 40 },
+  notes: { type: 'text', max: 1000 },
+  sort_order: { type: 'number', integer: true, min: 0, max: 10000 },
+  is_active: { type: 'bool' },
+  min_buyin: { type: 'number', min: 0, max: 10000000 },
+  max_buyin: { type: 'number', min: 0, max: 10000000 },
+  rake_percent: { type: 'number', min: 0, max: 100 },
+  rake_cap: { type: 'number', min: 0, max: 100000 },
+  time_rate: { type: 'number', min: 0, max: 100000 },
+});
+const GAME_TYPE_NUMBER_KEYS = new Set(['min_buyin', 'max_buyin', 'max_players', 'rake_percent', 'rake_cap', 'time_rate', 'sort_order']);
+const MAX_REORDER_ITEMS = 200;
 
 let _supabase = null;
 function getSupabase() {
@@ -118,6 +137,8 @@ export default async function handler(req, res) {
         }
 
         const body = req.body || {};
+        const postFieldError = fieldsError(body, GAME_TYPE_FIELD_RULES);
+        if (postFieldError) return res.status(400).json({ success: false, error: postFieldError });
         const { color } = body;
         const name = String(body.name || '').trim();
         const short_code = String(body.short_code || '').trim().toUpperCase();
@@ -199,6 +220,9 @@ export default async function handler(req, res) {
           if (items.length === 0) {
             return res.status(400).json({ success: false, error: 'Order List Is Required' });
           }
+          if (items.length > MAX_REORDER_ITEMS) {
+            return res.status(400).json({ success: false, error: `Order List Must Have At Most ${MAX_REORDER_ITEMS} Items` });
+          }
           const now = new Date().toISOString();
           for (let i = 0; i < items.length; i++) {
             const item = items[i];
@@ -219,6 +243,14 @@ export default async function handler(req, res) {
 
         const id = req.query.id;
         if (!id) return res.status(400).json({ success: false, error: 'Game Type ID Required' });
+
+        const putFieldError = fieldsError(body, GAME_TYPE_FIELD_RULES);
+        if (putFieldError) return res.status(400).json({ success: false, error: putFieldError });
+        for (const key of ['name', 'short_code', 'stakes']) {
+          if (body[key] !== undefined && !String(body[key] ?? '').trim()) {
+            return res.status(400).json({ success: false, error: 'Name, Short Code, And Stakes Cannot Be Empty' });
+          }
+        }
 
         if (body.rake_type !== undefined && !['pot', 'time', 'none'].includes(body.rake_type)) {
           return res.status(400).json({ success: false, error: 'Rake Type Must Be Pot, Time, Or None' });
@@ -267,6 +299,7 @@ export default async function handler(req, res) {
               : key === 'color' ? normalizeSdColor(req.body[key], '#1981EC')
               : (key === 'name' || key === 'stakes') ? String(req.body[key]).trim()
               : key === 'notes' ? (req.body[key] ? String(req.body[key]).trim() : null)
+              : GAME_TYPE_NUMBER_KEYS.has(key) ? (req.body[key] === null || req.body[key] === '' ? null : Number(req.body[key]))
               : req.body[key];
           }
         }

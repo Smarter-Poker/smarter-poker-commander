@@ -5,6 +5,7 @@
  * POST /api/commander/home-games/events - Create event
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { homeEventInputError } from '../../../../src/lib/commander/homeGameInput';
 import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -194,6 +195,11 @@ async function createEvent(req, res) {
       return res.status(400).json({
         error: 'Required: group_id, scheduled_date, start_time'
       });
+    }
+    // 2026-12-10 (security leftovers): values were stored at any size.
+    const eventInputError = homeEventInputError(req.body);
+    if (eventInputError) {
+      return res.status(400).json({ error: eventInputError, code: 'VALIDATION_ERROR' });
     }
 
     // Check if user can host

@@ -49,6 +49,8 @@ function parsePositiveChips(raw) {
  * Rejects blank player_name or non-positive chip_count with row-level errors.
  * Deduplicates multi-flight bags using 'best_stack_forward' (default) or 'cumulative'.
  */
+export const MAX_ONLINE_QUALIFIER_ROWS = 2000;
+
 export function normalizeOnlineFlightQualifiers(rows = [], { mode = 'best_stack_forward' } = {}) {
   const safeMode = normalizeOnlineMode(mode);
   const inputRows = Array.isArray(rows) ? rows : [];
@@ -686,6 +688,15 @@ async function handleOnlineFlightImport({
     return res.status(400).json({
       success: false,
       error: { code: 'VALIDATION_ERROR', message: 'Provide At Least One Online Qualifier To Import' },
+    });
+  }
+
+  // 2026-12-10 (security leftovers): the import had no row cap; every row is
+  // parsed, sorted and written as an entry.
+  if (rawQualifiers.length > MAX_ONLINE_QUALIFIER_ROWS) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: `Import At Most ${MAX_ONLINE_QUALIFIER_ROWS} Online Qualifiers At A Time` },
     });
   }
 
