@@ -172,7 +172,24 @@ test.describe('signed-in staff pages', () => {
     mkdirSync(SHOTS, { recursive: true });
     await page.setViewportSize({ width: 1280, height: 900 });
     await signIn(page);
-    const ids = await resolveIds(page);
+    let ids = await resolveIds(page);
+    if (!FAKE && (!ids.id || !ids.tournamentId)) {
+      // A fresh sign-in opens the newest club. The existing probe roster and
+      // tournaments belong to Club Jaqk; newer clubs can legitimately be empty.
+      // Pick the populated room through its ordinary authenticated menu.
+      await page.goto('/commander/members');
+      await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+      await page.getByRole('button', { name: 'Change Accounts', exact: true }).click();
+      const club = page.getByRole('button', { name: /^Club Jaqk( \(current\))?$/i });
+      await expect(club, 'probe account has access to its populated club').toBeVisible();
+      if (await club.isEnabled()) {
+        await club.click();
+        await page.waitForURL(/\/commander\/dashboard$/);
+        ids = await resolveIds(page);
+      }
+      expect(ids.id, 'member detail fixture in the selected probe club').toBeTruthy();
+      expect(ids.tournamentId, 'tournament detail fixture in the selected probe club').toBeTruthy();
+    }
     const plan = await planRoutes();
     const totalTarget = plan.filter((p) => !p.reason).length;
 
@@ -247,6 +264,39 @@ test.describe('signed-in staff pages', () => {
           gatedVisited += 1;
           visited += 1;
         });
+      }
+
+      if (route === '/commander/members' || route === '/commander/waitlist/desk') {
+        for (const width of [390, 1280]) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+          const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
+          await expect(drawer).toBeVisible();
+          await expect(drawer).toHaveCSS('box-shadow', /inset/);
+          const picker = drawer.getByRole('button', { name: 'Change Accounts' });
+          await expect(picker).toHaveCSS('box-shadow', /inset/);
+          await picker.click();
+          await expect(picker).toHaveAttribute('aria-expanded', 'true');
+          await page.screenshot({ path: shotFile(path + '-menu-' + width) });
+          await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
+          await expect(drawer).toBeHidden();
+        }
+      }
+
+      const masthead = page.locator('.cmd-sd-header');
+      if (await masthead.isVisible()) {
+        await expect.soft(masthead, path).toHaveCSS('border-image-source', 'none');
+        await expect.soft(masthead, path).toHaveCSS('box-shadow', /inset/);
+        if (route === '/commander/members' || route === '/commander/membership-plans') {
+          await masthead.locator('button[data-page-help]').click();
+          const sheet = page.locator('.cmd-tutorial-panel[role="dialog"]');
+          await expect(sheet).toBeVisible();
+          await expect(sheet).toHaveCSS('border-image-source', 'none');
+          await expect(sheet).toHaveCSS('box-shadow', /inset/);
+          await page.screenshot({ path: shotFile(path + '-help') });
+          await page.keyboard.press('Escape');
+          await expect(sheet).toBeHidden();
+        }
       }
     }
 

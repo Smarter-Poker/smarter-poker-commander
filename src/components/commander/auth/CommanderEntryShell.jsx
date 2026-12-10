@@ -1,7 +1,7 @@
 import styles from './CommanderEntryShell.module.css';
 
 // Raw public assets need the same origin as Next chunks when World Hub proxies
-// /commander/*. Keep the artwork and CSS button skin on the Commander origin.
+// /commander/*. Keep the artwork on the Commander origin.
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 const ENTRY_ASSETS = `${ASSET_PREFIX}/images/commander/entry`;
 
@@ -18,7 +18,6 @@ export default function CommanderEntryShell({
     <div
       className={styles.shell}
       data-variant={variant}
-      style={{ '--entry-cta-image': `url("${ENTRY_ASSETS}/electric-blue-cta-skin.webp")` }}
     >
       <main>
         <section className={styles.hero} aria-labelledby="commander-entry-title">

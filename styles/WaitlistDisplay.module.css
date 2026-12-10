@@ -11,7 +11,7 @@
   font-family: var(--font-inter), 'Segoe UI', sans-serif;
 }
 .board * { box-sizing: border-box; }
-.header, .status, .footer { flex: none; background: var(--card-bg); }
+.header, .status, .footer { flex: none; background: var(--sd-grain), var(--card-bg); box-shadow: var(--sd-panel-depth); }
 .header, .status, .footer, .cardHeader, .tableLine, .players li { border-color: var(--edge); }
 .header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 22px; padding: 10px 16px; border-bottom: 1px solid var(--edge); }
 .header h1 { margin: 0; color: var(--ink); font-size: calc(clamp(22px, 2.5vw, 40px) * var(--type-scale)); line-height: 1.12; font-weight: 850; }
@@ -26,11 +26,11 @@
 .call { flex-wrap: wrap; gap: 4px 12px; }
 .call strong { color: var(--accent); }
 .navigation { font-size: 15px; }
-.board button { justify-content: center; padding: 5px; min-width: 34px; min-height: 34px; border: 1px solid var(--edge); background: var(--card-bg); color: var(--ink); border-radius: 5px; cursor: pointer; }
+.board button { justify-content: center; padding: 5px; min-width: 34px; min-height: 34px; border: 1px solid var(--edge); background: var(--card-bg); box-shadow: var(--sd-key-depth); color: var(--ink); border-radius: 5px; cursor: pointer; }
 .board button:focus-visible, .join:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .error { padding: 8px 16px; flex-wrap: wrap; color: white; background: #692a30; }
 .grid { display: grid; flex: 1 0 0%; min-height: calc(136px + var(--row-height)); grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 8px; padding: 8px 14px; }
-.card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--edge); border-radius: 8px; background: var(--card-bg); }
+.card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--edge); border-radius: 8px; background: var(--sd-grain), var(--card-bg); box-shadow: var(--sd-panel-depth); }
 .cardHeader { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 6px; padding: 10px 12px; border-radius: 7px 7px 0 0; background: var(--header-fill); color: white; overflow-wrap: anywhere; }
 .cardHeader h2 { margin: 0; font-weight: 850; font-size: calc(clamp(20px, 1.8vw, 34px) * var(--type-scale)); line-height: 1.16; color: inherit; }
 .cardHeader > span { font-size: clamp(15px, 1.1vw, 22px); font-weight: 700; white-space: nowrap; }

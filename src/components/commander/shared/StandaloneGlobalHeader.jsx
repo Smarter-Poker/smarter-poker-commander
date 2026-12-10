@@ -254,7 +254,7 @@ export default function StandaloneGlobalHeader() {
             <button type="button" className="standalone-approved-menu__close" onClick={() => setMenuOpen(false)}>Close Menu</button>
             <AccountSwitcher itemClass="standalone-approved-menu__item" />
             {MENU_ITEMS.map(([label, href]) => (
-              <button type="button" className="standalone-approved-menu__item" key={href} onClick={() => go(href)}>{label}</button>
+              <button type="button" className="standalone-approved-menu__item" key={href} aria-current={router.pathname === href ? 'page' : undefined} onClick={() => go(href)}>{label}</button>
             ))}
             <button type="button" className="standalone-approved-menu__item standalone-approved-menu__signout" onClick={handleSignOut}>Sign Out</button>
           </nav>
