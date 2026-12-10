@@ -6,6 +6,8 @@
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
+import { venuePostInputError } from '../../../../../src/lib/commander/venuePostInput';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
@@ -33,32 +35,10 @@ export default async function handler(req, res) {
 
     try {
       const { id, postId } = req.query;
-      const staffSession = req.headers['x-staff-session'];
-
-      if (!staffSession) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'AUTH_REQUIRED', message: 'Staff Session Required' }
-        });
-      }
-
-      let staff;
-      try {
-        staff = JSON.parse(staffSession);
-      } catch (e) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'INVALID_SESSION', message: 'Invalid Staff Session' }
-        });
-      }
-
-      const venueId = parseInt(id) || id;
-      if (staff.venue_id !== venueId) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-        });
-      }
+      // 2026-12-10 (security leftovers): the room was compared against a
+      // second, unverified JSON.parse of the x-staff-session header (law 3.6:
+      // one auth authority). The verified session from guardManager decides.
+      if (denyCrossVenue(res, _staff, { venue_id: id }, 'Venue')) return;
 
       // Verify post exists and belongs to venue
       const { data: post, error: fetchError } = await getSupabase()
@@ -84,20 +64,25 @@ export default async function handler(req, res) {
 
       if (req.method === 'PUT') {
         const { content, post_type, image_urls, video_url, is_pinned, is_published } = req.body || {};
+        const inputError = venuePostInputError(req.body, { partial: true });
+        if (inputError) {
+          return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: inputError } });
+        }
 
         const updates = {};
         if (content !== undefined) updates.content = content;
         if (post_type !== undefined) updates.post_type = post_type;
         if (image_urls !== undefined) updates.image_urls = image_urls;
         if (video_url !== undefined) updates.video_url = video_url;
-        if (is_pinned !== undefined) updates.is_pinned = is_pinned;
-        if (is_published !== undefined) updates.is_published = is_published;
+        if (is_pinned !== undefined) updates.is_pinned = Boolean(is_pinned);
+        if (is_published !== undefined) updates.is_published = Boolean(is_published);
         updates.updated_at = new Date().toISOString();
 
         const { data, error } = await getSupabase()
           .from('commander_venue_posts')
           .update(updates)
           .eq('id', postId)
+          .eq('venue_id', post.venue_id)
           .select()
           .maybeSingle();
 
@@ -113,7 +98,8 @@ export default async function handler(req, res) {
         const { error } = await getSupabase()
           .from('commander_venue_posts')
           .delete()
-          .eq('id', postId);
+          .eq('id', postId)
+          .eq('venue_id', post.venue_id);
 
         if (error) throw error;
 

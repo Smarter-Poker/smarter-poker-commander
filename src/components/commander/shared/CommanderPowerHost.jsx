@@ -41,8 +41,8 @@ const ConflictResolutionDrawer = dynamic(
   { ssr: false }
 );
 import {
-  getPendingOfflineActions,
-  listIdbMutations,
+  currentClubOfflineActions,
+
   flushOfflineQueue,
   OFFLINE_QUEUE_EVENT,
 } from '../../../lib/commander/offlineQueue';
@@ -371,25 +371,20 @@ export default function CommanderPowerHost() {
     let active = true;
     const syncQueueCount = async () => {
       try {
-        const idbItems = await listIdbMutations();
-        const legacyItems = getPendingOfflineActions();
-        if (active) setQueuedCount(idbItems.length + legacyItems.length);
+        const actions = await currentClubOfflineActions();
+        if (active) setQueuedCount(actions.filter(row => row.outcome === 'Pending').length);
       } catch {
-        if (active) setQueuedCount(getPendingOfflineActions().length);
+        if (active) setQueuedCount(0);
       }
     };
 
     const attemptFlush = async () => {
       try {
-        const idbItems = await listIdbMutations();
-        const legacyItems = getPendingOfflineActions();
-        const total = idbItems.length + legacyItems.length;
-        if (active) setQueuedCount(total);
-        if (total === 0) return;
-        const { flushed, remaining } = await flushOfflineQueue(commanderFetch);
+        const { flushed, failed } = await flushOfflineQueue(commanderFetch);
         if (!active) return;
-        setQueuedCount(remaining);
-        if (flushed > 0) {
+        await syncQueueCount();
+        if (failed > 0) setReconnectToast('Review Offline Actions In System Info');
+        if (flushed > 0 && !failed) {
           playSuccess();
           setReconnectToast(
             `Reconnected - Synced ${flushed} Queued ${flushed === 1 ? 'Action' : 'Actions'}`
@@ -892,15 +887,16 @@ export default function CommanderPowerHost() {
       )}
 
       {/* Live Offline Status Pill (top-center) */}
-      {!isOnline && (
+      {(!isOnline || queuedCount > 0) && (
         <div
           role="alert"
           className="fixed top-3 left-1/2 -translate-x-1/2 z-[75] max-w-[92vw] px-4 py-2 rounded-full bg-[#EF4444] border border-[#F2F7FF]/25 text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
         >
           <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>
-            Offline - Entries Queue And Send On Reconnect
+            {isOnline ? 'Pending Offline Actions' : 'Offline - Entries Queue And Send On Reconnect'}
             {queuedCount > 0 ? ` (${queuedCount} Queued)` : ''}
+            {' · '}<a className="underline" href="/commander/system-info#offline-actions">Details</a>
           </span>
         </div>
       )}

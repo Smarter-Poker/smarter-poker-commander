@@ -9,6 +9,8 @@ import { useRouter } from 'next/router';
 import Link from 'next/link';
 import SEOHead from '../../src/components/seo/SEOHead';
 
+const TestBatchReview = dynamic(() => import('../../src/components/commander/system/TestBatchReview'), { ssr: false });
+const DeviceActions = dynamic(() => import('../../src/components/commander/system/DeviceActions'), { ssr: false });
 const SystemSecurityOpsPanel = dynamic(
   () => import('../../src/components/commander/ops/SystemSecurityOpsPanel'),
   { ssr: false }
@@ -488,6 +490,8 @@ export default function SystemInfoPage() {
           </PageBar>
 
           <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+            {staff?.role === 'owner' && <TestBatchReview key={'batch-' + staff.venue_id} staff={staff} />}
+            {staff && <DeviceActions key={staff.venue_id} venueName={venueName} />}
             {loading ? (
               <div className="py-16 text-center">
                 <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF] mx-auto" />

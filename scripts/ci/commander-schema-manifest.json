@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 109,
+  "tableCount": 110,
   "tables": {
     "commander_activity_log": {
       "actor_id": "string | null",
@@ -106,6 +106,22 @@
       "user_id": "string | null",
       "venue_id": "number | null"
     },
+    "commander_card_time_receipts": {
+      "actor_id": "string | null",
+      "actor_name": "string | null",
+      "after_minutes": "number",
+      "before_minutes": "number",
+      "created_at": "string",
+      "id": "string",
+      "kind": "string",
+      "member_id": "string",
+      "member_number": "string | null",
+      "operation_id": "string | null",
+      "reason": "string",
+      "request_hash": "string | null",
+      "reverses_id": "string | null",
+      "venue_id": "number"
+    },
     "commander_cash_transactions": {
       "amount": "number",
       "chip_count": "number | null",
@@ -115,6 +131,8 @@
       "notes": "string | null",
       "payment_method": "string | null",
       "player_name": "string",
+      "prepaid_receipt_id": "string | null",
+      "prepaid_void_receipt_id": "string | null",
       "processed_by": "string | null",
       "seat_number": "number | null",
       "session_id": "string | null",
@@ -862,6 +880,7 @@
       "venue_id": "number"
     },
     "commander_members": {
+      "test_batch": "string | null",
       "address": "Json | null",
       "comp_balance": "number | null",
       "comp_lifetime_earned": "number | null",
@@ -1640,6 +1659,7 @@
       "venue_id": "number"
     },
     "commander_tournaments": {
+      "schedule_group_id": "string | null",
       "actual_prizepool": "number | null",
       "actual_start": "string | null",
       "addon_amount": "number | null",
@@ -2384,6 +2404,20 @@
         "p_lease_seconds"
       ]
     },
+    "commander_adjust_card_minutes": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_delta",
+        "p_updates",
+        "p_actor",
+        "p_actor_name",
+        "p_kind",
+        "p_reason",
+        "p_operation",
+        "p_reverses"
+      ]
+    },
     "commander_adjust_member_balances": {
       "params": [
         "p_member_id",
@@ -2469,6 +2503,19 @@
       ],
       "sourceMigration": "20261211000100_commander_floor_operations.sql"
     },
+    "commander_purchase_card_time": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_minutes",
+        "p_price",
+        "p_method",
+        "p_actor",
+        "p_actor_name",
+        "p_operation",
+        "p_day"
+      ]
+    },
     "commander_seat_waitlist_atomic": {
       "params": [
         "p_buyin",
@@ -2548,6 +2595,17 @@
         "p_idempotency_key"
       ]
     },
+    "commander_void_card_time_purchase": {
+      "params": [
+        "p_venue",
+        "p_sale",
+        "p_actor",
+        "p_actor_name",
+        "p_reason",
+        "p_today",
+        "p_original_day"
+      ]
+    },
     "complete_stripe_webhook_event": {
       "params": [
         "p_event_id"
@@ -2572,6 +2630,14 @@
         "p_value",
         "p_venue_id"
       ]
+    },
+    "commander_reschedule_tournaments": {
+      "params": ["p_venue_id", "p_id", "p_scope", "p_local_start", "p_zone", "p_expected"],
+      "sourceMigration": "20261210234000_commander_tournament_schedule.sql"
+    },
+    "commander_test_batch_review": {
+      "params": ["p_venue", "p_batch", "p_operator", "p_confirm"],
+      "sourceMigration": "20261211002000_commander_test_batch_retirement.sql"
     },
     "fn_commander_open_day": {
       "params": [
@@ -2727,5 +2793,5 @@
       ]
     }
   },
-  "rpcCount": 47
+  "rpcCount": 52
 }

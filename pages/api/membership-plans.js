@@ -8,6 +8,8 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { hasRole, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
+import { fieldsError } from '../../src/lib/commander/inputBounds';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
@@ -54,6 +56,23 @@ const NULLABLE_PRICE_FIELDS = new Set([
   'seat_fee_override',
 ]);
 
+// 2026-12-10 (security leftovers): plan text and prices had no upper bound.
+const MAX_PLAN_PRICE = 1000000;
+export const PLAN_FIELD_RULES = Object.freeze({
+  tier: { type: 'text', max: 40 },
+  name: { type: 'text', max: 80 },
+  description: { type: 'text', max: 500 },
+  price_daily: { type: 'number', min: 0, max: MAX_PLAN_PRICE },
+  price_weekly: { type: 'number', min: 0, max: MAX_PLAN_PRICE },
+  price_monthly: { type: 'number', min: 0, max: MAX_PLAN_PRICE },
+  price_yearly: { type: 'number', min: 0, max: MAX_PLAN_PRICE },
+  seat_fee_override: { type: 'number', min: 0, max: MAX_PLAN_PRICE },
+  guest_passes_per_month: { type: 'number', min: 0, max: 1000 },
+  max_members: { type: 'number', min: 1, max: 1000000 },
+  sort_order: { type: 'number', min: 0, max: 10000 },
+});
+const MAX_PERK_LENGTH = 120;
+
 const PCT_FIELDS = new Set(['seat_fee_discount_pct', 'tournament_discount_pct']);
 const BOOL_FIELDS = new Set([
   'priority_waitlist',
@@ -75,7 +94,7 @@ function parseNullableNumber(val, { min = 0, max = null, integer = false } = {})
 
 function sanitizeCustomPerks(val) {
   if (!Array.isArray(val)) return [];
-  return val.map((p) => String(p || '').trim()).filter(Boolean).slice(0, 20);
+  return val.map((p) => String(p || '').trim().slice(0, MAX_PERK_LENGTH)).filter(Boolean).slice(0, 20);
 }
 
 async function fetchActiveMemberCounts(venueId) {
@@ -160,6 +179,14 @@ export default async function handler(req, res) {
         color: normalizeSdColor(plan.color, '#1981EC'),
         active_member_count: memberCounts[String(plan.tier || '').toLowerCase()] || 0,
       }));
+
+      // A GET is a read. 2026-12-10 (security leftovers): any staff session's
+      // read wrote four plans into a room with none. Only owner, manager and
+      // admin (who can change plans anyway) seed; everyone else sees the
+      // empty list.
+      if ((!data || data.length === 0) && !hasRole(_authResult, MANAGER_ROLES)) {
+        return res.status(200).json({ success: true, data: { plans: [], member_counts: memberCounts } });
+      }
 
       // Auto-seed default interval plans ONLY for brand-new venues that have zero plans
       // (including inactive plans — prevents unique-key collisions when all plans are deactivated).
@@ -247,6 +274,8 @@ export default async function handler(req, res) {
     // POST - Create plan (manager/owner only)
     if (req.method === 'POST') {
       const body = req.body || {};
+      const postFieldError = fieldsError(body, PLAN_FIELD_RULES);
+      if (postFieldError) return res.status(400).json({ success: false, error: postFieldError });
       const rawTier = String(body.tier || '').trim().toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_-]/g, '');
       const name = String(body.name || '').trim();
 
@@ -336,6 +365,8 @@ export default async function handler(req, res) {
       }
 
       const body = req.body || {};
+      const putFieldError = fieldsError(body, PLAN_FIELD_RULES);
+      if (putFieldError) return res.status(400).json({ success: false, error: putFieldError });
       const updates = {};
 
       for (const field of PLAN_UPDATE_ALLOWLIST) {

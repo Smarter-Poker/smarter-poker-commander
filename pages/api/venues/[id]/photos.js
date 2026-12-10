@@ -114,6 +114,20 @@ export default async function handler(req, res) {
           });
         }
 
+        // 2026-12-10 (security leftovers): caption had no bound.
+        if (caption !== undefined && caption !== null && (typeof caption !== 'string' || caption.trim().length > 500)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Caption Must Be At Most 500 Characters' },
+          });
+        }
+        if (typeof category !== 'string' || category.length > 40) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Invalid Photo Category' },
+          });
+        }
+
         if (is_cover_photo) {
           const { error: unsetErr } = await getSupabase()
             .from('commander_venue_photos')
@@ -138,7 +152,7 @@ export default async function handler(req, res) {
             uploaded_by: staff.user_id || staff.linked_user_id || null,
             url: url.trim(),
             thumbnail_url: thumbnail_url ? thumbnail_url.trim() : null,
-            caption: caption || null,
+            caption: caption ? caption.trim() : null,
             category,
             is_cover_photo: Boolean(is_cover_photo),
             is_featured: Boolean(is_featured),

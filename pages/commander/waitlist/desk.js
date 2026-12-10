@@ -1,4 +1,5 @@
 import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
+import { CLUB_CHANGED, useConfirmationClub } from '../../../src/lib/commander/clubConfirmation';
 /**
  * Waitlist Desk View - The Board
  * /commander/waitlist/desk
@@ -28,7 +29,7 @@ import { useConfirmAction } from '../../../src/components/commander/shared/Confi
 import { titleCase } from '../../../src/lib/commander/formatters';
 import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
-import SdSwatchPicker from '../../../src/components/commander/shared/SdSwatchPicker';
+const SdSwatchPicker = dynamic(() => import('../../../src/components/commander/shared/SdSwatchPicker'), { ssr: false });
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import ClubArenaTableFelt, {
@@ -248,6 +249,7 @@ function signupGameLabel(entry) {
 }
 
 export default function WaitlistDesk() {
+  const club = useConfirmationClub();
   const router = useRouter();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
@@ -730,6 +732,7 @@ export default function WaitlistDesk() {
   };
 
   const handleSeat = async (entry, tableObj, seatNumber, { moveExisting = false } = {}) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (actionLock) return;
     const tableNumber = typeof tableObj === 'object' ? tableObj.table_number : tableObj;
     const tableId = typeof tableObj === 'object' ? tableObj.id : undefined;
@@ -1816,7 +1819,7 @@ export default function WaitlistDesk() {
               <div style={{ ...modalStyle(c), maxWidth: '700px', padding: '20px' }} onClick={e => e.stopPropagation()}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
                   <div>
-                    <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Seat Player</h3>
+                    <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Seat Player</h3><p className="normal-case">{club.name}</p>
                     <p style={{ fontSize: '14px', color: `${c.textColor}99`, margin: '2px 0 0' }}>
                       {titleCase(seatModal.player_name)} - {seatStakesRaw} {seatGameType}
                     </p>

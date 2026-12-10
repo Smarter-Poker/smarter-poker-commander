@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, AlertTriangle, Circle } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
+import { apiData, apiFailed, apiError, readJson } from '../../../lib/commander/apiShape';
 
 function screenLabel(path) {
   return String(path || '')
@@ -18,14 +18,27 @@ function screenLabel(path) {
     .join(' / ') || 'Home';
 }
 
+export function isReadinessReport(report) {
+  return typeof report?.ready === 'boolean'
+    && Array.isArray(report.blocking) && report.blocking.every(label => typeof label === 'string')
+    && Array.isArray(report.items) && report.items.every(item => item
+      && typeof item.key === 'string' && typeof item.label === 'string'
+      && typeof item.detail === 'string' && (!item.href || typeof item.href === 'string'));
+}
+
 export default function GoLiveReadinessCard({ venueId }) {
   const [readiness, setReadiness] = useState(null);
   const [usage, setUsage] = useState(null);
   const [state, setState] = useState('loading');
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (!venueId) return undefined;
     let cancelled = false;
+    setReadiness(null);
+    setUsage(null);
+    setError('');
+    setState('loading');
     (async () => {
       try {
         const [rRes, uRes] = await Promise.all([
@@ -35,12 +48,18 @@ export default function GoLiveReadinessCard({ venueId }) {
         const rJson = await readJson(rRes);
         const uJson = await readJson(uRes);
         if (cancelled) return;
-        if (apiFailed(rRes, rJson)) { setState(rRes.status === 403 ? 'forbidden' : 'error'); return; }
-        setReadiness(apiData(rJson));
+        if (rRes.status === 403) { setState('forbidden'); return; }
+        if (apiFailed(rRes, rJson)) throw new Error(apiError(rRes, rJson, 'Readiness'));
+        const report = apiData(rJson);
+        if (!isReadinessReport(report)) throw new Error('Readiness Data Is Incomplete. Refresh To Try Again.');
+        setReadiness(report);
         setUsage(apiFailed(uRes, uJson) ? null : apiData(uJson));
         setState('ready');
-      } catch {
-        if (!cancelled) setState('error');
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || 'Could Not Load Readiness. Refresh To Try Again.');
+          setState('error');
+        }
       }
     })();
     return () => { cancelled = true; };
@@ -63,7 +82,7 @@ export default function GoLiveReadinessCard({ venueId }) {
       </div>
 
       {state === 'loading' && <p className="p-4 text-sm text-[#9FB3C8]">Checking...</p>}
-      {state === 'error' && <p className="p-4 text-sm text-[#FCA5A5]">Could Not Load Readiness. Refresh To Try Again.</p>}
+      {state === 'error' && <p role="alert" className="p-4 text-sm text-[#FCA5A5]">{error}</p>}
 
       {readiness && Array.isArray(readiness.items) && (
         <ul className="divide-y divide-[#445E77]/60">

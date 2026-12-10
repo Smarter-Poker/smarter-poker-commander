@@ -96,7 +96,9 @@ export default async function handler(req, res) {
           .limit(50),
         supabase
           .from('commander_system_log')
-          .select('*')
+          // Named columns (2026-12-10, security leftovers): a column added to
+          // the log later is not sent to the page by default.
+          .select('id, action, performed_by_name, created_at')
           .eq('venue_id', venueId)
           .order('created_at', { ascending: false })
           .limit(20),

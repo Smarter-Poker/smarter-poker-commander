@@ -14,6 +14,7 @@
  * Response includes the full assignment list for printing seat cards.
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { secureShuffle } from '../../../../src/lib/commander/secureShuffle';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { logAction } from '../../../../src/lib/commander/audit';
@@ -34,14 +35,8 @@ function getSupabase() {
   return _supabase;
 }
 
-function shuffle(arr) {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
+// Seat draws: cryptographic order, not the predictable built-in generator (2026-12-10, security leftovers).
+const shuffle = secureShuffle;
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');

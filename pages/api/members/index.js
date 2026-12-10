@@ -4,6 +4,7 @@
  * POST: Create a new member (preserves supplied member_number or auto-generates PREFIX-NNNNN + qr_code)
  */
 import crypto from 'crypto';
+import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -18,6 +19,11 @@ import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 function escapeIlike(val) {
   return String(val || '').replace(/[\\%_]/g, '\\$&');
 }
+
+// A "member already exists" answer names the match; it does not hand the
+// whole row (balances, ID data, notes) to every role that may add members
+// (2026-12-10, security leftovers). Add Member only shows the message.
+export const DUPLICATE_MEMBER_SELECT = 'id, first_name, last_name, member_number, membership_status';
 
 let _supabase = null;
 function getSupabase() {
@@ -121,7 +127,9 @@ async function handleList(req, res, staff) {
     .from('commander_members')
     .select('*', { count: 'exact' })
     .eq('venue_id', venue_id)
-    .order(sortCol, { ascending, nullsFirst: false });
+    .order(sortCol, { ascending, nullsFirst: false })
+    .order('id', { ascending: true });
+  query = filterBatchQuery(query, 'test_batch', req.query.test_data);
 
   if (status === 'suspended_banned') {
     query = query.in('membership_status', ['suspended', 'banned']);
@@ -264,7 +272,7 @@ async function handleCreate(req, res, staff) {
     if (trimmedMemberNum) {
       const { data: numMatches, error: numErr } = await getSupabase()
         .from('commander_members')
-        .select('*')
+        .select(DUPLICATE_MEMBER_SELECT)
         .eq('venue_id', venue_id)
         .ilike('member_number', escapeIlike(trimmedMemberNum));
 
@@ -281,7 +289,7 @@ async function handleCreate(req, res, staff) {
 
     const { data: nameMatches, error: nameErr } = await getSupabase()
       .from('commander_members')
-      .select('*')
+      .select(DUPLICATE_MEMBER_SELECT)
       .eq('venue_id', venue_id)
       .ilike('first_name', escapeIlike(trimmedFirst))
       .ilike('last_name', escapeIlike(trimmedLast));
@@ -299,7 +307,7 @@ async function handleCreate(req, res, staff) {
     if (trimmedEmail) {
       const { data: emailMatches, error: emailErr } = await getSupabase()
         .from('commander_members')
-        .select('*')
+        .select(DUPLICATE_MEMBER_SELECT)
         .eq('venue_id', venue_id)
         .ilike('email', escapeIlike(trimmedEmail));
 

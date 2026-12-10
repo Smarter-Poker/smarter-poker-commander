@@ -4,6 +4,7 @@
  * POST /api/commander/home-games/[id]/posts - Create a new post
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { isHttpUrl } from '../../../../src/lib/commander/inputBounds';
 import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -164,20 +165,23 @@ export default async function handler(req, res) {
               error: { code: 'INVALID_IMAGE_URLS', message: 'image_urls must be an array' }
             });
           }
+          // 2026-12-10 (security leftovers): any scheme was kept (javascript:,
+          // data:); only http(s) addresses are stored now.
           safeImageUrls = image_urls
-            .filter(u => typeof u === 'string' && u.length > 0 && u.length <= 2000)
+            .filter(u => isHttpUrl(u))
+            .map(u => u.trim())
             .slice(0, 10);
         }
         // video_url: single string, ≤ 2000 chars
         let safeVideoUrl = null;
         if (video_url != null) {
-          if (typeof video_url !== 'string' || video_url.length > 2000) {
+          if (typeof video_url !== 'string' || video_url.length > 2000 || !isHttpUrl(video_url)) {
             return res.status(400).json({
               success: false,
               error: { code: 'INVALID_VIDEO_URL', message: 'video_url must be a string (max 2000 chars)' }
             });
           }
-          safeVideoUrl = video_url;
+          safeVideoUrl = video_url.trim();
         }
         // is_pinned: bool
         if (typeof is_pinned !== 'boolean') {

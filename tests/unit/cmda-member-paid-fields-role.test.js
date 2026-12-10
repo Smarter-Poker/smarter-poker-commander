@@ -33,6 +33,11 @@ beforeEach(() => {
       time_balance_minutes: 60, membership_status: 'active', membership_expires: '2026-12-31T00:00:00.000Z',
     }],
   });
+  harness.db.rpcHandlers.commander_adjust_card_minutes = (args) => {
+    const row = harness.db.tables.commander_members.find(m => m.id === args.p_member && m.venue_id === args.p_venue);
+    row.time_balance_minutes += args.p_delta;
+    return { data: { member: row, receipt: { actor_id: args.p_actor } }, error: null };
+  };
 });
 
 const member = () => harness.db.tables.commander_members[0];
@@ -70,6 +75,12 @@ describe('PUT /api/members/[id] paid fields', () => {
     const res = await put(DEALER, { time_balance_delta: 30 }, await override(FLOOR));
     expect(res.statusCode).toBe(200);
     expect(member().time_balance_minutes).toBe(90);
+  });
+
+  it('requires a manager to reverse a manual card receipt', async () => {
+    const res = await put(CASHIER, { reverse_receipt_id: '42525916-e87a-4bd1-a437-844c1fcf4b28' });
+    expect(res.statusCode).toBe(403);
+    expect(member().time_balance_minutes).toBe(60);
   });
 
   it('allowed: a cashier sells a membership (tier, status, end date)', async () => {

@@ -504,7 +504,8 @@ describe('pages/commander/cashier.js P0 & P1 structural invariants', () => {
     expect(pinBlock.indexOf('readJson(pinRes)')).toBeLessThan(pinBlock.indexOf('!pinRes.ok'));
     expect(src).toMatch(/useCommanderSync\(\s*venueId,\s*\(\)\s*=>/);
     expect(src).toMatch(/entities:\s*\[[^\]]*'settings'/);
-    expect(src).toMatch(/\[\.\.\.membershipPlans\]\s*\.sort\(/);
+    expect(src).toContain('setMembershipPlans(pricedMembershipTiers(plans))');
+    expect(read('src/components/commander/cashier/cashierUtils.js')).toMatch(/\[\.\.\.membershipPlans\]\s*\.sort\(/);
   });
 
   it('P1: lazy-loads all heavy cage components via next/dynamic with ssr: false', () => {

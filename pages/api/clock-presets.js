@@ -7,6 +7,7 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, normalizeClockDisplayOptions, CLOCK_THEME_KEYS } from '../../src/lib/commander/sdPalette';
@@ -40,6 +41,17 @@ export default async function handler(req, res) {
       const staff = await guardStaff(req, res);
       if (!staff) return;
       res.setHeader('Cache-Control', 'private, no-store');
+      // 2026-12-10 (security leftovers): any staff session (dealer, cashier,
+      // security) could create, rewrite or delete the room's clock presets.
+      // Clock Setup is open to owner, manager, admin, dual rate and floor
+      // (roleAccess.js); writes follow the screen. Reads stay open: the
+      // tournament clock TV and settings read the presets.
+      if (req.method !== 'GET' && denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Clock Presets')) return;
+      const nameInput = req.body && typeof req.body === 'object' ? req.body.name : undefined;
+      if (req.method !== 'GET' && req.method !== 'DELETE' && nameInput !== undefined && nameInput !== null
+          && (typeof nameInput !== 'string' || nameInput.trim().length > 80)) {
+          return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Preset Name Must Be At Most 80 Characters' } });
+      }
 
       const venueId = staff.venue_id ?? null;
       const resolvedVenueId = venueId;

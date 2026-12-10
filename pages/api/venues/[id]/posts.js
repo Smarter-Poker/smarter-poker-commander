@@ -13,6 +13,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../../src/lib/commander/auth';
+import { venuePostInputError } from '../../../../src/lib/commander/venuePostInput';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -105,6 +106,11 @@ export default async function handler(req, res) {
           });
         }
 
+        const inputError = venuePostInputError(req.body);
+        if (inputError) {
+          return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: inputError } });
+        }
+
         const { data, error } = await getSupabase()
           .from('commander_venue_posts')
           .insert({
@@ -113,8 +119,8 @@ export default async function handler(req, res) {
             author_name: staff.display_name || 'Staff',
             content: content.trim(),
             post_type,
-            image_urls: Array.isArray(image_urls) ? image_urls : [],
-            video_url: video_url || null,
+            image_urls: Array.isArray(image_urls) ? image_urls.map((u) => u.trim()) : [],
+            video_url: video_url ? video_url.trim() : null,
             is_pinned: Boolean(is_pinned),
             is_published: true,
           })

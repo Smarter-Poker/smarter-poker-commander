@@ -5,6 +5,7 @@
  * Algorithm: break table with fewest players if possible, otherwise move from fullest to emptiest
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { securePick } from '../../../../src/lib/commander/secureShuffle';
 // 2026-08-20 security fix: this route is GET-only and returns player names,
 // table numbers and seat positions. guardWriteStaff passes GET through
 // WITHOUT checking anything (its own docstring says so), so the whole seating
@@ -256,7 +257,7 @@ export default async function handler(req, res) {
           e.table_number === fromTable && !e.metadata?.locked_seat
         );
         const playerToMove = candidates.length > 0
-          ? candidates[Math.floor(Math.random() * candidates.length)]
+          ? securePick(candidates)
           : entries.find(e => e.table_number === fromTable);
 
         if (playerToMove) {

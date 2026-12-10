@@ -21,6 +21,8 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow';
 import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import FloorAttention from '../../src/components/commander/floor/FloorAttention';
+import { currentClubOfflineActions, OFFLINE_QUEUE_EVENT } from '../../src/lib/commander/offlineQueue';
+import { useConfirmationClub, CLUB_CHANGED } from '../../src/lib/commander/clubConfirmation';
 import LoadError from '../../src/components/commander/shared/LoadError';
 
 function extractErrorMessage(json, fallback) {
@@ -54,6 +56,23 @@ export default function ShiftHandoff() {
   const router = useRouter();
   useEffect(() => { busEmit.sessionStart('commander-shift-handoff'); }, []);
 
+  const club = useConfirmationClub();
+  const [devicePending, setDevicePending] = useState(null);
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      const actions = await currentClubOfflineActions();
+      if (active) setDevicePending(actions.filter(row => row.outcome === 'Pending').length);
+    };
+    refresh();
+    window.addEventListener(OFFLINE_QUEUE_EVENT, refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener(OFFLINE_QUEUE_EVENT, refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
   const [staff, setStaff] = useState(null);
   const [tier, setTier] = useState('home_game');
   const [mode, setMode] = useState('menu'); // menu | create | history
@@ -185,6 +204,7 @@ export default function ShiftHandoff() {
   };
 
   const handleSubmit = async () => {
+    if (!club.current()) { setToast({ type: 'error', msg: CLUB_CHANGED }); return; }
     if (submitting) return;
     if (!notes.trim() && !issues.trim()) {
       setToast({ type: 'error', msg: 'Add Notes Or Issues Before Submitting' });
@@ -210,6 +230,7 @@ export default function ShiftHandoff() {
           pending_actions: pendingActions.trim() || null,
           incoming_staff_id: resolvedIncomingId,
           incoming_staff_name: resolvedIncomingName,
+          device_pending_count: devicePending,
           cash_drawer_count: hasCashCount ? parsedCashCount : null,
           chip_rack_count: chipRackCount.trim() !== '' && Number.isFinite(Number(chipRackCount))
             ? Number(chipRackCount)
@@ -344,6 +365,8 @@ export default function ShiftHandoff() {
     ${h.cage_snapshot ? `
     <tr><td>Cage Buy-Ins / Cash-Outs / Net Drop</td><td class="val">${escapeHtml(formatMoney(cage.total_buy_ins))} / ${escapeHtml(formatMoney(cage.total_cash_outs))} / ${escapeHtml(formatMoney(cage.net_drop))}</td></tr>
     <tr><td>Cash Drawer Count / Expected / Variance</td><td class="val">${cage.cash_drawer_count != null ? escapeHtml(formatMoney(cage.cash_drawer_count)) : 'N/A'} / ${escapeHtml(formatMoney(cage.expected_cash_drawer))} / ${cage.cash_variance != null ? escapeHtml(formatMoney(cage.cash_variance)) : 'N/A'}</td></tr>
+    <tr><td>Opening bank</td><td class="val">${cage.opening_bank_recorded ? escapeHtml(formatMoney(cage.opening_bank)) : 'Unrecorded'}</td></tr>
+    <tr><td>Outstanding card minutes / reported pending device actions</td><td class="val">${escapeHtml(cage.outstanding_card_minutes ?? 'Unknown')} / ${escapeHtml(cage.device_pending_count ?? 'Unknown')}</td></tr>
     <tr><td>Chip Rack Count</td><td class="val">${cage.chip_rack_count != null ? escapeHtml(formatMoney(cage.chip_rack_count)) : 'N/A'}</td></tr>
     ` : ''}
   </table>
@@ -575,6 +598,18 @@ export default function ShiftHandoff() {
                 </div>
               )}
 
+              {livePreview && (
+                <section className="space-y-2" aria-label="Handoff Reconciliation">
+                  <p>Opening Bank {liveCage.opening_bank_recorded ? formatMoney(liveCage.opening_bank) : 'unrecorded'} · Cash In {formatMoney(liveCage.cash_in)} · Cash Paid Out {formatMoney(liveCage.cash_out_cash)} · Promotions Paid In Cash {formatMoney(liveCage.promo_payout_cash)}</p>
+                  <p>{liveCage.outstanding_card_minutes} Outstanding Card Minutes · {livePreview.tables_count} Open Tables · {devicePending ?? 'Unknown'} Pending Actions On This Device</p>
+                  <nav aria-label="Review Handoff Details" className="flex flex-wrap gap-4 underline">
+                    <a href="/commander/cashier">Cash Transactions</a>
+                    <a href="/commander/members">Member Cards</a>
+                    <a href="/commander/tables">Tables</a>
+                    <a href="/commander/system-info#offline-actions">This Device’s Offline Actions</a>
+                  </nav>
+                </section>
+              )}
               {/* SH-P1-1: Cage Bankroll / Chip Drawer Count & Variance Snapshot */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                 <div className="flex items-center gap-2">
@@ -868,6 +903,8 @@ export default function ShiftHandoff() {
                             <div className="text-xs font-bold uppercase tracking-wider text-[#31A24C]">Cage Snapshot</div>
                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
                               <div className="text-[#BDD0E2]">Net Drop: <strong className="text-[#86DAFF]">{formatMoney(cage.net_drop)}</strong></div>
+                              <div className="text-[#BDD0E2]">Opening Bank: {cage.opening_bank_recorded ? formatMoney(cage.opening_bank) : 'Unrecorded'}</div>
+                              <div className="text-[#BDD0E2]">Outstanding Card Minutes: {cage.outstanding_card_minutes ?? 'Unknown'} · Reported Device Queue: {cage.device_pending_count ?? 'Unknown'}</div>
                               <div className="text-[#BDD0E2]">Expected Cash: <strong className="text-white">{formatMoney(cage.expected_cash_drawer)}</strong></div>
                               {cage.cash_drawer_count != null && (
                                 <div className="text-[#BDD0E2]">Cash Count: <strong className="text-white">{formatMoney(cage.cash_drawer_count)}</strong></div>

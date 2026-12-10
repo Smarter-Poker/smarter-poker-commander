@@ -127,6 +127,8 @@ jobs:
           node scripts/ci/test-room-opening-invariants.mjs
           node scripts/ci/test-waitlist-deadlines.mjs
           bash scripts/ci/test-floor-operations.sh
+          node scripts/ci/test-tournament-schedule.mjs
+          node scripts/qualification/card-time-receipts.mjs
       - name: Global header ownership
         run: npm run test:global-header
       - name: Build
@@ -173,7 +175,7 @@ jobs:
         run: |
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
           if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the Cobalt dashboard check"; exit 1; fi
-          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts --project=chromium --reporter=line
+          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-schedule.spec.ts --project=chromium --reporter=line
       # 2026-11-28: no staff page white-screens on a bad API answer. The same
       # `next start` build (still running from the step above) opens every
       # route in the header registry with every /api answer replaced by an
