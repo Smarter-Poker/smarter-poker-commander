@@ -27,6 +27,7 @@ import {
 } from '@smarter-poker/commander-shared/lib/commander/pokerVenuesSchema';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
+import { restrictSettingsRoomOpening } from '../../src/lib/commander/roomOpening';
 
 export { VENUE_PROFILE_SELECT, ALLOWED_VENUE_PROFILE_FIELDS };
 
@@ -517,6 +518,9 @@ export default async function handler(req, res) {
         if (existingErr) {
           return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
         }
+
+        const roomRefusal = restrictSettingsRoomOpening(filtered, existingRow);
+        if (roomRefusal) return res.status(roomRefusal.status).json(roomRefusal.body);
 
         const hasExtended = EXTENDED_CONFIG_KEYS.some((k) => updates[k] !== undefined) || updates.clear_kiosk_exit_pin === true;
         let deskPatches = null;

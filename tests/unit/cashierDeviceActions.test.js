@@ -1,7 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
-import { toggleNfcTap, buildToolbarReceiptLines } from '../../src/components/commander/cashier/cashierDeviceActions';
+import { toggleNfcTap, buildToolbarReceiptLines, extractQrCodeValue } from '../../src/components/commander/cashier/cashierDeviceActions';
 
 describe('cashier device actions', () => {
+  it.each([
+    ['', ''], [null, ''], ['  MEMBER-123  ', 'MEMBER-123'],
+    ['https://local.invalid/check-in/QR%20CODE?source=card#scan', 'QR CODE'],
+    ['/CHECK-IN/MEMBER-123', 'MEMBER-123'],
+    ['/check-in/%E0%A4%A', '%E0%A4%A'],
+  ])('card parsing preserves its original input contract for %j', (raw, expected) => {
+    expect(extractQrCodeValue(raw)).toBe(expected);
+  });
   it('a second NFC tap stops the reader', async () => {
     const stop = vi.fn();
     const stopNfcRef = { current: stop };

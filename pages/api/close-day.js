@@ -4,6 +4,7 @@
  * POST /api/commander/close-day - Atomic force-close, clock-out remaining staff, reopen day, or persist day close
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
+import { hasRecordedRoomOpening, OPEN_DAY_REQUIRED } from '../../src/lib/commander/roomOpening';
 import { guardStaff, guardManager, verifyPin } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { openPinGate, sendPinRefusal } from '../../src/lib/commander/pinGuessBudget';
@@ -573,6 +574,11 @@ async function reopenBusinessDay(req, res, staff) {
         error: { code: 'OWNER_PIN_REQUIRED', message: 'Owner PIN Required To Reopen Closed Day' },
       });
     }
+
+    const { data: openingSettings, error: openingError } = await getSupabase()
+      .from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle();
+    if (openingError) throw openingError;
+    if (!hasRecordedRoomOpening(openingSettings)) return res.status(409).json(OPEN_DAY_REQUIRED);
 
     const nowIso = new Date().toISOString();
     const { error } = await getSupabase()

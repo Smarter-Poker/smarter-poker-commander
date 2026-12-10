@@ -111,6 +111,7 @@ function formatShortTime(iso) {
 
 export default function OpenRoomWizardModal({
   venueId = null,
+  initialPresetId = '',
   onClose,
   onOpened,
 }) {
@@ -123,7 +124,7 @@ export default function OpenRoomWizardModal({
 
   // Form state
   const [openingBank, setOpeningBank] = useState('');
-  const [presetId, setPresetId] = useState('');
+  const [presetId, setPresetId] = useState(initialPresetId);
   const [verifiedDevices, setVerifiedDevices] = useState(false);
   const [verifiedPromos, setVerifiedPromos] = useState(false);
   const [verifiedStaff, setVerifiedStaff] = useState(false);

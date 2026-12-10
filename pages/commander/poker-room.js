@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 const SkeletonDark = dynamic(() => import('../../src/components/ui/SkeletonDark'), { ssr: false });
+const OpenRoomWizardModal = dynamic(() => import('../../src/components/commander/ops/OpenRoomWizardModal'), { ssr: false });
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -72,6 +73,7 @@ export default function PokerRoomFunctions() {
   const [staffRole, setStaffRole] = useState('');
   const [dismissedMismatchBanner, setDismissedMismatchBanner] = useState(false);
   const [showCloseoutModal, setShowCloseoutModal] = useState(false);
+  const [showOpenRoomWizard, setShowOpenRoomWizard] = useState(false);
   const [closingNight, setClosingNight] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -199,12 +201,16 @@ export default function PokerRoomFunctions() {
       setToast({ type: 'error', text: 'Manager Or Owner Access Required To Change Room Status' });
       return false;
     }
+    if (nextOpen) {
+      setShowOpenRoomWizard(true);
+      return false;
+    }
     setToggling(true);
     try {
       const res = await commanderFetch('/api/commander/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ room_open: nextOpen }),
+        body: JSON.stringify({ room_open: false }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || json.success === false) {
@@ -794,6 +800,16 @@ export default function PokerRoomFunctions() {
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
+      )}
+      {showOpenRoomWizard && (
+        <OpenRoomWizardModal
+          venueId={venueId}
+          onClose={() => setShowOpenRoomWizard(false)}
+          onOpened={() => {
+            setDismissedMismatchBanner(false);
+            fetchData();
+          }}
+        />
       )}
     </CommanderLayout>
   );

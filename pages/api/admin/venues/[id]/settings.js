@@ -19,6 +19,7 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../../../src/lib/commander/sdPalette';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../../../src/lib/commander/deskCustomizationWrite';
+import { restrictSettingsRoomOpening } from '../../../../../src/lib/commander/roomOpening';
 
 let _supabase = null;
 function getSupabase() {
@@ -178,6 +179,14 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: cleaned.error });
       }
       Object.assign(filtered, cleaned.fields);
+
+      if (filtered.room_open !== undefined) {
+        const { data: existing, error: readError } = await supabase
+          .from('commander_venue_settings').select('room_open').eq('venue_id', id).maybeSingle();
+        if (readError) return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
+        const roomRefusal = restrictSettingsRoomOpening(filtered, existing);
+        if (roomRefusal) return res.status(roomRefusal.status).json(roomRefusal.body);
+      }
 
       // 2026-12-10 route audit. This block used to merge the request's
       // `desk_customization.tc_config` and `.tax_payer` over the stored ones,
