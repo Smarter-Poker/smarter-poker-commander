@@ -206,7 +206,14 @@ try {
   // Standalone PostgreSQL can exit zero after an SQL error, so exit code alone
   // is deliberately insufficient proof of success.
   assert.match(output, /result = "commander_room_opening_proof_passed"/, output);
-  console.log(`Recorded opening PostgreSQL proof passed: ${fixtures.length} boundaries, both real migrations, existing desk owner, null/false/new opening, final-write rollback, future timestamps, grants and close/reopen.`);
+  // Simulate a lost acknowledgment: commit the real owning RPC, deliberately
+  // discard its result, then confirm the exact intent in a separate backend.
+  const intent = { operation_id: 'f9073d00-c494-47c1-bbd1-a26ce8cf93b6', business_date: '2026-12-10', opened_at: '2026-12-10T14:00:00.000Z', opening_bank: 1250 };
+  const encodedIntent = `${literal(JSON.stringify(intent))}::jsonb`;
+  run('postgres', ['--single', '-j', '-D', dir, 'postgres'], `BEGIN; SELECT public.fn_commander_open_day(7,${encodedIntent},NULL); COMMIT;\n\n`);
+  const readback = run('postgres', ['--single', '-j', '-D', dir, 'postgres'], `SELECT CASE WHEN room_open IS TRUE AND desk_customization #> '{tc_config,last_open_day}' = ${encodedIntent} THEN 'commander_opening_lost_reply_confirmed' ELSE 'unconfirmed' END AS result FROM public.commander_venue_settings WHERE venue_id=7;\n\n`);
+  assert.match(readback, /result = "commander_opening_lost_reply_confirmed"/, readback);
+  console.log(`Recorded opening PostgreSQL proof passed: ${fixtures.length} boundaries, both real migrations, existing desk owner, null/false/new opening, final-write rollback, future timestamps, grants, close/reopen and committed lost-reply readback.`);
 } catch (error) {
   if (error.stdout) process.stderr.write(String(error.stdout));
   if (error.stderr) process.stderr.write(String(error.stderr));

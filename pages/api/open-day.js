@@ -4,6 +4,7 @@
  * POST /api/commander/open-day - Atomic open-day launch, optional preset apply, settings update & audit log
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
+import { randomUUID } from 'node:crypto';
 import { guardStaff, guardWriteStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { logAction } from '../../src/lib/commander/audit';
@@ -20,6 +21,7 @@ const OPEN_ROOM_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin'];
 const OPEN_DAY_MONEY_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin', 'cashier'];
 const DEVICE_ONLINE_WINDOW_MS = 2 * 60 * 1000;
 const MAX_OPENING_BANK = 10000000;
+const OPENING_ROLLBACK_CODES = new Set(['23502', '23503', '23505', '23514', '22023', '42501', '40001', '40P01', '57014']);
 
 let _supabase = null;
 function getSupabase() {
@@ -628,6 +630,7 @@ async function handlePost(req, res, staff) {
   }
 
   const openDayRecord = {
+    operation_id: randomUUID(),
     opened_at: openedAt,
     business_date: businessDate,
     opening_bank: openingBank,
@@ -643,15 +646,41 @@ async function handlePost(req, res, staff) {
 
   // Both desk keys and the flag commit under the existing desk owner's row
   // lock in one transaction. A failure cannot leave a partially opened room.
-  const { data: savedOpening, error: openingError } = await supabase.rpc('fn_commander_open_day', {
-    p_venue_id: venueId, p_opening_record: openDayRecord, p_updated_by: staffId,
-  });
+  let savedOpening;
+  let openingError;
+  try {
+    ({ data: savedOpening, error: openingError } = await supabase.rpc('fn_commander_open_day', {
+      p_venue_id: venueId, p_opening_record: openDayRecord, p_updated_by: staffId,
+    }));
+  } catch (error) {
+    openingError = error;
+  }
   if (openingError || savedOpening?.ok !== true) {
-    console.warn('[open-day] opening transaction error:', openingError?.message || savedOpening?.reason || 'Opening Was Not Confirmed');
-    return res.status(500).json({
-      success: false,
-      error: { code: 'SETTINGS_UPDATE_FAILED', message: 'Failed To Update Room Open Status' },
-    });
+    // A returned SQL rejection rolls back the transaction. A transport failure
+    // can instead be a lost post-commit reply, so never infer rollback from it.
+    if (OPENING_ROLLBACK_CODES.has(String(openingError?.code || ''))) {
+      console.warn('[open-day] opening transaction rolled back:', openingError.message);
+      return res.status(500).json({ success: false,
+        error: { code: 'SETTINGS_UPDATE_FAILED', outcome: 'rolled_back', message: 'Failed To Update Room Open Status' } });
+    }
+    let confirmed = false;
+    try {
+      const { data: current, error: readError } = await supabase.from('commander_venue_settings')
+        .select('room_open, desk_customization').eq('venue_id', venueId).maybeSingle();
+      const record = current?.desk_customization?.tc_config?.last_open_day;
+      confirmed = !readError && current?.room_open === true && Boolean(record)
+        && Object.entries(openDayRecord).every(([key, value]) => record[key] === value);
+      if (readError) console.warn('[open-day] opening readback unavailable:', readError.message);
+    } catch (error) {
+      console.warn('[open-day] opening readback unavailable:', error?.message || error);
+    }
+    if (!confirmed) {
+      console.warn('[open-day] opening outcome unconfirmed:', openingError?.message || savedOpening?.reason || 'Reply Not Confirmed');
+      return res.status(503).json({ success: false,
+        error: { code: 'OPEN_DAY_OUTCOME_UNCONFIRMED', outcome: 'unconfirmed',
+          message: 'Opening Result Could Not Be Confirmed. Refresh Room State Before Trying Again.' } });
+    }
+    console.warn('[open-day] lost opening reply confirmed by authoritative readback');
   }
 
   // Opening is committed. Existing preset operations report partial results as

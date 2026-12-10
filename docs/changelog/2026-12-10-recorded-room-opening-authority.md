@@ -38,6 +38,17 @@ uses one server-only `fn_commander_open_day` RPC. It reuses the existing
 same transaction. Any exception rolls back all three writes, including a newly
 created settings row. It retains the desk owner's monotonic `updated_at`.
 
+A lost reply is handled separately from a SQL rejection. Every opening carries
+a unique operation ID in its record. For an ambiguous RPC result, the API makes
+one venue-scoped readback and confirms only an open flag plus every field of
+that exact intended record. A confirmed commit can continue; an unmatched or
+unavailable readback returns an explicit unconfirmed outcome and never starts
+the preset or repeats the opening write. Known SQL rollback codes remain
+explicit failures. The wizard disables another submission after an unconfirmed,
+lost, malformed or incomplete reply and offers a room-state refresh. That action
+reads current state; it does not claim that the prior request failed. Submitted
+and confirmed bank amounts use the same cents normalization as the server.
+
 Preset selection is checked read-only before this transaction; preset work
 starts only after opening succeeds. Existing partial preset results remain
 visible. A later preset transport failure reports the committed opening and an
@@ -105,7 +116,7 @@ The API regression suite exercises real handlers, signed staff authorization,
 and an isolated database harness. It covers both settings writers, presets,
 reopen, valid/invalid records and cross-venue refusal. Initial tests reproduced
 the bypasses before correction. The complete final local test command passed
-249 Vitest files / 3017 tests, 38 auth integrity tests and 12 security-floor tests.
+249 Vitest files / 3023 tests, 38 auth integrity tests and 12 security-floor tests.
 The existing optional live JWKS check could not reach its network endpoint and
 reported one explicit skip; it is not counted as passed.
 
@@ -117,7 +128,7 @@ boundary cases and a real-browser card lookup/compliance-refusal test. Final
 cashier size is 215,739 bytes. No budget was raised and no financial operation
 changed.
 
-All five final browser flows passed against the real local production build, with
+All ten final browser flows passed against the real local production build, with
 every API intercepted and no real account or financial operation. The existing
 required CI build now runs this spec. The local login-bridge structural probe,
 global-header ownership, migration column safety, vendor drift and upstream
@@ -131,10 +142,22 @@ without a network listener or added package dependency. It executes both exact
 migrations, all 20 structural fixtures, real owner calls, null/false/new rows,
 injected final-write failures with complete rollback, preserved desk values,
 future input refusal, grants, browser-claim refusal and normal close/reopen.
-A private negative control removing the future trigger fails this proof.
-The atomic candidate's final Node 20 production build, all first-load budgets,
-five browser flows and login-bridge structural probe passed. Protected CI and
+A private negative control removing the future trigger fails this proof. A
+separate backend also confirms an actual committed opening after its RPC result
+was deliberately discarded. Seven acknowledgment/rollback classification
+regressions fail against the prior atomic route and pass on the final source.
+Browser boundaries cover server uncertainty, client transport loss, malformed
+JSON, incomplete success and `1.234` normalized to `1.23` before confirmation.
+The final Node 20 production build, all first-load budgets,
+ten browser flows and login-bridge structural probe passed. Protected CI and
 publication results remain separate evidence on the submitted revision.
+
+The first hosted native qualification attempt failed before running SQL: the
+current `ubuntu-latest` image is Ubuntu 26.04 and lacks PostgreSQL 17 at the
+declared path. CI now explicitly installs that major from signed PGDG and Ubuntu
+sources using the byte-pinned public key already maintained in Club Arena,
+bounded apt calls and no default cluster. It does not weaken or skip the proof,
+depend on a floating image inventory, or change a production database.
 
 The final owned worktree is `product-commander-submit`, branch
 `fix/recorded-room-opening-authority-submit`, based on main
@@ -146,6 +169,9 @@ Local work runs in the remote task workspace, not the owner's Mac.
 On resumption at 16:14Z the direct policy reader and all required portable
 references, repository instructions and this checkpoint were read again at
 local commit `aecfe965014ea458cccdeb2df3d6869e953f7669` before submission.
+The direct policy reader and delivery references were read again at 16:48Z for
+final validation, with the same version and hashes, at local commit
+`b360b8e6aafc13d6a9ac30531cb113f12ad8e3a9` plus the reviewed acknowledgment fix.
 
 Protected CI, installed constraint proof, Vercel production identity and signed-in
 production behavior remain separate delivery evidence. An isolated browser test

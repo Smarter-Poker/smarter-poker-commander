@@ -116,6 +116,9 @@ jobs:
       # forgery, the login-bridge law) and this step gates on it.
       - name: Test
         run: npm test
+      - name: Install PostgreSQL 17 for the isolated opening proof
+        timeout-minutes: 10
+        run: bash scripts/ci/install-room-opening-postgres.sh
       - name: Recorded room opening PostgreSQL invariants
         env:
           PG_BIN: /usr/lib/postgresql/17/bin

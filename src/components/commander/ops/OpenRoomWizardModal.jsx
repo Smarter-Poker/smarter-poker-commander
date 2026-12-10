@@ -120,6 +120,7 @@ export default function OpenRoomWizardModal({
   const [submitting, setSubmitting] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [submitError, setSubmitError] = useState('');
+  const [openingUnconfirmed, setOpeningUnconfirmed] = useState(false);
   const [checklist, setChecklist] = useState(null);
 
   // Form state
@@ -218,12 +219,12 @@ export default function OpenRoomWizardModal({
   const selectedPreset = presets.find((p) => String(p.id) === String(presetId)) || null;
 
   async function handleFlipRoomOpen() {
-    if (!readiness.ready || submitting) return;
+    if (!readiness.ready || submitting || openingUnconfirmed) return;
     setSubmitting(true);
     setSubmitError('');
     try {
       const payload = {
-        opening_bank: Number(openingBank),
+        opening_bank: Math.round((Number(openingBank) + Number.EPSILON) * 100) / 100,
         preset_id: presetId || null,
         verified_devices: verifiedDevices,
         verified_promos: verifiedPromos,
@@ -239,17 +240,32 @@ export default function OpenRoomWizardModal({
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        setSubmitError(apiError(json, 'Failed To Open Poker Room'));
+        const failure = asObject(json?.error);
+        const uncertain = failure.outcome === 'unconfirmed'
+          || ((res.status >= 500 || res.ok === true) && failure.outcome !== 'rolled_back');
+        setOpeningUnconfirmed(uncertain);
+        setSubmitError(uncertain
+          ? 'Opening Result Could Not Be Confirmed. Refresh Room State Before Trying Again.'
+          : apiError(json, 'Failed To Open Poker Room'));
         return;
       }
 
       const resultData = apiData(json);
+      if (json?.success !== true || asObject(resultData.summary).room_open !== true
+        || resultData.opening_bank !== payload.opening_bank
+        || typeof resultData.business_date !== 'string' || !resultData.business_date
+        || !Number.isFinite(Date.parse(resultData.opened_at || ''))) {
+        setOpeningUnconfirmed(true);
+        setSubmitError('Opening Result Could Not Be Confirmed. Refresh Room State Before Trying Again.');
+        return;
+      }
       broadcastChange('settings');
       broadcastChange('tables');
       setLaunchResult(resultData);
       onOpened?.(resultData);
     } catch {
-      setSubmitError('Network Error. Please Retry Opening Room.');
+      setOpeningUnconfirmed(true);
+      setSubmitError('Opening Result Could Not Be Confirmed. Refresh Room State Before Trying Again.');
     } finally {
       setSubmitting(false);
     }
@@ -930,6 +946,12 @@ export default function OpenRoomWizardModal({
                       <span>{submitError}</span>
                     </div>
                   )}
+                  {openingUnconfirmed && (
+                    <button type="button" onClick={() => window.location.reload()}
+                      className="px-4 py-2 rounded-xl bg-[#1981EC] text-[#F2F7FF] text-sm font-bold">
+                      Refresh Room State
+                    </button>
+                  )}
                 </div>
               )}
             </>
@@ -971,7 +993,7 @@ export default function OpenRoomWizardModal({
                 <button
                   type="button"
                   onClick={handleFlipRoomOpen}
-                  disabled={!readiness.ready || submitting}
+                  disabled={!readiness.ready || submitting || openingUnconfirmed}
                   className="px-5 py-2.5 rounded-xl bg-[#31A24C] hover:bg-[#10B981] text-[#F2F7FF] text-sm font-bold flex items-center gap-2 disabled:opacity-40 transition-colors"
                 >
                   {submitting ? (

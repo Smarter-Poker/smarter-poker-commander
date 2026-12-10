@@ -7,7 +7,7 @@ test.describe.configure({ retries: 0 });
 
 const preset = { id: 'fixture-opening-preset', name: 'Fixture Morning', tables: [{ game_type: 'nlh', stakes: '1/2', count: 1 }], promotions: [], tournaments: [] };
 
-async function fixture(page: Page, context: BrowserContext, baseURL: string | undefined, rejectOpen = false, unconfirmedPreset = false) {
+async function fixture(page: Page, context: BrowserContext, baseURL: string | undefined, rejectOpen = false, unconfirmedPreset = false, openingReply: 'acknowledged' | 'server-unknown' | 'transport-lost' | 'invalid-success' | 'malformed-json' = 'acknowledged') {
   const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
   if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) throw new Error('Opening tests require an isolated local app');
   const writes: { path: string; method: string; body: Record<string, unknown> | null }[] = [];
@@ -29,9 +29,13 @@ async function fixture(page: Page, context: BrowserContext, baseURL: string | un
         if (path === '/members/scan') return route.fulfill({ status: 403, headers, json: { success: false, error: 'Fixture Card Refused' } });
         if (path === '/room-presets') return route.fulfill({ status: 409, headers, json: { success: false, error: { code: 'OPEN_DAY_REQUIRED', message: 'Use Open Day' } } });
         if (path === '/open-day') {
-          if (rejectOpen) return route.fulfill({ status: 503, headers, json: { success: false, error: 'Opening Record Could Not Be Saved' } });
+          if (rejectOpen) return route.fulfill({ status: 500, headers, json: { success: false, error: { code: 'SETTINGS_UPDATE_FAILED', outcome: 'rolled_back', message: 'Opening Record Could Not Be Saved' } } });
           open = true;
-          return route.fulfill({ status: 200, headers, json: { success: true, data: { business_date: '2026-12-10', opened_at: '2026-12-10T15:00:00Z', ...request.postDataJSON(), ...(unconfirmedPreset ? { summary: { games_opened: null, preset_application_unconfirmed: true, warnings: ['Room Opened. Preset Launch Could Not Be Confirmed. Check Tables And Events Before Launching It Again.'] } } : {}) } } });
+          if (openingReply === 'transport-lost') return route.abort('connectionreset');
+          if (openingReply === 'server-unknown') return route.fulfill({ status: 503, headers, json: { success: false, error: { code: 'OPEN_DAY_OUTCOME_UNCONFIRMED', outcome: 'unconfirmed', message: 'Opening Result Could Not Be Confirmed. Refresh Room State Before Trying Again.' } } });
+          if (openingReply === 'invalid-success') return route.fulfill({ status: 200, headers, json: { success: true, data: {} } });
+          if (openingReply === 'malformed-json') return route.fulfill({ status: 200, headers, contentType: 'application/json', body: '{' });
+          return route.fulfill({ status: 200, headers, json: { success: true, data: { business_date: '2026-12-10', opened_at: '2026-12-10T15:00:00Z', ...request.postDataJSON(), opening_bank: Math.round((Number(request.postDataJSON().opening_bank) + Number.EPSILON) * 100) / 100, summary: { room_open: true, ...(unconfirmedPreset ? { games_opened: null, preset_application_unconfirmed: true, warnings: ['Room Opened. Preset Launch Could Not Be Confirmed. Check Tables And Events Before Launching It Again.'] } : {}) } } } });
         }
       }
       const data = path === '/settings' ? { venue_id: 990001, room_open: open, venue_profile: { id: 990001, name: 'Opening Fixture Room' } }
@@ -58,10 +62,10 @@ async function fixture(page: Page, context: BrowserContext, baseURL: string | un
   return { writes, uncaught };
 }
 
-async function completeWizard(page: Page) {
+async function completeWizard(page: Page, amount = '1250') {
   const dialog = page.getByRole('dialog', { name: 'Open Room Morning Pre-Flight Wizard' });
   await expect(dialog).toBeVisible();
-  await dialog.getByLabel('Opening Cage Bank Amount (USD)').fill('1250');
+  await dialog.getByLabel('Opening Cage Bank Amount (USD)').fill(amount);
   for (const step of ['3. Fleet Health', '4. Promos', '5. Staff Check']) {
     await dialog.getByRole('tab', { name: step, exact: true }).click();
     await dialog.getByRole('checkbox').click();
@@ -97,6 +101,17 @@ test('a closed-room preset launches through Open Day with the originally selecte
   expect(state.uncaught).toEqual([]);
 });
 
+test('extra bank precision is normalized to cents before submission and confirmation', async ({ page, context, baseURL }) => {
+  const state = await fixture(page, context, baseURL);
+  await page.goto('/commander/poker-room');
+  await page.getByRole('button', { name: /Room Closed Tap To Open The Room/ }).click();
+  await completeWizard(page, '1.234');
+  await expect(page.getByRole('heading', { name: 'Room Open', exact: true })).toBeVisible();
+  expect(state.writes).toHaveLength(1);
+  expect(state.writes[0].body?.opening_bank).toBe(1.23);
+  expect(state.uncaught).toEqual([]);
+});
+
 test('a rejected opening record cannot display room-open success', async ({ page, context, baseURL }) => {
   const state = await fixture(page, context, baseURL, true);
   await page.goto('/commander/poker-room');
@@ -121,6 +136,22 @@ test('a committed opening with unconfirmed preset shows its warning without clai
   expect(state.writes.map(w => w.path)).toEqual(['/room-presets', '/open-day']);
   expect(state.uncaught).toEqual([]);
 });
+
+for (const outcome of ['server-unknown', 'transport-lost', 'invalid-success', 'malformed-json'] as const) {
+  test(`a ${outcome} opening requires a room-state refresh before any further submission`, async ({ page, context, baseURL }) => {
+    const state = await fixture(page, context, baseURL, false, false, outcome);
+    await page.goto('/commander/poker-room');
+    await page.getByRole('button', { name: /Room Closed Tap To Open The Room/ }).click();
+    const dialog = await completeWizard(page);
+    await expect(dialog.getByText('Opening Result Could Not Be Confirmed. Refresh Room State Before Trying Again.', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Flip Room Open', exact: true })).toBeDisabled();
+    expect(state.writes.map(w => w.path)).toEqual(['/open-day']);
+    await dialog.getByRole('button', { name: 'Refresh Room State', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Room Open', exact: true })).toBeVisible();
+    expect(state.writes.map(w => w.path)).toEqual(['/open-day']);
+    expect(state.uncaught).toEqual([]);
+  });
+}
 
 test('cashier lazy card parsing preserves canonical card lookup and a compliance refusal', async ({ page, context, baseURL }) => {
   const state = await fixture(page, context, baseURL);

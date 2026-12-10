@@ -100,6 +100,9 @@ function database() {
         const db = { tables: { commander_venue_settings: store.settings ? [store.settings] : [] } };
         const data = openDayRpc(db, args);
         store.settings = db.tables.commander_venue_settings[0];
+        if (store.afterCommitChange) Object.assign(store.settings.desk_customization.tc_config.last_open_day, store.afterCommitChange);
+        if (store.openingReplyLost === 'throw') throw new Error('Fixture Opening Reply Lost');
+        if (store.openingReplyLost) return { data: null, error: { code: '', message: 'Fixture Opening Reply Lost' } };
         return { data, error: null };
       },
       fn_commander_desk_patch: (args) => {
@@ -121,6 +124,7 @@ function database() {
         } else {
           expect(query.op).toBe('select');
           expect(query.filters).toContainEqual({ op: 'eq', col: 'venue_id', val: VENUE_ID });
+          if (store.settingsReadError) return { data: null, error: store.settingsReadError };
         }
         return { data: structuredClone(store.settings), error: null };
       },
@@ -293,8 +297,43 @@ describe('actual open, close and owner-reopen handlers agree', () => {
     const res = mockRes();
     await openDay({ method: 'POST', headers: {}, body: { opening_bank: 1250, preset_id: 'fixture-preset' } }, res);
     expect(res.statusCode).toBe(500);
+    expect(res.body.error.outcome).toBe('rolled_back');
     expect(store.settings).toEqual(before);
     expect(boundary.client.recordedCalls.filter((call) => call.table === 'commander_tables' || call.op === 'insert')).toEqual([]);
+    expect(boundary.logAction).not.toHaveBeenCalled();
+    expect(boundary.client.recordedCalls.filter((call) => call.table === 'commander_venue_settings')).toEqual([]);
+  });
+
+  it.each(['return', 'throw'])('a committed opening with lost RPC reply (%s) is confirmed by one scoped readback', async (mode) => {
+    store.openingReplyLost = mode;
+    store.preset = { id: 'fixture-preset', name: 'Fixture Preset', tables: { tables: [{ count: 1 }], tournaments: [], promotions: [] } };
+    const res = mockRes();
+    await openDay({ method: 'POST', headers: {}, body: { opening_bank: 1250, preset_id: 'fixture-preset' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.summary.room_open).toBe(true);
+    expect(store.settings.desk_customization.tc_config.last_open_day.operation_id).toMatch(/^[0-9a-f-]{36}$/);
+    const calls = boundary.client.recordedCalls;
+    expect(calls.filter((call) => call.op === 'rpc').map((call) => call.fnName)).toEqual(['fn_commander_open_day']);
+    expect(calls.filter((call) => call.table === 'commander_venue_settings')).toHaveLength(1);
+    expect(calls.filter((call) => call.table === 'commander_tables')).toHaveLength(1);
+    expect(calls.findIndex((call) => call.table === 'commander_tables')).toBeGreaterThan(calls.findIndex((call) => call.table === 'commander_venue_settings'));
+  });
+
+  it.each(['not_committed', 'different_intent', 'changed_bank', 'readback_error'])('an ambiguous opening (%s) cannot launch a preset or be blindly retried', async (scenario) => {
+    store.preset = { id: 'fixture-preset', name: 'Fixture Preset', tables: { tables: [{ count: 1 }], tournaments: [], promotions: [] } };
+    if (scenario === 'not_committed') store.openingError = { code: '', message: 'Fixture Connection Lost' };
+    else store.openingReplyLost = 'return';
+    if (scenario === 'different_intent') store.afterCommitChange = { operation_id: 'different-opening' };
+    if (scenario === 'changed_bank') store.afterCommitChange = { opening_bank: 9000 };
+    if (scenario === 'readback_error') store.settingsReadError = { code: '', message: 'Fixture Readback Lost' };
+    const res = mockRes();
+    await openDay({ method: 'POST', headers: {}, body: { opening_bank: 1250, preset_id: 'fixture-preset' } }, res);
+    expect(res.statusCode).toBe(503);
+    expect(res.body.error).toMatchObject({ code: 'OPEN_DAY_OUTCOME_UNCONFIRMED', outcome: 'unconfirmed' });
+    const calls = boundary.client.recordedCalls;
+    expect(calls.filter((call) => call.op === 'rpc').map((call) => call.fnName)).toEqual(['fn_commander_open_day']);
+    expect(calls.filter((call) => call.table === 'commander_venue_settings')).toHaveLength(1);
+    expect(calls.filter((call) => call.table === 'commander_tables' || call.op === 'insert')).toEqual([]);
     expect(boundary.logAction).not.toHaveBeenCalled();
   });
 
