@@ -5,7 +5,8 @@
  * Kiosk Exit PIN in Settings protected nothing (wave-2 QA D-8). The kiosk now
  * asks this route before it unlocks. The PIN is compared on the server and is
  * never returned. Any staff session of the room may ask (the kiosk runs on a
- * floor or desk session); attempts are rate limited.
+ * floor or desk session); wrong PINs count against that session's durable
+ * PIN budget (2026-12-10).
  *
  * Answers { success: true, data: { unlocked: true, required: bool } } or 401.
  */
@@ -16,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { openPinGate } from '../../../src/lib/commander/pinGuessBudget';
 
 let _supabase = null;
 function getSupabase() {
@@ -59,8 +61,26 @@ export default async function handler(req, res) {
     if (!stored) {
       return res.status(200).json({ success: true, data: { unlocked: true, required: false } });
     }
+    // 2026-12-10 route audit: the only limit here was per server instance, so
+    // the person standing at a locked kiosk (it runs on a staff session) could
+    // walk every four-digit exit PIN. Wrong PINs now draw on the same durable
+    // budget as the staff PIN prompts of this session (pinGuessBudget.js), and
+    // a budget that cannot be read or counted refuses.
     const pin = String(req.body?.pin || '').trim();
+    // The kiosk first asks with no PIN to learn whether one is set. That is
+    // not a guess and is never counted.
+    if (!pin) {
+      return res.status(401).json({ success: false, error: 'Incorrect Kiosk Exit PIN' });
+    }
+    const refuse = (r) => {
+      if (r.retryAfter) res.setHeader('Retry-After', r.retryAfter);
+      return res.status(r.status).json({ success: false, error: r.message, code: r.code });
+    };
+    const pinGate = await openPinGate(getSupabase(), { staff, venueId: staff.venue_id, tag: 'settings/kiosk-exit' });
+    if (pinGate.refusal) return refuse(pinGate.refusal);
     if (!kioskPinMatches(stored, pin)) {
+      const down = await pinGate.fail();
+      if (down) return refuse(down);
       return res.status(401).json({ success: false, error: 'Incorrect Kiosk Exit PIN' });
     }
     await recordStaffAction({

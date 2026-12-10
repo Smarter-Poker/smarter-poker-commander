@@ -689,6 +689,21 @@ async function handleRemove(req, res) {
       });
     }
 
+    // 2026-12-10 route audit: this path only asked whose account the row was
+    // on, so a player the room had banned (venue_ban) or put on a staff
+    // cooling-off could lift it themselves once the row was a week old. A
+    // player lifts only what they placed on themselves; anything the room
+    // placed is lifted by the room (PATCH, manager session).
+    if (exclusion.exclusion_type !== 'self') {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'ROOM_PLACED_EXCLUSION',
+          message: 'This Restriction Was Placed By The Room And Can Only Be Lifted By The Room'
+        }
+      });
+    }
+
     const daysSinceStart = Math.floor(
       (Date.now() - new Date(exclusion.created_at).getTime()) / (1000 * 60 * 60 * 24)
     );

@@ -11,9 +11,19 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { hasRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { memberRowFor, maySeeMemberIdDocuments, MEMBER_ID_DOCUMENT_FIELDS } from '../../../src/lib/commander/memberPrivacy';
 
 const { guardStaff } = commanderAuth;
 const MANAGER_ROLES = new Set(['owner', 'manager']);
+// 2026-12-10 route audit: prepaid time and the membership end date are things
+// a member pays for. Setting the balance outright already needed a manager,
+// but `time_balance_delta` (up to 100,000 minutes) and `membership_expires`
+// were open to every staff session, a dealer's or a brush's included. The
+// screens that send them (cashier, member page) already limit them to these
+// roles, so the route now does too. The role checked is the person who
+// approved (PIN override) when there is one, as for the cage.
+const PAID_FIELD_ROLES = CASHIER_VIEW_ROLES;
 const BALANCE_FIELDS = new Set([
   'time_balance_minutes',
   'comp_balance',
@@ -105,11 +115,11 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'GET') {
-      return handleGet(req, res, id);
+      return handleGet(req, res, id, _authResult);
     } else if (req.method === 'PUT') {
       return handleUpdate(req, res, id, owner, _authResult);
     } else if (req.method === 'DELETE') {
-      return handleDelete(req, res, id, owner);
+      return handleDelete(req, res, id, owner, _authResult);
     }
 
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
@@ -120,7 +130,7 @@ export default async function handler(req, res) {
   }
 }
 
-async function handleGet(req, res, id) {
+async function handleGet(req, res, id, staff) {
   const { data: member, error } = await getSupabase()
     .from('commander_members')
     .select('*')
@@ -131,7 +141,7 @@ async function handleGet(req, res, id) {
     return res.status(404).json({ success: false, error: 'Member Not Found' });
   }
 
-  return res.status(200).json({ success: true, data: { member } });
+  return res.status(200).json({ success: true, data: { member: memberRowFor(staff, member) } });
 }
 
 async function handleUpdate(req, res, id, existingMember, terminalStaff) {
@@ -154,8 +164,23 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
   const body = req.body || {};
   const updates = {};
 
+  if ((body.time_balance_delta !== undefined || body.membership_expires !== undefined)
+    && !hasRole(actorStaff, PAID_FIELD_ROLES)) {
+    return res.status(403).json({
+      success: false,
+      code: 'FORBIDDEN',
+      error: 'Changing Prepaid Time Or The Membership End Date Is Not Available For Your Role',
+    });
+  }
+
+  // A session that is not sent the ID-document fields (memberPrivacy.js) may
+  // not write them either: its form holds blanks for them, and saving a blank
+  // would erase what the desk recorded. The rest of its save goes through.
+  const idDocsWritable = maySeeMemberIdDocuments(terminalStaff);
+
   for (const field of allowedFields) {
     if (body[field] === undefined) continue;
+    if (!idDocsWritable && MEMBER_ID_DOCUMENT_FIELDS.includes(field)) continue;
 
     if (BALANCE_FIELDS.has(field)) {
       if (!isManagerActor) {
@@ -240,10 +265,10 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 
-  return res.status(200).json({ success: true, data: { member } });
+  return res.status(200).json({ success: true, data: { member: memberRowFor(terminalStaff, member) } });
 }
 
-async function handleDelete(req, res, id, existingMember) {
+async function handleDelete(req, res, id, existingMember, staff) {
   const { data: member, error } = await getSupabase()
     .from('commander_members')
     .update({
@@ -260,5 +285,5 @@ async function handleDelete(req, res, id, existingMember) {
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 
-  return res.status(200).json({ success: true, data: { member } });
+  return res.status(200).json({ success: true, data: { member: memberRowFor(staff, member) } });
 }

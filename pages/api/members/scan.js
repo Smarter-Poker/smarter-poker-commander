@@ -9,6 +9,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 
 let _supabase = null;
 function getSupabase() {
@@ -141,7 +142,7 @@ export default async function handler(req, res) {
         success: false,
         code: 'MEMBER_BANNED',
         error: 'Member Is Banned From This Venue',
-        data: { member },
+        data: { member: memberRowFor(_authResult, member) },
       });
     }
     if (status === 'suspended') {
@@ -149,7 +150,7 @@ export default async function handler(req, res) {
         success: false,
         code: 'MEMBER_SUSPENDED',
         error: 'Member Account Is Suspended',
-        data: { member },
+        data: { member: memberRowFor(_authResult, member) },
       });
     }
 
@@ -173,7 +174,7 @@ export default async function handler(req, res) {
           success: false,
           code: 'SELF_EXCLUDED',
           error: 'Member Is Currently Self-Excluded',
-          data: { member, exclusion: exclusions[0] },
+          data: { member: memberRowFor(_authResult, member), exclusion: exclusions[0] },
         });
       }
     } catch (exErr) {
@@ -197,9 +198,9 @@ export default async function handler(req, res) {
     return res.status(200).json({
       success: true,
       data: {
-        member: record_visit !== false
+        member: memberRowFor(_authResult, record_visit !== false
           ? { ...member, last_visit: nowIso, total_visits: nextVisits }
-          : member,
+          : member),
       },
     });
   } catch (err) {

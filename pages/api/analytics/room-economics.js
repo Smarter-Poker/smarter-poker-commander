@@ -20,6 +20,7 @@ import {
 } from '../../../src/lib/commander/roomEconomics';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -300,6 +301,13 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
   }
 
   const issueComps = body.issue_comps !== false;
+
+  // 2026-12-10 route audit: this action credits comp dollars to every
+  // recipient (up to 5,000 each) and messages them, and any staff session
+  // could send it. Issuing comps and messaging players are permissions the
+  // staff page already defines; the campaign now needs the one it uses.
+  const needed = issueComps && compOfferUsd > 0 ? 'issue_comps' : 'send_notifications';
+  if (denyUnlessPermission(res, staff, needed, 'Queueing A Win-Back Campaign')) return;
   const { data: membersData, error: membersErr } = await sb
     .from('commander_members')
     .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes, comp_balance, comp_lifetime_earned')

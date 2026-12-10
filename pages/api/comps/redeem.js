@@ -83,7 +83,6 @@ async function redeemComps(req, res) {
       notes,
       location,
       authorized_by,
-      authorized_pin,
       idempotency_key,
       time_minutes,
     } = req.body || {};
@@ -141,24 +140,27 @@ async function redeemComps(req, res) {
         });
       }
 
-      // If redeeming for Cash Time, convert dollar amount to table minutes using venue time_billing_rate
+      // Cash Time: the dollars redeemed buy table minutes at the room's own
+      // time_billing_rate. 2026-12-10 route audit: the minutes used to be taken
+      // from the request when it sent any, so one dollar of comps could be
+      // "redeemed" for any number of prepaid minutes. The room's rate is now
+      // the ceiling; a request may only ask for fewer minutes than that.
       let timeDeltaMinutes = 0;
       if (redemption_type === 'cash_time') {
+        const { data: settings, error: settingsErr } = await getSupabase()
+          .from('commander_venue_settings')
+          .select('time_billing_rate')
+          .eq('venue_id', member.venue_id)
+          .maybeSingle();
+        if (settingsErr) throw settingsErr;
+        const hourlyRate = Number(settings?.time_billing_rate) || 0;
+        const earnedMinutes = hourlyRate > 0
+          ? Math.max(1, Math.round((parsedAmount / hourlyRate) * 60))
+          : 0;
         const explicitMins = parseInt(time_minutes, 10);
-        if (Number.isFinite(explicitMins) && explicitMins > 0) {
-          timeDeltaMinutes = explicitMins;
-        } else {
-          const { data: settings, error: settingsErr } = await getSupabase()
-            .from('commander_venue_settings')
-            .select('time_billing_rate')
-            .eq('venue_id', member.venue_id)
-            .maybeSingle();
-          if (settingsErr) throw settingsErr;
-          const hourlyRate = Number(settings?.time_billing_rate) || 0;
-          if (hourlyRate > 0) {
-            timeDeltaMinutes = Math.max(1, Math.round((parsedAmount / hourlyRate) * 60));
-          }
-        }
+        timeDeltaMinutes = Number.isFinite(explicitMins) && explicitMins > 0
+          ? Math.min(explicitMins, earnedMinutes)
+          : earnedMinutes;
       }
 
       const label = VALID_DESK_TYPES[redemption_type];
@@ -166,7 +168,10 @@ async function redeemComps(req, res) {
         ? idempotency_key.trim().slice(0, 200)
         : null;
       const voucherCode = `VCH-${String(member.venue_id).slice(-4)}-${Date.now().toString(36).toUpperCase().slice(-6)}`;
-      const authorizerName = authorized_by || staff.display_name || 'Staff';
+      // The authorizer on the ledger is the verified staff member (the PIN
+      // override when there is one); the request's name is only a fallback for
+      // a session with no display name, as in comps/balances.
+      const authorizerName = staff.display_name || authorized_by || 'Staff';
 
       const reasonParts = [
         `Redeemed: ${label}`,
@@ -191,7 +196,7 @@ async function redeemComps(req, res) {
         p_type: 'redeem',
         p_reason: reasonParts.join(' - '),
         p_authorized_by: authorizerName,
-        p_authorized_pin: Boolean(authorized_pin || staffRes.overrideUsed),
+        p_authorized_pin: Boolean(staffRes.overrideUsed),
         p_processed_by: staff.id,
         p_comp_category: redemption_type,
         p_notes: noteParts.join(' | '),

@@ -7,6 +7,8 @@
  * data routes behind them answered any staff session, so a dealer's tablet
  * session could read revenue reports by asking the route directly.
  */
+import { DEFAULT_PERMISSIONS } from '@smarter-poker/commander-shared/lib/commander/roleAccess';
+
 export const MANAGER_ROLES = ['owner', 'manager', 'admin'];
 export const SUPERVISOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];
 // Who may take or pay out cage money, and who may read cage records.
@@ -36,6 +38,36 @@ export function hasRole(staff, roles) {
 /** Writes the 403 and returns true when the caller must stop. */
 export function denyUnlessRole(res, staff, roles, label = 'This Action') {
   if (hasRole(staff, roles)) return false;
+  res.status(403).json({
+    success: false,
+    error: { code: 'FORBIDDEN', message: `${label} Is Not Available For Your Role` },
+  });
+  return true;
+}
+
+/**
+ * 2026-12-10 route audit. The staff page stores per-person permission
+ * overrides over the role defaults (send_notifications, issue_comps, ...), and
+ * the screens obey them, but several data routes answered any staff session.
+ * `hasPermission` is the same rule the screens use (role default merged with
+ * the row's overrides); `admin` reads as a manager, an explicit `all` grants
+ * everything. Pure.
+ */
+export function hasPermission(staff, key) {
+  if (!staff || staff === true || !key) return false;
+  const role = String(staff.role || '').toLowerCase();
+  if (role === 'owner') return true;
+  const defaults = DEFAULT_PERMISSIONS[role === 'admin' ? 'manager' : role] || {};
+  const overrides = staff.permissions && typeof staff.permissions === 'object' && !Array.isArray(staff.permissions)
+    ? staff.permissions
+    : {};
+  if (overrides.all === true) return true;
+  if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key] === true;
+  return defaults[key] === true;
+}
+
+export function denyUnlessPermission(res, staff, key, label = 'This Action') {
+  if (hasPermission(staff, key)) return false;
   res.status(403).json({
     success: false,
     error: { code: 'FORBIDDEN', message: `${label} Is Not Available For Your Role` },

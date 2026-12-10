@@ -17,6 +17,7 @@ import { escapeHtml } from '../../../src/lib/commander/reportExport';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -243,6 +244,11 @@ export default async function handler(req, res) {
 
     try {
       const staff = _g;
+      // 2026-12-10 route audit: any staff session could text, email or push
+      // every member of the room (or one typed phone number) in the room's
+      // name. Messaging players is the staff page's Send Notifications
+      // permission; the route now asks for it, as the screens do.
+      if (denyUnlessPermission(res, staff, 'send_notifications', 'Sending Notifications')) return;
       const {
         retry_notification_id,
         player_id,
