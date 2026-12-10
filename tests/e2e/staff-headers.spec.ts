@@ -266,6 +266,23 @@ test.describe('signed-in staff pages', () => {
         });
       }
 
+      if (route === '/commander/members' || route === '/commander/waitlist/desk') {
+        for (const width of [390, 1280]) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+          const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
+          await expect(drawer).toBeVisible();
+          await expect(drawer).toHaveCSS('box-shadow', /inset/);
+          const picker = drawer.getByRole('button', { name: 'Change Accounts' });
+          await expect(picker).toHaveCSS('box-shadow', /inset/);
+          await picker.click();
+          await expect(picker).toHaveAttribute('aria-expanded', 'true');
+          await page.screenshot({ path: shotFile(path + '-menu-' + width) });
+          await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
+          await expect(drawer).toBeHidden();
+        }
+      }
+
       const masthead = page.locator('.cmd-sd-header');
       if (await masthead.isVisible()) {
         await expect.soft(masthead, path).toHaveCSS('border-image-source', 'none');

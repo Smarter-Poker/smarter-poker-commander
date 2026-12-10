@@ -403,6 +403,62 @@ body.cmd-sd {
   font-family: var(--sd-type);
 }
 
+/* The main layout (including Dashboard) and standalone routes mount different
+   drawers. Their shared finish starts inside the open drawer, below the trigger. */
+.cmd-sd :is(.cmd-menu-panel, .standalone-approved-menu) {
+  width: min(320px, 90vw);
+  box-sizing: border-box;
+  max-height: 100dvh;
+  padding: max(12px, env(safe-area-inset-top)) 10px max(12px, env(safe-area-inset-bottom));
+  background: var(--sd-navy);
+  color: var(--sd-text);
+  border-right: 2px solid #55738e;
+  box-shadow: var(--sd-panel-depth), 10px 0 28px #010914b3;
+  overscroll-behavior: contain;
+}
+.cmd-sd .cmd-menu-header {
+  padding: 4px 4px 10px;
+  border-bottom: 1px solid #47617a;
+}
+.cmd-sd .cmd-menu-header-text {
+  color: var(--sd-text);
+  font: 700 1.25rem/1.12 var(--sd-type);
+  letter-spacing: .02em;
+  overflow-wrap: anywhere;
+}
+.cmd-sd :is(.cmd-menu-panel, .standalone-approved-menu)
+  :is(.cmd-menu-item, .standalone-approved-menu__item, .cmd-menu-close, .standalone-approved-menu__close) {
+  min-height: 44px;
+  border: 1px solid #425e77;
+  border-radius: 8px;
+  background: var(--sd-control);
+  box-shadow: var(--sd-key-depth);
+  color: var(--sd-text);
+  font: 650 1rem/1.2 var(--sd-type);
+}
+.cmd-sd :is(.cmd-menu-item, .standalone-approved-menu__item, .standalone-approved-menu__close) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  margin: 3px 0;
+  text-align: left;
+}
+.cmd-sd .cmd-menu-panel .cmd-menu-close { min-width: 44px; }
+.cmd-sd :is(.cmd-menu-panel, .standalone-approved-menu)
+  :is(.active, [aria-current="page"], button[aria-expanded="true"]) {
+  background: var(--sd-cobalt);
+  border-color: #58a8ee;
+  color: white;
+}
+.cmd-sd :is(.cmd-menu-panel, .standalone-approved-menu) button:not(:disabled):hover { filter: brightness(1.13); }
+.cmd-sd .cmd-menu-panel .cmd-menu-item.locked { color: #adc0d1; }
+.cmd-sd :is(.cmd-menu-panel, .standalone-approved-menu) :is(.danger, .standalone-approved-menu__signout) { color: #ffaba6; }
+.cmd-sd .cmd-menu-divider { height: 1px; margin: 8px 4px; background: #47617a; }
+.cmd-sd .cmd-menu-tier-badge { margin: 6px 0; border: 1px solid #47617a; background: #0a1d30; color: var(--sd-ice); }
+.cmd-sd .cmd-menu-lock-badge { color: var(--sd-ice); }
+
 /* ── Page content frame = the image header's frame (2026-11-28) ─────────────
    The header sits in .cmd-sd-header-wrap: at most 1600px, centred, with the
    --cmd-sd-gutter side padding. Page content used whatever each page chose:
