@@ -22,6 +22,7 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 let mockAuthStaff = { id: 'staff-1', venue_id: 101, role: 'manager' };
 let mockTableRow = { id: 'tbl-1', venue_id: 202, table_number: 4, status: 'available', current_game_id: null };
 let mockUpdateCalls = [];
+let mockMissingLayoutX = null;
 let mockInsertCalls = [];
 
 function makeChain(resolvedValue) {
@@ -62,7 +63,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
           return makeChain({ data: inserted, error: null });
         });
         c.update = vi.fn((payload) => {
-          const uChain = makeChain({ data: { ...mockTableRow, ...payload }, error: null });
+          const uChain = makeChain({ data: payload.position_x === mockMissingLayoutX ? null : { ...mockTableRow, ...payload }, error: null });
           mockUpdateCalls.push({ payload, eqs: uChain._eqs });
           return uChain;
         });
@@ -206,6 +207,20 @@ describe('Wave 1B API Multi-Tenant Isolation & Batch Contracts', () => {
     expect(mockUpdateCalls.length).toBe(2);
     expect(mockUpdateCalls[0].payload).toEqual({ position_x: 120, position_y: 241, rotation: 90 });
     expect(mockUpdateCalls[0].eqs).toContainEqual(['venue_id', 101]);
+  });
+
+  it('reports the exact unsaved floor table when an update matches no room row', async () => {
+    const { default: handler } = await import('../../pages/api/tables/index.js');
+    const res = makeRes();
+    mockMissingLayoutX = 400;
+    try {
+      await handler({ method: 'PATCH', query: {}, body: { venue_id: 101, updates: [
+        { id: 'tbl-1', position_x: 120 }, { id: 'removed', position_x: 400 },
+      ] } }, res);
+      expect(res.body.data).toEqual({ updated: 1, failed: 1, failedIds: ['removed'] });
+    } finally {
+      mockMissingLayoutX = null;
+    }
   });
 
   it('pages/api/tables/provision-tables.js blocks cross-venue provisioning with 403', async () => {

@@ -8,6 +8,7 @@
  * - Fullscreen popup when a table is clicked
  * Tapping a table opens a fullscreen overlay with real-time seat data.
  */
+import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -261,16 +262,11 @@ export default function TableTabletsPage() {
             const parsed = JSON.parse(staff);
             setVenueId(parsed.venue_id);
             if (parsed.venue_name) setVenueName(parsed.venue_name);
+            try {
+                const saved = JSON.parse(localStorage.getItem('tablet_locked_table') || 'null');
+                setLockedTable(saved?.venue_id && String(saved.venue_id) === String(parsed.venue_id) ? saved.table_number : null);
+            } catch { setLockedTable(null); }
         } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
-
-        // Restore locked table from localStorage
-        try {
-            const saved = localStorage.getItem('tablet_locked_table');
-            if (saved) {
-                const { table_number, venue_id: savedVenue } = JSON.parse(saved);
-                if (table_number) setLockedTable(table_number);
-            }
-        } catch (e) { console.warn("[table-tablets.js]", e); }
     }, [router]);
 
     // When locked table is set, also set it as the fullscreen table
@@ -628,12 +624,15 @@ const headers = { };
         setUnpairing(false);
     };
 
-    const copyTabletUrl = (tableNum) => {
+    const copyTabletUrl = async (tableNum) => {
         const url = `${window.location.origin}/commander/tablet/${tableNum}${venueId ? `?venue=${venueId}` : ''}`;
-        navigator.clipboard.writeText(url).then(() => {
+        try {
+            await navigator.clipboard.writeText(url);
             setCopiedTable(tableNum);
             setTimeout(() => setCopiedTable(null), 2000);
-        }).catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+        } catch {
+            setToast({ type: 'error', text: 'Could not copy the link. Open the tablet preview and copy its address.' });
+        }
     };
 
     // Commander Data Bus - instant cross-tab sync for tables, games, dealers,
@@ -1585,7 +1584,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
     return (
         <CommanderLayout title="Table Tablets | Commander" backHref="/commander/dashboard?card=floor">
             <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
-            <div style={{ minHeight: '100vh', background: '#1a1f22', color: '#F2F7FF', fontFamily: 'Inter, sans-serif' }}>
+            <div style={{ minHeight: '100vh', background: '#061321', color: '#F2F7FF', fontFamily: 'Inter, sans-serif' }}>
                 <div style={{ maxWidth: 1200, margin: '0 auto', padding: '16px' }}>
 
                     {/* Header */}
@@ -1603,6 +1602,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                     {/* ── Tablet Assignment Panel ────────── */}
                     <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14, marginBottom: 16, overflow: 'hidden' }}>
                         <button
+                            aria-expanded={showAssignPanel}
                             onClick={() => setShowAssignPanel(!showAssignPanel)}
                             style={{
                                 width: '100%', padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -1831,7 +1831,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     <h2 style={{ fontSize: 14, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
                                         <Armchair size={14} /> Available Tables ({idleTables.length})
                                     </h2>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 8 }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(215px, 100%), 1fr))', gap: 8 }}>
                                         {idleTables.map(table => {
                                             const tNum = table.table_number || table.number;
                                             const maxSeats = table.max_seats || 9;
@@ -1843,7 +1843,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                         padding: '14px 12px', cursor: 'pointer', textAlign: 'left',
                                                         display: 'flex', flexDirection: 'column', gap: 6, transition: 'border-color 0.2s' }}>
                                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                                                        <span style={{ fontWeight: 700, color: '#fff', fontSize: 14 }}>Table {tNum}</span>
+                                                        <FloorTableNumber number={tNum} />
                                                         <span style={{
                                                             fontSize: 10, fontWeight: 600, padding: '2px 8px', borderRadius: 6,
                                                             background: `${statusCfg.bg}20`, color: statusCfg.bg }}>
@@ -1856,6 +1856,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                             <span>- {table.table_name}</span>
                                                         )}
                                                     </div>
+                                                    <span style={{ color: '#9bd8ff', fontSize: 12, fontWeight: 650 }}>Open Tablet Controls ›</span>
                                                 </button>
                                             );
                                         })}

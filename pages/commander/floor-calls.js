@@ -686,6 +686,8 @@ export default function FloorCalls() {
 
         {/* ── Filters (active tab only) ────────────────── */}
         {tab === 'active' && (
+          <details style={{ padding: '10px 16px', background: '#102438', borderBottom: '1px solid #344e65' }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 650 }}>Filter Calls{priorityFilter !== 'all' || reasonFilter !== 'all' ? ' (active)' : ''}</summary>
           <div style={{ padding: '10px 16px 6px', display: 'flex', flexDirection: 'column', gap: 8 }}>
             {/* Priority filter pills */}
             <div style={{ display: 'flex', gap: 6, overflowX: 'auto', flexWrap: 'nowrap' }}>
@@ -736,6 +738,7 @@ export default function FloorCalls() {
               ))}
             </div>
           </div>
+          </details>
         )}
 
         {/* ── Content ──────────────────────────────────── */}
@@ -750,35 +753,6 @@ export default function FloorCalls() {
         ) : (
           <div style={{ padding: '10px 16px 100px' }}>
 
-            {/* ━━━ INCOMING QR TABLE CONCIERGE SECTION ━━━ */}
-            {showConciergeQueue && (tab === 'active' || tab === 'runner') && venueId && (
-              <div style={{ marginBottom: 14 }}>
-                <TableConciergeQueuePanel
-                  venueId={venueId}
-                  title="QR Table Concierge"
-                  onNotify={setToast}
-                  onCountChange={setConciergeCount}
-                />
-              </div>
-            )}
-
-            {/* ━━━ TYPED FLOOR DISPATCH REQUESTS (CHIP RUNNER / F&B / SEAT CHANGE / TRANSFER) ━━━ */}
-            {(tab === 'active' || tab === 'runner') && venueId && (
-              <FloorRequestsPanel onNotify={setToast} />
-            )}
-
-            {/* ━━━ TABLE SERVICE REQUESTS DISPATCH (LAZY-LOADED) ━━━ */}
-            {venueId && (
-              <ServiceRequestsDispatchPanel venueId={venueId} />
-            )}
-
-            {/* ━━━ SHIFT HANDOVER BRIEF & FLOOR INCIDENT LOG (LAZY-LOADED) ━━━ */}
-            {venueId && (
-              <div style={{ marginBottom: 14 }}>
-                <ShiftHandoverPanel />
-              </div>
-            )}
-
             {/* ━━━ ACTIVE TAB ━━━ */}
             {tab === 'active' && (
               filtered.length === 0 ? (
@@ -786,8 +760,8 @@ export default function FloorCalls() {
                   <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(49,162,76,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
                     <Check size={28} color="#31A24C" />
                   </div>
-                  <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>All Clear</p>
-                  <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>No Active Floor Calls</p>
+                  <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>{calls.length ? 'No Matching Calls' : 'All Clear'}</p>
+                  <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>{calls.length ? 'Change The Priority Or Reason To See More Calls.' : 'No Active Floor Calls'}</p>
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1216,6 +1190,35 @@ export default function FloorCalls() {
                 )}
               </>
             )}
+            {/* ━━━ INCOMING QR TABLE CONCIERGE SECTION ━━━ */}
+            {showConciergeQueue && (tab === 'active' || tab === 'runner') && venueId && (
+              <div style={{ marginBottom: 14 }}>
+                <TableConciergeQueuePanel
+                  venueId={venueId}
+                  title="QR Table Concierge"
+                  onNotify={setToast}
+                  onCountChange={setConciergeCount}
+                />
+              </div>
+            )}
+
+            {/* ━━━ TYPED FLOOR DISPATCH REQUESTS (CHIP RUNNER / F&B / SEAT CHANGE / TRANSFER) ━━━ */}
+            {(tab === 'active' || tab === 'runner') && venueId && (
+              <FloorRequestsPanel onNotify={setToast} />
+            )}
+
+            {/* ━━━ TABLE SERVICE REQUESTS DISPATCH (LAZY-LOADED) ━━━ */}
+            {venueId && (
+              <ServiceRequestsDispatchPanel venueId={venueId} />
+            )}
+
+            {/* ━━━ SHIFT HANDOVER BRIEF & FLOOR INCIDENT LOG (LAZY-LOADED) ━━━ */}
+            {venueId && (
+              <div style={{ marginBottom: 14 }}>
+                <ShiftHandoverPanel />
+              </div>
+            )}
+
           </div>
         )}
 
