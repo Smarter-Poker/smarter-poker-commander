@@ -1,3 +1,4 @@
+import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
  * Tournament Director - Add Player / Re-Entry
  * /commander/td/[tournamentId]/register
@@ -57,6 +58,7 @@ function computeLateRegMinutes(blindStructure, currentLevelIdx, remainingSeconds
 }
 
 export default function TDRegisterPlayer() {
+  const club = useConfirmationClub();
     const router = useRouter();
     const { tournamentId, reentry } = router.query;
     useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-register'); }, []);
@@ -77,7 +79,7 @@ export default function TDRegisterPlayer() {
     const [searchResults, setSearchResults] = useState([]);
     const [searchLoading, setSearchLoading] = useState(false);
     const [scanningCode, setScanningCode] = useState(false);
-    const [highlightedIndex, setHighlightedIndex] = useState(0);
+    const [highlightedIndex, setHighlightedIndex] = useState(-1);
     const [selectedPlayer, setSelectedPlayer] = useState(null);
     const searchInputRef = useRef(null);
     const [reentryName, setReentryName] = useState(null);
@@ -148,13 +150,13 @@ export default function TDRegisterPlayer() {
                     if (prior) {
                         const priorCount = loadedEntries.filter(e =>
                             (prior.user_id && e.user_id === prior.user_id) ||
-                            (!prior.user_id && e.player_name?.toLowerCase() === prior.player_name?.toLowerCase())
+                            (prior.member_id && e.member_id === prior.member_id) || e.entry_id === prior.entry_id
                         ).length;
                         setReentryName(prior.player_name);
                         setReentryOf(prior.entry_id);
                         setReentryNumber(Math.max(2, priorCount + 1));
                         setSelectedPlayer({
-                            id: prior.user_id || null,
+                            id: prior.user_id || null, member_id: prior.member_id || null,
                             player_name: prior.player_name,
                             phone: ''
                         });
@@ -187,7 +189,7 @@ export default function TDRegisterPlayer() {
             }
             const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).members);
             setSearchResults(list);
-            setHighlightedIndex(0);
+            setHighlightedIndex(-1);
             return list;
         } catch {
             setSearchResults([]);
@@ -201,7 +203,7 @@ export default function TDRegisterPlayer() {
             executeSearch(debouncedSearchQuery);
         } else {
             setSearchResults([]);
-            setHighlightedIndex(0);
+            setHighlightedIndex(-1);
         }
     }, [debouncedSearchQuery, executeSearch]);
 
@@ -220,10 +222,11 @@ export default function TDRegisterPlayer() {
         // Always use real Supabase auth user_id (or null for unlinked walk-ins).
         // Never send commander_members.id or synthetic 'wl-...' waitlist IDs as player_id.
         const linkedUserId = m.user_id ?? null;
-        setSelectedPlayer({ id: linkedUserId, member_id: m.id || null, player_name: name, phone: m.phone || '' });
+        const memberId = m._from_waitlist || (m._is_staff && m.id === m._staff_id && !m.member_number) ? null : m.id || null;
+        setSelectedPlayer({ id: linkedUserId, member_id: memberId, member_number: m.member_number || null, player_name: name, phone: m.phone || '' });
         setSearchQuery('');
         setSearchResults([]);
-        setHighlightedIndex(0);
+        setHighlightedIndex(-1);
 
         // Automatic eliminated-player re-entry detection: if this player already
         // busted out of this event and has no active entry, link reentry_of
@@ -231,7 +234,7 @@ export default function TDRegisterPlayer() {
         const matchingEntries = entries.filter(e =>
             e.status !== 'cancelled' && (
                 (linkedUserId && e.user_id && String(e.user_id) === String(linkedUserId)) ||
-                (name && e.player_name && e.player_name.trim().toLowerCase() === name.trim().toLowerCase())
+                (memberId && e.member_id === memberId)
             )
         );
         const hasLiveEntry = matchingEntries.some(e =>
@@ -269,21 +272,21 @@ export default function TDRegisterPlayer() {
         }
         if (e.key === 'ArrowUp' && searchResults.length > 0) {
             e.preventDefault();
-            setHighlightedIndex(prev => (prev - 1 + searchResults.length) % searchResults.length);
+            setHighlightedIndex(prev => prev < 0 ? searchResults.length - 1 : (prev - 1 + searchResults.length) % searchResults.length);
             return;
         }
         if (e.key === 'Escape') {
             e.preventDefault();
             setSearchQuery('');
             setSearchResults([]);
-            setHighlightedIndex(0);
+            setHighlightedIndex(-1);
             return;
         }
         if (e.key !== 'Enter') return;
         e.preventDefault();
 
-        if (searchResults.length > 0) {
-            const target = searchResults[highlightedIndex] || searchResults[0];
+        if (searchResults.length > 0 && highlightedIndex >= 0) {
+            const target = searchResults[highlightedIndex];
             if (target) selectPlayer(target);
             return;
         }
@@ -307,21 +310,18 @@ export default function TDRegisterPlayer() {
                     selectPlayer(member);
                     return;
                 }
-            } else if (scanRes.status === 403) {
+            } else if (scanRes.status !== 404) {
                 setMessage({
                     type: 'error',
                     text: extractErrorMessage(scanJson?.error, 'Member Is Restricted From Registration.')
                 });
                 return;
             }
-        } catch { /* fall back to standard search */ }
+        } catch { setMessage({ type: 'error', text: 'Could Not Verify Member Card' }); return; }
         finally { setScanningCode(false); }
 
         // Fall back to immediate name/phone search if Enter was pressed before debounce settled
-        const list = await executeSearch(trimmed);
-        if (list.length === 1) {
-            selectPlayer(list[0]);
-        }
+        await executeSearch(trimmed);
     };
 
     /**
@@ -455,6 +455,7 @@ export default function TDRegisterPlayer() {
     };
 
     const registerPlayer = async () => {
+        if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
         if (!selectedPlayer) { setMessage({ type: 'error', text: 'Select A Player First' }); return; }
         setRegistering(true);
         try {
@@ -580,6 +581,7 @@ export default function TDRegisterPlayer() {
     };
 
     const convertWaitlist = async () => {
+        if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
         if (selectedWaitlist.length === 0) return;
         setConverting(true);
         setConvertResult(null);
@@ -858,7 +860,7 @@ export default function TDRegisterPlayer() {
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                                 <Users size={18} color="#fff" />
                                 <div>
-                                    <span style={{ fontSize: 14, fontWeight: 700, color: '#fff', display: 'block' }}>{selectedPlayer.player_name}</span>
+                                    <span style={{ fontSize: 14, fontWeight: 700, color: '#fff', display: 'block' }}>{selectedPlayer.player_name}{selectedPlayer.member_number && ` · #${selectedPlayer.member_number}`}</span>
                                     <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.85)' }}>Press Enter To Register Or Esc To Clear</span>
                                 </div>
                             </div>
@@ -884,7 +886,7 @@ export default function TDRegisterPlayer() {
                                         outline: 'none', boxSizing: 'border-box' }}
                                 />
                                 {searchQuery && (
-                                    <button onClick={() => { setSearchQuery(''); setSearchResults([]); setHighlightedIndex(0); searchInputRef.current?.focus(); }} aria-label="Clear Search" style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                                    <button onClick={() => { setSearchQuery(''); setSearchResults([]); setHighlightedIndex(-1); searchInputRef.current?.focus(); }} aria-label="Clear Search" style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
                                         <X size={16} color="#9FB3C8" />
                                     </button>
                                 )}
@@ -914,7 +916,7 @@ export default function TDRegisterPlayer() {
                                                 </div>
                                                 <div style={{ flex: 1, minWidth: 0 }}>
                                                     <p style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>{name}</p>
-                                                    <p style={{ fontSize: 10, color: '#9FB3C8', margin: 0 }}>{m.phone || 'No Phone'}</p>
+                                                    <p style={{ fontSize: 10, color: '#9FB3C8', margin: 0 }}>{m.member_number && `Card #${m.member_number} • `}{m.phone || 'No Phone'}</p>
                                                 </div>
                                                 {isRestricted && (
                                                     <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: 'rgba(239,68,68,0.2)', color: '#EF4444', flexShrink: 0 }}>
@@ -1013,6 +1015,7 @@ export default function TDRegisterPlayer() {
                                         })}
                                     </div>
 
+                                    <p className="normal-case">{club.name}</p>
                                     <button
                                         onClick={convertWaitlist}
                                         disabled={selectedWaitlist.length === 0 || converting}
@@ -1102,6 +1105,7 @@ export default function TDRegisterPlayer() {
                     </button>
                 </div>
 
+                <p className="normal-case">{club.name}</p>
                 {/* Register button */}
                 <button
                     onClick={registerPlayer}

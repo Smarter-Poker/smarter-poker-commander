@@ -113,3 +113,29 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
     setMessage({ type: 'error', text: 'Thermal Printer Error' });
   }
 }
+
+export async function startCardCamera({ streamRef, videoRef, handleScanResult }) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+  });
+  streamRef.current = stream;
+  if (videoRef.current) {
+    videoRef.current.srcObject = stream;
+    await videoRef.current.play();
+  }
+  if ('BarcodeDetector' in window) {
+    const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+    const scanLoop = async () => {
+      if (!streamRef.current || !videoRef.current) return;
+      try {
+        const barcodes = await detector.detect(videoRef.current);
+        if (barcodes.length > 0) {
+          handleScanResult(barcodes[0].rawValue);
+          return;
+        }
+      } catch { /* keep scanning */ }
+      if (streamRef.current) requestAnimationFrame(scanLoop);
+    };
+    setTimeout(scanLoop, 500);
+  }
+}

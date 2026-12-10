@@ -1,3 +1,4 @@
+import { normalizeSdColor } from '../../../lib/commander/sdPalette';
 /**
  * Shared Cashier Cage utilities:
  * - Safe API error string extraction (prevents React error-object crashes)
@@ -421,4 +422,37 @@ export function buildMemberCardHtml(member, venueName = 'SMARTER.POKER') {
   <div class="qr"><img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodedQr}" alt="QR Code" /></div>
 </div>
 </body></html>`;
+}
+
+export function pricedMembershipTiers(membershipPlans) {
+  return [...membershipPlans]
+    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
+    .map(plan => {
+      const priceField =
+        plan.tier === 'daily' ? 'price_daily'
+          : plan.tier === 'weekly' ? 'price_weekly'
+            : plan.tier === 'monthly' ? 'price_monthly'
+              : plan.tier === 'yearly' ? 'price_yearly'
+                : (plan.price_monthly != null ? 'price_monthly'
+                  : plan.price_yearly != null ? 'price_yearly'
+                    : plan.price_weekly != null ? 'price_weekly'
+                      : plan.price_daily != null ? 'price_daily'
+                        : 'price_monthly');
+      const durationMap = { daily: 1, weekly: 7, monthly: 30, yearly: 365 };
+      const fallbackDuration = priceField === 'price_daily'
+        ? 1
+        : priceField === 'price_weekly'
+          ? 7
+          : priceField === 'price_yearly'
+            ? 365
+            : 30;
+      return {
+        tier: plan.tier,
+        label: plan.name || (plan.tier ? plan.tier.charAt(0).toUpperCase() + plan.tier.slice(1) : 'Plan'),
+        color: normalizeSdColor(plan.color, '#1981EC'),
+        duration: durationMap[plan.tier] || fallbackDuration,
+        price: Number(plan[priceField]) || 0,
+        planId: plan.id,
+      };
+    });
 }

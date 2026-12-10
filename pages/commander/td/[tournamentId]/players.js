@@ -1,3 +1,4 @@
+import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
  * Tournament Director - Players Management
  * /commander/td/[tournamentId]/players
@@ -53,6 +54,7 @@ function formatChips(n) {
 const ENTRY_PAGE_SIZE = 1000;
 
 export default function TDPlayers() {
+  const club = useConfirmationClub();
 
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-players'); }, []);
   const router = useRouter();
@@ -288,6 +290,7 @@ export default function TDPlayers() {
 
   // Seat a waiting alternate into a random open seat via the promote endpoint
   const performPromote = async (player) => {
+    if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     setActionLoading('promote');
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/promote`, {
@@ -312,6 +315,7 @@ export default function TDPlayers() {
   // Uses convert-waitlist for cash-waitlist rows ({ waitlist_ids }) and
   // entries/[entryId]/promote for tournament alternate rows.
   const handleAutoSeatNextAlternate = async (candidateOverride = null) => {
+    if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     const candidate = candidateOverride || nextAlternate;
     if (!candidate?.id) {
       setToast({ type: 'error', text: 'No Alternates Waiting To Seat.' });
@@ -429,6 +433,7 @@ export default function TDPlayers() {
 
   // One-tap re-entry directly from an eliminated player row
   const performQuickReentry = async (player) => {
+    if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     setActionLoading('reentry');
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/register`, {
@@ -692,6 +697,7 @@ export default function TDPlayers() {
   // draw and the late-registration auto-claim otherwise own. move-player
   // leaves the status untouched, so it cannot be used to seat a registrant.
   const performAssignSeat = async () => {
+    if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     if (!moveModal || !moveTable || !moveSeat) return;
     setActionLoading('move');
     try {
@@ -719,6 +725,7 @@ export default function TDPlayers() {
   };
 
   const handleMove = async () => {
+    if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     if (!moveModal || !moveTable || !moveSeat) return;
     if (moveMode === 'assign') return performAssignSeat();
     setActionLoading('move');
@@ -1226,7 +1233,7 @@ export default function TDPlayers() {
               <div className="flex gap-3">
                 <button onClick={closeMoveModal}
                   className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
-                <button onClick={handleMove}
+                <p className="normal-case">{club.name}</p><button onClick={handleMove}
                   disabled={!moveTable || !moveSeat || actionLoading === 'move'}
                   className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50">
                   {actionLoading === 'move'
@@ -1251,7 +1258,7 @@ export default function TDPlayers() {
                       : <RotateCcw className="w-7 h-7" style={{ color: confirmAction.color }} />
                   }
                 </div>
-                <h3 className="text-lg font-bold text-white">{confirmAction.message}</h3>
+                <h3 className="text-lg font-bold text-white">{confirmAction.message}</h3><p className="normal-case">{club.name}</p>
                 <p className="text-sm text-[#BDD0E2] mt-1">{confirmAction.detail}</p>
               </div>
               {confirmAction.type === 'eliminate' && floor?.stats?.bounty_per_entry > 0 && (

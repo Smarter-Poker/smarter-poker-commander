@@ -14,6 +14,8 @@ import { Plus, Table2, Loader2, Bell, Search, Lock } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
+import { tableMatchesTestFilter } from '../../src/lib/commander/testDataFilter';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { breakTableThenClose } from '../../src/lib/commander/breakTable';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
@@ -116,6 +118,7 @@ export default function CommanderTablesPage() {
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [page, setPage] = useState(1);
+  const [testData, setTestData] = useState('all');
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'live' | 'idle' | 'tournament' | 'maintenance'
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState(null);
@@ -566,6 +569,7 @@ export default function CommanderTablesPage() {
     const q = searchQuery.trim().toLowerCase();
     return tables.filter((t) => {
       const g = getGameForTable(t);
+      if (!tableMatchesTestFilter(t, g, testData)) return false;
       const mode = t.mode || t.table_purpose || 'cash';
       if (filterMode === 'live' && !g) return false;
       if (filterMode === 'idle' && g) return false;
@@ -578,7 +582,7 @@ export default function CommanderTablesPage() {
       const seatNames = (sessions[t.table_number] || []).map((s) => String(s.player_name || '').toLowerCase()).join(' ');
       return tNum.includes(q) || `table ${tNum}`.includes(q) || tName.includes(q) || gLabel.includes(q) || seatNames.includes(q);
     });
-  }, [tables, filterMode, searchQuery, getGameForTable, sessions]);
+  }, [tables, filterMode, testData, searchQuery, getGameForTable, sessions]);
 
   const ITEMS_PER_PAGE = 24;
   useEffect(() => {
@@ -722,6 +726,7 @@ export default function CommanderTablesPage() {
                     </button>
                   ))}
                 </div>
+                <TestDataFilter value={testData} onChange={value => { setTestData(value); setPage(1); }} />
                 <div style={{ position: 'relative', minWidth: 220, flex: '0 1 280px' }}>
                   <Search size={15} color="#9FB3C8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
                   <input

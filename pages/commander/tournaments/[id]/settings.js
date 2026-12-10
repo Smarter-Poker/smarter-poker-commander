@@ -24,6 +24,10 @@ import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commande
 import PageHelp from '../../../../src/components/commander/shared/PageHelp';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 
+import useVenueTimeZone from '../../../../src/hooks/useVenueTimeZone';
+import { tournamentStartLabel } from '../../../../src/lib/commander/tournamentSchedule';
+
+const TournamentScheduleDialog = dynamic(() => import('../../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 const TournamentProMathDrawer = dynamic(
   () => import('../../../../src/components/commander/tournaments/TournamentProMathDrawer'),
   { ssr: false }
@@ -335,6 +339,8 @@ export default function TournamentSettings() {
   const [startingChips, setStartingChips] = useState(15000);
   const [maxEntries, setMaxEntries] = useState('');
   const [guaranteedPool, setGuaranteedPool] = useState('');
+  const venueZone = useVenueTimeZone();
+  const [editSchedule, setEditSchedule] = useState(false);
   const [scheduledStart, setScheduledStart] = useState('');
   const [isMultiDay, setIsMultiDay] = useState(false);
   const [totalDays, setTotalDays] = useState(2);
@@ -880,7 +886,8 @@ export default function TournamentSettings() {
         is_multi_day: isMultiDay,
         total_days: isMultiDay ? Math.max(2, parseInt(totalDays, 10) || 2) : 1,
         flight_label: isMultiDay && flightLabel.trim() ? flightLabel.trim() : null,
-        resume_time: isMultiDay && resumeTime ? new Date(resumeTime).toISOString() : null,
+        ...(isMultiDay !== Boolean(tournament.is_multi_day) || resumeTime !== toLocalDateTimeInput(tournament.resume_time)
+          ? { resume_time: isMultiDay && resumeTime ? new Date(resumeTime).toISOString() : null } : {}),
         blind_structure: levels,
         payout_structure: payoutPayload,
         paying_places: payoutPayload.length,
@@ -890,7 +897,7 @@ export default function TournamentSettings() {
           : null,
         settings: buildSettings(),
       };
-      if (scheduledStart) {
+      if (scheduledStart && scheduledStart !== toLocalDateTimeInput(tournament.scheduled_start)) {
         const parsedStart = new Date(scheduledStart);
         if (!isNaN(parsedStart.getTime())) payload.scheduled_start = parsedStart.toISOString();
       }
@@ -1290,8 +1297,13 @@ export default function TournamentSettings() {
                 </div>
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Scheduled Start</label>
-                  <input type="datetime-local" value={scheduledStart} onChange={e => setScheduledStart(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                  {['scheduled', 'registration', 'registering'].includes(tournament.status) && Date.parse(tournament.scheduled_start) > Date.now()
+                    ? <button type="button" disabled={!venueZone} onClick={() => setEditSchedule(true)}
+                        className="w-full rounded-lg border border-[#5A7590] bg-[#132A42] p-2 text-left">
+                        Edit Schedule · {tournamentStartLabel(tournament.scheduled_start, venueZone)}
+                      </button>
+                    : <input type="datetime-local" value={scheduledStart} onChange={e => setScheduledStart(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />}
                 </div>
               </div>
 
@@ -1775,6 +1787,21 @@ export default function TournamentSettings() {
           </button>
         </div>
       )}
+      {editSchedule && <TournamentScheduleDialog event={tournament} zone={venueZone}
+        onClose={() => setEditSchedule(false)} onDone={(count, changes) => {
+          const moved = changes.find(row => row.id === tournament.id);
+          if (moved) {
+            const nextResume = tournament.resume_time
+              ? new Date(Date.parse(tournament.resume_time) + Date.parse(moved.after) - Date.parse(moved.before)).toISOString()
+              : null;
+            if (resumeTime === toLocalDateTimeInput(tournament.resume_time)) setResumeTime(toLocalDateTimeInput(nextResume));
+            setTournament(t => ({ ...t, scheduled_start: moved.after, resume_time: nextResume }));
+            setScheduledStart(toLocalDateTimeInput(moved.after));
+          }
+          setEditSchedule(false);
+          setToast({ type: 'success', text: `Updated ${count} Scheduled Event${count === 1 ? '' : 's'}.` });
+          broadcastChange('tournaments');
+        }} />}
     </CommanderLayout>
   );
 }

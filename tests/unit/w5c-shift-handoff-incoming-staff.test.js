@@ -98,3 +98,25 @@ describe('PATCH /api/shift-handoff acknowledgement', () => {
     expect(handoffs()[0].incoming_staff_name).toBe('Ana Second');
   });
 });
+
+it('captures the recorded bank, all pages, paid promotions and only this club’s card minutes', async () => {
+  const date = new Date();
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Chicago' }).format(date);
+  harness.db.tables.commander_venue_settings = [{ venue_id: 12, desk_customization: { tc_config: { last_open_day: { business_date: day, opening_bank: 1000 } } } }];
+  harness.db.tables.commander_cash_transactions = Array.from({ length: 505 }, (_, id) => ({
+    id, venue_id: 12, type: 'buy_in', amount: 1, created_at: date.toISOString(),
+  }));
+  harness.db.tables.commander_cash_transactions.push({ id: 505, venue_id: 12, type: 'cash_out', notes: '[PROMO PAYOUT] prize', amount: 5, created_at: date.toISOString() });
+  harness.db.tables.commander_members = [{id: 1, venue_id: 12, time_balance_minutes: 60}, {id: 2, venue_id: 34, time_balance_minutes: 30}];
+  const res = await create({ cash_drawer_count: 1498, device_pending_count: 2 });
+  expect(res.statusCode).toBe(201);
+  expect(handoffs()[1].table_snapshot.cage_snapshot).toMatchObject({
+    opening_bank: 1000, cash_in: 505, expected_cash_drawer: 1500, promo_payout_cash: 5,
+    cash_variance: -2, outstanding_card_minutes: 60, device_pending_count: 2,
+  });
+});
+it('does not save a partial handoff when a source fails', async () => {
+  harness.db.failTables.commander_cash_transactions = true;
+  expect((await create({})).statusCode).toBe(500);
+  expect(handoffs()).toHaveLength(1);
+});
