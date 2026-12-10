@@ -491,7 +491,7 @@ export default function TournamentMaintenance() {
                                 {/* Calendar Grid */}
                                 <div className="grid grid-cols-7 gap-1">
                                     {Array(firstDay).fill(null).map((_, i) => (
-                                        <div key={`empty-${i}`} className="min-h-[76px]" />
+                                        <div key={`empty-${i}`} className="min-h-[48px] sm:min-h-[76px]" />
                                     ))}
                                     {Array(daysInMonth).fill(null).map((_, i) => {
                                         const day = i + 1;
@@ -503,12 +503,14 @@ export default function TournamentMaintenance() {
                                         return (
                                             <button
                                                 key={dayKey}
+                                                aria-label={dayKey + ", " + dayTournaments.length + " tournaments"}
+                                                aria-pressed={isSelected}
                                                 onClick={() => setSelectedDateKey(isSelected ? null : dayKey)}
-                                                className={`min-h-[76px] rounded-lg flex flex-col items-start p-1.5 transition-all relative text-left ${isSelected
+                                                className={`min-h-[48px] sm:min-h-[76px] rounded-lg flex flex-col items-start p-1.5 transition-all relative text-left ${isSelected
                                                     ? 'bg-[#0C55C0] text-white ring-2 ring-[#1981EC]/60'
                                                     : isTodayCell
                                                         ? 'bg-[#0C55C0]/15 text-white border border-[#1981EC]/40'
-                                                        : 'text-[#A9BDD1] hover:bg-[#132240]'
+                                                        : 'text-[#D2E4F4] border border-[#324960] bg-[#0C1D30] hover:bg-[#163550]'
                                                     }`}
                                             >
                                                 <span className="text-xs font-semibold">{day}</span>

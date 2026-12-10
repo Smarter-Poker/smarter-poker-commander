@@ -38,7 +38,7 @@ export const PAGE_HEADERS = {
   '/commander/comps': { title: 'Comps', art: 'store-rewards' },
   '/commander/promotions': { title: 'Promotions', art: 'store-wishlist' },
   '/commander/high-hands': { title: 'High Hands', art: 'preflop-achievements' },
-  '/commander/leagues': { title: 'Leagues And Freerolls', art: 'series' },
+  '/commander/leagues': { title: 'Leagues', art: 'series' },
   '/commander/leaderboard-builder': { title: 'Leaderboard Builder', art: 'preflop-leaderboard' },
   '/commander/tournament-leaderboards': { title: 'Tournament Leaderboards', art: 'training-community-leaderboard' },
   '/commander/dealers': { title: 'Dealers', art: 'toke-home' },
@@ -88,11 +88,11 @@ export const PAGE_HEADERS = {
   '/commander/reports/tax-compliance': { title: 'Tax Compliance', art: 'tax', parent: 'Reports' },
   '/commander/reports/tournament-results': { title: 'Tournament Results', art: 'training-famous-finals', parent: 'Reports' },
   '/commander/reports/waitlist-metrics': { title: 'Waitlist Metrics', art: 'training-progress', parent: 'Reports' },
-  '/commander/tournaments': { title: 'Tournaments', art: 'poker_mtt' },
+  '/commander/tournaments': { title: 'Tournament Manager', art: 'poker_mtt' },
   '/commander/tournaments/[id]/settings': { title: 'Tournament Settings', art: 'training-tournament-prep', parent: 'Tournament' },
   '/commander/tournament-controls': { title: 'Tournament Director', art: 'training-tournaments' },
-  '/commander/tournament-maintenance': { title: 'Tournament Maintenance', art: 'training-drill-builder' },
-  '/commander/tournament-settings': { title: 'Tournament Settings', art: 'training-tournament-prep' },
+  '/commander/tournament-maintenance': { title: 'Tournament Calendar', art: 'training-drill-builder' },
+  '/commander/tournament-settings': { title: 'Tournament Settings', art: 'training-tournament-prep', useLayoutTitle: true },
   '/commander/td/[tournamentId]': { title: 'Control Center', art: 'commander-td-control', parent: 'Tournament Director' },
   '/commander/td/[tournamentId]/chips': { title: 'Chip Counts', art: 'commander-chip-counts', parent: 'Tournament Director' },
   '/commander/td/[tournamentId]/clock': { title: 'Clock', art: 'tournament-calendar', parent: 'Tournament Director' },
@@ -107,9 +107,11 @@ export const PAGE_HEADERS = {
 };
 
 /** Normalise a Next route (`router.pathname`) to its registry key. */
-export function pageHeaderFor(pathname) {
+export function pageHeaderFor(pathname, query = {}) {
   if (!pathname) return null;
   const key = pathname.replace(/\/index$/, '').replace(/\/$/, '') || pathname;
+  if (key === '/commander/leagues' && query.tab === 'freerolls') return { title: 'Free Rolls', art: 'pnm-series' };
+  if (key === '/commander/displays' && query.filter === 'clock') return { title: 'Tournament Clocks', art: 'tournament-calendar' };
   return PAGE_HEADERS[key] || null;
 }
 

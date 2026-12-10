@@ -535,7 +535,7 @@ export default function TournamentSettingsPage() {
 
     if (!staff) {
         return (
-            <CommanderLayout title="Tournament Settings | Commander" backHref="/commander/dashboard?card=tournaments">
+            <CommanderLayout title="Tournament Templates | Commander" backHref="/commander/dashboard?card=tournaments">
                 <SEOHead title="Commander - Tournament Settings" description="Club Commander Poker Room Management Tool." noindex={true} />
                 <div className="cmd-page flex items-center justify-center">
                     <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
@@ -545,7 +545,7 @@ export default function TournamentSettingsPage() {
     }
 
     return (
-        <CommanderLayout title={`Tournament Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=tournaments">
+        <CommanderLayout title={`Tournament Templates | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=tournaments">
             <SEOHead
                 title="Commander - Tournament Settings"
                 description="Club Commander Poker Room Management Tool."
@@ -587,87 +587,11 @@ export default function TournamentSettingsPage() {
                         </button>
                     </PageBar>
 
-                    {/* Clock Display Preset Selector */}
-                    {clockPresets.length > 0 && (
-                        <div className="cmd-panel p-4">
-                            <div className="flex items-center justify-between gap-3 flex-wrap">
-                                <div className="flex items-center gap-3">
-                                    <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
-                                        <Settings className="w-5 h-5 text-[#5AA9FF]" />
-                                    </div>
-                                    <div>
-                                        <h3 className="text-sm font-semibold text-white">Clock Display Preset</h3>
-                                        <p className="text-xs text-[#9FB3C8]">Applied To The TV Clock When Tournament Runs</p>
-                                    </div>
-                                </div>
-                                <select
-                                    value={selectedPreset}
-                                    onChange={e => setSelectedPreset(e.target.value)}
-                                    className="bg-[#0D192E] border-2 border-[#1E3A5F] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#1981EC] min-w-[200px]"
-                                >
-                                    <option value="">No Preset (Default Theme)</option>
-                                    {clockPresets.map(p => (
-                                        <option key={p.id} value={p.id}>{p.name}{p.is_default ? ' (Default)' : ''}</option>
-                                    ))}
-                                </select>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Shot Clock Setting */}
-                    <div className="cmd-panel p-4">
-                        <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 bg-[#EF4444]/10 rounded-lg flex items-center justify-center">
-                                    <Timer className="w-5 h-5 text-[#EF4444]" />
-                                </div>
-                                <div>
-                                    <h3 className="text-sm font-semibold text-white">Shot Clock</h3>
-                                    <p className="text-xs text-[#9FB3C8]">Per-Hand Decision Timer Visible On Dealer Tablets</p>
-                                </div>
-                            </div>
-                            <button
-                                onClick={() => setShotClockEnabled(!shotClockEnabled)}
-                                aria-label="Toggle Shot Clock"
-                                className={`relative w-12 h-6 rounded-full transition-colors ${shotClockEnabled ? 'bg-[#EF4444]' : 'bg-[#132A42]'}`}
-                            >
-                                <div className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-[26px]' : 'translate-x-0.5'}`} />
-                            </button>
-                        </div>
-                        {shotClockEnabled && (
-                            <div className="mt-3 pt-3 border-t border-[#1E3A5F]">
-                                <p className="text-xs text-[#9FB3C8] mb-2">Decision Time</p>
-                                <div className="grid grid-cols-4 gap-2">
-                                    {[20, 30, 45, 60].map(s => (
-                                        <button
-                                            key={s}
-                                            onClick={() => setShotClockSeconds(s)}
-                                            className={`py-2.5 rounded-lg text-sm font-semibold transition-colors ${shotClockSeconds === s
-                                                ? 'bg-[#EF4444] text-white'
-                                                : 'bg-[#0D192E] text-[#A9BDD1] hover:bg-[#132240]'
-                                                }`}
-                                        >
-                                            {s}s
-                                        </button>
-                                    ))}
-                                </div>
-                                <p className="text-xs text-[#9FB3C8] mt-2 flex items-center gap-1">
-                                    <Timer className="w-3.5 h-3.5" /> Dealer Taps To Start Or Reset. Voice Announces &ldquo;5 Seconds&rdquo; At 5s Remaining.
-                                </p>
-                            </div>
-                        )}
-                    </div>
-
                     {/* Saved Venue Templates Section (P1-04 Full CRUD) */}
                     <div className="space-y-3" data-tour="tt-venue-templates">
                         <div className="flex items-center justify-between">
                             <h2 className="text-lg font-semibold text-white">Saved Venue Templates ({venueTemplates.length})</h2>
-                            <button
-                                onClick={() => openCreateTemplate()}
-                                className="text-xs font-semibold text-[#86DAFF] hover:text-white flex items-center gap-1"
-                            >
-                                <Plus className="w-3.5 h-3.5" /> Add Custom Template
-                            </button>
+
                         </div>
 
                         {templatesError ? (
@@ -680,7 +604,7 @@ export default function TournamentSettingsPage() {
                             <div className="cmd-panel p-6 text-center">
                                 <Bookmark className="w-8 h-8 text-[#7F97B0] mx-auto mb-2" />
                                 <p className="text-sm text-[#BDD0E2] mb-1">No Saved Venue Templates Yet</p>
-                                <p className="text-xs text-[#9FB3C8]">Create A Custom Template Above Or Save Any Starter Template Below.</p>
+                                <p className="text-xs text-[#9FB3C8]">Choose New Venue Template Or Save Any Starter Template Below.</p>
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -797,7 +721,7 @@ export default function TournamentSettingsPage() {
                                 const isExpanded = viewingStructure === template.id;
 
                                 return (
-                                    <div key={template.id} className="cmd-panel overflow-hidden">
+                                    <div key={template.id} className="overflow-hidden rounded-xl border border-[#37536C] bg-gradient-to-br from-[#162D43] to-[#081522]">
                                         <div className="p-4">
                                             <div className="flex items-start gap-3">
                                                 <div
@@ -928,6 +852,80 @@ export default function TournamentSettingsPage() {
                         </div>
                     </div>
 
+                    <details className="cmd-panel p-4 space-y-3">
+                        <summary className="cursor-pointer font-semibold">Clock Options</summary>
+                    {/* Clock Display Preset Selector */}
+                    {clockPresets.length > 0 && (
+                        <div className="cmd-panel p-4">
+                            <div className="flex items-center justify-between gap-3 flex-wrap">
+                                <div className="flex items-center gap-3">
+                                    <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
+                                        <Settings className="w-5 h-5 text-[#5AA9FF]" />
+                                    </div>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-white">Clock Display Preset</h3>
+                                        <p className="text-xs text-[#9FB3C8]">Applied To The TV Clock When Tournament Runs</p>
+                                    </div>
+                                </div>
+                                <select
+                                    value={selectedPreset}
+                                    onChange={e => setSelectedPreset(e.target.value)}
+                                    className="bg-[#0D192E] border-2 border-[#1E3A5F] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#1981EC] min-w-[200px]"
+                                >
+                                    <option value="">No Preset (Default Theme)</option>
+                                    {clockPresets.map(p => (
+                                        <option key={p.id} value={p.id}>{p.name}{p.is_default ? ' (Default)' : ''}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Shot Clock Setting */}
+                    <div className="cmd-panel p-4">
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 bg-[#EF4444]/10 rounded-lg flex items-center justify-center">
+                                    <Timer className="w-5 h-5 text-[#EF4444]" />
+                                </div>
+                                <div>
+                                    <h3 className="text-sm font-semibold text-white">Shot Clock</h3>
+                                    <p className="text-xs text-[#9FB3C8]">Per-Hand Decision Timer Visible On Dealer Tablets</p>
+                                </div>
+                            </div>
+                            <button
+                                onClick={() => setShotClockEnabled(!shotClockEnabled)}
+                                aria-label="Toggle Shot Clock"
+                                className={`relative w-12 h-6 rounded-full transition-colors ${shotClockEnabled ? 'bg-[#EF4444]' : 'bg-[#132A42]'}`}
+                            >
+                                <div className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-[26px]' : 'translate-x-0.5'}`} />
+                            </button>
+                        </div>
+                        {shotClockEnabled && (
+                            <div className="mt-3 pt-3 border-t border-[#1E3A5F]">
+                                <p className="text-xs text-[#9FB3C8] mb-2">Decision Time</p>
+                                <div className="grid grid-cols-4 gap-2">
+                                    {[20, 30, 45, 60].map(s => (
+                                        <button
+                                            key={s}
+                                            onClick={() => setShotClockSeconds(s)}
+                                            className={`py-2.5 rounded-lg text-sm font-semibold transition-colors ${shotClockSeconds === s
+                                                ? 'bg-[#EF4444] text-white'
+                                                : 'bg-[#0D192E] text-[#A9BDD1] hover:bg-[#132240]'
+                                                }`}
+                                        >
+                                            {s}s
+                                        </button>
+                                    ))}
+                                </div>
+                                <p className="text-xs text-[#9FB3C8] mt-2 flex items-center gap-1">
+                                    <Timer className="w-3.5 h-3.5" /> Dealer Taps To Start Or Reset. Voice Announces &ldquo;5 Seconds&rdquo; At 5s Remaining.
+                                </p>
+                            </div>
+                        )}
+                    </div>
+
+                    </details>
                     {/* Tournament Type Reference */}
                     <div className="space-y-3">
                         <h2 className="text-lg font-semibold text-white">Tournament Types Reference</h2>

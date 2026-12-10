@@ -4,6 +4,8 @@
  * Configure, pair, and launch TV displays for wireless HDMI transmitters
  * Table Captain 1:1+ TV Device Pairing, Live Heartbeat Monitor & Remote Rotation Manager
  */
+import Link from 'next/link';
+import { useRouter } from 'next/router';
 import { useState, useEffect, useCallback } from 'react';
 import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
@@ -68,6 +70,7 @@ export function buildPreviewPath(path) {
 }
 
 export default function DisplayManagement() {
+  const clockOnly = useRouter().query.filter === 'clock';
   useEffect(() => { busEmit.sessionStart('commander-displays-index'); }, []);
 
   const [venueId, setVenueId] = useState(null);
@@ -435,7 +438,7 @@ export default function DisplayManagement() {
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
 
         <PageBar
-          title="Display Management"
+          title={clockOnly ? "Tournament Clocks" : "Display Management"}
           summary="Configure TV Displays For Wireless HDMI. Copy URL Copies The Clean Fullscreen TV URL; Preview Opens With Staff Controls."
           steps={DISPLAY_STEPS}
           className="px-4 pt-2 pb-1"
@@ -453,6 +456,7 @@ export default function DisplayManagement() {
           </div>
         )}
 
+        {!clockOnly && <>
         {/* Room-Wide TV Takeover & Fleet Control */}
         <div className="px-4 pb-4">
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
@@ -877,6 +881,8 @@ export default function DisplayManagement() {
           />
         </div>
 
+        </>}
+        {clockOnly && <nav className="flex flex-wrap items-center justify-end gap-4 px-4 py-3" aria-label="Clock Tools"><Link href="/commander/clock-setup">Clock Setup</Link><Link href="/commander/displays">All Displays</Link></nav>}
         {/* Tournament Clock Displays */}
         <div className="px-4 pb-3">
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
@@ -904,13 +910,14 @@ export default function DisplayManagement() {
             </div>
           ) : (
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-6 text-center">
-              <Clock className="w-8 h-8 text-[#7F97B0] mx-auto mb-2" />
+              <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/training-scenario-demo-seal.webp`} width="64" height="64" className="rounded-full mx-auto mb-2" />
               <p className="text-sm text-[#BDD0E2]">No Active Tournaments</p>
               <p className="text-xs text-[#BDD0E2]/70 mt-1">Start A Tournament To Enable Clock Display</p>
             </div>
           )}
         </div>
 
+        {!clockOnly && <>
         {/* Room Displays */}
         <div className="px-4 pb-3">
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
@@ -1179,6 +1186,7 @@ export default function DisplayManagement() {
             />
           </div>
         </div>
+        </>}
       </div>
     </CommanderLayout>
   );

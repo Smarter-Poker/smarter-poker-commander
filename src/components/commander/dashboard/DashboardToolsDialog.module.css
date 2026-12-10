@@ -113,3 +113,13 @@
 @media (max-height: 640px) { .dialog { --dialog-height: calc(100dvh - 16px); } .heading { min-height: 126px; } .categoryPill { top: 12px; left: 14px; } .close { top: 8px; right: 8px; } .heroCopy { padding: 52px 16px 14px; } .heroCopy h2 { font-size: 27px; } .heroCopy p { margin-top: 4px; font-size: 11px; } .body { padding-top: 14px; } }
 @media (max-width: 359px) { .tool { padding-inline: 12px; } .toolLabel { font-size: 18px; } .heroCopy h2 { font-size: 24px; } }
 @media (prefers-reduced-motion: reduce) { .tool { transition: none; } }
+
+.dialog[data-tools-category="tournaments"] .toolArtwork {
+  border-radius: 50%;
+  border: 2px solid #93aabd;
+  box-shadow: 0 1px 1px #e9f8ff inset, 0 4px 0 #273c50, 0 8px 14px #020912;
+  object-fit: cover;
+}
+@media (min-width: 880px) {
+  .dialog[data-tools-category="tournaments"] .tools { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

@@ -615,8 +615,8 @@ export default function CommanderTournamentsPage() {
               display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden'
             }}>
               <img
-                src="/images/commander/icons/tn-controls.png"
-                alt="TD"
+                src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/commander-td-control-seal.webp`}
+                alt=""
                 style={{ width: 34, height: 34, objectFit: 'contain' }}
                 onError={e => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}
               />
@@ -635,7 +635,7 @@ export default function CommanderTournamentsPage() {
               color: '#040D18', fontSize: 12, fontWeight: 800, flexShrink: 0,
               display: 'flex', alignItems: 'center', gap: 5, letterSpacing: 0.3
             }}>
-              <Sliders size={13} /> Launch TD
+              <Sliders size={13} /> Open Director
             </div>
           </button>
 
@@ -734,14 +734,15 @@ export default function CommanderTournamentsPage() {
               <h2 style={{ fontSize: 17, fontWeight: 700, color: '#F2F7FF', margin: '0 0 8px' }}>
                 {searchQuery.trim() || formatFilter !== 'all'
                   ? 'No Matching Tournaments'
-                  : filter === 'all' || filter === 'current_future'
+                  : tournaments.length === 0
                     ? 'No Tournaments Yet'
+                    : filter === 'current_future' ? 'No Active Or Upcoming Tournaments'
                     : `No ${filter.charAt(0).toUpperCase() + filter.slice(1)} Tournaments`}
               </h2>
               <p style={{ fontSize: 13, color: '#9FB3C8', margin: '0 0 20px' }}>
                 {searchQuery.trim() || formatFilter !== 'all'
                   ? 'Try Clearing Your Search Or Format Filter'
-                  : filter === 'all' || filter === 'current_future'
+                  : tournaments.length === 0
                     ? 'Create Your First Tournament To Get Started'
                     : 'Try A Different Filter Or Create A New Tournament'}
               </p>

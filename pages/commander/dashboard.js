@@ -552,7 +552,7 @@ export default function CommanderDashboard() {
               })}
             </div>
           )}
-          {selectedCard && <DashboardToolsDialog card={selectedCard} onClose={closeTools} onSelect={async feature => { if (await closeTools()) handleFeatureClick(feature); }} isLocked={featureIsLocked} badges={tileBadges} />}
+          {selectedCard && !showUpgradeModal && <DashboardToolsDialog card={selectedCard} onClose={closeTools} onSelect={handleFeatureClick} isLocked={featureIsLocked} badges={tileBadges} />}
           {showUpgradeModal && <DashboardUpgradeModal modalInfo={showUpgradeModal} onClose={() => setShowUpgradeModal(null)} onViewPlans={() => { setShowUpgradeModal(null); router.push('/commander/settings?tab=subscription'); }} />}
           {showOpenRoomWizard && <OpenRoomWizardModal venueId={staff.venue_id || null} onClose={() => setShowOpenRoomWizard(false)} onOpened={() => fetchHardStop()} />}
         </div>

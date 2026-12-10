@@ -103,7 +103,14 @@ export default function LeaguesAndFreerollsManagement() {
   useEffect(() => { busEmit.sessionStart('commander-leagues'); }, []);
   const router = useRouter();
   const [staff, setStaff] = useState(null);
-  const [activeTab, setActiveTab] = useState('leagues');
+  const activeTab = router.query.tab === 'freerolls' ? 'freerolls' : 'leagues';
+  const setActiveTab = (tab) => {
+    if (tab === activeTab) return;
+    const query = { ...router.query };
+    if (tab === 'freerolls') query.tab = tab;
+    else delete query.tab;
+    router.push({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
+  };
   const [toast, setToast] = useState(null);
 
   // Single authoritative toast timer (P0-12: removed duplicate setTimeout race)
@@ -595,7 +602,7 @@ export default function LeaguesAndFreerollsManagement() {
         <div className="max-w-3xl mx-auto px-4 py-6 space-y-4">
 
           <PageBar
-            title="Leagues & Free Rolls"
+            title={activeTab === 'freerolls' ? 'Free Rolls' : 'Leagues'}
             summary="Manage Leagues, Seasons, And Freeroll Qualification."
             steps={LEAGUE_STEPS}
           >
@@ -754,13 +761,14 @@ export default function LeaguesAndFreerollsManagement() {
                     const sc = STATUS_COLORS[league.status] || STATUS_COLORS.upcoming;
                     const leagueStandings = standings[league.id] || [];
                     return (
-                      <div key={league.id} className="cmd-panel overflow-hidden">
+                      <div key={league.id} className="overflow-hidden rounded-xl border border-[#37536C] bg-gradient-to-br from-[#162D43] to-[#081522]">
                         <button
+                          aria-expanded={isExpanded}
                           onClick={() => handleLeagueExpand(league.id)}
                           className="w-full p-4 flex items-center gap-3 text-left hover:bg-[#132240] transition-colors"
                         >
                           <div className="w-10 h-10 rounded-xl bg-[#0C55C0]/10 flex items-center justify-center flex-shrink-0">
-                            <Trophy className="w-5 h-5 text-[#86DAFF]" />
+                            <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/series-seal.webp`} width="40" height="40" className="rounded-full " />
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="font-semibold text-white truncate">{league.name}</p>
@@ -1083,13 +1091,14 @@ export default function LeaguesAndFreerollsManagement() {
                       const qualLabel = QUAL_TYPES.find(t => t.value === fr.qualification_type)?.label || 'Archived Qualification';
 
                       return (
-                        <div key={fr.id} className="cmd-panel overflow-hidden">
+                        <div key={fr.id} className="overflow-hidden rounded-xl border border-[#37536C] bg-gradient-to-br from-[#162D43] to-[#081522]">
                           <button
-                            onClick={() => handleFreerollExpand(fr.id)}
+                            aria-expanded={isExpanded}
+                          onClick={() => handleFreerollExpand(fr.id)}
                             className="w-full p-4 flex items-center gap-3 text-left hover:bg-[#132240] transition-colors"
                           >
                             <div className="w-10 h-10 rounded-xl bg-[#0C55C0]/10 flex items-center justify-center flex-shrink-0">
-                              <Gift className="w-5 h-5 text-[#86DAFF]" />
+                              <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/poker_mtt-seal.webp`} width="40" height="40" className="rounded-full " />
                             </div>
                             <div className="flex-1 min-w-0">
                               <p className="font-semibold text-white truncate">{fr.name}</p>

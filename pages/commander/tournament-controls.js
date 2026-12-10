@@ -329,7 +329,7 @@ export default function TournamentDirector() {
                         </div>
                     ) : displayList.length === 0 ? (
                         <div className="cmd-panel p-8 text-center">
-                            <Trophy className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
+                            <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/commander-td-control-seal.webp`} width="80" height="80" className="rounded-full mx-auto mb-3" />
                             <p className="text-[#BDD0E2] mb-4">
                                 {tab === 'current' ? 'No Live Tournaments' : 'No Upcoming Tournaments'}
                             </p>
@@ -338,7 +338,7 @@ export default function TournamentDirector() {
                                     onClick={() => router.push('/commander/tournaments')}
                                     className="px-4 py-2.5 cmd-btn cmd-btn-primary rounded-lg text-sm font-medium inline-flex items-center gap-2"
                                 >
-                                    <Plus className="w-4 h-4" /> Create Tournament
+                                    <Plus className="w-4 h-4" /> Tournament Manager
                                 </button>
                                 <button
                                     onClick={() => router.push('/commander/tournament-settings')}
@@ -449,15 +449,17 @@ export default function TournamentDirector() {
                                                 className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
                                             >
                                                 <Play className="w-4 h-4 text-[#86DAFF]" />
-                                                <span className="text-[#F2F7FF] font-medium">TD Controls</span>
+                                                <span className="text-[#F2F7FF] font-medium">Live Controls</span>
                                             </button>
                                             <button
                                                 onClick={() => router.push(`/commander/td/${t.id}/register`)}
                                                 className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
                                             >
                                                 <UserPlus className="w-4 h-4 text-[#31A24C]" />
-                                                <span className="text-[#F2F7FF] font-medium">Register</span>
+                                                <span className="text-[#F2F7FF] font-medium">Entries &amp; Tickets</span>
                                             </button>
+                                            <button onClick={() => router.push(`/commander/td/${t.id}/players`)} className="min-h-[48px] text-sm text-[#D2E4F4]">Player Corrections</button>
+                                            <button onClick={() => router.push(`/commander/td/${t.id}/tables`)} className="min-h-[48px] text-sm text-[#D2E4F4]">Tables &amp; Seat Moves</button>
                                             <button
                                                 onClick={() => window.open(`/commander/tournaments/${t.id}/clock-display`, '_blank')}
                                                 className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"

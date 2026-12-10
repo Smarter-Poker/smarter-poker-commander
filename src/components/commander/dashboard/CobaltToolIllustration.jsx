@@ -547,9 +547,25 @@ function Artwork({ p, kind, variant }) {
   }
 }
 
+const tournamentIcons = {
+  '/commander/tournaments': 'store-rewards',
+  '/commander/tournament-settings': 'training-tournament-prep',
+  '/commander/displays?filter=clock': 'training-scenario-demo',
+  '/commander/leagues': 'series',
+  '/commander/leagues?tab=freerolls': 'poker_mtt',
+  '/commander/tournament-maintenance': 'tournament-calendar',
+  '/commander/tournament-controls': 'commander-td-control',
+  '/commander/clock-setup': 'training-goals',
+};
+
 export default function CobaltToolIllustration({ href, category, size = 64, className }) {
   const id = `cobalt-tool-${useId().replace(/:/g, '')}`;
   const [kind, variant] = resolveCobaltToolArtwork(href, category);
+  const icon = tournamentIcons[href];
+  if (category === 'tournaments' && icon) {
+    const src = (process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '') + '/images/smarterdesign/headers/' + icon + '-seal.webp';
+    return <img src={src} alt="" aria-hidden="true" data-cobalt-tool-illustration={icon} width={size} height={size} className={className} />;
+  }
   const paint = name => `url(#${id}-${name})`;
   const p = { blue: paint('blue'), silver: paint('silver'), dark: paint('dark'), gold: paint('gold') };
   return (

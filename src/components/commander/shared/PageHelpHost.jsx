@@ -14,7 +14,7 @@ export const PageHelpHostContext = createContext(null);
 /** Wraps the whole page so the header and the page's PageHelp can meet. */
 export function PageHelpHost({ children }) {
   const router = useRouter();
-  const header = pageHeaderFor(router && router.pathname);
+  const header = pageHeaderFor(router?.pathname, router?.query);
   const [registered, setRegistered] = useState(null);
   const pathname = router && router.pathname;
   // A new page starts with its own help, never the previous page's.

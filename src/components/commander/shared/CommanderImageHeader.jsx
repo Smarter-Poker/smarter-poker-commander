@@ -30,7 +30,7 @@ const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 export default function CommanderImageHeader({ title: layoutTitle }) {
   const router = useRouter();
   const host = usePageHelpHost();
-  const entry = pageHeaderFor(router && router.pathname);
+  const entry = pageHeaderFor(router?.pathname, router?.query);
   if (!entry) return null;
 
   const dynamicTitle = entry.useLayoutTitle ? cleanLayoutTitle(layoutTitle) : '';
