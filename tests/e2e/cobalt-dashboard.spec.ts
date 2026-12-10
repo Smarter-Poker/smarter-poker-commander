@@ -1039,3 +1039,16 @@ test('members, CSV, tournaments and live tables honor the test data selector', a
   await expect(page.getByText(/Regular Table/).first()).toBeVisible();
   await expect(page.getByText(/Fixture Table/)).toHaveCount(0);
 });
+
+test('cashier full-screen forms carry the satin surface on phone and desktop', async ({ page, dashboard }) => {
+  await dashboard.open();
+  await page.goto('/commander/cashier');
+  await page.getByRole('button', { name: 'Cash Game Buy-In Receipt', exact: true }).click();
+  const sheet = page.locator('.fixed.inset-0 > .w-full.h-full.overflow-y-auto');
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(sheet).toBeVisible();
+    await expect(sheet).toHaveCSS('background-image', /gradient/);
+    await expect(sheet).toHaveCSS('box-shadow', /inset/);
+  }
+});

@@ -171,6 +171,7 @@ body.cmd-sd {
 
 /* ── Surfaces: sculpted navy panels ──────────────────────────────── */
 .cmd-sd :is(.bg-\[\#0A1829\], .cmd-card):is(.border, .border-2, [class*="rounded"]):not(:where(input, select, textarea, button, a)),
+.cmd-sd .cmd-panel,
 .cmd-sd .cmd-tutorial-panel {
   border: 1px solid #46627d;
   border-radius: 12px;
@@ -206,6 +207,7 @@ body.cmd-sd {
 .cmd-sd .cmd-btn-primary:hover { filter: brightness(1.08); }
 
 /* ── Secondary actions and chips: satin keys ─────────────────────────── */
+.cmd-sd .cmd-btn-secondary,
 .cmd-sd :is(button, a[class*="rounded"], [role="button"], [role="tab"]):is(.bg-\[\#132A42\], .bg-\[\#1B3753\], .bg-\[\#132240\], .bg-\[\#0A1829\]):not(.cmd-page-help) {
   border: 1px solid #46627d;
   border-radius: 7px;
@@ -251,6 +253,7 @@ body.cmd-sd {
 
 /* Body scope also reaches dialogs mounted through React portals. An overlay
    can itself carry role="dialog"; put the finish on its sheet, not its scrim. */
+.cmd-sd .fixed.inset-0 > .w-full.h-full.overflow-y-auto:is([class*="bg-[#0A1829]"], [class*="bg-[#040D18]"]),
 .cmd-sd :is(dialog, [role="dialog"]:not(.inset-0):not([style*="inset:"]), [role="dialog"].inset-0 > :is(.w-full, [class*="max-w-"])) {
   background-image: var(--sd-navy);
   box-shadow: var(--sd-panel-depth), 0 16px 42px #02091380;
