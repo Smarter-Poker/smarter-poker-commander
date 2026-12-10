@@ -32,7 +32,7 @@ import {
 } from '../../../src/lib/commander/cageVault';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, writeDeskCustomizationIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const MAX_DROP_RECONCILIATIONS = 200;
 const MAX_PLAYER_MARKERS = 500;
@@ -917,28 +917,24 @@ export default async function handler(req, res) {
       }
     }
 
-    const nextDesk = {
-      ...currentDesk,
-      tc_config: {
+    // 2026-12-10 (lanes CMD-C, CMD-RPC): the vault count, every marker,
+    // every repayment and the audit head hash are written together, onto the
+    // version that was read only (they were computed from it). One patch of
+    // tc_config under the row lock: all four land or none, and a save that
+    // lost the race writes nothing and says so (a marker handed out, or a
+    // repayment taken, can no longer vanish or fork the hash chain).
+    const saved = await patchDeskKeyIfUnchanged(supabase, {
+      venueId: venue_id,
+      readRow: settingsRow || null,
+      path: ['tc_config'],
+      value: {
         ...currentTcConfig,
         vault_state: nextVaultState,
         drop_reconciliations: nextDrops,
         player_markers: nextMarkers,
         vault_audit_head_hash: entryHash,
       },
-    };
-
-    // 2026-12-10 (lane CMD-C): only onto the value that was read. The vault
-    // count, every marker and every repayment share this one value, and an
-    // unconditional upsert let two saves at once erase one of them (a marker
-    // handed out, or a repayment taken, with no record) and fork the audit
-    // hash chain. A lost race writes nothing and says so.
-    const saved = await writeDeskCustomizationIfUnchanged(supabase, {
-      venueId: venue_id,
-      readRow: settingsRow || null,
-      nextDesk,
       updatedBy: staff.id || null,
-      nowIso,
     });
     if (saved.conflict) {
       return res.status(409).json(DESK_CONFLICT_BODY);

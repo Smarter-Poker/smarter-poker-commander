@@ -26,6 +26,7 @@ import {
   formatVenueProfile,
 } from '@smarter-poker/commander-shared/lib/commander/pokerVenuesSchema';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
 
 export { VENUE_PROFILE_SELECT, ALLOWED_VENUE_PROFILE_FIELDS };
 
@@ -518,6 +519,7 @@ export default async function handler(req, res) {
         }
 
         const hasExtended = EXTENDED_CONFIG_KEYS.some((k) => updates[k] !== undefined) || updates.clear_kiosk_exit_pin === true;
+        let deskPatches = null;
         if (hasExtended || filtered.desk_customization !== undefined) {
           const currentDesk =
             existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
@@ -586,6 +588,7 @@ export default async function handler(req, res) {
             ...incomingDeskColors,
             tc_config: nextTcConfig,
           };
+          deskPatches = { currentDesk, incomingDeskColors, nextTcConfig };
         }
 
         const venueProfileRequested = Boolean(
@@ -601,11 +604,38 @@ export default async function handler(req, res) {
           });
         }
 
+        // 2026-12-10 (lane CMD-RPC): desk_customization is never written as a
+        // whole value. tc_config was merged from the copy read above, so it is
+        // patched onto that version only (409 when another save landed in
+        // between: chip fills, markers and the device credential version live
+        // there too); each display colour is set outright, one key each. The
+        // remaining columns are upserted without desk_customization.
+        if (deskPatches) {
+          const stableTc = (v) => stableJson(v && typeof v === 'object' ? v : {});
+          if (stableTc(deskPatches.currentDesk.tc_config) !== stableTc(deskPatches.nextTcConfig)) {
+            const saved = await patchDeskKeyIfUnchanged(supabase, {
+              venueId: staff.venue_id,
+              readRow: existingRow || null,
+              path: ['tc_config'],
+              value: deskPatches.nextTcConfig,
+              updatedBy: staff.id,
+            });
+            if (saved.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
+            if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
+          }
+          for (const [key, value] of Object.entries(deskPatches.incomingDeskColors)) {
+            if (!key || stableJson(deskPatches.currentDesk[key]) === stableJson(value)) continue;
+            const saved = await setDeskKey(supabase, { venueId: staff.venue_id, path: [key], value, updatedBy: staff.id });
+            if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
+          }
+        }
+        const { desk_customization: _deskPatched, ...filteredColumns } = filtered;
+
         const { data, error } = await supabase
           .from('commander_venue_settings')
           .upsert(
             {
-              ...filtered,
+              ...filteredColumns,
               venue_id: staff.venue_id,
               updated_at: new Date().toISOString(),
               updated_by: staff.id,

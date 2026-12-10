@@ -7,7 +7,15 @@
  * calls the security handlers use: select / insert / update / delete / upsert,
  * eq / neq / ilike / in / is / or / gt / gte / lt / limit / order /
  * maybeSingle, rpc, and auth.getUser / auth.admin.*.
+ *
+ * fn_commander_desk_patch and fn_commander_record_tournament_payouts are
+ * installed by default (helpers/cmdRpcHarness.js, 2026-12-10 lane CMD-RPC):
+ * Commander writes desk_customization and tournament payouts only through
+ * them, as production does once Club Arena migrations 20261210071232 and
+ * 20261210071238 are installed.
  */
+import { installDeskPatch, installTournamentPayouts } from './cmdRpcHarness';
+
 export function createMemoryDb(seed = {}) {
   const db = {
     tables: {},
@@ -20,6 +28,8 @@ export function createMemoryDb(seed = {}) {
     authAdmin: { created: [], deleted: [], updated: [] },
   };
   for (const [name, rows] of Object.entries(seed)) db.tables[name] = rows.map((r) => ({ ...r }));
+  installDeskPatch(db);
+  installTournamentPayouts(db);
 
   const matches = (row, filters) => filters.every(([kind, col, val]) => {
     const cell = row[col];

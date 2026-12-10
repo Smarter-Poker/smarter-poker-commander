@@ -18,6 +18,7 @@ import { cleanAdminSettingsFields } from '../../../../../src/lib/commander/admin
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../../../src/lib/commander/sdPalette';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { setDeskKey } from '../../../../../src/lib/commander/deskCustomizationWrite';
 
 let _supabase = null;
 function getSupabase() {
@@ -193,27 +194,19 @@ export default async function handler(req, res) {
         if (!incomingRaw || typeof incomingRaw !== 'object' || Array.isArray(incomingRaw)) {
           return res.status(400).json({ success: false, error: 'Desk Customization Must Be An Object' });
         }
-        const { data: existingRow, error: existingErr } = await supabase
-          .from('commander_venue_settings')
-          .select('desk_customization')
-          .eq('venue_id', id)
-          .maybeSingle();
-        if (existingErr) {
-          return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
-        }
-        const existingDesk =
-          existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
-            ? existingRow.desk_customization
-            : {};
         const { tc_config: _omitTc, tax_payer: _omitTax, ...incomingDesk } =
           normalizeSdColors(incomingRaw, DESK_COLOR_KEYS);
 
-        filtered.desk_customization = {
-          ...existingDesk,
-          ...incomingDesk,
-          ...(existingDesk.tc_config !== undefined ? { tc_config: existingDesk.tc_config } : {}),
-          ...(existingDesk.tax_payer !== undefined ? { tax_payer: existingDesk.tax_payer } : {}),
-        };
+        // 2026-12-10 (lane CMD-RPC): each top-level key is set on its own under
+        // the row lock (fn_commander_desk_patch); the stored value is never
+        // written back whole, so a chip fill or marker saved at the same moment
+        // is kept, and tc_config and tax_payer are not touched at all.
+        for (const [key, value] of Object.entries(incomingDesk)) {
+          if (!key) continue;
+          const saved = await setDeskKey(supabase, { venueId: id, path: [key], value, updatedBy: staff.id });
+          if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Update Settings' });
+        }
+        delete filtered.desk_customization;
       }
 
       const { data, error } = await supabase

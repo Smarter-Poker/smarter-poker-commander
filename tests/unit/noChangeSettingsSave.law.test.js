@@ -8,8 +8,9 @@
  * nothing, log nothing and push nothing; a real change must still do all three.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { deskPatch } from './helpers/cmdRpcHarness';
 
-const state = { row: null, upserts: 0, audits: [] };
+const state = { row: null, upserts: 0, patches: 0, audits: [] };
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
@@ -21,6 +22,13 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
         maybeSingle: async () => ({ data: state.row, error: null }),
       };
       return chain;
+    },
+    // 2026-12-10 (lane CMD-RPC): desk_customization keys are written through
+    // fn_commander_desk_patch; the stand-in patches state.row as it would.
+    rpc: async (fn, args) => {
+      if (fn !== 'fn_commander_desk_patch') return { data: null, error: null };
+      state.patches += 1;
+      return { data: deskPatch({ tables: { commander_venue_settings: [state.row] } }, args), error: null };
     },
   }),
 }));
@@ -55,6 +63,7 @@ beforeEach(async () => {
     desk_customization: { tc_config: { kiosk_exit_pin: '1234' } },
   };
   state.upserts = 0;
+  state.patches = 0;
   state.audits = [];
   handler = (await import('../../pages/api/settings.js')).default;
 });
@@ -87,10 +96,13 @@ describe('settings save that changes nothing', () => {
     await handler({ method: 'PUT', headers: {}, body: { kiosk_exit_pin: '1234' } }, same);
     expect(same.body.unchanged).toBe(true);
     expect(state.upserts).toBe(0);
+    expect(state.patches).toBe(0);
     const changed = mockRes();
     await handler({ method: 'PUT', headers: {}, body: { kiosk_exit_pin: '5678' } }, changed);
     expect(changed.body.unchanged).toBeUndefined();
     expect(state.upserts).toBe(1);
+    expect(state.patches).toBe(1);
+    expect(state.row.desk_customization.tc_config.kiosk_exit_pin).toBe('5678');
   });
 });
 

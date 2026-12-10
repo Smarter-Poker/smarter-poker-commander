@@ -9,6 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSchemaAwareSupabaseMock } from '../helpers/schemaAwareSupabaseMock.js';
+import { deskPatch } from './helpers/cmdRpcHarness';
 import { isDayClosedForWrites } from '../../src/lib/commander/closedDayGuard';
 
 const boundary = vi.hoisted(() => ({
@@ -91,6 +92,14 @@ function matchesFilters(row, filters) {
 
 function database() {
   return createSchemaAwareSupabaseMock({
+    // desk_customization keys are written through fn_commander_desk_patch since
+    // 2026-12-10 (lane CMD-RPC); the stand-in patches the stored row.
+    rpcHandlers: {
+      fn_commander_desk_patch: (args) => {
+        store.settings = store.settings || { venue_id: VENUE_ID };
+        return { data: deskPatch({ tables: { commander_venue_settings: [store.settings] } }, args), error: null };
+      },
+    },
     fixtures: {
       commander_venue_settings: (query) => {
         if (query.op === 'upsert') {

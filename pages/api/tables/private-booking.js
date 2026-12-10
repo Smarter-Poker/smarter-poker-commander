@@ -17,6 +17,7 @@ import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const MAX_STORED_BOOKINGS = 100;
 const MAX_DEPOSIT_AMOUNT = 1000000;
@@ -190,7 +191,7 @@ export default async function handler(req, res) {
       const [settingsRes, tablesRes, auditRes] = await Promise.all([
         supabase
           .from('commander_venue_settings')
-          .select('desk_customization')
+          .select(DESK_VERSION_COLUMNS)
           .eq('venue_id', venueId)
           .maybeSingle(),
         supabase
@@ -250,7 +251,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: settingsErr } = await supabase
       .from('commander_venue_settings')
-      .select('desk_customization')
+      .select(DESK_VERSION_COLUMNS)
       .eq('venue_id', venueId)
       .maybeSingle();
 
@@ -270,25 +271,18 @@ export default async function handler(req, res) {
     const bookings = extractBookings(currentDesk);
 
     const persistBookings = async (nextBookings) => {
-      const nextDesk = {
-        ...currentDesk,
-        tc_config: {
-          ...currentTcConfig,
-          private_table_bookings: nextBookings.slice(0, MAX_STORED_BOOKINGS),
-        },
-      };
-      const { error: upsertErr } = await supabase
-        .from('commander_venue_settings')
-        .upsert(
-          {
-            venue_id: venueId,
-            desk_customization: nextDesk,
-            updated_at: nowIso,
-            updated_by: staff.id || null,
-          },
-          { onConflict: 'venue_id' }
-        );
-      return upsertErr;
+      // 2026-12-10 (lane CMD-RPC): one key, patched under the row lock onto the
+      // version read (the new value was computed from it; 409 when another save
+      // landed in between). The rest of desk_customization is not rewritten.
+      const deskSave = await patchDeskKeyIfUnchanged(supabase, {
+        venueId: venueId,
+        readRow: settingsRow || null,
+        path: ['tc_config', 'private_table_bookings'],
+        value: nextBookings.slice(0, MAX_STORED_BOOKINGS),
+        updatedBy: staff.id || null,
+      });
+      if (deskSave.conflict) return { conflict: true };
+      return deskSave.error || null;
     };
 
     if (action === 'release_deposit' || action === 'cancel') {
@@ -324,6 +318,7 @@ export default async function handler(req, res) {
 
       const nextBookings = bookings.map((b, i) => (i === idx ? updatedBooking : b));
       const saveErr = await persistBookings(nextBookings);
+      if (saveErr && saveErr.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
       if (saveErr) {
         console.warn('[PrivateBooking] Update persist error:', saveErr.message || saveErr);
         return res.status(500).json({ success: false, error: 'Failed To Update Private Table Booking' });
@@ -456,6 +451,7 @@ export default async function handler(req, res) {
 
     const nextBookings = [booking, ...bookings];
     const saveErr = await persistBookings(nextBookings);
+    if (saveErr && saveErr.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
     if (saveErr) {
       console.warn('[PrivateBooking] Create persist error:', saveErr.message || saveErr);
       return res.status(500).json({ success: false, error: 'Failed To Save Private Table Booking' });

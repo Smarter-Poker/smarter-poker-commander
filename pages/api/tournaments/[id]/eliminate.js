@@ -23,7 +23,7 @@ import { isUniqueViolation, conflictError, conflictMessage } from '../../../../s
 // winner's payout here always matches position 1 there).
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
-import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, awardTournamentPoints } from './payout';
+import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, recordPayoutsLocked, awardTournamentPoints } from './payout';
 import { applyKnockoutBounty } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
@@ -259,11 +259,28 @@ export default async function handler(req, res) {
       // entry that was still in the tournament. All that is left is the money,
       // which is computed in JS because it needs the structure, the pool, the
       // guarantee and any recorded deal.
+      //
+      // 2026-12-10 (lane CMD-RPC): the money goes through the same locked
+      // function as the payout screen (fn_commander_record_tournament_payouts
+      // via recordPayoutsLocked), so a bust and a payout save for the same
+      // event can no longer both read the recorded total and together pass the
+      // prize pool. The bust itself is already recorded by the claim above, so
+      // a refusal here does not undo it: it is reported on the response and
+      // the payout screen records the amount once the pool allows it.
+      let payoutWriteFailure = null;
+      const bustPayout = await recordPayoutsLocked(getSupabase(), tournamentId, [{
+        entry_id: String(entry_id),
+        payout_amount: payoutAmount,
+        payout_position: payoutPosition
+      }]);
+      if (bustPayout.refused) {
+        payoutWriteFailure = bustPayout.refused.body?.error || { code: 'PAYOUT_NOT_RECORDED', message: 'The Payout Could Not Be Recorded' };
+        console.error('[eliminate.js] bust payout refused', { tournamentId, entry_id, payoutAmount, refusal: payoutWriteFailure.code });
+      }
+
       const { data: eliminated, error: updateError } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
-          payout_amount: payoutAmount,
-          payout_position: payoutPosition,
           // B-08 (2026-12-07): a busted entry has no chips. It used to keep its
           // last count, which the chip totals, the average stack and the
           // players list then read as chips still in play. The count at the
@@ -387,24 +404,42 @@ export default async function handler(req, res) {
           // place 1. This write used to discard its error entirely, so a
           // collision would leave the event with no recorded winner and nobody
           // would be told. Surface it on the response instead.
-          const { error: winnerError } = await getSupabase()
-            .from('commander_tournament_entries')
-            .update({
-              status: 'winner',
-              finish_position: 1,
+          // 2026-12-10 (lane CMD-RPC): status, place and prize through the same
+          // locked function as every other payout write; the metadata after it.
+          let winnerError = null;
+          let winnerRefusal = null;
+          try {
+            const winnerPayout = await recordPayoutsLocked(getSupabase(), tournamentId, [{
+              entry_id: String(winner.id),
               payout_amount: winnerAmount,
               payout_position: 1,
-              metadata: {
-                ...(winner.metadata || {}),
-                won_at: new Date().toISOString(),
-                prize_amount: winnerAmount,
-                // Satellite: 1st place wins a seat, not a cash first prize.
-                ...(winnerDealRow == null && seatForPosition(1)
-                  ? { won_seat: true, seat_value: winnerAmount }
-                  : {})
-              }
-            })
-            .eq('id', winner.id);
+              finish_position: 1,
+              status: 'winner'
+            }]);
+            if (winnerPayout.refused) winnerRefusal = winnerPayout.refused.body?.error || null;
+          } catch (rpcErr) {
+            winnerError = rpcErr;
+          }
+          if (!winnerError && !winnerRefusal) {
+            ({ error: winnerError } = await getSupabase()
+              .from('commander_tournament_entries')
+              .update({
+                metadata: {
+                  ...(winner.metadata || {}),
+                  won_at: new Date().toISOString(),
+                  prize_amount: winnerAmount,
+                  // Satellite: 1st place wins a seat, not a cash first prize.
+                  ...(winnerDealRow == null && seatForPosition(1)
+                    ? { won_seat: true, seat_value: winnerAmount }
+                    : {})
+                }
+              })
+              .eq('id', winner.id));
+          }
+          if (winnerRefusal) {
+            winnerWriteFailure = `The Winner Could Not Be Recorded: ${winnerRefusal.message || 'Payout Refused'}`;
+            console.error('[eliminate.js] winner payout refused', { tournamentId, winner_id: winner.id, refusal: winnerRefusal.code });
+          }
 
           if (winnerError) {
             winnerWriteFailure = isUniqueViolation(winnerError)
@@ -553,6 +588,9 @@ export default async function handler(req, res) {
           entry: eliminated || claim.entry,
           finishPosition,
           payoutAmount,
+          // Set when the payout could not be recorded under the prize pool
+          // lock (the bust itself is recorded). Null otherwise.
+          payoutWriteFailure,
           inTheMoney: payoutAmount > 0,
           // Satellite: this finish won a seat worth payoutAmount.
           wonSeat,

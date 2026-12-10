@@ -21,7 +21,7 @@ import {
   toVenueIdInt,
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, writeDeskCustomizationIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const VALID_POOLS = ['primary_bbj', 'backup_bbj', 'high_hand_pool', 'splash_pot_pool'];
 const VALID_ENTRY_TYPES = ['drop', 'seed', 'payout', 'transfer'];
@@ -284,17 +284,6 @@ export default async function handler(req, res) {
     const nextEntries = [entry, ...currentEntries].slice(0, MAX_LEDGER_ENTRIES);
     const totalPromoFunds = computeTotalPromoFunds(nextPools);
 
-    const nextDesk = {
-      ...currentDesk,
-      tc_config: {
-        ...currentTcConfig,
-        jackpot_pools: {
-          ...nextPools,
-          entries: nextEntries,
-        },
-      },
-    };
-
     // 2026-12-10 (lane CMD-C): the pool balances are only written onto the
     // value that was read. Two entries saved at the same moment both started
     // from the same balance, and the later write (and its ledger row, which
@@ -302,12 +291,14 @@ export default async function handler(req, res) {
     // vanished from the pool. This write now happens FIRST and matches no row
     // when the value has moved, so the request that lost the race writes
     // nothing at all, the ledger row included.
-    const saved = await writeDeskCustomizationIfUnchanged(supabase, {
+    // Since lane CMD-RPC: one patch of tc_config.jackpot_pools under the row
+    // lock (fn_commander_desk_patch), onto the version that was read.
+    const saved = await patchDeskKeyIfUnchanged(supabase, {
       venueId: venue_id,
       readRow: settingsRow || null,
-      nextDesk,
+      path: ['tc_config', 'jackpot_pools'],
+      value: { ...nextPools, entries: nextEntries },
       updatedBy: staff.id || null,
-      nowIso,
     });
     if (saved.conflict) {
       return res.status(409).json(DESK_CONFLICT_BODY);

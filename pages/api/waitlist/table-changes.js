@@ -17,6 +17,7 @@ import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/c
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const MAX_STORED_REQUESTS = 200;
 
@@ -223,7 +224,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const { data: settingsRow, error: settingsErr } = await supabase
         .from('commander_venue_settings')
-        .select('desk_customization')
+        .select(DESK_VERSION_COLUMNS)
         .eq('venue_id', venueId)
         .maybeSingle();
 
@@ -268,7 +269,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: settingsErr } = await supabase
       .from('commander_venue_settings')
-      .select('desk_customization')
+      .select(DESK_VERSION_COLUMNS)
       .eq('venue_id', venueId)
       .maybeSingle();
 
@@ -288,25 +289,18 @@ export default async function handler(req, res) {
     const existingRequests = extractTableChanges(currentDesk);
 
     const persistRequests = async (nextRequests) => {
-      const nextDesk = {
-        ...currentDesk,
-        tc_config: {
-          ...currentTcConfig,
-          table_changes: nextRequests.slice(-MAX_STORED_REQUESTS),
-        },
-      };
-      const { error: upsertErr } = await supabase
-        .from('commander_venue_settings')
-        .upsert(
-          {
-            venue_id: venueId,
-            desk_customization: nextDesk,
-            updated_at: nowIso,
-            updated_by: staff.id || null,
-          },
-          { onConflict: 'venue_id' }
-        );
-      return upsertErr;
+      // 2026-12-10 (lane CMD-RPC): one key, patched under the row lock onto the
+      // version read (the new value was computed from it; 409 when another save
+      // landed in between). The rest of desk_customization is not rewritten.
+      const deskSave = await patchDeskKeyIfUnchanged(supabase, {
+        venueId: venueId,
+        readRow: settingsRow || null,
+        path: ['tc_config', 'table_changes'],
+        value: nextRequests.slice(-MAX_STORED_REQUESTS),
+        updatedBy: staff.id || null,
+      });
+      if (deskSave.conflict) return { conflict: true };
+      return deskSave.error || null;
     };
 
     if (action === 'add') {
@@ -353,6 +347,7 @@ export default async function handler(req, res) {
 
       const nextRequests = [...existingRequests, newRequest];
       const upsertErr = await persistRequests(nextRequests);
+      if (upsertErr && upsertErr.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
       if (upsertErr) {
         console.warn('[TableChanges] Persist add error:', upsertErr.message || upsertErr);
         return res.status(500).json({ success: false, error: 'Failed To Save Table Change Request' });
@@ -423,6 +418,7 @@ export default async function handler(req, res) {
     nextRequests[idx] = updatedRequest;
 
     const upsertErr = await persistRequests(nextRequests);
+    if (upsertErr && upsertErr.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
     if (upsertErr) {
       console.warn('[TableChanges] Persist status error:', upsertErr.message || upsertErr);
       return res.status(500).json({ success: false, error: 'Failed To Update Table Change Request' });

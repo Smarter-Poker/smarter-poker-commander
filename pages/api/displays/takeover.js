@@ -20,6 +20,7 @@ import {
   toVenueIdInt,
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
 const MIN_DURATION_SECONDS = 5;
@@ -265,25 +266,14 @@ export default async function handler(req, res) {
         created_at: nowIso,
       });
 
-      const nextDesk = {
-        ...currentDesk,
-        tc_config: {
-          ...currentTcConfig,
-          tv_takeover: activeTakeover,
-        },
-      };
-
-      const { error: upsertErr } = await supabase
-        .from('commander_venue_settings')
-        .upsert(
-          {
-            venue_id,
-            desk_customization: nextDesk,
-            updated_at: nowIso,
-            updated_by: staff.id || null,
-          },
-          { onConflict: 'venue_id' }
-        );
+      // 2026-12-10 (lane CMD-RPC): one key, set under the row lock; the rest of
+      // desk_customization is not rewritten (deskCustomizationWrite.js).
+      const { error: upsertErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'tv_takeover'],
+        value: activeTakeover,
+        updatedBy: staff.id || null,
+      });
 
       if (upsertErr) {
         console.warn('TV takeover trigger upsert error:', upsertErr);
@@ -352,25 +342,14 @@ export default async function handler(req, res) {
         reload_nonce: prevReloadNonce,
       };
 
-      const nextDesk = {
-        ...currentDesk,
-        tc_config: {
-          ...currentTcConfig,
-          tv_takeover: clearedTakeover,
-        },
-      };
-
-      const { error: upsertErr } = await supabase
-        .from('commander_venue_settings')
-        .upsert(
-          {
-            venue_id,
-            desk_customization: nextDesk,
-            updated_at: nowIso,
-            updated_by: staff.id || null,
-          },
-          { onConflict: 'venue_id' }
-        );
+      // 2026-12-10 (lane CMD-RPC): one key, set under the row lock; the rest of
+      // desk_customization is not rewritten (deskCustomizationWrite.js).
+      const { error: upsertErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'tv_takeover'],
+        value: clearedTakeover,
+        updatedBy: staff.id || null,
+      });
 
       if (upsertErr) {
         console.warn('TV takeover clear upsert error:', upsertErr);
@@ -420,25 +399,14 @@ export default async function handler(req, res) {
             reload_nonce: nextNonce,
           };
 
-      const nextDesk = {
-        ...currentDesk,
-        tc_config: {
-          ...currentTcConfig,
-          tv_takeover: nextTakeover,
-        },
-      };
-
-      const { error: upsertErr } = await supabase
-        .from('commander_venue_settings')
-        .upsert(
-          {
-            venue_id,
-            desk_customization: nextDesk,
-            updated_at: nowIso,
-            updated_by: staff.id || null,
-          },
-          { onConflict: 'venue_id' }
-        );
+      // 2026-12-10 (lane CMD-RPC): one key, set under the row lock; the rest of
+      // desk_customization is not rewritten (deskCustomizationWrite.js).
+      const { error: upsertErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'tv_takeover'],
+        value: nextTakeover,
+        updatedBy: staff.id || null,
+      });
 
       if (upsertErr) {
         console.warn('TV fleet reload upsert error:', upsertErr);

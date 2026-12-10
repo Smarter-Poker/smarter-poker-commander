@@ -12,6 +12,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, zonedTimeToDate } from '../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { setDeskKey } from '../../src/lib/commander/deskCustomizationWrite';
 
 const OPEN_ROOM_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin'];
 // 2026-12-10 (lane CMD-C): who is sent the cage bank and the jackpot pools on
@@ -638,17 +639,6 @@ async function handlePost(req, res, staff) {
     presetApplied = applyOutcome.presetApplied || null;
   }
 
-  // Load existing venue settings to merge JSONB cleanly
-  const { data: existingSettings, error: existingErr } = await supabase
-    .from('commander_venue_settings')
-    .select('*')
-    .eq('venue_id', venueId)
-    .maybeSingle();
-
-  if (existingErr) {
-    console.warn('[open-day] existing settings lookup warning:', existingErr.message || existingErr);
-  }
-
   const openDayRecord = {
     opened_at: openedAt,
     business_date: businessDate,
@@ -663,35 +653,21 @@ async function handlePost(req, res, staff) {
     opened_by_name: staffName,
   };
 
-  const currentDesk =
-    existingSettings?.desk_customization && typeof existingSettings.desk_customization === 'object'
-      ? { ...existingSettings.desk_customization }
-      : {};
-  const currentTcConfig =
-    currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
-      ? { ...currentDesk.tc_config }
-      : {};
-
-  const nextDeskCustomization = {
-    ...currentDesk,
-    tc_config: {
-      ...currentTcConfig,
-      room_status: 'open',
-      last_open_day: openDayRecord,
-    },
-  };
-
-  const baseUpsert = {
-    venue_id: venueId,
-    room_open: true,
-    desk_customization: nextDeskCustomization,
-    updated_at: openedAt,
-    updated_by: staffId,
-  };
-
-  const { error: upsertErr } = await supabase
-    .from('commander_venue_settings')
-    .upsert(baseUpsert, { onConflict: 'venue_id' });
+  // 2026-12-10 (lane CMD-RPC): the two keys open day sets are patched one by
+  // one under the row lock (fn_commander_desk_patch); nothing else inside
+  // desk_customization is rewritten, so a chip fill or a marker saved at the
+  // same moment is kept. Both are set outright: neither is computed from the
+  // value read.
+  let upsertErr = null;
+  for (const [key, value] of [['room_status', 'open'], ['last_open_day', openDayRecord]]) {
+    const saved = await setDeskKey(supabase, { venueId, path: ['tc_config', key], value, updatedBy: staffId });
+    if (saved.error) { upsertErr = saved.error; break; }
+  }
+  if (!upsertErr) {
+    ({ error: upsertErr } = await supabase
+      .from('commander_venue_settings')
+      .upsert({ venue_id: venueId, room_open: true, updated_at: openedAt, updated_by: staffId }, { onConflict: 'venue_id' }));
+  }
 
   if (upsertErr) {
     console.warn('[open-day] settings upsert error:', upsertErr.message || upsertErr);

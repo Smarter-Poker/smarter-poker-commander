@@ -15,6 +15,7 @@
  */
 import crypto from 'crypto';
 import { isBrowserPushEndpoint } from './pushEndpoint';
+import { patchDeskKeyIfUnchanged } from './deskCustomizationWrite';
 
 const DEFAULT_VAPID_SUBJECT = 'mailto:support@smarter.poker';
 const DEFAULT_TTL_SECONDS = 3600;
@@ -269,7 +270,7 @@ async function pruneExpiredVenueSettingsSubs(supabase, venueId, expiredHashes) {
   try {
     const { data: settingsRow, error: readErr } = await supabase
       .from('commander_venue_settings')
-      .select('venue_id, desk_customization')
+      .select('venue_id, desk_customization, updated_at')
       .eq('venue_id', venueId)
       .maybeSingle();
     if (readErr || !settingsRow) return;
@@ -280,19 +281,17 @@ async function pruneExpiredVenueSettingsSubs(supabase, venueId, expiredHashes) {
     const subs = Array.isArray(tcConfig.push_subscriptions) ? tcConfig.push_subscriptions : [];
     const remaining = subs.filter((s) => !expiredHashes.has(s?.endpoint_hash) && !expiredHashes.has(s?.endpoint));
     if (remaining.length === subs.length) return;
-    const { error: updErr } = await supabase
-      .from('commander_venue_settings')
-      .update({
-        desk_customization: {
-          ...desk,
-          tc_config: {
-            ...tcConfig,
-            push_subscriptions: remaining,
-          },
-        },
-        updated_at: new Date().toISOString(),
-      })
-      .eq('venue_id', venueId);
+    // 2026-12-10 (lane CMD-RPC): only push_subscriptions, under the row lock
+    // and onto the version read; when another save landed in between the
+    // prune is skipped (the next send prunes again) rather than rewriting the
+    // whole value from a stale copy.
+    const pruned = await patchDeskKeyIfUnchanged(supabase, {
+      venueId,
+      readRow: settingsRow,
+      path: ['tc_config', 'push_subscriptions'],
+      value: remaining,
+    });
+    const updErr = pruned.conflict ? null : pruned.error || null;
     if (updErr) {
       console.warn('[webPushSender] Failed to prune expired venue push subscriptions:', updErr.message || updErr);
     }
