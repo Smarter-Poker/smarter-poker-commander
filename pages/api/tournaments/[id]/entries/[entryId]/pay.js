@@ -77,6 +77,7 @@ import {
 } from '../../../../../../src/lib/commander/paymentMethods';
 import { isSameVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -131,6 +132,13 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+
+    // 2026-12-10 route audit (CMD-B). Paying a prize writes a cash_out row to
+    // the drawer and voiding one reopens the debt; both answered any staff
+    // session (dealer, brush, security). The pay sheet lives on the TD Payouts
+    // and Results pages: owner, manager, dual rate, floor, and the cashier on
+    // Results. The route now answers those roles only.
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Paying Tournament Prizes')) return;
 
     if (req.method !== 'POST') {
       res.setHeader('Allow', ['POST']);

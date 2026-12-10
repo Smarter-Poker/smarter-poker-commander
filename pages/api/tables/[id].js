@@ -9,6 +9,7 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -326,6 +327,11 @@ async function handleDelete(req, res, tableId) {
         error: { code: authResult.error.code, message: authResult.error.message }
       });
     }
+
+    // 2026-12-10 route audit (CMD-B): deleting a table answered any staff
+    // session. Only the Tables page deletes one, and it is a Manage Games page
+    // (owner, manager, dual rate, floor by default).
+    if (denyUnlessPermission(res, authResult.staff, 'manage_games', 'Deleting A Table')) return;
 
     // Verify table exists and is not in use
     const { data: table, error: fetchError } = await getSupabase()

@@ -230,6 +230,17 @@ async function handleJackpotMutation(req, res, staff) {
       if (!Number.isFinite(totalPayout) || totalPayout <= 0) {
         return res.status(400).json({ success: false, error: 'Positive Payout Amount Required' });
       }
+      // 2026-12-10 route audit (CMD-B). The payout was whatever the request
+      // named: a 2,000 pool could be paid out as 200,000, which wrote a
+      // 200,000 cage payout row and a paid award. A jackpot pays what is in
+      // its pool and no more.
+      const poolAmount = Number(existing.current_amount || 0);
+      if (totalPayout > poolAmount) {
+        return res.status(400).json({
+          success: false,
+          error: `Payout Cannot Exceed The Jackpot Pool ($${poolAmount.toLocaleString()})`,
+        });
+      }
       const loserPct = Number(body.loser_pct ?? 50);
       const winnerPct = Number(body.winner_pct ?? 25);
       const tablePct = Number(body.table_pct ?? 25);
@@ -265,9 +276,16 @@ async function handleJackpotMutation(req, res, staff) {
         .update({ current_amount: resetAmount })
         .eq('id', jackpot_id)
         .eq('venue_id', existing.venue_id)
+        // Only the pool that was just read is paid: two payouts sent together
+        // both passed the check above and both wrote a cage payout row. The
+        // second now matches no row and is refused (same guard as add_drop).
+        .eq('current_amount', existing.current_amount)
         .select('*')
         .maybeSingle();
       if (error) throw error;
+      if (!updated) {
+        return res.status(409).json({ success: false, error: 'Jackpot Changed Concurrently - Please Retry' });
+      }
 
       // Optionally record award under verified venue bad_beat promotion
       if (body.promotion_id) {

@@ -8,6 +8,8 @@ import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
+import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../../src/lib/commander/venueSettings';
 
 let _supabase = null;
 function getSupabase() {
@@ -117,6 +119,34 @@ export default async function handler(req, res) {
         return res.status(400).json({
           success: false,
           error: { code: 'NOT_ENOUGH_MEMBERS', message: 'Need At Least 2 Members' }
+        });
+      }
+
+      // 2026-12-10 route audit (CMD-B). A squad put every member straight onto
+      // the room's waitlist, skipping the two checks a player meets when they
+      // join by themselves (waitlist/public-join): a self-excluded or banned
+      // player went on the list as a squad member, and the room's Max
+      // Waitlist Size did not apply. Both are the same functions public-join
+      // calls. The refusal does not say which member is excluded.
+      for (const member of members) {
+        const excl = await checkPlayerSelfExclusion(getSupabase(), {
+          venueId: squad.venue_id,
+          playerId: member.player_id,
+          playerPhone: member.profiles?.phone || null,
+        });
+        if (excl && excl.excluded) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'SQUAD_MEMBER_EXCLUDED', message: 'A Squad Member Cannot Join This Waitlist Right Now' }
+          });
+        }
+      }
+
+      const cap = await waitlistCapacity(getSupabase(), squad.venue_id);
+      if (cap.full || (cap.max && cap.count !== null && cap.count + members.length > cap.max)) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'WAITLIST_FULL', message: WAITLIST_FULL_MESSAGE }
         });
       }
 

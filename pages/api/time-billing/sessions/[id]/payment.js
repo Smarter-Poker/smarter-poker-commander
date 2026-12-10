@@ -13,6 +13,7 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { CASH_TX_PAYMENT_METHODS } from '../../../../../src/lib/commander/paymentMethods';
 import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { hasRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
 
 function escapeLikePattern(str) {
   return String(str || '').replace(/[\\%_]/g, '\\$&');
@@ -116,6 +117,15 @@ export default async function handler(req, res) {
         return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
       }
       const actorStaff = resolvedActor.staff;
+      // 2026-12-10 route audit (CMD-B): this takes a payment into the drawer,
+      // or pays the session out of the member's comp balance or prepaid
+      // minutes, and it answered any staff session. Time Billing is a cage
+      // screen (owner, manager, dual rate, cashier), so the route asks for the
+      // roles that may take cage money. The role judged is the person who
+      // approved when a PIN override is sent, as for the cage.
+      if (!hasRole(actorStaff, CASHIER_ROLES)) {
+        return res.status(403).json({ success: false, error: 'Taking A Time Billing Payment Is Not Available For Your Role' });
+      }
       const actorId = actorStaff && actorStaff !== true ? actorStaff.id : null;
       const actorName = (actorStaff && actorStaff !== true ? actorStaff.display_name : null) || 'Staff';
 

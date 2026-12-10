@@ -21,6 +21,7 @@ import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { isPreStart, refundTournamentMoney } from '../../../../src/lib/commander/tournamentRefunds';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 
 
@@ -35,6 +36,15 @@ function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
   }
   return playLevel;
 }
+
+// 2026-12-10 route audit (CMD-B). Staff who cancel a registration before the
+// start also void the player's buy-in in the cage ledger (the refund below).
+// That answered any staff session, a dealer's or brush's included, and any
+// signed-in account linked to a staff row of any role, so a buy-in of any
+// size could be voided with no cage or floor role involved. Registration is
+// run from the Tournament Director pages and the cage, so those are the
+// roles that may cancel somebody else's entry.
+const UNREGISTER_ROLES = CASHIER_VIEW_ROLES;
 
 let _supabase = null;
 function getSupabase() {
@@ -509,12 +519,13 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
     if (auth.staff) {
       // PIN terminal or owner staff session: fail-closed venue scope
       if (denyCrossVenue(res, auth.staff, tournament)) return;
+      if (denyUnlessRole(res, auth.staff, UNREGISTER_ROLES, 'Cancelling A Registration')) return;
       isAuthorizedStaff = true;
     } else if (auth.user) {
       // Authenticated player (or JWT-only staff): check if active staff at this venue (user_id OR linked_user_id)
       const { data: staffRow, error: staffRowErr } = await getSupabase()
         .from('commander_staff')
-        .select('id')
+        .select('id, role')
         .eq('venue_id', tournament.venue_id)
         .or(`linked_user_id.eq.${auth.user.id},user_id.eq.${auth.user.id}`)
         .eq('is_active', true)
@@ -526,7 +537,9 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
         return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
       }
 
-      isAuthorizedStaff = Boolean(staffRow);
+      // A dealer's or brush's own account is a player here: it may cancel its
+      // own entry before the start, like anyone, and nothing is refunded.
+      isAuthorizedStaff = Boolean(staffRow) && hasRole(staffRow, UNREGISTER_ROLES);
 
       if (!isAuthorizedStaff) {
         if (!entry.player_id || String(entry.player_id) !== String(auth.user.id)) {

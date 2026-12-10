@@ -4,7 +4,7 @@
  * DELETE /api/commander/squads/:id
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardUser } from '../../../../src/lib/commander/auth';
+import { guardUser, getUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
@@ -96,6 +96,25 @@ async function handleGet(req, res, id) {
     } else {
       squad.poker_venues = null;
     }
+
+    // 2026-12-10 route audit (CMD-B). This answered anyone holding the squad
+    // id with every column, `invite_code` included: the one thing a private
+    // squad asks for before letting somebody join. The invite code now goes
+    // only to a signed-in leader or member of this squad. Everyone else, a
+    // caller with no token included, gets the rest of the page (name, game,
+    // room, status, position, the roster).
+    // The roster's `player_id` and the squad's `leader_id` are still sent to
+    // every caller: the World Hub squad page reads this route with no token
+    // and decides from those two fields whether to show Submit, Remove and
+    // Leave. They can be withheld from anonymous callers once that page sends
+    // its token here.
+    const viewer = await getUser(req, res);
+    const viewerId = viewer?.id ? String(viewer.id) : null;
+    const inSquad = Boolean(viewerId) && (
+      String(squad.leader_id) === viewerId
+      || (members || []).some((m) => String(m.player_id) === viewerId)
+    );
+    if (!inSquad) delete squad.invite_code;
 
     const responseBody = {
       success: true,

@@ -9,6 +9,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 
 // Upper bound on a single buy-in. Guards against fat-fingered and hostile
 // amounts, and against overflowing the integer total_buyin column.
@@ -35,6 +36,12 @@ export default async function handler(req, res) {
     // Auth guard: require staff auth
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
+
+    // 2026-12-10 route audit (CMD-B): adding up to 1,000,000 to a player's
+    // recorded buy-ins answered any staff session. Buy-ins are cage and floor
+    // work (the roles that see cage records), so a dealer, brush or security
+    // session is refused.
+    if (denyUnlessRole(res, _staff, CASHIER_VIEW_ROLES, 'Recording A Buy-In')) return;
 
     const { id } = req.query;
 
