@@ -1,3 +1,5 @@
+BEGIN;
+
 -- Floor operations return the original result after an uncertain response.
 -- All writes and the receipt commit together under the calling service role.
 create table if not exists public.commander_floor_operation_receipts (
@@ -354,3 +356,5 @@ revoke all on function public.commander_floor_begin(integer,uuid,text,jsonb),
 grant execute on function public.commander_floor_begin(integer,uuid,text,jsonb),
   public.commander_floor_push(integer,uuid,jsonb),public.commander_floor_open(integer,uuid,jsonb),
   public.commander_floor_allocate(integer,uuid,jsonb),public.commander_floor_move(integer,uuid,jsonb) to service_role;
+
+COMMIT;
