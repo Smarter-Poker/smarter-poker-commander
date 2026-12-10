@@ -1,3 +1,4 @@
+import dynamic from 'next/dynamic';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../lib/supabase';
@@ -8,6 +9,7 @@ import { useHeaderPortrait } from '../../../lib/commander/headerPortrait';
 // in production even when this page is proxied through smarter.poker/commander/*.
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 
+const AccountSwitcher = dynamic(() => import('@smarter-poker/commander-shared/components/commander/shared/AccountSwitcher'));
 const MENU_ITEMS = [
   ['Dashboard', '/commander/dashboard'],
   ['Waitlist Desk', '/commander/waitlist/desk'],
@@ -250,6 +252,7 @@ export default function StandaloneGlobalHeader() {
           <button type="button" className="standalone-approved-menu-backdrop" onClick={() => setMenuOpen(false)} aria-label="Close Menu" />
           <nav className="standalone-approved-menu" aria-label="Commander Menu">
             <button type="button" className="standalone-approved-menu__close" onClick={() => setMenuOpen(false)}>Close Menu</button>
+            <AccountSwitcher itemClass="standalone-approved-menu__item" />
             {MENU_ITEMS.map(([label, href]) => (
               <button type="button" className="standalone-approved-menu__item" key={href} onClick={() => go(href)}>{label}</button>
             ))}

@@ -132,9 +132,10 @@ export default async function handler(req, res) {
                     .eq('status', 'approved'),
             ]);
 
-            if (subsRes.error) {
-                console.warn('[my-commander-accounts] subs error:', subsRes.error.message);
-                return res.status(500).json({ error: 'Failed To Load Clubs' });
+            const lookupError = subsRes.error || staffRes.error || ownedGroupsRes.error || memberGroupsRes.error;
+            if (lookupError) {
+                console.warn('[my-commander-accounts] lookup error:', lookupError.message);
+                return res.status(503).json({ error: 'Failed To Load Clubs' });
             }
 
             const clubs = dedupeSubsByVenue(subsRes.data);
@@ -144,7 +145,7 @@ export default async function handler(req, res) {
             // keep only venues with a live subscription (otherwise Commander
             // is dark there anyway).
             let staff_venues = [];
-            if (!staffRes.error && staffRes.data?.length) {
+            if (staffRes.data?.length) {
                 const seen = new Set();
                 const candidates = staffRes.data.filter(s => {
                     if (!s.venue_id || ownedVenueIds.has(s.venue_id) || seen.has(s.venue_id)) return false;
@@ -158,7 +159,7 @@ export default async function handler(req, res) {
                         .in('venue_id', candidates.map(c => c.venue_id))
                         .in('status', ['active', 'trialing']);
                     if (liveSubsErr) {
-                        console.error('[my-commander-accounts] liveSubs error:', liveSubsErr.message || liveSubsErr);
+                        return res.status(503).json({ error: 'Failed To Load Clubs' });
                     } else {
                         const liveByVenue = new Map((liveSubs || []).map(s => [s.venue_id, s]));
                         staff_venues = candidates
@@ -166,8 +167,6 @@ export default async function handler(req, res) {
                             .map(c => ({ ...c, tier: liveByVenue.get(c.venue_id)?.tier || null }));
                     }
                 }
-            } else if (staffRes.error) {
-                console.warn('[my-commander-accounts] staff error:', staffRes.error.message);
             }
 
             // Club logos from venue settings (owned + staff venues, one query)
@@ -187,14 +186,12 @@ export default async function handler(req, res) {
 
             // Home groups: owned + administered, deduped by group id
             const groupsById = new Map();
-            for (const g of (ownedGroupsRes.error ? [] : ownedGroupsRes.data || [])) {
+            for (const g of (ownedGroupsRes.data || [])) {
                 groupsById.set(g.id, { ...g, role: 'owner' });
             }
-            if (!memberGroupsRes.error) {
-                for (const m of memberGroupsRes.data || []) {
-                    if (m.group && !groupsById.has(m.group.id)) {
-                        groupsById.set(m.group.id, { ...m.group, role: m.role });
-                    }
+            for (const m of memberGroupsRes.data || []) {
+                if (m.group && !groupsById.has(m.group.id)) {
+                    groupsById.set(m.group.id, { ...m.group, role: m.role });
                 }
             }
             const home_groups = Array.from(groupsById.values())

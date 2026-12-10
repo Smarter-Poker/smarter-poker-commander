@@ -54,6 +54,7 @@ const SESSION = 'vendor/commander-shared/src/lib/commander/staffSession.js';
 const SHIM = 'src/lib/commander/staffSession.js';
 const CHECK_SUB = 'pages/api/check-subscription.js';
 const NEXT_CONFIG = 'next.config.js';
+const PICKER = 'vendor/commander-shared/src/components/commander/shared/AccountSwitcher.jsx';
 const LAYOUT = 'vendor/commander-shared/src/components/commander/shared/CommanderLayout.jsx';
 
 describe('login completion is defined and shared (pins 1 + 2)', () => {
@@ -201,18 +202,20 @@ describe('check-subscription issues the signed owner session (pin 6)', () => {
 
 describe('CommanderLayout never invalidates or abandons a live session (pin 7)', () => {
   it('exposes Change Accounts before discovering how many clubs the user can access', () => {
-    const layout = code(read(LAYOUT));
-    const menu = layout.slice(layout.indexOf('className="cmd-menu-tier-badge"'), layout.indexOf('Back To Hub', layout.indexOf('className="cmd-menu-tier-badge"')));
+    const menu = code(read(PICKER));
+    for (const file of [LAYOUT, 'src/components/commander/shared/StandaloneGlobalHeader.jsx']) {
+      expect(code(read(file))).toContain('<AccountSwitcher');
+    }
     expect(menu).toContain('Change Accounts');
-    expect(menu).toMatch(/staff\?\.user_id &&/);
+    expect(menu).toContain('!staff?.user_id');
     expect(menu).not.toMatch(/commanderAccounts\.length\s*>\s*1/);
     expect(menu).toContain('aria-expanded={showAccountSwitcher}');
     expect(menu).toContain('switchAccount(account)');
   });
 
   it('the club switcher asks the server for a signed session instead of editing the signed payload', () => {
-    const src = code(read(LAYOUT));
-    const fn = src.slice(src.indexOf('const switchAccount'), src.indexOf('const [showClubPagePopup'));
+    const src = code(read(PICKER));
+    const fn = src.slice(src.indexOf('const switchAccount'));
     expect(fn.length, 'switchAccount must exist').toBeGreaterThan(50);
     expect(fn, 'switchAccount must mint via the server').toMatch(/mintStaffSession\s*\(/);
     expect(fn, 'switchAccount must pass the chosen venue').toMatch(/preferredVenueId:\s*account\.venue_id/);
@@ -249,7 +252,7 @@ describe('one auth authority (pin 8)', () => {
     const branding = code(read('vendor/commander-shared/src/lib/commander/useClubBranding.js'));
     expect(branding).toMatch(/commanderFetch\('\/api\/commander\/settings'\)/);
     expect(branding).not.toMatch(/\bfetch\('\/api\/commander\/settings'/);
-    const layout = code(read(LAYOUT));
+    const layout = code(read(PICKER));
     // 2026-09-04: the path moved to the /api/commander/ prefix, which resolves
     // on BOTH origins (next.config.js rewrite here, vercel.json forward on the
     // hub). The bare path 404'd through smarter.poker, so Switch Account never
