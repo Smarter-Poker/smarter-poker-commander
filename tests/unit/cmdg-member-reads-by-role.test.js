@@ -136,7 +136,7 @@ describe('GET /api/responsible-gaming/check/[playerId]', () => {
     expect(JSON.stringify(res.body)).not.toContain('5200');
   });
 
-  it('restricted: the verdict still follows the player across rooms while the figure sent stays this room's', async () => {
+  it('restricted: the verdict still follows the player across rooms while the figure sent stays this room\'s', async () => {
     harness.db.tables.commander_spending_limits[0].daily_limit = 1000;
     const res = await check(S.cashier);
     expect(res.statusCode).toBe(200);
