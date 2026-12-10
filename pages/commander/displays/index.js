@@ -429,7 +429,7 @@ export default function DisplayManagement() {
   const onlineCount = devices.filter(d => d.is_online).length;
 
   return (
-    <CommanderLayout title="Display Management" backHref="/commander/dashboard?card=displays">
+    <CommanderLayout title={clockOnly ? 'Tournament Clocks' : 'Displays'} backHref="/commander/dashboard?card=displays">
       <SEOHead
         title="Commander - Displays Hub"
         description="Club Commander Poker Room Management Tool."

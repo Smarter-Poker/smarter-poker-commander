@@ -38,7 +38,7 @@ export const PAGE_HEADERS = {
   '/commander/comps': { title: 'Comps', art: 'store-rewards' },
   '/commander/promotions': { title: 'Promotions', art: 'store-wishlist' },
   '/commander/high-hands': { title: 'High Hands', art: 'preflop-achievements' },
-  '/commander/leagues': { title: 'Leagues', art: 'series' },
+  '/commander/leagues': { title: 'Leagues', art: 'series', useLayoutTitle: true },
   '/commander/leaderboard-builder': { title: 'Leaderboard Builder', art: 'preflop-leaderboard' },
   '/commander/tournament-leaderboards': { title: 'Tournament Leaderboards', art: 'training-community-leaderboard' },
   '/commander/dealers': { title: 'Dealers', art: 'toke-home' },
@@ -47,7 +47,7 @@ export const PAGE_HEADERS = {
   '/commander/schedule': { title: 'Staff Schedule', art: 'training-training-calendar' },
   '/commander/time-clock': { title: 'Time Clock', art: 'training-focus-timer' },
   '/commander/shift-handoff': { title: 'Shift Handoff', art: 'training-session-notes' },
-  '/commander/displays': { title: 'Displays', art: 'training-scenario-demo' },
+  '/commander/displays': { title: 'Displays', art: 'training-scenario-demo', useLayoutTitle: true },
   '/commander/streaming': { title: 'Streaming', art: 'sports' },
   '/commander/docs': { title: 'Documentation', art: 'rules' },
   '/commander/docs/manager-guide': { title: 'Manager Guide', art: 'training-glossary', parent: 'Documentation' },
@@ -107,11 +107,9 @@ export const PAGE_HEADERS = {
 };
 
 /** Normalise a Next route (`router.pathname`) to its registry key. */
-export function pageHeaderFor(pathname, query = {}) {
+export function pageHeaderFor(pathname) {
   if (!pathname) return null;
   const key = pathname.replace(/\/index$/, '').replace(/\/$/, '') || pathname;
-  if (key === '/commander/leagues' && query.tab === 'freerolls') return { title: 'Free Rolls', art: 'pnm-series' };
-  if (key === '/commander/displays' && query.filter === 'clock') return { title: 'Tournament Clocks', art: 'tournament-calendar' };
   return PAGE_HEADERS[key] || null;
 }
 
