@@ -149,6 +149,9 @@ export default async function handler(req, res) {
 
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      // 2026-12-10 (CMD-J): reads had no rate limit.
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const staff = await guardStaff(req, res);
@@ -203,6 +206,14 @@ export default async function handler(req, res) {
         const trimmedDesc = String(description || '').trim();
         if (!trimmedDesc) {
           return res.status(400).json({ success: false, error: 'Description Is Required' });
+        }
+        // 2026-12-10 (CMD-J): description, action taken and the players list
+        // were stored at any size.
+        if (trimmedDesc.length > 4000
+            || (action_taken !== undefined && action_taken !== null && String(action_taken).length > 2000)
+            || (Array.isArray(players_involved) && (players_involved.length > 20
+              || players_involved.some((p) => String(p || '').length > 120)))) {
+          return res.status(400).json({ success: false, error: 'Description, Action Taken Or Players List Is Too Long' });
         }
 
         const normalizedType = String(incident_type || 'other').trim().toLowerCase();

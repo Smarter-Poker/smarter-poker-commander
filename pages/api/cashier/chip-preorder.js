@@ -369,7 +369,8 @@ export default async function handler(req, res) {
     };
     if (nextStage === 'delivered' || nextStage === 'cancelled') {
       updates.resolution =
-        String(body.resolution || '').trim() ||
+        // 2026-12-10 (CMD-J): bounded (was any length).
+        String(body.resolution || '').trim().slice(0, 500) ||
         (nextStage === 'delivered' ? 'Chips Delivered To Player' : 'Pre-Order Cancelled');
     }
 

@@ -4,7 +4,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
-import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, hasRole, MANAGER_ROLES, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -71,12 +71,19 @@ export default async function handler(req, res) {
       });
     }
 
-    const safeOverlay = overlay_config && typeof overlay_config === 'object' && !Array.isArray(overlay_config)
+    let safeOverlay = overlay_config && typeof overlay_config === 'object' && !Array.isArray(overlay_config)
       ? overlay_config
       : {};
 
-    // Restrict disabling hole-card security lock to owners and managers
-    if (safeOverlay.holeCardSecurityLock === false && !['owner', 'manager'].includes(_staff.role)) {
+    // Restrict disabling hole-card security lock to owners and managers.
+    // 2026-12-10 (CMD-J): the test was `=== false`, so a value such as 0 or
+    // "off" skipped the role check, and `admin` (a manager everywhere else)
+    // was refused. Any value other than true now means "off", needs a manager
+    // role, and is stored as the boolean false.
+    const lockSent = safeOverlay.holeCardSecurityLock !== undefined;
+    const lockOff = lockSent && safeOverlay.holeCardSecurityLock !== true;
+    if (lockSent) safeOverlay = { ...safeOverlay, holeCardSecurityLock: !lockOff };
+    if (lockOff && !hasRole(_staff, MANAGER_ROLES)) {
       return res.status(403).json({
         success: false,
         error: {

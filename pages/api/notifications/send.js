@@ -3,6 +3,7 @@
  * GET  /api/commander/notifications/send?preview=1&target=all|waitlist|seated[&game_type=...] - Preview recipient count
  * POST /api/commander/notifications/send - Send direct notification, venue broadcast, or retry a failed notification
  */
+import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { normalizePhoneNumber, isSmsConfigured } from '../../../src/lib/commander/notifications';
 import { sendSMS as twilioSendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
@@ -54,6 +55,68 @@ const RESERVED_METADATA_KEYS = new Set([
   'email', 'phone', 'error', 'message_sid', 'resend_id', 'onesignal_id',
   'recipients', 'web_push_sent', 'retried_at', 'email_pending',
 ]);
+// 2026-12-10 route audit (CMD-J). A typed phone number is texted whatever
+// the room writes, and the only limit was in memory (20 a minute per network
+// address, reset by every new server instance). Texts to a typed number are
+// now counted in Postgres (fn_rate_limit_hit, as staff PIN sign-in and the
+// onboarding form count): per destination number across every room, 5 an
+// hour, and per room, 60 an hour. One staff member sending come-back offers
+// by hand stays far under both; a script walking numbers does not. When the
+// limiter cannot answer, the text is refused (fail closed).
+export const TYPED_PHONE_SMS_LIMITS = Object.freeze({
+  number: { endpoint: 'notifications/send:sms:number', max: 5, windowMinutes: 60, lockoutMinutes: 60 },
+  room: { endpoint: 'notifications/send:sms:room', max: 60, windowMinutes: 60, lockoutMinutes: 60 },
+});
+
+/** { ok: true } | { ok: false, retry } | { unavailable: true } */
+async function typedPhoneSmsLimit(venueId, phone) {
+  const normalized = normalizePhoneNumber(String(phone || '')) || String(phone || '').replace(/\D/g, '');
+  const numberKey = crypto.createHash('sha256').update(`notif-sms|${normalized}`).digest('hex').slice(0, 32);
+  try {
+    let worst = 0;
+    for (const [identifier, limit] of [
+      [`number:${numberKey}`, TYPED_PHONE_SMS_LIMITS.number],
+      [`room:${venueId}`, TYPED_PHONE_SMS_LIMITS.room],
+    ]) {
+      const { data, error } = await getSupabase().rpc('fn_rate_limit_hit', {
+        p_identifier: identifier,
+        p_endpoint: limit.endpoint,
+        p_max_requests: limit.max,
+        p_window_minutes: limit.windowMinutes,
+        p_lockout_minutes: limit.lockoutMinutes,
+      });
+      if (error || !data || typeof data.allowed !== 'boolean') {
+        console.error('[notifications/send] SMS limiter unavailable:', error?.message || error || 'no answer');
+        return { unavailable: true };
+      }
+      if (data.allowed === false) worst = Math.max(worst, Number(data.retry_after) || limit.lockoutMinutes * 60);
+    }
+    return worst > 0 ? { ok: false, retry: worst } : { ok: true };
+  } catch (e) {
+    console.error('[notifications/send] SMS limiter unavailable:', e?.message || e);
+    return { unavailable: true };
+  }
+}
+
+/** Writes the refusal and returns true when the text must not go out. */
+async function denyTypedPhoneSms(res, venueId, phone) {
+  const verdict = await typedPhoneSmsLimit(venueId, phone);
+  if (verdict.ok) return false;
+  if (verdict.unavailable) {
+    res.status(503).json({
+      success: false,
+      error: { code: 'LIMIT_CHECK_UNAVAILABLE', message: 'Could Not Check The Text Message Limit, Try Again' },
+    });
+    return true;
+  }
+  res.setHeader('Retry-After', String(verdict.retry));
+  res.status(429).json({
+    success: false,
+    error: { code: 'SMS_RATE_LIMITED', message: 'Too Many Text Messages To This Number Or From This Room. Try Again Later.' },
+  });
+  return true;
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Caller metadata reduced to plain labels: no delivery keys, bounded size. */
@@ -343,6 +406,10 @@ export default async function handler(req, res) {
           });
         }
         if (denyCrossVenue(res, staff, existing, 'Notification')) return;
+        // A retried text to a typed number is another text to that number.
+        if ((existing.channel || 'in_app') === 'sms' && existing.metadata?.phone) {
+          if (await denyTypedPhoneSms(res, existing.venue_id ?? venue_id, existing.metadata.phone)) return;
+        }
 
         noteWrite(await getSupabase()
           .from('commander_notifications')
@@ -543,6 +610,17 @@ export default async function handler(req, res) {
               : { code: 'FORBIDDEN', message: 'That Player Is Not A Member Or Guest Of This Room' }
           });
         }
+      }
+
+      if (phone !== undefined && phone !== null && phone !== ''
+          && (typeof phone !== 'string' || phone.length > 32)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Phone Number Is Not Valid' }
+        });
+      }
+      if (phone && requestedChannels.includes('sms')) {
+        if (await denyTypedPhoneSms(res, venue_id, phone)) return;
       }
 
       const notifications = [];

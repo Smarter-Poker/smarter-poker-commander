@@ -27,6 +27,9 @@ export default async function handler(req, res) {
   try {
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      // 2026-12-10 (CMD-J): reads had no rate limit.
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
       // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET

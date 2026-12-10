@@ -240,92 +240,19 @@ export default async function handler(req, res) {
       // Optional member balance deductions when paying with Comp Balance or Prepaid Time Balance
       let compDeducted = false;
       let timeMinutesDeducted = 0;
+      // 2026-12-10 (CMD-J): every RETURNED error released the claim, but an
+      // exception thrown between the claim and the end (a dropped connection
+      // inside a call, a bug) left it in place, so a retry answered "already
+      // recorded" for a payment that never took money. Each money step now
+      // records whether it is not started, in flight (outcome unknown) or
+      // committed, and the catch below settles from that: nothing committed
+      // releases the claim; a committed deduction with no payment is returned
+      // and then released; an outcome that cannot be known keeps the claim,
+      // because releasing it could let a retry take the money twice.
+      let deductionState = 'none';
+      let paymentState = 'none';
 
-      if (method === 'comp') {
-        if (!session.member_id) {
-          await releaseClaim();
-          return res.status(400).json({ success: false, error: 'Member Account Required For Comp Payment' });
-        }
-        const { error: compErr } = await getSupabase().rpc('commander_txn_award_comp', {
-          p_member_id: session.member_id,
-          p_venue_id: session.venue_id,
-          p_log_amount: -parsedAmount,
-          p_comp_delta: -parsedAmount,
-          p_time_delta: 0,
-          p_earned_delta: 0,
-          p_redeemed_delta: parsedAmount,
-          p_type: 'redeem',
-          p_reason: `Time Billing Payment (Session ${String(id).slice(0, 8)})`,
-          p_authorized_by: actorName,
-          p_authorized_pin: Boolean(resolvedActor.overrideUsed),
-          p_processed_by: actorId,
-          p_comp_category: 'free_time',
-          p_notes: (notes ? String(notes).slice(0, MAX_NOTES_LENGTH) : '') || `Applied To Table ${session.table_number || '-'} Seat ${session.seat_number || '-'}`,
-          // Bound to this payment's claim row: a retry after a failed attempt
-          // (claim released, comp returned) gets a new claim and deducts again
-          // instead of replaying the returned deduction.
-          p_idempotency_key: `tb_comp:${cashierTransactionId || claimKey}`,
-        });
-        if (compErr) {
-          await releaseClaim();
-          if (compErr.code === 'P0001') {
-            return res.status(400).json({ success: false, error: 'Insufficient Comp Balance' });
-          }
-          console.warn('Time payment comp deduction error:', compErr);
-          return res.status(500).json({ success: false, error: 'Internal Server Error' });
-        }
-        compDeducted = true;
-      } else if (method === 'time_balance') {
-        if (!session.member_id) {
-          await releaseClaim();
-          return res.status(400).json({ success: false, error: 'Member Account Required For Prepaid Time Payment' });
-        }
-        let rate = Number(session.rate_per_hour);
-        if (!Number.isFinite(rate) || rate <= 0) {
-          const { data: settings, error: settingsErr } = await getSupabase()
-            .from('commander_venue_settings')
-            .select('time_billing_rate')
-            .eq('venue_id', session.venue_id)
-            .maybeSingle();
-          if (settingsErr) {
-            console.error('[time-billing/payment] venue settings lookup failed:', settingsErr.message || settingsErr);
-            await releaseClaim();
-            return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Rate' });
-          }
-          rate = Number(settings?.time_billing_rate) || 0;
-        }
-        if (rate <= 0) {
-          await releaseClaim();
-          return res.status(400).json({ success: false, error: 'Configure Hourly Time Rate Before Deducting Prepaid Time' });
-        }
-        const minutesNeeded = Math.max(1, Math.ceil((parsedAmount / rate) * 60));
-        const { error: timeErr } = await getSupabase().rpc('commander_adjust_member_balances', {
-          p_member_id: session.member_id,
-          p_comp_delta: 0,
-          p_time_delta: -minutesNeeded,
-          p_earned_delta: 0,
-          p_redeemed_delta: 0,
-        });
-        if (timeErr) {
-          await releaseClaim();
-          if (timeErr.code === 'P0001') {
-            return res.status(400).json({ success: false, error: 'Insufficient Prepaid Time Balance' });
-          }
-          console.warn('Time payment balance deduction error:', timeErr);
-          return res.status(500).json({ success: false, error: 'Internal Server Error' });
-        }
-        timeMinutesDeducted = minutesNeeded;
-      }
-
-      // Atomically increment amount_paid on the session
-      const { data: updated, error } = await getSupabase()
-        .rpc('commander_adjust_table_session_payment', {
-          p_session_id: id,
-          p_delta: parsedAmount,
-        });
-
-      if (error || !updated) {
-        // Roll back any deducted member balance so failed RPC never leaks player funds
+      const returnDeduction = async () => {
         if (compDeducted && session.member_id) {
           try {
             await getSupabase().rpc('commander_txn_award_comp', {
@@ -362,22 +289,132 @@ export default async function handler(req, res) {
             console.warn('Prepaid time rollback failed:', rbErr?.message || rbErr);
           }
         }
-        await releaseClaim();
-        if (error) {
-          if (error.code === 'P0002') return res.status(404).json({ success: false, error: 'Session Not Found' });
-          console.warn('Payment error:', error);
-          return res.status(500).json({ success: false, error: 'Internal Server Error' });
-        }
-        return res.status(404).json({ success: false, error: 'Session Not Found' });
-      }
+        // Returned once: a second call (the catch below) must not credit again.
+        compDeducted = false;
+        timeMinutesDeducted = 0;
+      };
 
-      return res.status(200).json({
-        success: true,
-        data: updated,
-        replayed: false,
-        payment_method: method,
-        cashier_transaction_id: cashierTransactionId,
-      });
+      try {
+
+        if (method === 'comp') {
+          if (!session.member_id) {
+            await releaseClaim();
+            return res.status(400).json({ success: false, error: 'Member Account Required For Comp Payment' });
+          }
+          deductionState = 'pending';
+          const { error: compErr } = await getSupabase().rpc('commander_txn_award_comp', {
+            p_member_id: session.member_id,
+            p_venue_id: session.venue_id,
+            p_log_amount: -parsedAmount,
+            p_comp_delta: -parsedAmount,
+            p_time_delta: 0,
+            p_earned_delta: 0,
+            p_redeemed_delta: parsedAmount,
+            p_type: 'redeem',
+            p_reason: `Time Billing Payment (Session ${String(id).slice(0, 8)})`,
+            p_authorized_by: actorName,
+            p_authorized_pin: Boolean(resolvedActor.overrideUsed),
+            p_processed_by: actorId,
+            p_comp_category: 'free_time',
+            p_notes: (notes ? String(notes).slice(0, MAX_NOTES_LENGTH) : '') || `Applied To Table ${session.table_number || '-'} Seat ${session.seat_number || '-'}`,
+            // Bound to this payment's claim row: a retry after a failed attempt
+            // (claim released, comp returned) gets a new claim and deducts again
+            // instead of replaying the returned deduction.
+            p_idempotency_key: `tb_comp:${cashierTransactionId || claimKey}`,
+          });
+          if (compErr) {
+            deductionState = 'none';
+            await releaseClaim();
+            if (compErr.code === 'P0001') {
+              return res.status(400).json({ success: false, error: 'Insufficient Comp Balance' });
+            }
+            console.warn('Time payment comp deduction error:', compErr);
+            return res.status(500).json({ success: false, error: 'Internal Server Error' });
+          }
+          compDeducted = true;
+          deductionState = 'committed';
+        } else if (method === 'time_balance') {
+          if (!session.member_id) {
+            await releaseClaim();
+            return res.status(400).json({ success: false, error: 'Member Account Required For Prepaid Time Payment' });
+          }
+          let rate = Number(session.rate_per_hour);
+          if (!Number.isFinite(rate) || rate <= 0) {
+            const { data: settings, error: settingsErr } = await getSupabase()
+              .from('commander_venue_settings')
+              .select('time_billing_rate')
+              .eq('venue_id', session.venue_id)
+              .maybeSingle();
+            if (settingsErr) {
+              console.error('[time-billing/payment] venue settings lookup failed:', settingsErr.message || settingsErr);
+              await releaseClaim();
+              return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Rate' });
+            }
+            rate = Number(settings?.time_billing_rate) || 0;
+          }
+          if (rate <= 0) {
+            await releaseClaim();
+            return res.status(400).json({ success: false, error: 'Configure Hourly Time Rate Before Deducting Prepaid Time' });
+          }
+          const minutesNeeded = Math.max(1, Math.ceil((parsedAmount / rate) * 60));
+          deductionState = 'pending';
+          const { error: timeErr } = await getSupabase().rpc('commander_adjust_member_balances', {
+            p_member_id: session.member_id,
+            p_comp_delta: 0,
+            p_time_delta: -minutesNeeded,
+            p_earned_delta: 0,
+            p_redeemed_delta: 0,
+          });
+          if (timeErr) {
+            deductionState = 'none';
+            await releaseClaim();
+            if (timeErr.code === 'P0001') {
+              return res.status(400).json({ success: false, error: 'Insufficient Prepaid Time Balance' });
+            }
+            console.warn('Time payment balance deduction error:', timeErr);
+            return res.status(500).json({ success: false, error: 'Internal Server Error' });
+          }
+          timeMinutesDeducted = minutesNeeded;
+          deductionState = 'committed';
+        }
+
+        // Atomically increment amount_paid on the session
+        paymentState = 'pending';
+        const { data: updated, error } = await getSupabase()
+          .rpc('commander_adjust_table_session_payment', {
+            p_session_id: id,
+            p_delta: parsedAmount,
+          });
+        paymentState = (error || !updated) ? 'none' : 'committed';
+
+        if (error || !updated) {
+          // Roll back any deducted member balance so failed RPC never leaks player funds
+          await returnDeduction();
+          await releaseClaim();
+          if (error) {
+            if (error.code === 'P0002') return res.status(404).json({ success: false, error: 'Session Not Found' });
+            console.warn('Payment error:', error);
+            return res.status(500).json({ success: false, error: 'Internal Server Error' });
+          }
+          return res.status(404).json({ success: false, error: 'Session Not Found' });
+        }
+
+        return res.status(200).json({
+          success: true,
+          data: updated,
+          replayed: false,
+          payment_method: method,
+          cashier_transaction_id: cashierTransactionId,
+        });
+      } catch (thrown) {
+        if (paymentState === 'none' && deductionState !== 'pending') {
+          if (deductionState === 'committed') await returnDeduction();
+          await releaseClaim();
+        } else if (paymentState !== 'committed') {
+          console.warn('Payment outcome unknown after an exception; claim kept:', claimKey);
+        }
+        throw thrown;
+      }
     } catch (err) {
       console.warn('Payment error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });

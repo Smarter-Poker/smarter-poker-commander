@@ -131,6 +131,9 @@ export async function runLoginBridgeProbe(opts = {}) {
   const SUPABASE_ANON = opts.supabaseAnon || DEFAULTS.supabaseAnon;
   const TIMEOUT_MS = Number(opts.timeoutMs || DEFAULTS.timeoutMs);
   const LOCAL = opts.local === true;
+  // Credential the caller holds for the per-secret /api/health detail (the
+  // probe route passes a fresh X-Probe-Ticket). Never logged or recorded.
+  const HEALTH_HEADERS = opts.healthHeaders && typeof opts.healthHeaders === 'object' ? { ...opts.healthHeaders } : {};
   const REQUEST_ID = opts.requestId ? String(opts.requestId).slice(0, 128) : '';
   const log = typeof opts.log === 'function' ? opts.log : (line) => console.log(line);
 
@@ -292,7 +295,7 @@ export async function runLoginBridgeProbe(opts = {}) {
     //    presence boolean alone is not a check. This probe is a CRITICAL_JOB
     //    in the Open Claw dispatcher, which is what turns the line below into
     //    a page rather than a log nobody reads.
-    const health = await http(`${CMD}/api/health`);
+    const health = await http(`${CMD}/api/health`, { headers: HEALTH_HEADERS });
     record(leg, '/api/health responds 200', health.status === 200, `status=${health.status}`, { code: 'commander_health', durationMs: health.durationMs });
     const healthHeaderVersion = health.headers.get('x-commander-version');
     record(
@@ -302,7 +305,15 @@ export async function runLoginBridgeProbe(opts = {}) {
       `header=${healthHeaderVersion || 'missing'} body=${health.json?.version || 'missing'}`,
       { code: 'commander_health', durationMs: health.durationMs }
     );
-    if (health.json?.auth) {
+    // Since 2026-12-10 (CMD-J) the per-secret rows are served only to a
+    // caller holding the probe ticket or CRON_SECRET (the Open Claw route
+    // does); anyone else gets `auth.ready` and `status`, which still fail
+    // the run on a missing secret or a refused key.
+    if (health.json?.auth && typeof health.json.auth.supabase_service_role !== 'boolean'
+        && typeof health.json.auth.ready === 'boolean') {
+      record(leg, 'auth configuration ready (every required secret present and the service-role key accepted)', health.json.auth.ready === true, LOCAL ? 'not expected on a local build' : 'per-secret detail needs the probe ticket', { warnOnly: LOCAL });
+      record(leg, 'service-role key is accepted by Supabase', health.json.status !== 'degraded', health.json.status === 'degraded' ? 'status=degraded' : '', { warnOnly: LOCAL });
+    } else if (health.json?.auth) {
       // A CI `next start` has no production secrets: these are warnings there.
       record(leg, 'signing secret configured', health.json.auth.staff_session_secret === true, LOCAL ? 'not expected on a local build' : '', { warnOnly: LOCAL });
       record(leg, 'service-role key configured', health.json.auth.supabase_service_role === true, LOCAL ? 'not expected on a local build' : '', { warnOnly: LOCAL });

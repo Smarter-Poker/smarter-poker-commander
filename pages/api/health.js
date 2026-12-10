@@ -29,6 +29,7 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
+import { verifyProbeTicket } from '../../src/lib/probe/ticket.js';
 
 // One bounded read, cached briefly. /api/health is polled by several watchdogs
 // and by the dispatcher; without this window a noisy monitor would multiply
@@ -79,12 +80,44 @@ async function serviceRoleWorks() {
   return { valid, detail };
 }
 
+/**
+ * 2026-12-10 route audit (CMD-J). The public body named which secrets this
+ * deployment has (staff-session, JWT, service-role) and carried Supabase's
+ * error text for a refused key. That is a map for someone looking for a
+ * misconfigured deploy. The public answer is now `status` plus one boolean,
+ * `auth.ready` (every required secret present AND the service-role key
+ * accepted). The per-secret detail goes only to the login-bridge probe, which
+ * proves itself the way it does on its own route: the hub-signed
+ * X-Probe-Ticket (SUPABASE_JWT_SECRET) or `Authorization: Bearer
+ * <CRON_SECRET>`. The probe route mints a ticket for its /api/health call, so
+ * the Open Claw CRITICAL_JOB still sees every row; a caller with neither
+ * (the GitHub CLI leg, a browser) asserts `ready` and `status` instead.
+ */
+function bearerMatches(req, secret) {
+  if (!secret) return false;
+  const header = String(req.headers?.authorization || '');
+  const m = /^Bearer\s+(.+)$/i.exec(header);
+  if (!m) return false;
+  const a = Buffer.from(m[1]);
+  const b = Buffer.from(String(secret));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export function mayReadHealthDetail(req) {
+  const ticket = req.headers?.['x-probe-ticket'];
+  if (ticket && verifyProbeTicket(ticket, process.env.SUPABASE_JWT_SECRET).ok) return true;
+  return bearerMatches(req, process.env.CRON_SECRET);
+}
+
 export default async function handler(req, res) {
   const version = process.env.VERCEL_GIT_COMMIT_SHA?.substring(0, 8) ?? 'local';
   const reqId = (req.headers && req.headers['x-request-id'])
     ? String(req.headers['x-request-id']).slice(0, 128)
     : crypto.randomUUID();
   if (typeof res.setHeader === 'function') {
+    // The probe's answer carries per-secret detail: never cached by a CDN or
+    // shared cache (CMD-J, 2026-12-10).
+    res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('x-request-id', reqId);
     res.setHeader('x-commander-version', version);
   }
@@ -93,6 +126,25 @@ export default async function handler(req, res) {
   }
 
   const credential = await serviceRoleWorks();
+
+  const detail = {
+    staff_session_secret: Boolean(
+      process.env.COMMANDER_STAFF_SESSION_SECRET || process.env.SUPABASE_JWT_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY,
+    ),
+    dedicated_staff_session_secret: Boolean(process.env.COMMANDER_STAFF_SESSION_SECRET),
+    // Required to verify hub-relay X-Probe-Ticket and sign/verify JWTs.
+    supabase_jwt_secret: Boolean(process.env.SUPABASE_JWT_SECRET),
+    supabase_url: Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL),
+    // PRESENT: the environment variable is a non-empty string. This stayed
+    // true for the whole 2026-09-18 outage.
+    supabase_service_role: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),
+    // ACCEPTED: Supabase let this key read this project, just now.
+    supabase_service_role_valid: credential.valid,
+    supabase_service_role_detail: credential.valid === false ? credential.detail : null,
+  };
+  const ready = detail.staff_session_secret && detail.supabase_jwt_secret && detail.supabase_url
+    && detail.supabase_service_role && credential.valid === true;
+  const auth = mayReadHealthDetail(req) ? { ready, ...detail } : { ready };
 
   return res.status(200).json({
     // 'degraded' when a key is configured and does NOT work. The header
@@ -105,21 +157,7 @@ export default async function handler(req, res) {
     timestamp: new Date().toISOString(),
     // Presence only: never expose VAPID key values.
     webpush_configured: Boolean(process.env.VAPID_PRIVATE_KEY && process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY),
-    // Presence only: never expose authentication secret values.
-    auth: {
-      staff_session_secret: Boolean(
-        process.env.COMMANDER_STAFF_SESSION_SECRET || process.env.SUPABASE_JWT_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY,
-      ),
-      dedicated_staff_session_secret: Boolean(process.env.COMMANDER_STAFF_SESSION_SECRET),
-      // Required to verify hub-relay X-Probe-Ticket and sign/verify JWTs.
-      supabase_jwt_secret: Boolean(process.env.SUPABASE_JWT_SECRET),
-      supabase_url: Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL),
-      // PRESENT: the environment variable is a non-empty string. This stayed
-      // true for the whole 2026-09-18 outage.
-      supabase_service_role: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),
-      // ACCEPTED: Supabase let this key read this project, just now.
-      supabase_service_role_valid: credential.valid,
-      supabase_service_role_detail: credential.valid === false ? credential.detail : null,
-    },
+    // Public: one boolean. Per-secret presence only for the probe (above).
+    auth,
   });
 }

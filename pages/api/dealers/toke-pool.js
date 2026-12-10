@@ -5,7 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
-import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { MANAGER_ROLES, denyUnlessRole, hasRole } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -539,7 +539,7 @@ async function loadVenueTokeData(sb, venueId, rangeStartIso, rangeEndIso) {
   const [dealersRes, tablesRes, rotationsRes, staffRes, timeEntries, savedRuns] = await Promise.all([
     sb
       .from('commander_dealers')
-      .select('id, name, employee_id, is_active, current_status, skill_level')
+      .select('id, name, employee_id, is_active, current_status, skill_level, user_id')
       .eq('venue_id', venueId)
       .order('name', { ascending: true })
       .limit(500),
@@ -683,9 +683,53 @@ async function loadVenueTokeData(sb, venueId, rangeStartIso, rangeEndIso) {
       return a.dealer_name.localeCompare(b.dealer_name);
     });
 
+  const dealerUserById = new Map(
+    dealers.filter((d) => d?.id && d?.user_id).map((d) => [String(d.id), String(d.user_id)])
+  );
+  const rosterNames = dealers.map((d) => normalizeNameKey(d.name));
+
   return {
     dealerRows,
     savedRuns,
+    dealerUserById,
+    rosterNames,
+  };
+}
+
+/**
+ * 2026-12-10 route audit (CMD-J). GET answered every staff role with every
+ * dealer's hours, downs, employee id and every saved toke run (each dealer's
+ * payout), because the Time Clock page opens the Toke Pool for every role.
+ * Owner, manager and admin (the roles that finalize a pool and the only roles
+ * the Dealers page opens for) keep the whole room. Anyone else sees only the
+ * dealer row that is theirs: matched by the dealer id, the dealer's linked
+ * account, or a display name that exactly one dealer on the roster carries.
+ * A floor or cage session that is not a dealer sees no dealer rows.
+ */
+export function ownTokeDealerIds(staff, dealerRows, dealerUserById, rosterNames) {
+  const ids = new Set();
+  if (!staff || staff === true) return ids;
+  const accountIds = [staff.linked_user_id, staff.user_id].filter(Boolean).map(String);
+  const nameKey = normalizeNameKey(staff.display_name || staff.name || '');
+  const nameIsUnique = nameKey && rosterNames.filter((n) => n === nameKey).length === 1;
+  for (const row of dealerRows) {
+    const did = String(row.dealer_id);
+    if (staff.id && did === String(staff.id)) ids.add(did);
+    else if (accountIds.length && accountIds.includes(dealerUserById.get(did))) ids.add(did);
+    else if (nameIsUnique && normalizeNameKey(row.dealer_name) === nameKey) ids.add(did);
+  }
+  return ids;
+}
+
+export function ownTokeView(staff, { dealerRows, savedRuns, dealerUserById, rosterNames }) {
+  const mine = ownTokeDealerIds(staff, dealerRows, dealerUserById, rosterNames);
+  return {
+    dealerRows: dealerRows.filter((d) => mine.has(String(d.dealer_id))),
+    savedRuns: savedRuns.map((run) => ({
+      ...run,
+      notes: '',
+      rows: (run.rows || []).filter((r) => mine.has(String(r?.dealer_id))),
+    })),
   };
 }
 
@@ -728,12 +772,14 @@ export default async function handler(req, res) {
         });
       }
 
-      const { dealerRows, savedRuns } = await loadVenueTokeData(
+      const loaded = await loadVenueTokeData(
         sb,
         venueId,
         window.rangeStartIso,
         window.rangeEndIso
       );
+      const fullView = hasRole(staff, MANAGER_ROLES);
+      const { dealerRows, savedRuns } = fullView ? loaded : ownTokeView(staff, loaded);
 
       const totalCashDowns = dealerRows.reduce((s, d) => s + d.cash_downs, 0);
       const totalTournamentDowns = dealerRows.reduce((s, d) => s + d.tournament_downs, 0);
@@ -749,6 +795,7 @@ export default async function handler(req, res) {
           end_date: window.endKey,
           period_label: window.periodLabel,
           time_zone: timeZone,
+          view: fullView ? 'all' : 'own',
           dealers: dealerRows,
           summary: {
             dealer_count: dealerRows.length,

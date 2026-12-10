@@ -19,6 +19,17 @@ import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/busin
 import { escapeCsvCell as escapeCSV } from '../../../src/lib/commander/reportExport';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
+/**
+ * 2026-12-10 route audit (CMD-J): the download name carried the raw
+ * `tournament_id` query value, so a crafted value (quotes, semicolons, line
+ * breaks) wrote into the Content-Disposition header. The name is built from
+ * the stored row's id, reduced to letters, digits, hyphens and underscores.
+ */
+export function hendonMobFileName(id, ext) {
+  const safeId = String(id ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'tournament';
+  return `hendon_mob_${safeId}.${ext === 'json' ? 'json' : 'csv'}`;
+}
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -125,14 +136,14 @@ async function handler(req, res) {
     if (String(format).toLowerCase() === 'json') {
       const jsonPayload = buildHendonMobJSON(tournament, allEntries);
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="hendon_mob_${tournament_id}.json"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${hendonMobFileName(tournament.id, 'json')}"`);
       return res.status(200).json(jsonPayload);
     }
 
     const csv = buildHendonMobCSV(tournament, allEntries);
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="hendon_mob_${tournament_id}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${hendonMobFileName(tournament.id, 'csv')}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.status(200).send(csv);
   } catch (error) {

@@ -139,7 +139,8 @@ export default async function handler(req, res) {
         playerContext,
         groupContext,
         gameContext,
-        parseInt(max_results) || 5
+        // 2026-12-10 (CMD-J): capped (the count goes into the AI prompt).
+        Math.min(Math.max(parseInt(max_results, 10) || 5, 1), 20)
       );
 
       return res.status(200).json({

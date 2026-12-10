@@ -184,9 +184,13 @@ describe('writes the waitlist desk also sends', () => {
 });
 
 describe('dealer tablets keep their own actions', () => {
-  it('allowed: a dealer session pushes one dealer to a table through /dealers/rotations', async () => {
-    const res = await post(R.rotations, S.dealer, { action: 'push', dealer_id: 'd-2', table_id: 'tb-2' });
-    expect(res.statusCode).toBe(201);
+  // 2026-12-10 (CMD-J): the dealer tablet (pages/commander/dealer/[tableNumber].js)
+  // sends push with no table_id (its dealer off the table), break and return.
+  // Pushing a dealer ONTO a table is the Dealers, Dealer Rotation and Floor
+  // screens' move (floor and above); cmdj-staff-role-reads pins that.
+  it('allowed: a dealer session pushes its dealer off the table through /dealers/rotations', async () => {
+    const res = await post(R.rotations, S.dealer, { action: 'push', dealer_id: 'd-2' });
+    expect(res.statusCode).toBe(200);
   });
   it('allowed: a dealer session previews a fairness push (nothing is written)', async () => {
     const before = snapshot();

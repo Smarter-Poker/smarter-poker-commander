@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -35,11 +36,23 @@ function sanitizeId(raw) {
   return String(raw).trim().replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-function parseOptionalLimit(value, fieldLabel) {
+// 2026-12-10 (CMD-J): limit values had no upper bound. Money limits stop at
+// 10,000,000 (the cage's largest single amount is 100,000) and the time limit
+// at one month of hours.
+// The Responsible Gaming page's manager test (owner, manager, platform admins).
+const LIMIT_READER_ROLES = [...MANAGER_ROLES, 'super_admin', 'platform_admin'];
+
+export const MAX_MONEY_LIMIT = 10000000;
+export const MAX_TIME_LIMIT_HOURS = 744;
+
+function parseOptionalLimit(value, fieldLabel, max = MAX_MONEY_LIMIT) {
   if (value === undefined || value === null || value === '') return { value: null };
   const num = Number(value);
   if (!Number.isFinite(num) || num < 0) {
     return { error: `${fieldLabel} Must Be A Non-Negative Number` };
+  }
+  if (num > max) {
+    return { error: `${fieldLabel} Must Be At Most ${max.toLocaleString()}` };
   }
   return { value: num === 0 ? null : num };
 }
@@ -166,6 +179,12 @@ async function handleGet(req, res) {
     let canonicalId = null;
 
     if (caller.mode === 'staff') {
+      // 2026-12-10 route audit (CMD-J): a member's limits answered any staff
+      // session (a dealer or cashier tablet). The Responsible Gaming page is
+      // the only staff reader and opens for owner and manager; updates
+      // already need a manager. The cage's buy-in check reads the verdict
+      // from responsible-gaming/check, not from here.
+      if (denyUnlessRole(res, caller.staff, LIMIT_READER_ROLES, 'Reading Responsible Gaming Limits')) return;
       const staffVenueId = caller.staff?.venue_id ?? null;
       if (req.query.venue_id && denyCrossVenue(res, caller.staff, { venue_id: req.query.venue_id }, 'Venue')) {
         return;
@@ -250,7 +269,7 @@ async function handleUpdate(req, res) {
 
     const parsed = {};
     for (const [key, label] of fieldSpecs) {
-      const check = parseOptionalLimit(req.body?.[key], label);
+      const check = parseOptionalLimit(req.body?.[key], label, key === 'time_limit_hours' ? MAX_TIME_LIMIT_HOURS : MAX_MONEY_LIMIT);
       if (check.error) {
         return res.status(400).json({
           success: false,

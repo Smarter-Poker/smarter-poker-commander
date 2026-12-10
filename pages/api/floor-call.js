@@ -135,10 +135,11 @@ export default async function handler(req, res) {
           venue_id: effectiveVenueId,
           table_number: parsedTable,
           reason: 'floor_request',
-          description: `Table ${parsedTable}${table_name ? ` (${table_name})` : ''} Needs Floor Assistance`,
+          description: `Table ${parsedTable}${table_name ? ` (${String(table_name).slice(0, 60)})` : ''} Needs Floor Assistance`,
           priority: 'normal',
           status: 'pending',
-          called_by: called_by || 'Tablet',
+          // 2026-12-10 (CMD-J): label and table name bounded.
+          called_by: (called_by ? String(called_by).slice(0, 80) : '') || 'Tablet',
         })
         .select()
         .maybeSingle();
