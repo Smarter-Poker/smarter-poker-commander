@@ -54,9 +54,11 @@ export default function TableChangeBoardPanel({
   nowMs = null,
   onToast,
   onRefresh,
+  onCountChange,
 }) {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [expanded, setExpanded] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -67,6 +69,13 @@ export default function TableChangeBoardPanel({
   const [fromSeat, setFromSeat] = useState('');
   const [targetTable, setTargetTable] = useState('any');
   const [seatPreference, setSeatPreference] = useState('any');
+
+  const updateRequests = useCallback((rows) => {
+    const active = asArray(rows);
+    setRequests(active);
+    onCountChange?.(active.length);
+    setLoadError(null);
+  }, [onCountChange]);
 
   const fetchRequests = useCallback(async (signal) => {
     if (!venueId) return;
@@ -80,16 +89,20 @@ export default function TableChangeBoardPanel({
       const json = await readJson(res);
       if (!apiFailed(res, json)) {
         const d = apiData(json);
-        setRequests(asArray(d.requests));
+        updateRequests(d.requests);
+      } else {
+        setLoadError(apiError(res, json, 'Seat Preferences'));
+        onCountChange?.(null);
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        console.warn('[TableChangeBoardPanel] Load warning:', err?.message || err);
+        setLoadError('Could Not Refresh Seat Preferences.');
+        onCountChange?.(null);
       }
     } finally {
       setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, onCountChange, updateRequests]);
 
   useEffect(() => {
     if (!venueId) return undefined;
@@ -136,7 +149,7 @@ export default function TableChangeBoardPanel({
         return;
       }
       const d = apiData(json);
-      setRequests(asArray(d.requests));
+      updateRequests(d.requests);
       setPlayerName('');
       setFromTable('');
       setFromSeat('');
@@ -174,7 +187,7 @@ export default function TableChangeBoardPanel({
         return;
       }
       const d = apiData(json);
-      setRequests(asArray(d.requests));
+      updateRequests(d.requests);
       broadcastChange('waitlist');
       broadcastChange('tables');
       broadcastChange('settings');
@@ -205,6 +218,7 @@ export default function TableChangeBoardPanel({
         padding: '8px 16px',
       }}
     >
+      {loadError && <p role="status">{loadError}</p>}
       {/* Compact Header Strip */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
         <button
@@ -218,7 +232,7 @@ export default function TableChangeBoardPanel({
         >
           <ArrowRightLeft size={15} color="#22D3EE" />
           <span style={{ fontSize: '13px', fontWeight: 800, letterSpacing: '0.3px', textTransform: 'uppercase', color: '#86DAFF' }}>
-            Table-Change Seat-Preference Board
+            Seat Preferences
           </span>
           <span style={{
             padding: '2px 8px', borderRadius: '999px', fontSize: '12px', fontWeight: 800,

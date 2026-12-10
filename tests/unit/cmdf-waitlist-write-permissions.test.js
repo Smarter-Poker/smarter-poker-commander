@@ -23,7 +23,7 @@ vi.mock('../../src/lib/commander/rateLimit', () => ({ checkMemoryRateLimit: () =
 vi.mock('@supabase/auth-helpers-nextjs', () => ({
   createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }),
 }));
-vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => null), AuditActions: {} }));
+vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => null), AuditActions: { WAITLIST_CALL: { action: 'call', category: 'waitlist' } } }));
 vi.mock('../../src/lib/commander/errorMonitoring', () => ({ captureException: vi.fn() }));
 vi.mock('../../src/lib/commander/pushNotifications', () => ({ notifySeatReady: vi.fn(async () => ({ success: true })) }));
 vi.mock('../../src/lib/commander/webPushSender', () => ({ sendWebPushToPlayer: vi.fn(async () => ({ sent: 0 })) }));
@@ -191,8 +191,19 @@ describe('POST /api/waitlist/[id]/call: free text needs Send Notifications', () 
     expect(storedMessages().every((m) => /Seat|Table|Ready/i.test(m))).toBe(true);
   });
 
-  it('allowed: Open Game calls with a table number and no message', async () => {
-    const res = await call(routes.callId, { method: 'POST', query: { id: 'w-1' }, headers: await staffHeader(S.floor), body: { table_number: 4 } });
+  it.each(['callId', 'callBody'])('%s records the selected table against the exact call', async (route) => {
+    const { logAction } = await import('../../src/lib/commander/audit');
+    logAction.mockClear();
+    const res = await call(routes[route], {
+      method: 'POST', query: { id: 'w-1' }, headers: await staffHeader(S.floor),
+      body: { waitlist_id: 'w-1', table_number: 4 },
+    });
     expect(res.statusCode).toBe(200);
+    const row = harness.db.tables.commander_waitlist[0];
+    expect(logAction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      targetId: row.id, venueId: 12, metadata: expect.objectContaining({
+        table_number: 4, call_count: row.call_count, called_at: row.last_called_at,
+      }),
+    }));
   });
 });

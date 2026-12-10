@@ -203,7 +203,7 @@ export function storeCommanderSession({ subscription, staff_session, user, remem
  * @returns {Promise<{ok: true, staff: object, subscription: object} |
  *                   {ok: false, status: number, error: string}>}
  */
-export async function mintStaffSession(accessToken, { user, preferredVenueId, requirePreferredVenue = false, timeoutMs = 15000, remember } = {}) {
+export async function mintStaffSession(accessToken, { user, preferredVenueId, requirePreferredVenue = false, timeoutMs = 15000, remember, expectedStoredStaff } = {}) {
   if (!accessToken) return { ok: false, status: 0, error: 'No Smarter.Poker Session Token Available.' };
 
   const venuePref = preferredVenueId ?? lsGet('commander_active_venue_id') ?? null;
@@ -252,6 +252,9 @@ export async function mintStaffSession(accessToken, { user, preferredVenueId, re
     return { ok: false, status: 403, error: 'This Club Is No Longer Available To Your Account.' };
   }
 
+  if (expectedStoredStaff !== undefined && lsGet('commander_staff') !== expectedStoredStaff) {
+    return { ok: false, status: 409, error: 'The Active Account Changed.' };
+  }
   const staff = storeCommanderSession({
     subscription: data.subscription,
     staff_session: data.staff_session,
@@ -267,7 +270,7 @@ export async function mintStaffSession(accessToken, { user, preferredVenueId, re
  * re-signs it without a database round trip. Returns true when a renewed
  * session was stored; false means "fall back to mintStaffSession()".
  */
-export async function renewStaffSession(accessToken, existing) {
+export async function renewStaffSession(accessToken, existing, expectedStoredStaff = lsGet('commander_staff')) {
   if (!accessToken || !existing?.sig || !existing?.session_ts || existing.id || !existing.user_id) return false;
   if (Date.now() - Number(existing.session_ts) > OWNER_SESSION_RENEW_WINDOW_MS) return false;
   try {
@@ -278,7 +281,7 @@ export async function renewStaffSession(accessToken, existing) {
     });
     if (!res.ok) return false;
     const data = await res.json().catch(() => ({}));
-    if (!data?.staff_session?.sig) return false;
+    if (!data?.staff_session?.sig || lsGet('commander_staff') !== expectedStoredStaff) return false;
     // Keep the display fields the server does not carry.
     lsSet('commander_staff', JSON.stringify({ ...existing, ...data.staff_session }));
     return true;
@@ -343,6 +346,7 @@ export function refreshStaffSession({ force = false } = {}) {
   if (typeof window === 'undefined') return Promise.resolve(false);
   if (_refreshPromise) return _refreshPromise;
 
+  const expectedStoredStaff = lsGet('commander_staff');
   const existing = readStaffSession();
   // PIN terminals authenticate with their PIN, not a Supabase user - a 401
   // there means the PIN session lapsed, and only the floor can fix that.
@@ -354,26 +358,24 @@ export function refreshStaffSession({ force = false } = {}) {
   _refreshPromise = (async () => {
     try {
       const token = await currentAccessToken();
-      if (!token) return false;
+      if (!token || lsGet('commander_staff') !== expectedStoredStaff) return false;
       const authUser = readAuthUser();
-      // The venue the client believes it is in wins. CommanderLayout's club
-      // switcher rewrites venue_id on the stored session (which is what broke
-      // its signature in the first place); honouring that here turns the
-      // resulting 401 into a correctly re-signed session for the club the
-      // user actually picked instead of silently snapping back to the old one.
       const preferredVenueId = existing?.venue_id ?? lsGet('commander_active_venue_id') ?? null;
 
       // Cheap path first: re-sign an authentic session without a DB lookup.
       // Only for the venue the session already names - a club switch needs
       // the full path so ownership of the NEW venue is checked.
-      if (existing && String(existing.venue_id) === String(preferredVenueId) && await renewStaffSession(token, existing)) {
+      if (existing && String(existing.venue_id) === String(preferredVenueId) && await renewStaffSession(token, existing, expectedStoredStaff)) {
         try {
           window.dispatchEvent(new CustomEvent('commander:staff-session-refreshed', { detail: { venue_id: existing.venue_id, via: 'renew' } }));
         } catch { /* ignore */ }
         return true;
       }
 
+      if (lsGet('commander_staff') !== expectedStoredStaff) return false;
       const result = await mintStaffSession(token, {
+        expectedStoredStaff,
+        requirePreferredVenue: existing?.venue_id != null,
         user: authUser || (existing?.user_id ? { id: existing.user_id, email: existing.email } : undefined),
         preferredVenueId,
       });
@@ -387,7 +389,7 @@ export function refreshStaffSession({ force = false } = {}) {
       }
       // A real "no subscription" answer means re-minting can never succeed;
       // clear the dead commander state so the login page shows the truth.
-      if (result.status === 404) {
+      if (result.status === 404 && lsGet('commander_staff') === expectedStoredStaff) {
         lsRemove('commander_venue');
         lsRemove('commander_subscription');
       }
