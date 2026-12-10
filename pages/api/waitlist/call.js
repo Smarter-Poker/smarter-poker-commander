@@ -93,12 +93,13 @@ export default async function handler(req, res) {
 
       const isRecall = entry.status === 'called';
       const nextCallCount = (entry.call_count || 0) + 1;
+      const calledAt = new Date().toISOString();
 
       const { data, error } = await getSupabase()
         .from('commander_waitlist')
         .update({
           status: 'called',
-          last_called_at: new Date().toISOString(),
+          last_called_at: calledAt,
           call_count: nextCallCount
         })
         .eq('id', waitlist_id)
@@ -196,7 +197,7 @@ export default async function handler(req, res) {
           targetId: waitlist_id,
           targetType: 'commander_waitlist',
           targetName: entry.player_name || 'Player',
-          metadata: { table_number, is_recall: isRecall, call_count: nextCallCount },
+          metadata: { table_number, called_at: calledAt, is_recall: isRecall, call_count: nextCallCount },
           req
         });
       } catch { /* audit non-blocking */ }
