@@ -36,7 +36,6 @@ import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { resilientWrite, createIdempotencyKey } from '../../src/lib/commander/resilientWrite';
-import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { browserTimeZone, businessDateKey } from '../../src/lib/commander/businessDate';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 
@@ -480,8 +479,14 @@ export default function Cashier() {
         if (!apiFailed(pRes, pJson)) {
           const pData = apiData(pJson);
           const plans = asArray(pData.plans).filter(p => p.is_active !== false);
-          setMembershipPlans(plans);
-          setMembershipPricingUnavailable(plans.length === 0);
+          try {
+            const { pricedMembershipTiers } = await loadCashierUtils();
+            setMembershipPlans(pricedMembershipTiers(plans));
+            setMembershipPricingUnavailable(plans.length === 0);
+          } catch {
+            setMembershipPlans([]);
+            setMembershipPricingUnavailable(true);
+          }
         } else {
           setMembershipPricingUnavailable(true);
         }
@@ -595,38 +600,7 @@ export default function Cashier() {
   })();
 
   // Build dynamic membership tiers without mutating React state (C-P0-8) — supports custom tiers cleanly
-  const MEMBERSHIP_TIERS = membershipPlans.length > 0
-    ? [...membershipPlans]
-        .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
-        .map(plan => {
-          const priceField =
-            plan.tier === 'daily' ? 'price_daily'
-              : plan.tier === 'weekly' ? 'price_weekly'
-                : plan.tier === 'monthly' ? 'price_monthly'
-                  : plan.tier === 'yearly' ? 'price_yearly'
-                    : (plan.price_monthly != null ? 'price_monthly'
-                      : plan.price_yearly != null ? 'price_yearly'
-                        : plan.price_weekly != null ? 'price_weekly'
-                          : plan.price_daily != null ? 'price_daily'
-                            : 'price_monthly');
-          const durationMap = { daily: 1, weekly: 7, monthly: 30, yearly: 365 };
-          const fallbackDuration = priceField === 'price_daily'
-            ? 1
-            : priceField === 'price_weekly'
-              ? 7
-              : priceField === 'price_yearly'
-                ? 365
-                : 30;
-          return {
-            tier: plan.tier,
-            label: plan.name || (plan.tier ? plan.tier.charAt(0).toUpperCase() + plan.tier.slice(1) : 'Plan'),
-            color: normalizeSdColor(plan.color, '#1981EC'),
-            duration: durationMap[plan.tier] || fallbackDuration,
-            price: Number(plan[priceField]) || 0,
-            planId: plan.id,
-          };
-        })
-    : DEFAULT_MEMBERSHIP_TIERS.map(t => ({ ...t, price: 0 }));
+  const MEMBERSHIP_TIERS = membershipPlans.length ? membershipPlans : DEFAULT_MEMBERSHIP_TIERS.map(t => ({ ...t, price: 0 }));
 
   // QR Scanner
   const startScan = async () => {

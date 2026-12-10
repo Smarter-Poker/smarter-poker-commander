@@ -28,7 +28,7 @@ import { useConfirmAction } from '../../../src/components/commander/shared/Confi
 import { titleCase } from '../../../src/lib/commander/formatters';
 import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
-import SdSwatchPicker from '../../../src/components/commander/shared/SdSwatchPicker';
+const SdSwatchPicker = dynamic(() => import('../../../src/components/commander/shared/SdSwatchPicker'), { ssr: false });
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import ClubArenaTableFelt, {
