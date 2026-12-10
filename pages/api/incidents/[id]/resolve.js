@@ -5,6 +5,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { denyUnlessRole, INCIDENT_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -30,6 +31,10 @@ export default async function handler(req, res) {
 
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
+    // Route audit 2026-12-10 (CMD-G): GET/PATCH /api/incidents/[id] answer
+    // the Incidents page roles only; this route closed any incident (and sent
+    // the whole report back) for a dealer, brush or cashier session too.
+    if (denyUnlessRole(res, _staff, INCIDENT_ROLES, 'Incident Reports')) return;
 
     if (req.method !== 'POST') {
       return res.status(405).json({

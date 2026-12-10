@@ -9,6 +9,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
@@ -56,6 +57,12 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // Route audit 2026-12-10 (CMD-G): any staff session (dealer, brush,
+    // security) could list the room's self-excluded players with reasons and
+    // LIFT a self-exclusion. The Responsible Gaming page (owner, manager) is
+    // where exclusions are read and lifted; PATCH /api/responsible-gaming/
+    // exclusion already lifts for managers only.
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Self-Exclusion Records')) return;
 
     const rawVenueId =
       req.method === 'GET' ? (req.query?.venue_id ?? staff.venue_id) : (req.body?.venue_id ?? staff.venue_id);

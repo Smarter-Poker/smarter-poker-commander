@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
@@ -159,13 +160,21 @@ async function loadGroupAlerts(supabase, venueId, coalitionConfig) {
       console.warn('[Coalition Alerts] Sister venue query warning:', settingsErr.message || settingsErr);
     }
 
-    (Array.isArray(settingsRows) ? settingsRows : []).forEach((row) => {
-      if (!row || String(row.venue_id) === String(venueId)) return;
+    const candidates = (Array.isArray(settingsRows) ? settingsRows : []).filter((row) => {
+      if (!row || String(row.venue_id) === String(venueId)) return false;
       const other = row.desk_customization?.tc_config?.coalition;
-      if (!other || typeof other !== 'object') return;
-      if (other.opted_in !== true) return;
-      const otherGroupId = sanitizeGroupId(other.operator_group_id, row.venue_id);
-      if (otherGroupId !== groupId) return;
+      if (!other || typeof other !== 'object' || other.opted_in !== true) return false;
+      return sanitizeGroupId(other.operator_group_id, row.venue_id) === groupId;
+    });
+    // Route audit 2026-12-10 (CMD-G): the group id is text a room sets for
+    // itself (the default is `operator-group-<venue id>`), so naming another
+    // room's id put this room in that room's coalition: it read the other
+    // room's alerts and its own alerts showed there. A sister venue is now a
+    // room run by the same operator (an owner in common).
+    const sisters = await sameOperatorVenueIds(supabase, venueId, candidates.map((row) => row.venue_id));
+    candidates.forEach((row) => {
+      if (!sisters.has(String(row.venue_id))) return;
+      const other = row.desk_customization.tc_config.coalition;
       optedInVenueIds.add(String(row.venue_id));
       (Array.isArray(other.alerts) ? other.alerts : []).forEach(pushAlert);
     });
@@ -179,6 +188,38 @@ async function loadGroupAlerts(supabase, venueId, coalitionConfig) {
     alerts: merged.slice(0, MAX_STORED_ALERTS),
     sister_venue_count: optedInVenueIds.size,
   };
+}
+
+/**
+ * The candidate venues that share an owner with `venueId`: an owner staff
+ * row (user_id or linked_user_id) or an active subscription owner. Any read
+ * error answers "none": a coalition that cannot be checked shares nothing.
+ */
+export async function sameOperatorVenueIds(supabase, venueId, candidateIds) {
+  const ids = Array.from(new Set((candidateIds || []).map(String)));
+  if (ids.length === 0) return new Set();
+  const all = [String(venueId), ...ids];
+  const [staffRes, subRes] = await Promise.all([
+    supabase.from('commander_staff').select('venue_id, user_id, linked_user_id').in('venue_id', all).eq('role', 'owner').eq('is_active', true),
+    supabase.from('commander_subscriptions').select('venue_id, owner_id').in('venue_id', all).in('status', ['active', 'trialing']),
+  ]);
+  if (staffRes.error || subRes.error) return new Set();
+  const owners = new Map();
+  const add = (v, u) => {
+    if (!u) return;
+    const key = String(v);
+    if (!owners.has(key)) owners.set(key, new Set());
+    owners.get(key).add(String(u));
+  };
+  for (const r of staffRes.data || []) { add(r.venue_id, r.user_id); add(r.venue_id, r.linked_user_id); }
+  for (const r of subRes.data || []) add(r.venue_id, r.owner_id);
+  const mine = owners.get(String(venueId)) || new Set();
+  const out = new Set();
+  for (const id of ids) {
+    const theirs = owners.get(id);
+    if (theirs && [...theirs].some((u) => mine.has(u))) out.add(id);
+  }
+  return out;
 }
 
 async function writeCoalitionAudit(supabase, { venueId, staff, action, targetId, metadata }) {
@@ -243,6 +284,10 @@ export default async function handler(req, res) {
       ? await guardStaff(req, res)
       : await guardWriteStaff(req, res);
     if (!staff) return;
+    // Route audit 2026-12-10 (CMD-G): the coalition card is on the
+    // Responsible Gaming page (owner and manager). Any staff session could
+    // read the alerts, opt the room in or out, and broadcast to sister rooms.
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Sister-Venue Coalition Alerts')) return;
 
     const venueId = (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || staff.venue_id;
     if (!venueId) {
