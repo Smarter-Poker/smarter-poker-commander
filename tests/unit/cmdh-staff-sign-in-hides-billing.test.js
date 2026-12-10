@@ -94,3 +94,33 @@ describe('account discovery', () => {
     expect(res.body).not.toHaveProperty('clubs');
   });
 });
+
+describe('one operator with different roles at three clubs', () => {
+  it('lists owned and staffed clubs, signs only the selected role, and denies an unrelated club', async () => {
+    const { canRoleAccessRoute } = await import('../../src/lib/commander/roleAccess');
+    const { verifyManagerSession } = await import('../../src/lib/commander/auth');
+    resetCmdh({
+      commander_subscriptions: [SUB, ...[24, 36].map(id => ({
+        ...SUB, id: 'sub-' + id, venue_id: id, owner_id: 'another-owner', venue: { id, name: 'Club ' + id },
+      }))],
+      commander_staff: [{ id: 'floor-24', user_id: 'owner-user', venue_id: 24, role: 'floor', is_active: true, permissions: {}, venue: { id: 24, name: 'Club 24' } }],
+    }, { 'tok-owner': { id: 'owner-user', email: 'owner@example.invalid', user_metadata: {} } });
+    const headers = auth('tok-owner');
+    const discovery = await call(myAccounts, { headers });
+    expect(discovery.statusCode).toBe(200);
+    expect(discovery.body.clubs.map(c => c.venue_id)).toEqual([12]);
+    expect(discovery.body.staff_venues.map(c => c.venue_id)).toEqual([24]);
+    for (const [venue_id, role] of [[12, 'owner'], [24, 'floor']]) {
+      const res = await call(myAccounts, { method: 'POST', headers, body: { venue_id } });
+      expect(res.statusCode).toBe(200);
+      expect(res.body.staff_session).toMatchObject({ venue_id, role });
+      expect(canRoleAccessRoute(res.body.staff_session.role, '/commander/settings')).toBe(role === 'owner');
+      const manager = await verifyManagerSession({ headers: { 'x-staff-session': JSON.stringify(res.body.staff_session) } }, venue_id);
+      if (role === 'owner') expect(manager.staff).toMatchObject({ venue_id, role });
+      else expect(manager.error.status).toBe(403);
+    }
+    const unavailable = await call(myAccounts, { method: 'POST', headers, body: { venue_id: 36 } });
+    expect(unavailable.statusCode).toBe(403);
+    expect(unavailable.body).not.toHaveProperty('staff_session');
+  });
+});

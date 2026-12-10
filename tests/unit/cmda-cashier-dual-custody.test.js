@@ -135,3 +135,40 @@ describe('POST /api/cashier chip fill and table credit above the threshold', () 
     expect(res.statusCode).toBe(201);
   });
 });
+
+describe('prepaid card purchase and void share the cashier authority', () => {
+  const operation = 'a33cf809-b5c9-4218-95f2-53ffe3db75c9';
+  const member = '51dc1e8d-4e13-4feb-b662-78f7d8251639';
+  const send = async (actor,method,body) => {
+    const {default: prepaid} = await import('../../pages/api/cashier/prepaid');
+    const headers = {...await staffHeader(actor),'x-idempotency-key':`prepaid_${operation}`};
+    return call(prepaid,{method,headers,body});
+  };
+  const purchase = { venue_id:12, type:'time_purchase', player_name:'Member', payment_method:'cash', amount:12,
+    prepaid_card:{member_id:member,minutes:60,operation_id:operation} };
+  it('sends a verified sale to exactly one transactional writer and returns its receipts', async () => {
+    const rpc = vi.fn(() => ({data:{transaction:{id:'sale',venue_id:12,type:'time_purchase',amount:12},balance:60,replayed:false}}));
+    harness.db.rpcHandlers.commander_purchase_card_time = rpc;
+    const res = await send(CASHIER_A,'POST',purchase);
+    expect(res.statusCode).toBe(201);
+    expect(rpc).toHaveBeenCalledWith(expect.objectContaining({p_member:member,p_actor:CASHIER_A.id,p_operation:operation,p_price:12,p_minutes:60}));
+    expect(res.body).toMatchObject({data:{id:'sale'},prepaid_settled:true,prepaid_balance:60});
+    expect(harness.db.tables.commander_cash_transactions).toHaveLength(3);
+  });
+  it('refuses wrong-room purchases before the database operation', async () => {
+    const rpc = vi.fn();
+    harness.db.rpcHandlers.commander_purchase_card_time=rpc;
+    expect((await send(CASHIER_A,'POST',{...purchase,venue_id:999})).statusCode).toBe(403);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  it('rejects a stale client and enforces dual custody before a card void', async () => {
+    Object.assign(row('tx-big'), {type:'time_purchase',prepaid_receipt_id:'receipt'});
+    const rpc = vi.fn(() => ({data:{transaction:{id:'tx-big',venue_id:12,type:'time_purchase'},balance:0,member_id:member,replayed:false}}));
+    harness.db.rpcHandlers.commander_void_card_time_purchase = rpc;
+    expect((await voidTx(MANAGER_A,'tx-big')).statusCode).toBe(409);
+    expect((await send(CASHIER_A,'PATCH',{transaction_id:'tx-big',prepaid_void:true})).statusCode).toBe(403);
+    expect(rpc).not.toHaveBeenCalled();
+    expect((await send(MANAGER_A,'PATCH',{transaction_id:'tx-big',prepaid_void:true})).body.prepaid_settled).toBe(true);
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+});

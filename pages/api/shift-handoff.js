@@ -1,3 +1,4 @@
+import { buildCageZReport, openingBankForDay, readCageTransactions, readSnapshotRows, roundMoney } from '../../src/lib/commander/cageReport';
 /**
  * Shift Handoff API
  * POST  /api/commander/shift-handoff - Create new handoff (outgoing floor) with live floor, cage, promos & incidents snapshot
@@ -13,7 +14,7 @@ import { recordStaffAction } from '../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange } from '../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -24,39 +25,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-function roundMoney(v) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return 0;
-  return Math.round((n + Number.EPSILON) * 100) / 100;
-}
-
-function buildCageSnapshot(rows) {
-  const active = (rows || []).filter((t) => !t.voided_at && t.type !== 'void');
-  const buyIns = active.filter((t) => ['buy_in', 'add_on', 'time_purchase', 'membership'].includes(t.type));
-  const cashOuts = active.filter((t) => t.type === 'cash_out');
-  const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
-  const totalBuyIns = sum(buyIns);
-  const totalCashOuts = sum(cashOuts);
-
-  let cashIn = 0;
-  for (const t of buyIns) {
-    if (String(t.payment_method || 'cash').toLowerCase() === 'cash') cashIn += parseFloat(t.amount) || 0;
-  }
-  let cashOutCash = 0;
-  for (const t of cashOuts) {
-    if (String(t.payment_method || 'cash').toLowerCase() === 'cash') cashOutCash += parseFloat(t.amount) || 0;
-  }
-
-  return {
-    total_buy_ins: totalBuyIns,
-    total_cash_outs: totalCashOuts,
-    net_drop: roundMoney(totalBuyIns - totalCashOuts),
-    expected_cash_drawer: roundMoney(cashIn - cashOutCash),
-    buy_in_count: buyIns.length,
-    cash_out_count: cashOuts.length,
-  };
 }
 
 export function normalizeHandoff(row) {
@@ -92,27 +60,38 @@ export function normalizeHandoff(row) {
   };
 }
 
-async function fetchLiveFloorSnapshot(supabase, venueId, timeZone) {
-  const todayKey = businessDateKey(new Date(), timeZone);
-  const range = businessDayRange(todayKey, timeZone);
+async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHour }) {
+  const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
+  const range = businessDayRange(todayKey, timeZone, rolloverHour);
 
-  const [tablesRes, waitlistRes, incidentsRes, gamesRes, promosRes, floorCallsRes, cashRes] = await Promise.all([
+  const [tablesRes, waitlistRes, incidentsRes, gamesRes, promosRes, floorCallsRes, cashRows, members, settings] = await Promise.all([
     supabase.from('commander_tables').select('id, table_number, table_name, status, game_type, stakes, max_seats').eq('venue_id', venueId).eq('status', 'in_use').limit(100),
     supabase.from('commander_waitlist').select('id, status').eq('venue_id', venueId).in('status', ['waiting', 'called']).limit(300),
     supabase.from('commander_incidents').select('id, incident_type, severity, description, created_at').eq('venue_id', venueId).eq('incident_status', 'open').order('created_at', { ascending: false }).limit(25),
     supabase.from('commander_games').select('id, table_id, game_type, stakes, current_players, max_players, status').eq('venue_id', venueId).in('status', ['waiting', 'running']).limit(100),
     supabase.from('commander_promotions').select('id, name, promotion_type, prize_value').eq('venue_id', venueId).eq('is_active', true).limit(30),
     supabase.from('commander_floor_calls').select('id, table_number, reason, priority, status, created_at').eq('venue_id', venueId).in('status', ['pending', 'acknowledged', 'en_route']).order('created_at', { ascending: false }).limit(25),
-    supabase.from('commander_cash_transactions').select('type, amount, payment_method, voided_at').eq('venue_id', venueId).gte('created_at', range.start).lt('created_at', range.end).limit(2000),
+    readCageTransactions(supabase, venueId, range),
+    readSnapshotRows(() => supabase.from('commander_members').select('id, time_balance_minutes').eq('venue_id', venueId).gt('time_balance_minutes', 0)),
+    supabase.from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle(),
   ]);
 
+  for (const result of [tablesRes, waitlistRes, incidentsRes, gamesRes, promosRes, floorCallsRes, settings]) {
+    if (result.error) throw result.error;
+  }
   const tables = tablesRes.data || [];
   const waitlist = waitlistRes.data || [];
   const incidents = incidentsRes.data || [];
   const games = gamesRes.data || [];
   const activePromos = promosRes.data || [];
   const floorCalls = floorCallsRes.data || [];
-  const cageSummary = buildCageSnapshot(cashRes.data || []);
+  const bank = openingBankForDay(settings.data, todayKey);
+  const cageSummary = {
+    ...buildCageZReport(cashRows, bank ?? 0),
+    opening_bank_recorded: bank !== null,
+    outstanding_card_minutes: members.reduce((sum, member) => sum + Number(member.time_balance_minutes), 0),
+    business_date: todayKey,
+  };
 
   const totalPlayers = games.reduce((sum, g) => sum + (g.current_players || 0), 0);
   const tableSnapshot = tables.map((t) => {
@@ -246,9 +225,8 @@ async function createHandoff(req, res, staff) {
     // SH-P0-5: Always use verified staff session UUID (works for PIN terminals AND owner logins) — NEVER zero-UUID!
     const outgoingStaffId = staff.id || staff.user_id || staff.linked_user_id || null;
 
-    // shift_date is the venue's business date (preserves businessDate.law.test.js regex!)
-    const handoffTimeZone = await fetchVenueTimeZone(getSupabase(), effectiveVenueId);
-    const live = await fetchLiveFloorSnapshot(supabase, effectiveVenueId, handoffTimeZone);
+    const businessContext = await fetchVenueBusinessContext(getSupabase(), effectiveVenueId);
+    const live = await fetchLiveFloorSnapshot(supabase, effectiveVenueId, businessContext);
 
     const parsedDrawer = (cash_drawer_count !== undefined && cash_drawer_count !== null && cash_drawer_count !== '')
       ? roundMoney(cash_drawer_count)
@@ -264,6 +242,8 @@ async function createHandoff(req, res, staff) {
       tables: live.table_snapshot,
       cage_snapshot: {
         ...live.cage_summary,
+        device_pending_count: Number.isSafeInteger(req.body.device_pending_count) && req.body.device_pending_count >= 0
+          ? req.body.device_pending_count : null,
         cash_drawer_count: parsedDrawer,
         chip_rack_count: parsedChipRack,
         cash_variance: cashVariance,
@@ -291,7 +271,7 @@ async function createHandoff(req, res, staff) {
       incoming_staff_name: incomingStaffRow
         ? (incomingStaffRow.display_name || 'Floor Staff')
         : (incoming_staff_name ? String(incoming_staff_name).trim().slice(0, MAX_HANDOFF_NAME) : null),
-      shift_date: businessDateKey(new Date(), handoffTimeZone),
+      shift_date: live.cage_summary.business_date,
       open_tables_count: live.tables_count,
       active_players_count: live.total_players,
       waitlist_count: live.waitlist_count,
@@ -361,7 +341,7 @@ async function listHandoffs(req, res, staff) {
     };
 
     if (include_live === '1' || include_live === 'true') {
-      const tz = await fetchVenueTimeZone(supabase, effectiveVenueId);
+      const tz = await fetchVenueBusinessContext(supabase, effectiveVenueId);
       const [livePreview, rosterRes] = await Promise.all([
         fetchLiveFloorSnapshot(supabase, effectiveVenueId, tz),
         supabase

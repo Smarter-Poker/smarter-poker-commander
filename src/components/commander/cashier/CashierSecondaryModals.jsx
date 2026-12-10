@@ -1,3 +1,4 @@
+import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
 /**
  * Lazy-Loaded Secondary Modals & Panels for /commander/cashier
  *
@@ -24,8 +25,10 @@ export function CashierPinSubmitButton({
   onLockPin,
   onRequestPin,
 }) {
+  const club = useConfirmationClub();
   return (
     <>
+      <p className="normal-case">{club.name}</p>
       {pinCached && (
         <div className="flex items-center justify-between p-2 rounded-lg bg-[#31A24C]/10 mb-2">
           <div className="flex items-center gap-2">
@@ -160,6 +163,7 @@ export function CashierTransactionLogPanel({
                         const minsMatch = (tx.notes || '').match(/Time Purchase:\s*(\d+)\s*minutes/);
                         const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
                         onVoidTransaction(tx.id, voidKind, {
+                          member_id: tx.member_id, session_id: tx.session_id, prepaid_receipt_id: tx.prepaid_receipt_id,
                           player_name: tx.player_name,
                           amount: parseFloat(tx.amount) || 0,
                           payment_method: tx.payment_method,
@@ -362,6 +366,7 @@ export function CashierAddTimeModal({
                       <button
                         type="button"
                         onClick={() => onVoidTransaction(tx.id, 'time', {
+                          member_id: tx.member_id, session_id: tx.session_id, prepaid_receipt_id: tx.prepaid_receipt_id,
                           player_name: tx.player_name,
                           amount: parseFloat(tx.amount) || 0,
                           payment_method: tx.payment_method,
@@ -386,12 +391,13 @@ export function CashierAddTimeModal({
 }
 
 export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, onDelete, onClose }) {
+  const club = useConfirmationClub();
   return (
     <div className="fixed inset-0 bg-black/70 z-[60] flex items-center justify-center" onClick={onClose}>
       <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-xs rounded-2xl p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 justify-center mb-3">
           <Lock className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
-          <span className="text-sm font-bold text-[#F2F7FF]">Enter Employee PIN</span>
+          <span className="text-sm font-bold text-[#F2F7FF]">Enter Employee PIN</span><span className="normal-case">{club.name}</span>
         </div>
         <div className="flex justify-center gap-3 mb-3">
           {[0, 1, 2, 3].map((i) => (
@@ -537,7 +543,7 @@ export function CashierPlayerSearchModal({
                           {(m._staff_role || 'Staff').toUpperCase()} •{' '}
                         </span>
                       )}
-                      {m.phone || 'No Phone'}
+                      {m.member_number && `Card #${m.member_number} • `}{m.phone || 'No Phone'}
                       {m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
                     </p>
                   </div>
@@ -838,6 +844,7 @@ export function CashierMembershipModal({
                     <button
                       type="button"
                       onClick={() => onVoidTransaction(tx.id, 'membership', {
+                        member_id: tx.member_id, session_id: tx.session_id, prepaid_receipt_id: tx.prepaid_receipt_id,
                         player_name: tx.player_name,
                         amount: parseFloat(tx.amount) || 0,
                         payment_method: tx.payment_method,

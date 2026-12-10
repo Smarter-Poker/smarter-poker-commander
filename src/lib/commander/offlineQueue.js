@@ -65,6 +65,44 @@ export function offlineWriteContext() {
   } catch { return ''; }
 }
 
+// Keep only the action category and timing in receipts. Request bodies and
+// credentials belong to the pending request and are never copied to history.
+function safeReceipt(item, outcome) {
+  const category = String(item.url || '').split('?')[0].match(/\/api\/(?:commander\/)?([a-z-]+)(?:\/|$)/)?.[1];
+  return { id: item.id, category: category || 'Action', queuedAt: item.queuedAt, outcome };
+}
+
+const receiptKey = (context) => 'commander_offline_receipts:' + context;
+function readReceipts(context) {
+  try {
+    const values = JSON.parse(window.localStorage.getItem(receiptKey(context)) || '[]');
+    return Array.isArray(values) ? values : [];
+  } catch { return []; }
+}
+function recordOutcome(item, outcome) {
+  if (!item.staff_context) return;
+  const receipt = { ...safeReceipt(item, outcome), resolvedAt: Date.now() };
+  try {
+    const history = readReceipts(item.staff_context).filter(row => row.id !== item.id);
+    window.localStorage.setItem(receiptKey(item.staff_context), JSON.stringify([receipt, ...history].slice(0, MAX_QUEUE_ITEMS)));
+  } catch { /* Replay can still finish if device storage is unavailable. */ }
+}
+
+export async function currentClubOfflineActions() {
+  const context = offlineWriteContext();
+  if (!context) return [];
+  const pending = [...await listIdbMutations(), ...getPendingOfflineActions()];
+  if (offlineWriteContext() !== context) return [];
+  const rows = new Map();
+  for (const item of pending) {
+    if (canReplayHere(item)) rows.set(item.id, safeReceipt(item, 'Pending'));
+  }
+  for (const receipt of readReceipts(context)) {
+    if (!rows.has(receipt.id)) rows.set(receipt.id, receipt);
+  }
+  return [...rows.values()].sort((a,b) => (b.resolvedAt || b.queuedAt) - (a.resolvedAt || a.queuedAt));
+}
+
 function canReplayHere(item) {
   const active = offlineWriteContext();
   if (item.staff_context !== undefined) return item.staff_context === active;
@@ -696,6 +734,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
       if (!canReplayHere(item)) continue;
       const resolvedUrl = resolveOfflineActionUrl(item.action_type, item.url);
       if (!resolvedUrl) {
+        recordOutcome(item, 'Invalid Destination');
         failed += 1;
         await removeIdbMutation(item.id);
         continue;
@@ -718,9 +757,11 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         const isSuccess = Boolean(res?.ok) || (status >= 200 && status < 300);
 
         if (isSuccess) {
+          recordOutcome(item, 'Synced');
           flushed += 1;
           await removeIdbMutation(item.id);
         } else if (isPermanentClientError(status)) {
+          recordOutcome(item, 'Rejected (' + status + ')');
           failed += 1;
           await removeIdbMutation(item.id);
         } else {
@@ -743,6 +784,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
       }
       const resolvedUrl = resolveOfflineActionUrl(item.action_type, item.url);
       if (!resolvedUrl) {
+        recordOutcome(item, 'Invalid Destination');
         failed += 1;
         continue;
       }
@@ -762,8 +804,10 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         const isSuccess = Boolean(res?.ok) || (status >= 200 && status < 300);
 
         if (isSuccess) {
+          recordOutcome(item, 'Synced');
           flushed += 1;
         } else if (isPermanentClientError(status)) {
+          recordOutcome(item, 'Rejected (' + status + ')');
           failed += 1;
         } else {
           failed += 1;

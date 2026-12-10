@@ -12,7 +12,7 @@ import { logAction } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
@@ -285,10 +285,10 @@ async function handleGet(req, res, staff) {
     }
     if (player_name) query = query.eq('player_name', player_name);
     if (date) {
-      // `date` is a venue business day: local midnight to local midnight.
-      const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
-      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone);
-      const day = dayKey ? businessDayRange(dayKey, timeZone) : null;
+      // `date` is a venue business day: the room’s configured rollover to its next rollover.
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone, rolloverHour);
+      const day = dayKey ? businessDayRange(dayKey, timeZone, rolloverHour) : null;
       if (day) query = query.gte('created_at', day.start).lt('created_at', day.end);
     }
 
@@ -306,8 +306,8 @@ async function handleGet(req, res, staff) {
     // The opening bank recorded at Open Day for the day being reconciled, so the
     // drawer bar starts from it instead of $0 (QA 2026-12-07).
     if (date) {
-      const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
-      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone);
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone, rolloverHour);
       const { data: settingsRow, error: settingsErr } = await getSupabase()
         .from('commander_venue_settings')
         .select('desk_customization')
@@ -331,7 +331,7 @@ async function handleGet(req, res, staff) {
   }
 }
 
-async function handlePost(req, res, staff) {
+export async function handlePost(req, res, staff) {
   try {
     const {
       venue_id: rawVenueId,
@@ -378,7 +378,8 @@ async function handlePost(req, res, staff) {
     if (denyCrossVenue(res, staff, { venue_id }, 'Cashier Transaction')) return;
 
     // No cage writes into a business day that Close Day has filed (O-6).
-    if (await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
+    // The prepaid RPC checks the filed day after looking up a committed retry.
+    if (!req.body?.prepaid_card && await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
 
     if (!VALID_TYPES.includes(type)) {
       return res.status(400).json({ success: false, error: 'Invalid Transaction Type' });
@@ -482,6 +483,22 @@ async function handlePost(req, res, staff) {
       idempotency_key: idempotencyKey,
     };
 
+    const prepaidCard = req.body?.prepaid_card;
+    if (prepaidCard) {
+      const { member_id, minutes, operation_id } = prepaidCard;
+      if (type !== 'time_purchase' || session_id || !UUID_PATTERN.test(member_id) ||
+          !UUID_PATTERN.test(operation_id) || clientIdempotencyKey !== `prepaid_${operation_id}` ||
+          !Number.isInteger(minutes) || minutes < 1 || minutes > 100000 || parsedAmount <= 0) {
+        return res.status(400).json({ success: false, error: 'Invalid Prepaid Card Purchase' });
+      }
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(),venue_id);
+      const result = await getSupabase().rpc('commander_purchase_card_time', {
+        p_venue: venue_id, p_member: member_id, p_minutes: minutes, p_price: baseRow.amount, p_method: normalizedMethod,
+        p_actor: actorStaff.id, p_actor_name: actorStaff.display_name || 'Staff', p_operation: operation_id,
+        p_day: businessDateKey(new Date(), timeZone, rolloverHour),
+      });
+      return respondPrepaid(req,res,result,actorStaff,'cashier_time_purchase');
+    }
     let insertResult = await getSupabase()
       .from('commander_cash_transactions')
       .insert(baseRow)
@@ -625,7 +642,26 @@ function refuseWithoutDualCustody(res, args) {
   return sharedRefuseWithoutDualCustody(getSupabase(), res, args);
 }
 
-async function handlePatch(req, res, staff) {
+async function respondPrepaid(req,res,{data,error},actor,action) {
+  if (error) {
+    if (['22023','P0002','23505'].includes(error.code)) {
+      return res.status(409).json({ success:false, error:error.code === '22023' ? error.message : 'Prepaid Card Operation Could Not Be Confirmed' });
+    }
+    console.error('[cashier] prepaid settlement failed',error.code);
+    return res.status(500).json({ success:false,error:'Prepaid Card Operation Unconfirmed' });
+  }
+  const saved = normalizeRow(data.transaction);
+  if (!data.replayed) await logAction({action,category:'cashier'},{
+    venueId:saved.venue_id,staffId:actor.id,targetId:saved.id,targetType:'commander_cash_transactions',
+    targetName:saved.player_name,metadata:{amount:saved.amount,method:saved.payment_method},req,
+  });
+  return res.status(action === 'cashier_time_purchase' && !data.replayed ? 201 : 200).json({
+    success:true,data:saved,prepaid_settled:true,prepaid_balance:data.balance,
+    prepaid_member_id:data.member_id,replayed:data.replayed,
+  });
+}
+
+export async function handlePatch(req, res, staff) {
   try {
     const { transaction_id, void_reason: rawVoidReason } = req.body || {};
     if (!transaction_id) {
@@ -641,7 +677,7 @@ async function handlePatch(req, res, staff) {
 
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_cash_transactions')
-      .select('id, voided_at, venue_id, type, created_at, amount')
+      .select('id, voided_at, venue_id, type, created_at, amount, session_id, notes, prepaid_receipt_id, prepaid_void_receipt_id')
       .eq('id', transaction_id)
       .maybeSingle();
 
@@ -670,13 +706,31 @@ async function handlePatch(req, res, staff) {
       return res.status(409).json({ success: false, code: 'DAY_CLOSED', error: CLOSED_DAY_VOID_MESSAGE });
     }
 
-    if (existing.voided_at) {
+    const cardSale = existing.type === 'time_purchase' && !existing.session_id &&
+      (existing.prepaid_receipt_id || /^Time Purchase:/i.test(existing.notes || ''));
+    if (req.body.prepaid_void === true && !cardSale) {
+      return res.status(409).json({ success:false,error:'This Transaction Is Not A Prepaid Card Purchase' });
+    }
+    if (cardSale && req.body.prepaid_void !== true) {
+      return res.status(409).json({ success:false,error:'Refresh The Cashier Before Voiding A Prepaid Card Sale' });
+    }
+    if (existing.voided_at && !(cardSale && existing.prepaid_void_receipt_id)) {
       return res.status(400).json({ success: false, error: 'Transaction Already Voided', data: existing });
     }
 
     if (await refuseWithoutDualCustody(res, {
       venueId: existing.venue_id, amount: existing.amount, actorStaff, what: 'A Void',
     })) return;
+
+    if (cardSale) {
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(),existing.venue_id);
+      const result = await getSupabase().rpc('commander_void_card_time_purchase', {
+        p_venue:existing.venue_id,p_sale:existing.id,p_actor:actorStaff.id,p_actor_name:actorStaff.display_name || 'Staff',
+        p_reason:void_reason || 'Voided By Staff',p_today:businessDateKey(new Date(), timeZone, rolloverHour),
+        p_original_day:businessDateKey(new Date(existing.created_at), timeZone, rolloverHour),
+      });
+      return respondPrepaid(req,res,result,actorStaff,'cashier_void');
+    }
 
     // Conditional `.is('voided_at', null)` closes concurrent double-void races
     const { data, error } = await getSupabase()

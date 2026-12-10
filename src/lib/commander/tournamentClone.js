@@ -58,7 +58,7 @@ export function flightLinkForClone(source, parent, startAt, flightLabel) {
  * than stamping the source's past dates onto future copies; the clock state in
  * settings is never carried.
  */
-export function buildCloneRows(source, targetDates, { name, flightLabel, parentEvent, staff } = {}) {
+export function buildCloneRows(source, targetDates, { name, flightLabel, parentEvent, staff, recurring = false } = {}) {
   const config = {};
   for (const col of CLONE_CONFIG_COLUMNS) {
     if (source[col] !== undefined) config[col] = source[col];
@@ -76,6 +76,7 @@ export function buildCloneRows(source, targetDates, { name, flightLabel, parentE
 
   return targetDates.map((startAt) => ({
     ...config,
+    ...(recurring ? { schedule_group_id: source.schedule_group_id || source.id } : {}),
     name: name || source.name,
     status: 'scheduled',
     scheduled_start: startAt.toISOString(),

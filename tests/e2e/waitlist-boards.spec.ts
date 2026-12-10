@@ -677,3 +677,19 @@ test('two hosts choose the same seat and the second keeps individual other spots
     await secondContext.close();
   }
 });
+
+test('a seat confirmation keeps the original club and stops a stale submit before writing', async ({ page, context, baseURL }) => {
+  const state = await room(page, context, baseURL, [entry('called-seat', 'Jordan River', games[0], 1, 'called')]);
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'Seat Jordan River' }).click();
+  const title = page.getByRole('heading', { name: 'Seat Player' });
+  await expect(title.locator('..')).toContainText('Fixture Poker Room');
+  // The storage value changes before the browser delivers the cross-tab storage event.
+  await page.evaluate(() => {
+    const staff = JSON.parse(localStorage.getItem('commander_staff')!);
+    localStorage.setItem('commander_staff', JSON.stringify({ ...staff, venue_id: 100, venue_name: 'Another Club' }));
+  });
+  await page.getByRole('group', { name: 'Table 1', exact: true }).getByRole('button', { name: /^1\s*Open$/i }).click();
+  await expect(page.getByText('Your Active Club Or Staff Account Changed. Reload Before Confirming.')).toBeVisible();
+  expect(state.writes).toEqual([]);
+});

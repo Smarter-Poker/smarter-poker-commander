@@ -62,6 +62,11 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Invalid QR Code Format' });
       }
 
+      const cardVenue = /^CMD-(\d+)-/i.exec(lookupCode)?.[1];
+      if (cardVenue && cardVenue !== String(_staff.venue_id)) {
+        return res.status(403).json({ success: false, code: 'CARD_OTHER_VENUE', error: 'This Card Belongs To A Different Club' });
+      }
+
       // Parameterized sequential equality lookups (ZERO .or() template interpolation)
       let member = null;
       {
@@ -81,21 +86,23 @@ export default async function handler(req, res) {
           .select('*')
           .eq('venue_id', _staff.venue_id)
           .eq('member_number', lookupCode)
-          .limit(1);
+          .limit(2);
         if (numErr) throw numErr;
+        if (byNumber?.length > 1) return res.status(409).json({ success: false, error: 'Multiple Cards Match This Number' });
         member = byNumber?.[0] || null;
       }
 
       if (!member) {
         const digits = lookupCode.replace(/\D/g, '');
-        if (digits.length >= 10 && digits.length <= 15) {
+        if (/^[+()\d -]+$/.test(lookupCode) && digits.length >= 10 && digits.length <= 15) {
           const { data: byPhone, error: phoneErr } = await getSupabase()
             .from('commander_members')
             .select('*')
             .eq('venue_id', _staff.venue_id)
             .eq('phone', digits)
-            .limit(1);
+            .limit(2);
           if (phoneErr) throw phoneErr;
+          if (byPhone?.length > 1) return res.status(409).json({ success: false, error: 'Multiple Members Share This Phone Number. Scan Their Card.' });
           member = byPhone?.[0] || null;
         }
       }

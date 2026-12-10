@@ -1,9 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
+import { isReadinessReport } from '../../src/components/commander/system/GoLiveReadinessCard';
 import { buildGoLiveReadiness } from '../../src/lib/commander/goLiveReadiness';
 import { normalizeScreenPath, shouldRecordScreen, summarizeScreenUsage } from '../../src/lib/commander/screenUsage';
 
 describe('go-live readiness', () => {
+  it('accepts the producer contract and rejects incomplete responses before rendering', () => {
+    const real = buildGoLiveReadiness({});
+    expect(isReadinessReport(real)).toBe(true);
+    for (const invalid of [null, {}, { ...real, blocking: undefined }, { ...real, items: [null] }, { ...real, items: [{ label: {} }] }]) {
+      expect(isReadinessReport(invalid)).toBe(false);
+    }
+  });
+
   it('an empty room is not ready and names what blocks it', () => {
     const r = buildGoLiveReadiness({});
     expect(r.ready).toBe(false);

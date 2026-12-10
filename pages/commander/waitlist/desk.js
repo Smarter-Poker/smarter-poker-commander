@@ -1,3 +1,4 @@
+import { CLUB_CHANGED, useConfirmationClub } from '../../../src/lib/commander/clubConfirmation';
 /**
  * Waitlist Desk View - The Board
  * /commander/waitlist/desk
@@ -27,7 +28,7 @@ import { useConfirmAction } from '../../../src/components/commander/shared/Confi
 import { titleCase } from '../../../src/lib/commander/formatters';
 import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
-import SdSwatchPicker from '../../../src/components/commander/shared/SdSwatchPicker';
+const SdSwatchPicker = dynamic(() => import('../../../src/components/commander/shared/SdSwatchPicker'), { ssr: false });
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { parseGameLabel, deskGameAvailability, gameLabelFromParts } from '../../../src/lib/commander/waitlistGameChoices';
@@ -175,6 +176,7 @@ function signupGameLabel(entry) {
 }
 
 export default function WaitlistDesk() {
+  const club = useConfirmationClub();
   const router = useRouter();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
@@ -670,6 +672,7 @@ export default function WaitlistDesk() {
   }
 
   const handleSeat = async (entry, tableObj, seatNumber, { moveExisting = false } = {}) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (actionLock) return;
     const tableNumber = typeof tableObj === 'object' ? tableObj.table_number : tableObj;
     const tableId = typeof tableObj === 'object' ? tableObj.id : undefined;
@@ -1731,6 +1734,7 @@ export default function WaitlistDesk() {
         {seatModal && (
           <WaitlistSeatPicker
             entry={seatModal}
+            clubName={club.name}
             activeTables={activeTables}
             tableRoles={tableRoles}
             otherEntries={otherSpots(seatModal).map(row => ({ ...row, label: signupGameLabel(row) }))}

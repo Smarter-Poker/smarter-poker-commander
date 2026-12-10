@@ -1,3 +1,4 @@
+import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
 /**
  * Unified Cage Operation Modal: Cash-Out, Table Chip Fill, and Table Credit
  * Lazy-loaded via next/dynamic on /commander/cashier.
@@ -57,6 +58,7 @@ export default function CageOperationModal({
   verifiedStaff = null,
   onLockPin,
 }) {
+  const club = useConfirmationClub();
   const cfg = MODE_CONFIG[mode] || MODE_CONFIG.cash_out;
   const ModeIcon = cfg.Icon;
 
@@ -119,7 +121,7 @@ export default function CageOperationModal({
             <ModeIcon className="w-5 h-5 text-[#22D3EE]" aria-hidden="true" />
             <div>
               <h3 className="text-lg font-bold text-[#F2F7FF]">{cfg.title}</h3>
-              <p className="text-xs text-[#BDD0E2]">{cfg.subtitle}</p>
+              <p className="text-xs text-[#BDD0E2]">{cfg.subtitle}</p><p className="normal-case">{club.name}</p>
             </div>
           </div>
           <button type="button" onClick={onClose} aria-label="Close Modal" className="text-[#BDD0E2] text-2xl leading-none">
