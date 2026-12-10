@@ -17,6 +17,7 @@ import {
 import { entryBountyValue, entryBountyWinnings, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -35,6 +36,9 @@ export default async function handler(req, res) {
 
       const _staff = await guardStaff(req, res);
       if (!_staff) return;
+      // 2026-12-10 (lane CMD-C): tournament money and tax figures are for the roles that see cage records
+      // (owner, manager, admin, dual rate, floor, cashier). This route answered any staff session.
+      if (denyUnlessRole(res, _staff, CASHIER_VIEW_ROLES, 'Tournament Money Reports')) return;
 
       res.setHeader('Cache-Control', 'private, no-store');
 

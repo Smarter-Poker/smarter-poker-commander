@@ -29,7 +29,12 @@ export function pickRefundRows(rows, playerName) {
   return mine.slice(0, 1);
 }
 
-export async function refundTournamentMoney(db, { tournamentId, venueId, playerName = null, staffId = null, reason }) {
+/**
+ * The cage rows a refund would void, read without changing anything, so a
+ * caller can judge the amount (dual custody) before the void (lane CMD-C,
+ * 2026-12-10). Throws when the ledger cannot be read.
+ */
+export async function findTournamentRefundRows(db, { tournamentId, venueId, playerName = null }) {
   const { data: rows, error } = await db
     .from('commander_cash_transactions')
     .select('id, type, amount, player_name, created_at, voided_at')
@@ -37,7 +42,11 @@ export async function refundTournamentMoney(db, { tournamentId, venueId, playerN
     .eq('venue_id', venueId)
     .limit(5000);
   if (error) throw error;
-  const targets = pickRefundRows(rows, playerName);
+  return pickRefundRows(rows, playerName);
+}
+
+export async function refundTournamentMoney(db, { tournamentId, venueId, playerName = null, staffId = null, reason }) {
+  const targets = await findTournamentRefundRows(db, { tournamentId, venueId, playerName });
   if (targets.length === 0) return { voided_count: 0, refunded_amount: 0 };
   const { error: upErr } = await db
     .from('commander_cash_transactions')

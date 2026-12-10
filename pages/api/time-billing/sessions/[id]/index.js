@@ -9,6 +9,7 @@ import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -67,6 +68,9 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'PATCH') {
+      // 2026-12-10 (lane CMD-C): pausing, resuming and adding time are cage
+      // work on the Time Billing page; this answered any staff session.
+      if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Time Billing')) return;
       // No time billing writes into a business day Close Day has filed (O-6).
       if (await refuseIfDayClosed(getSupabase(), res, session.venue_id)) return;
       const { action, minutes, deduct_prepaid } = req.body || {};
@@ -164,8 +168,35 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Minutes Must Be Between 1 And 1440' });
         }
 
+        // 2026-12-10 (lane CMD-C). Whether added minutes come off the
+        // member's prepaid balance used to be the request's choice. The page
+        // deducts whenever the session is a prepaid one (it was started with
+        // allocated minutes) or the member holds prepaid minutes; that rule
+        // is now worked out here from the stored rows, so a request cannot
+        // add prepaid time to a prepaid session for nothing. A member with no
+        // prepaid minutes on a pay-as-you-go session is not deducted, as
+        // before (the added minutes only move the time-up alert).
+        let mustDeduct = false;
+        if (session.member_id) {
+          if (Number(session.time_allocated_minutes) > 0) {
+            mustDeduct = true;
+          } else {
+            const { data: memberRow, error: memberErr } = await getSupabase()
+              .from('commander_members')
+              .select('id, time_balance_minutes')
+              .eq('id', session.member_id)
+              .eq('venue_id', session.venue_id)
+              .maybeSingle();
+            if (memberErr) {
+              console.warn('[time-billing] member balance lookup error:', memberErr.message || memberErr);
+              return res.status(503).json({ success: false, error: 'Could Not Read The Member Balance, Try Again' });
+            }
+            mustDeduct = Number(memberRow?.time_balance_minutes) > 0;
+          }
+        }
+
         let deductedPrepaid = false;
-        if (deduct_prepaid && session.member_id) {
+        if ((deduct_prepaid || mustDeduct) && session.member_id) {
           const { error: deductErr } = await getSupabase().rpc('commander_adjust_member_balances', {
             p_member_id: session.member_id,
             p_comp_delta: 0,

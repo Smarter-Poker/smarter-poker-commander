@@ -812,6 +812,112 @@ async function resolvePayoutEntryId(tournamentId, { entry_id, player_id }) {
   return (data || [])[0]?.id || null;
 }
 
+/**
+ * RECORDED PAYOUTS CANNOT EXCEED THE PRIZE POOL (2026-12-10, lane CMD-C).
+ *
+ * POST and PUT wrote whatever amounts the request named, so a session allowed
+ * to record payouts could record 50,000 against a 2,000 pool, and the pay
+ * route then pays up to the recorded amount out of the drawer. Reconciliation
+ * only reported it afterwards (PAYOUTS_EXCEED_PRIZE_POOL).
+ *
+ * The ceiling is the pool the tournament itself computes, taken at its most
+ * generous so no rule the room already has is cut short:
+ *   - the effective prize pool (a manager's Actual Prize Pool when set,
+ *     otherwise the larger of what was collected and the guarantee: an
+ *     overlay is the house's money and stays payable),
+ *   - what was collected and the guarantee on their own (a partial save sets
+ *     Actual Prize Pool to that partial sum, which must not lock out the rest),
+ *   - the total of the tournament's own payout table (satellite seats the room
+ *     has promised even when underfunded, and fixed-amount places).
+ * A write that does not raise the recorded total is never refused, so a
+ * correction downwards always goes through.
+ */
+const PAYOUT_POOL_COLUMNS = 'id, venue_id, buyin_amount, rebuy_amount, addon_amount, bounty_amount, tournament_type, settings, guaranteed_pool, actual_prizepool, payout_structure, paying_places';
+const PAYOUT_CEILING_EPSILON = 0.01;
+
+export function payoutCeilingFor(tournament, entries) {
+  const live = (entries || []).filter(e => e && e.status !== 'cancelled');
+  const counts = {
+    entries: live.length,
+    rebuys: live.reduce((sum, e) => sum + (Number(e.rebuy_count) || 0), 0),
+    addons: live.filter(e => e.addon_taken).length
+  };
+  const collected = collectedPrizePool(tournament, counts);
+  const pool = effectivePrizePool(tournament, collected);
+  const table = buildPayoutTable(tournament, pool, counts.entries);
+  const scheduled = (table.rows || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+  const ceiling = Math.max(
+    Number(pool) || 0,
+    Number(collected) || 0,
+    Number(tournament?.guaranteed_pool) || 0,
+    scheduled
+  );
+  return Math.round((ceiling + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * `changes` maps entry id to the payout amount this request would record.
+ * Returns true when it has answered (refused); false to carry on. A pool that
+ * cannot be read is a refusal (503), never a pass.
+ */
+async function refuseIfOverPrizePool(res, tournamentId, changes) {
+  const [poolRes, entriesRes] = await Promise.all([
+    getSupabase()
+      .from('commander_tournaments')
+      .select(PAYOUT_POOL_COLUMNS)
+      .eq('id', tournamentId)
+      .maybeSingle(),
+    getSupabase()
+      .from('commander_tournament_entries')
+      .select('id, status, rebuy_count, addon_taken, payout_amount')
+      .eq('tournament_id', tournamentId)
+      .limit(5000)
+  ]);
+  if (poolRes.error || entriesRes.error || !poolRes.data) {
+    console.error('[payout] prize pool check unavailable', {
+      tournamentId,
+      tournament: poolRes.error?.message || null,
+      entries: entriesRes.error?.message || null
+    });
+    res.status(503).json({
+      success: false,
+      error: { code: 'PRIZE_POOL_CHECK_UNAVAILABLE', message: 'Could Not Read The Prize Pool, Try Again' }
+    });
+    return true;
+  }
+
+  const entries = entriesRes.data || [];
+  const live = entries.filter(e => e.status !== 'cancelled');
+  const money = (v) => Math.max(0, Number(v) || 0);
+  const before = live.reduce((sum, e) => sum + money(e.payout_amount), 0);
+  const liveIds = new Set(live.map(e => String(e.id)));
+  let after = 0;
+  for (const e of live) {
+    const key = String(e.id);
+    after += changes.has(key) ? money(changes.get(key)) : money(e.payout_amount);
+  }
+  // A payout written onto a cancelled entry brings it back as a finisher, so
+  // it counts towards the total as well.
+  for (const [key, amount] of changes) {
+    if (!liveIds.has(key)) after += money(amount);
+  }
+
+  if (after <= before + PAYOUT_CEILING_EPSILON) return false;
+  const ceiling = payoutCeilingFor(poolRes.data, entries);
+  if (after <= ceiling + PAYOUT_CEILING_EPSILON) return false;
+
+  res.status(400).json({
+    success: false,
+    error: {
+      code: 'PAYOUTS_EXCEED_PRIZE_POOL',
+      message: `Recorded Payouts Of ${after.toLocaleString()} Would Exceed The Prize Pool Of ${ceiling.toLocaleString()}. A Manager Can Raise The Prize Pool Or The Guarantee First.`,
+      prize_pool: ceiling,
+      recorded_total: Math.round((after + Number.EPSILON) * 100) / 100
+    }
+  });
+  return true;
+}
+
 async function handlePayout(req, res, tournamentId, staff) {
   const { player_id, place } = req.body || {};
   const amount = Number(req.body?.amount);
@@ -876,6 +982,8 @@ async function handlePayout(req, res, tournamentId, staff) {
         error: { code: 'ENTRY_NOT_FOUND', message: 'That Player Has No Entry In This Tournament' }
       });
     }
+
+    if (await refuseIfOverPrizePool(res, tournamentId, new Map([[String(targetEntryId), amount]]))) return;
 
     const { data: entry, error } = await getSupabase()
       .from('commander_tournament_entries')
@@ -1109,6 +1217,18 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
     }
 
     // Update each entry
+    // Resolve every row to its entry once, so the prize pool check below and
+    // the writes that follow act on exactly the same entries.
+    const resolvedEntryIds = new Map();
+    const poolChanges = new Map();
+    for (const p of payouts) {
+      if (!p || p.is_projected) continue;
+      const rowId = await resolvePayoutEntryId(tournamentId, p);
+      resolvedEntryIds.set(p, rowId);
+      if (rowId) poolChanges.set(String(rowId), Number(p.amount) || 0);
+    }
+    if (poolChanges.size > 0 && await refuseIfOverPrizePool(res, tournamentId, poolChanges)) return;
+
     const results = [];
     // Rows this finalize could NOT write. Reported in the response instead of
     // vanishing, so the cage can see that N of M payouts did not land.
@@ -1170,7 +1290,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       // W-2G were recorded, `updated` under-counted - and actual_prizepool was
       // still summed from the full payouts array, so the books disagreed with
       // what actually happened.
-      const rowEntryId = await resolvePayoutEntryId(tournamentId, p);
+      const rowEntryId = resolvedEntryIds.get(p) || null;
       if (!rowEntryId) {
         skipped.push({
           entry_id: p.entry_id || null,

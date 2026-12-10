@@ -25,7 +25,7 @@ import { denyCrossVenue, isSameVenue } from '../../../../src/lib/commander/venue
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
-import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -446,6 +446,13 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
             exclusion_type: memberExclusion.exclusion_type,
             expires_at: memberExclusion.expires_at,
           },
+        });
+      }
+      // An exclusion record that cannot be read is a refusal, never a pass.
+      if (memberExclusion.unavailable) {
+        return _result(503, {
+          success: false,
+          error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
         });
       }
     }

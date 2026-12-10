@@ -21,6 +21,7 @@ import { isCompAwardReversal } from '../../src/lib/commander/compVoids';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { resolveApprovingStaff } from '../../src/lib/commander/dualCustody';
 
 let _supabase = null;
 function getSupabase() {
@@ -708,9 +709,22 @@ async function closeDay(req, res, staff) {
       .maybeSingle();
     if (existingErr) throw existingErr;
 
-    let verifiedCloserRole = staff.role || 'manager';
-    let verifiedCloserId = staffId;
-    let verifiedCloserName = closed_by_name || (staff && staff.display_name) || null;
+    // 2026-12-10 (lane CMD-C): the close is filed under the person who was
+    // verified: the manager PIN the Close Day screen took (sent as a signed
+    // override session) or, without one, the session on the device. The
+    // request's closed_by_name used to win, so a close could be filed under
+    // anybody's name; it is now only a fallback for a session with no name.
+    const approving = await resolveApprovingStaff(req, staff);
+    if (approving.error) {
+      return res.status(approving.error.status).json({
+        success: false,
+        error: { code: 'INVALID_OVERRIDE', message: approving.error.message },
+      });
+    }
+    const closer = approving.staff && approving.staff !== true ? approving.staff : staff;
+    let verifiedCloserRole = closer.role || staff.role || 'manager';
+    let verifiedCloserId = closer.id || staffId;
+    let verifiedCloserName = closer.display_name || closer.name || closed_by_name || null;
 
     if (override_owner_pin) {
       // 2026-12-08 (wave 2): a manager session could try every owner PIN here.
@@ -733,7 +747,7 @@ async function closeDay(req, res, staff) {
       verifiedCloserName = pinStaff.display_name || verifiedCloserName;
     }
 
-    if (existingToday && verifiedCloserRole !== 'owner') {
+    if (existingToday && verifiedCloserRole !== 'owner' && staff.role !== 'owner') {
       return res.status(409).json({
         success: false,
         error: {

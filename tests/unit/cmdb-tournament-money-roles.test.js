@@ -41,7 +41,9 @@ const MANAGER = staffRow('mgr-a', 12, 'manager');
 beforeEach(() => {
   resetWithExtras({
     commander_staff: [DEALER, BRUSH, SECURITY, FLOOR, CASHIER, MANAGER],
-    commander_tournaments: [{ id: 't-1', venue_id: 12, name: 'Friday 200', status: 'running', buyin_amount: 200, buyin_fee: 20 }],
+    // guaranteed_pool: lane CMD-C made recorded payouts answer to the prize pool; this file is about
+    // roles, so the event carries a guarantee that covers the amounts used below.
+    commander_tournaments: [{ id: 't-1', venue_id: 12, name: 'Friday 200', status: 'running', buyin_amount: 200, buyin_fee: 20, guaranteed_pool: 300000 }],
     commander_tournament_entries: [
       { id: 'e-1', tournament_id: 't-1', player_id: null, player_name: 'Pat Player', status: 'active', payout_amount: null },
       { id: 'e-2', tournament_id: 't-1', player_id: null, player_name: 'Sam Second', status: 'cashed', payout_amount: 500, payout_position: 2, finish_position: 2 },

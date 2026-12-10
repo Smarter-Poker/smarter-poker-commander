@@ -32,6 +32,7 @@ import {
 } from '../../../src/lib/commander/cageVault';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, writeDeskCustomizationIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const MAX_DROP_RECONCILIATIONS = 200;
 const MAX_PLAYER_MARKERS = 500;
@@ -299,7 +300,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: fetchErr } = await supabase
       .from('commander_venue_settings')
-      .select('desk_customization')
+      .select(DESK_VERSION_COLUMNS)
       .eq('venue_id', venue_id)
       .maybeSingle();
 
@@ -927,17 +928,22 @@ export default async function handler(req, res) {
       },
     };
 
-    const { error: upsertErr } = await supabase
-      .from('commander_venue_settings')
-      .upsert(
-        {
-          venue_id,
-          desk_customization: nextDesk,
-          updated_at: nowIso,
-          updated_by: staff.id || null,
-        },
-        { onConflict: 'venue_id' }
-      );
+    // 2026-12-10 (lane CMD-C): only onto the value that was read. The vault
+    // count, every marker and every repayment share this one value, and an
+    // unconditional upsert let two saves at once erase one of them (a marker
+    // handed out, or a repayment taken, with no record) and fork the audit
+    // hash chain. A lost race writes nothing and says so.
+    const saved = await writeDeskCustomizationIfUnchanged(supabase, {
+      venueId: venue_id,
+      readRow: settingsRow || null,
+      nextDesk,
+      updatedBy: staff.id || null,
+      nowIso,
+    });
+    if (saved.conflict) {
+      return res.status(409).json(DESK_CONFLICT_BODY);
+    }
+    const upsertErr = saved.error || null;
 
     if (upsertErr) {
       console.error('[Vault Markers] Upsert settings error:', upsertErr.message || upsertErr);

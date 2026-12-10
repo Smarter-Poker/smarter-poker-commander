@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -39,6 +40,11 @@ export default async function handler(req, res) {
       res.setHeader('Allow', ['POST']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
+
+    // 2026-12-10 (lane CMD-C): stopping a session fixes its charge and awards
+    // seat-time comps. It is cage work on the Time Billing page and answered
+    // any staff session.
+    if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Time Billing')) return;
 
     try {
       const { id } = req.query;

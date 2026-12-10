@@ -21,6 +21,7 @@ import {
   toVenueIdInt,
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, writeDeskCustomizationIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
 const VALID_POOLS = ['primary_bbj', 'backup_bbj', 'high_hand_pool', 'splash_pot_pool'];
 const VALID_ENTRY_TYPES = ['drop', 'seed', 'payout', 'transfer'];
@@ -154,7 +155,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: fetchErr } = await supabase
       .from('commander_venue_settings')
-      .select('desk_customization')
+      .select(DESK_VERSION_COLUMNS)
       .eq('venue_id', venue_id)
       .maybeSingle();
 
@@ -283,6 +284,41 @@ export default async function handler(req, res) {
     const nextEntries = [entry, ...currentEntries].slice(0, MAX_LEDGER_ENTRIES);
     const totalPromoFunds = computeTotalPromoFunds(nextPools);
 
+    const nextDesk = {
+      ...currentDesk,
+      tc_config: {
+        ...currentTcConfig,
+        jackpot_pools: {
+          ...nextPools,
+          entries: nextEntries,
+        },
+      },
+    };
+
+    // 2026-12-10 (lane CMD-C): the pool balances are only written onto the
+    // value that was read. Two entries saved at the same moment both started
+    // from the same balance, and the later write (and its ledger row, which
+    // carries balance_after) erased the earlier one: a payout or a drop
+    // vanished from the pool. This write now happens FIRST and matches no row
+    // when the value has moved, so the request that lost the race writes
+    // nothing at all, the ledger row included.
+    const saved = await writeDeskCustomizationIfUnchanged(supabase, {
+      venueId: venue_id,
+      readRow: settingsRow || null,
+      nextDesk,
+      updatedBy: staff.id || null,
+      nowIso,
+    });
+    if (saved.conflict) {
+      return res.status(409).json(DESK_CONFLICT_BODY);
+    }
+    const upsertErr = saved.error || null;
+
+    if (upsertErr) {
+      console.warn('Jackpot ledger upsert error:', upsertErr);
+      return res.status(500).json({ success: false, error: 'Failed To Save Jackpot Pool Ledger' });
+    }
+
     // Dual-write append-only entry to dedicated SQL jackpot ledger when installed
     const dedicatedInsert = await insertDedicatedRow(supabase, 'jackpot_ledger', {
       id: entry.id,
@@ -307,34 +343,6 @@ export default async function handler(req, res) {
         created_by: actor,
         created_at: nowIso,
       });
-    }
-
-    const nextDesk = {
-      ...currentDesk,
-      tc_config: {
-        ...currentTcConfig,
-        jackpot_pools: {
-          ...nextPools,
-          entries: nextEntries,
-        },
-      },
-    };
-
-    const { error: upsertErr } = await supabase
-      .from('commander_venue_settings')
-      .upsert(
-        {
-          venue_id,
-          desk_customization: nextDesk,
-          updated_at: nowIso,
-          updated_by: staff.id || null,
-        },
-        { onConflict: 'venue_id' }
-      );
-
-    if (upsertErr) {
-      console.warn('Jackpot ledger upsert error:', upsertErr);
-      return res.status(500).json({ success: false, error: 'Failed To Save Jackpot Pool Ledger' });
     }
 
     // Best-effort immutable audit log entry

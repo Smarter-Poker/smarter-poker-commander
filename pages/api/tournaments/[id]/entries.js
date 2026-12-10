@@ -18,7 +18,8 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
-import { isPreStart, refundTournamentMoney } from '../../../../src/lib/commander/tournamentRefunds';
+import { isPreStart, refundTournamentMoney, findTournamentRefundRows } from '../../../../src/lib/commander/tournamentRefunds';
+import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../src/lib/commander/dualCustody';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
@@ -516,6 +517,7 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
     }
 
     let isAuthorizedStaff = false;
+    let linkedStaff = null;
     if (auth.staff) {
       // PIN terminal or owner staff session: fail-closed venue scope
       if (denyCrossVenue(res, auth.staff, tournament)) return;
@@ -540,6 +542,7 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
       // A dealer's or brush's own account is a player here: it may cancel its
       // own entry before the start, like anyone, and nothing is refunded.
       isAuthorizedStaff = Boolean(staffRow) && hasRole(staffRow, UNREGISTER_ROLES);
+      if (isAuthorizedStaff) linkedStaff = { ...staffRow, venue_id: tournament.venue_id };
 
       if (!isAuthorizedStaff) {
         if (!entry.player_id || String(entry.player_id) !== String(auth.user.id)) {
@@ -551,6 +554,54 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
       }
     } else {
       return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' } });
+    }
+
+    // 2026-12-10 (lane CMD-C). A staff unregister before the start voids the
+    // player's buy-in in the cage ledger. That is a cage void, so the room's
+    // Dual Custody Threshold applies to it exactly as it does on the cashier
+    // route: above it, a manager or owner (their session, or their PIN
+    // override). Judged BEFORE the entry is cancelled, so a refused request
+    // changes nothing. A ledger that cannot be read is a refusal.
+    let refundVoidedBy = auth.staff?.id || linkedStaff?.id || null;
+    if (isAuthorizedStaff && entry.status !== 'cancelled' && isPreStart(tournament.status)) {
+      const approving = await resolveApprovingStaff(req, auth.staff || linkedStaff);
+      if (approving.error) {
+        return res.status(approving.error.status).json({
+          success: false,
+          error: { code: 'INVALID_OVERRIDE', message: approving.error.message }
+        });
+      }
+      let refundRows;
+      try {
+        refundRows = await findTournamentRefundRows(getSupabase(), {
+          tournamentId, venueId: tournament.venue_id, playerName: entry.player_name
+        });
+      } catch (rowsErr) {
+        console.error('[entries.js] unregister refund lookup failed', rowsErr?.message || rowsErr);
+        return res.status(503).json({
+          success: false,
+          error: { code: 'REFUND_CHECK_UNAVAILABLE', message: 'Could Not Read The Buy-In To Refund, Try Again' }
+        });
+      }
+      const refundAmount = refundRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+      const refusal = {
+        statusCode: 200,
+        body: null,
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; }
+      };
+      if (await refuseWithoutDualCustody(getSupabase(), refusal, {
+        venueId: tournament.venue_id, amount: refundAmount, actorStaff: approving.staff, what: 'Refunding A Buy-In'
+      })) {
+        return res.status(refusal.statusCode).json({
+          success: false,
+          error: {
+            code: refusal.body?.code || 'MANAGER_APPROVAL_REQUIRED',
+            message: refusal.body?.error || 'Manager Approval Required'
+          }
+        });
+      }
+      if (approving.staff && approving.staff.id) refundVoidedBy = approving.staff.id;
     }
 
     // 2026-08-20: soft cancel instead of hard delete. A deleted row orphaned
@@ -573,7 +624,7 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
           tournamentId,
           venueId: tournament.venue_id,
           playerName: entry.player_name,
-          staffId: auth.staff?.id || null,
+          staffId: refundVoidedBy,
           reason: 'Registration Cancelled Before Start'
         });
       } catch (refundErr) {

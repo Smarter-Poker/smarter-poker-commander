@@ -8,7 +8,7 @@ import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../../src/lib/commander/venueSettings';
 
 let _supabase = null;
@@ -138,6 +138,13 @@ export default async function handler(req, res) {
           return res.status(403).json({
             success: false,
             error: { code: 'SQUAD_MEMBER_EXCLUDED', message: 'A Squad Member Cannot Join This Waitlist Right Now' }
+          });
+        }
+        // An exclusion record that cannot be read is a refusal, never a pass.
+        if (!excl || excl.unavailable) {
+          return res.status(503).json({
+            success: false,
+            error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE }
           });
         }
       }

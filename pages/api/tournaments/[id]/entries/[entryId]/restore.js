@@ -110,6 +110,46 @@ export default async function handler(req, res) {
       });
     }
 
+    // 2026-12-10 (lane CMD-C). `force` clears the recorded payout so a
+    // mis-busted money finisher can be put back in. It never looked at whether
+    // that payout had already been PAID: any staff session could wipe a paid
+    // prize off the entry (amount, place and paid status), the cash row stayed
+    // in the drawer with nothing owed against it, and the player, live again,
+    // could bust and be paid a second time. A paid payout is now refused until
+    // the payment is voided on the Payouts screen (which has its own roles and
+    // dual custody). An unpaid payout is cleared exactly as before, so the
+    // dealer tablet's Undo Bust still works. A ledger that cannot be read is a
+    // refusal.
+    if (force && (entry.payout_amount || 0) > 0) {
+      const flaggedPaid = String(entry.payout_status || '').toLowerCase() === 'paid' || Boolean(entry.paid_at);
+      let liveCashRow = false;
+      if (!flaggedPaid) {
+        const { data: payRows, error: payRowsErr } = await getSupabase()
+          .from('commander_cash_transactions')
+          .select('id, type, voided_at')
+          .eq('tournament_id', tournamentId)
+          .like('idempotency_key', `tournament-payout:${entryId}%`)
+          .limit(100);
+        if (payRowsErr) {
+          console.error('[restore.js] payout ledger read failed:', payRowsErr.message || payRowsErr);
+          return res.status(503).json({
+            success: false,
+            error: { code: 'PAYOUT_CHECK_UNAVAILABLE', message: 'Could Not Check Whether This Payout Was Paid, Try Again' }
+          });
+        }
+        liveCashRow = (payRows || []).some(r => !r.voided_at && r.type === 'cash_out');
+      }
+      if (flaggedPaid || liveCashRow) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'PAYOUT_PAID',
+            message: 'This Payout Has Already Been Paid. Void The Payment On The Payouts Screen Before Undoing The Elimination.'
+          }
+        });
+      }
+    }
+
     // Conditional update so a double-tap or concurrent restore cannot double-apply.
     const { data: restored, error: restoreError } = await getSupabase()
       .from('commander_tournament_entries')

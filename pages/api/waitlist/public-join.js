@@ -10,7 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
-import { checkPlayerSelfExclusion } from '../../../src/lib/commander/selfExclusionGuard';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
@@ -182,6 +182,13 @@ export default async function handler(req, res) {
               return res.status(403).json({
                   success: false,
                   error: { code: 'SELF_EXCLUDED', message: excl.reason || 'Player Is Currently Self-Excluded' }
+              });
+          }
+          // An exclusion record that cannot be read is a refusal, never a pass.
+          if (!excl || excl.unavailable) {
+              return res.status(503).json({
+                  success: false,
+                  error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE }
               });
           }
 
