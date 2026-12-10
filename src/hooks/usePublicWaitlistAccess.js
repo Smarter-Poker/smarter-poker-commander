@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 
-export default function usePublicWaitlistAccess(venueId, profile) {
+import { waitlistGameKey } from '../lib/commander/waitlistGameChoices';
+
+const deskOnly = { mode: 'desk' };
+
+export function usePublicWaitlistDetails(venueId, profile) {
   const room = venueId != null && profile?.id != null && String(profile.id) === String(venueId)
     && profile.public_waitlist_available === true ? String(venueId) : '';
   const [access, setAccess] = useState(null);
@@ -11,22 +15,33 @@ export default function usePublicWaitlistAccess(venueId, profile) {
     let latest = 0;
     async function refresh() {
       const request = ++latest;
-      let mode = 'desk';
+      let details = deskOnly;
       try {
         const response = await fetch('/api/commander/waitlist/venue/' + encodeURIComponent(room) + '?mobile_access=1', {
-          signal: controller.signal, credentials: 'omit', cache: 'no-store',
+          // Keep the browser's same-origin edge session. This public read sends no floor credentials.
+          signal: controller.signal, credentials: 'same-origin', cache: 'no-store',
         });
         const json = response.ok ? await response.json() : null;
         const data = json?.success ? json.data : null;
         if (String(data?.venue_id) === room && ['join', 'view'].includes(data.mobile_waitlist_mode)) {
-          mode = data.mobile_waitlist_mode;
+          const games = new Map();
+          for (const game of Array.isArray(data.mobile_games) ? data.mobile_games : []) {
+            if (game?.game_type && game.stakes && ['running', 'interest'].includes(game.kind)) {
+              games.set(waitlistGameKey(game.game_type, game.stakes), game.kind);
+            }
+          }
+          details = { mode: data.mobile_waitlist_mode, reason: data.mobile_waitlist_reason, games };
         }
       } catch { /* Reconcile from the next successful public read. */ }
-      if (!controller.signal.aborted && request === latest) setAccess({ room, mode });
+      if (!controller.signal.aborted && request === latest) setAccess({ room, ...details });
     }
     refresh();
     const timer = setInterval(refresh, 30000);
     return () => { controller.abort(); clearInterval(timer); };
   }, [room]);
-  return room && access?.room === room ? access.mode : 'desk';
+  return room && access?.room === room ? access : deskOnly;
+}
+
+export default function usePublicWaitlistAccess(venueId, profile) {
+  return usePublicWaitlistDetails(venueId, profile).mode;
 }

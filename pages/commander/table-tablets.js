@@ -1198,13 +1198,13 @@ const headers = { 'Content-Type': 'application/json' };
         setPlayerActionLoading(false);
     };
 
-    const moveTournamentPlayer = async (tournamentId, entryId, toTable, toSeat, playerName) => {
+    const moveTournamentPlayer = async (tournamentId, entryId, toTable, toSeat, playerName, fromTable, fromSeat) => {
         setPlayerActionLoading(true);
 const headers = { 'Content-Type': 'application/json' };
         try {
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/move-player`, {
                 method: 'POST', headers,
-                body: JSON.stringify({ entry_id: entryId, to_table: toTable, to_seat: toSeat }) });
+                body: JSON.stringify({ entry_id: entryId, to_table: toTable, to_seat: toSeat, expected_seat: { table: fromTable, seat: fromSeat } }) });
             const json = await parseApiResponse(res);
             if (json.success) {
                 const move = json.data?.move;
@@ -1494,7 +1494,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                     movingPlayer.seat.taken.entry_id,
                                                     tNum,
                                                     seat.number,
-                                                    movingPlayer.player_name
+                                                    movingPlayer.player_name, movingPlayer.tableNumber, movingPlayer.seat.number
                                                 );
                                             } else if (!isTournMove) {
                                                 const json = await callSessionAction(movingPlayer.tableNumber, movingPlayer.seat.number, 'move', { target_seat: seat.number });

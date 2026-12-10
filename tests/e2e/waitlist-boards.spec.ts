@@ -97,6 +97,51 @@ async function bounds(locator: Locator) {
   return rect;
 }
 
+test('desk shows per-game online access and preserves exact identifiers behind readable signup choices', async ({ page, context, baseURL }) => {
+  const queued = { ...entry('queue-only', 'Casey Lane', games[0], 1), game_type: 'BIG O', stakes: '10/20' };
+  const state = await room(page, context, baseURL, [queued]);
+  await page.route('**/waitlist/venue/*', route => route.fulfill({ json: { success: true, data: {
+    venue_id: venueId, mobile_waitlist_mode: 'join', mobile_waitlist_reason: 'open',
+    mobile_games: [{ game_type: 'nlh', stakes: '$1/$2', kind: 'running' }, { game_type: 'BIG O', stakes: '10/20', kind: 'interest' }],
+  } } }));
+  await page.route('**/game-types*', route => route.fulfill({ json: { success: true, data: [
+    { short_code: 'PLO_X', name: 'Five Card Omaha', stakes: '5/10' },
+    { short_code: 'PLO_Y', name: 'Five Card Omaha', stakes: '5/10' },
+  ] } }));
+  await page.goto('/commander/waitlist/desk');
+  await expect(page.getByRole('region', { name: games[0], exact: true })).toContainText('Running · Join Online');
+  await expect(page.getByRole('region', { name: 'BIG O 10/20', exact: true })).toContainText('Interest List · Join Online');
+  await expect(page.getByRole('region', { name: games[1], exact: true })).toContainText('Join At Desk');
+  await page.getByRole('button', { name: 'Add Player To BIG O 10/20' }).click();
+  const form = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
+  await expect(form.getByRole('button', { name: 'BIG O 10/20', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await form.getByRole('button', { name: 'Five Card Omaha 5/10 (PLO_Y)', exact: true }).click();
+  await expect(form.getByRole('button', { name: 'Five Card Omaha 5/10 (PLO_X)', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await form.getByPlaceholder('Enter Player Name').fill('Morgan Fern');
+  await form.getByRole('button', { name: 'Add To 2 Waitlists' }).click();
+  await expect.poll(() => state.writes.map(write => [write.body.game_type, write.body.stakes]).sort()).toEqual([['BIG O', '10/20'], ['PLO_Y', '5/10']]);
+});
+
+test('desk and TV public availability reads retain the same-origin browser session', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch;
+    window.fetch = (input, init) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname.includes('/waitlist/venue/')) {
+        if (request.credentials !== 'same-origin' || request.headers.has('x-staff-session') || request.headers.has('x-device-credential')) {
+          return Promise.resolve(new Response(null, { status: 403 }));
+        }
+      }
+      return nativeFetch(input, init);
+    };
+  });
+  await page.goto('/commander/waitlist/desk');
+  await expect(page.getByText(/Players Can Join Online/)).toBeVisible();
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId + '&preview=1');
+  await expect(page.getByRole('link', { name: 'Scan To Join', exact: true })).toBeVisible();
+});
+
 test('a host adds, calls, and seats from the selected game and the desk reads back the result', async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const state = await room(page, context, baseURL);
@@ -125,6 +170,30 @@ test('a host adds, calls, and seats from the selected game and the desk reads ba
   await expect(card).toBeVisible();
   await expect(card.getByText('Jordan River')).toHaveCount(0);
   expect(state.errors).toEqual([]);
+});
+
+test('desk search finds namesakes across all games and sources on a phone', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const first = { ...entry('first', 'Jordan Lake', games[0], 2), player_phone: '555-010-1122' };
+  const called = { ...entry('called', 'Jordan Lake', games[4], 1, 'called'), player_phone: '(555) 010-3344' };
+  await room(page, context, baseURL, [entry('ahead', 'Alex', games[0], 1), first, called]);
+  await page.goto('/commander/waitlist/desk');
+  const filter = page.getByRole('combobox', { name: 'Source filter' });
+  await filter.selectOption('table_change');
+  const search = page.getByRole('searchbox', { name: 'Search Waitlist Players' });
+  await search.fill('Jordan');
+  const firstGame = page.getByRole('region', { name: games[0], exact: true });
+  const secondGame = page.getByRole('region', { name: games[4], exact: true });
+  await expect(firstGame.getByText('2. Jordan Lake')).toBeVisible();
+  await expect(firstGame.getByText('Phone Ending 1122')).toBeVisible();
+  await expect(secondGame.getByText('Called · Jordan Lake')).toBeVisible();
+  await expect(secondGame.getByText('Phone Ending 3344')).toBeVisible();
+  await search.fill('0103344');
+  await expect(secondGame).toBeVisible();
+  await expect(firstGame).toHaveCount(0);
+  await search.fill('');
+  await expect(filter).toHaveValue('table_change');
+  await expect(page.getByText('No Players Match This Filter')).toBeVisible();
 });
 
 test('a narrow desk holds its selected game through a rotation interval', async ({ page, context, baseURL }) => {
@@ -481,7 +550,7 @@ test('the phone uses its saved seat deadline after extension and reload', async 
   let writes = 0;
   await context.route('**/api/commander/waitlist/test-call', route => route.fulfill({ json: {
     success: true, data: { id: 'test-call', venue_id: venueId, status: 'called', player_name: 'Alex', game_type: 'NLH', stakes: '1/2',
-      last_called_at: '2026-12-10T20:00:00Z', call_timeout: 2, call_expires_at: deadline, arrival_extension_used: extended },
+      last_called_at: '2026-12-10T20:00:00Z', call_timeout: 2, call_expires_at: deadline, called_table_number: deadline ? 8 : null, venue_time_zone: 'America/Los_Angeles', arrival_extension_used: extended },
   } }));
   await context.route('**/api/commander/waitlist/checkin', route => {
     expect(route.request().postDataJSON()).toMatchObject({ action: 'extend', waitlist_id: 'test-call', k: 'fixture' });
@@ -492,6 +561,8 @@ test('the phone uses its saved seat deadline after extension and reload', async 
   });
   await page.goto('/commander/waitlist/status/test-call?k=fixture');
   await expect(page.getByText(/^(4:00|3:5\d)$/)).toBeVisible();
+  await expect(page.getByText('Go To Table 8')).toBeVisible();
+  await expect(page.locator('time[datetime="2026-12-10T21:04:00Z"]')).toContainText('1:04 PM PST');
   await page.getByRole('button', { name: 'On My Way (+15m)' }).click();
   await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
   await expect(page.getByText(/^(19:00|18:5\d)$/)).toBeVisible();
@@ -502,7 +573,31 @@ test('the phone uses its saved seat deadline after extension and reload', async 
   deadline = null;
   await page.reload();
   await expect(page.getByText('--:--', { exact: true })).toBeVisible();
+  await expect(page.getByText('Please Report To The Front Desk Immediately')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('phone arrival instructions use room time without an ETA and clear when seated', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.clock.install({ time: new Date('2026-12-10T21:00:00Z') });
+  let status = 'waiting';
+  await context.route('**/api/commander/waitlist/personal', route => route.fulfill({ json: {
+    success: true, queue_position: status === 'waiting' ? 2 : null,
+    data: { id: 'personal', venue_id: venueId, player_name: 'Alex', game_type: 'PLO', stakes: '2/5',
+      status, hold_expires_at: '2026-12-10T21:45:00Z', venue_time_zone: 'America/New_York', estimated_wait_minutes: null },
+  } }));
+  await page.goto('/commander/waitlist/status/personal?k=fixture');
+  await expect(page.getByText('$2/$5 PLO', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Your Position', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Check In At The Desk By/)).toContainText('4:45 PM EST');
+  await page.clock.setSystemTime(new Date('2026-12-10T21:46:00Z'));
+  await page.clock.runFor(1100);
+  await expect(page.getByText('Your Deadline Has Passed. Check With The Desk.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'On My Way (+15m)' })).toHaveCount(0);
+  status = 'seated';
+  await page.reload();
+  await expect(page.getByText('Seated', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/Check In At The Desk By/)).toHaveCount(0);
 });
 
 for (const [status, label] of [['failed', 'Text Failed'], ['suppressed', 'Text Suppressed'], ['unknown', 'Text Status Unknown']]) {
@@ -531,6 +626,77 @@ for (const [status, label] of [['failed', 'Text Failed'], ['suppressed', 'Text S
     await expect(page.getByText('Casey Reed')).toHaveCount(0);
   });
 }
+
+test('two hosts choose the same seat and the second keeps individual other spots and queue position', async ({ browser, page, context, baseURL }) => {
+  const secondContext = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  const second = await secondContext.newPage();
+  try {
+    const front = entry('first', 'First Guest', games[0], 1, 'called');
+    const next = { ...entry('next', 'Second Guest', games[0], 4), place_in_line: 4 };
+    const keep = { ...entry('keep', next.player_name, games[1], 3), place_in_line: 3 };
+    const clear = entry('clear', next.player_name, games[2], 2);
+    const queue = [front, next, keep, clear];
+    const occupied = new Map<number, string>();
+    const requests: { id: string; seat: number; remove: string[] }[] = [];
+    for (const [host, session] of [[page, context], [second, secondContext]] as const) {
+      await room(host, session, baseURL);
+      await host.route(/\/api\/(?:commander\/)?(?:waitlist(?:\?|$|\/seat$)|tables\?)/, async route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (path.endsWith('/tables')) {
+          const seats = Array.from(occupied, ([seat_number, player_name]) => ({ seat_number, player_name, status: 'occupied' }));
+          return route.fulfill({ json: { success: true, data: { tables: [{ ...tables[0], seats }, ...tables.slice(1)] } } });
+        }
+        if (request.method() === 'GET') {
+          return route.fulfill({ json: { success: true, data: queue.filter(row => ['waiting', 'called'].includes(row.status)) } });
+        }
+        const body = request.postDataJSON();
+        expect(body.clear_other_lists).toBe(false);
+        requests.push({ id: body.waitlist_id, seat: body.seat_number, remove: body.remove_other_ids });
+        if (occupied.has(body.seat_number)) return route.fulfill({ status: 409, json: {
+          success: false, error: { code: 'SEAT_TAKEN', table_number: 1, seat_number: body.seat_number },
+        } });
+        const row = queue.find(r => r.id === body.waitlist_id)!;
+        row.status = 'seated';
+        occupied.set(body.seat_number, row.player_name);
+        const removed = queue.filter(r => body.remove_other_ids.includes(r.id));
+        removed.forEach(r => { r.status = 'removed'; });
+        const remaining = queue.filter(r => r.player_name === row.player_name && r.status === 'waiting');
+        return route.fulfill({ json: { success: true, data: { other_lists: { confirmed: true, removed, remaining } } } });
+      });
+    }
+    await page.goto('/commander/waitlist/desk');
+    await second.goto('/commander/waitlist/desk');
+    await page.getByRole('button', { name: 'Seat First Guest' }).click();
+    const card = second.getByRole('region', { name: games[0], exact: true });
+    await expect(card.getByText('4. Second Guest')).toBeVisible();
+    await card.getByRole('button', { name: 'More Actions For Second Guest' }).click();
+    await card.getByRole('button', { name: 'Seat Player', exact: true }).click();
+    const picker = second.getByRole('dialog', { name: 'Seat Player' });
+    await picker.getByRole('checkbox', { name: 'Keep ' + games[1] }).check();
+    const firstTable = page.getByRole('group', { name: 'Table 1', exact: true });
+    const secondTable = picker.getByRole('group', { name: 'Table 1', exact: true });
+    const openSeat = (table: Locator, number: number) => table.getByRole('button', { name: new RegExp('^' + number + '\\s*Open$', 'i') });
+    await openSeat(firstTable, 1).click();
+    await expect(page.getByRole('dialog', { name: 'Seat Player' })).toHaveCount(0);
+    await openSeat(secondTable, 1).click();
+    await expect(picker.getByRole('alert')).toHaveText('Table 1 Seat 1 Is Taken. Choose Another Open Seat.');
+    await expect(openSeat(secondTable, 1)).toHaveCount(0);
+    await expect(secondTable.getByText('First', { exact: true })).toBeVisible();
+    await expect(picker.getByRole('checkbox', { name: 'Keep ' + games[1] })).toBeChecked();
+    await expect(card.getByText('4. Second Guest')).toBeAttached();
+    expect(next.status).toBe('waiting');
+    await openSeat(secondTable, 2).click();
+    await expect(picker).toHaveCount(0);
+    await expect(second.getByText(/Second Guest Seated At Table 1 Seat 2/)).toContainText('Removed From NLH 5/10 · Still On NLH 2/5');
+    expect(requests).toEqual([{id:'first',seat:1,remove:[]},{id:'next',seat:1,remove:['clear']},{id:'next',seat:2,remove:['clear']}]);
+    await second.reload();
+    await expect(second.getByRole('region', { name: games[1], exact: true }).getByText('3. Second Guest')).toBeVisible();
+    await expect(second.getByRole('region', { name: games[2], exact: true })).not.toContainText('Second Guest');
+  } finally {
+    await secondContext.close();
+  }
+});
 
 test('a seat confirmation keeps the original club and stops a stale submit before writing', async ({ page, context, baseURL }) => {
   const state = await room(page, context, baseURL, [entry('called-seat', 'Jordan River', games[0], 1, 'called')]);

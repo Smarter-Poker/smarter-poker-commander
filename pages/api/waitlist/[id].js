@@ -1,3 +1,5 @@
+import { withCalledTables } from '../../../src/lib/commander/waitlistCalledTables';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 /**
  * Waitlist Entry API
  * GET /api/commander/waitlist/[id] - Get a single waitlist entry
@@ -194,10 +196,16 @@ export default async function handler(req, res) {
         const linkKey = typeof rawLinkKey === 'string' ? rawLinkKey.trim() : '';
         const holdsEntryLink = Boolean(linkKey) && verifyWaitlistSelfToken(data.id, linkKey);
 
+        const [venueTimeZone, calls] = await Promise.all([
+          fetchVenueTimeZone(getSupabase(), data.venue_id),
+          (isVenueStaff || isOwnEntry || holdsEntryLink) && data.status === 'called'
+            ? withCalledTables(getSupabase(), data.venue_id, [data]) : [],
+        ]);
+        const nextStep = { venue_time_zone: venueTimeZone, called_table_number: calls[0]?.called_table_number ?? null };
         if (isVenueStaff || isOwnEntry) {
           return res.status(200).json({
             success: true,
-            data: { ...data, call_timeout: callTimeoutMinutes },
+            data: { ...data, ...nextStep, call_timeout: callTimeoutMinutes },
             queue_position: queuePosition
           });
         }
@@ -211,6 +219,7 @@ export default async function handler(req, res) {
             // holding the entry id. The holder of the entry's own link (the
             // kiosk QR or the text message) still reads it; anyone else gets
             // the alias the public list shows.
+            ...nextStep,
             player_name: holdsEntryLink ? data.player_name : publicAlias(data.player_name),
             game_type: data.game_type,
             stakes: data.stakes,

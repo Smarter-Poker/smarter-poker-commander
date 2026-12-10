@@ -375,7 +375,7 @@ export default async function handler(req, res) {
           .filter(e => e.table_number === tn)
           .map(e => ({
             entry_id: e.id,
-            player_name: avatarMap[e.player_id]?.display_name || e.player_name,
+            player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
             seat_number: e.seat_number,
             current_chips: e.current_chips,
             rebuy_count: e.rebuy_count || 0,
@@ -590,7 +590,7 @@ export default async function handler(req, res) {
       // the page it asked for.
       const buildEntryRows = (rows) => rows.map(e => ({
             entry_id: e.id,
-            player_name: avatarMap[e.player_id]?.display_name || e.player_name,
+            player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
             ...(e.metadata?.member_id ? { member_id: e.metadata.member_id } : {}),
             user_id: e.player_id,
             status: e.status,
@@ -622,6 +622,8 @@ export default async function handler(req, res) {
             // metadata.chip_corrections; only the tail is shipped because this
             // payload goes to every tablet and TV in the room.
             last_chip_correction: lastChipCorrection(e),
+            ...(e.metadata?.last_ticket_correction ? { previous_ticket_name: e.metadata.last_ticket_correction.from } : {}),
+            ...(e.metadata?.last_moved_from ? { last_moved_from: e.metadata.last_moved_from } : {}),
       }));
 
       // ── Response assembly ─────────────────────────────────────
@@ -771,7 +773,7 @@ export default async function handler(req, res) {
       // next up and tell a player their position without guessing.
       if (want('alternates')) data.alternates = alternateQueue.map((e, i) => ({
             entry_id: e.id,
-            player_name: avatarMap[e.player_id]?.display_name || e.player_name,
+            player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
             queue_position: i + 1
       }));
 
@@ -790,7 +792,7 @@ export default async function handler(req, res) {
             .slice(0, 20)
             .map(e => ({
               entry_id: e.id,
-              player_name: avatarMap[e.player_id]?.display_name || e.player_name,
+              player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
               finish_position: e.finish_position,
               eliminated_at: e.eliminated_at,
               payout_amount: e.payout_amount

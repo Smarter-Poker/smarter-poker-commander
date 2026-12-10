@@ -184,7 +184,7 @@ describe('B-29 the cashier pays prizes from Results', () => {
     const src = read('pages/commander/td/[tournamentId]/results.js');
     expect(src).toMatch(/\(getStaffData\(\) \|\| \{\}\)\.role === 'cashier'/);
     expect(src).toMatch(/!isCompleted && !isCashier/);
-    expect(src).toMatch(/Back To Cashier/);
+    expect(src).toContain("returnToPreviousPage(router, '/commander/cashier')");
   });
 });
 

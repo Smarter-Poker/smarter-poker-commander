@@ -917,7 +917,7 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await picker.click();
   await expect(page.getByRole('button', { name: 'Second Club (current)' })).toBeDisabled();
   await page.getByRole('button', { name: 'First Club', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff')!).venue_id)).toBe(10);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.venue_id === 10);
   await page.getByRole('button', { name: 'Sign-In Club' }).click();
   await page.getByLabel('Sign-In Preference').selectOption('ask');
   await page.getByRole('button', { name: 'Save Preference' }).click();
@@ -927,14 +927,14 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await page.getByLabel('Club', { exact: true }).selectOption('20');
   await page.getByRole('button', { name: 'Open Club' }).click();
   await expect(page).toHaveURL(/\/commander\/dashboard$/);
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff')!).role)).toBe('floor');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.role === 'floor');
   await page.getByRole('button', { name: 'Sign-In Club' }).click();
   await page.getByLabel('Sign-In Preference').selectOption('10');
   await page.getByRole('button', { name: 'Save Preference' }).click();
   await expect(page).toHaveURL(/\/commander\/dashboard$/);
   await page.goto(origin + '/auth/sso');
   await expect(page).toHaveURL(/\/commander\/dashboard$/);
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff')!).venue_id)).toBe(10);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.venue_id === 10);
 });
 
 test('floor staff can open table details, edit the map, filter calls and inspect tablet pairing', async ({ page, dashboard }) => {
@@ -1341,6 +1341,58 @@ test('table context reaches the assignment, paired tablet and cash preview and e
   await expect(page.getByText('Open a game to add its table to the rotation.')).toBeVisible();
 });
 
+test('Free Rolls roster searches by name and preserves registration and check-in after reopening', async ({ page, dashboard }) => {
+  const event = { id: 'free-roll', name: 'Friday Free Roll', status: 'qualifying', qualification_type: 'cash_hours', qualification_threshold: 20 };
+  const attendance = { registered_at: null as string | null, checked_in_at: null as string | null };
+  await page.route('**/api/commander/freerolls?*', route => route.fulfill({ json: { success: true, data: { freerolls: [event] } } }));
+  await page.route('**/api/commander/freerolls/free-roll/qualifications', route => {
+    if (route.request().method() === 'PATCH') {
+      const payload = route.request().postDataJSON();
+      expect(payload.qualification_id).toBe('qualification-1');
+      if (payload.action === 'register') attendance.registered_at = '2026-12-10T12:00:00Z';
+      else {
+        expect(payload.action).toBe('check_in');
+        expect(attendance.registered_at).toBeTruthy();
+        attendance.checked_in_at = '2026-12-10T12:02:00Z';
+      }
+      return route.fulfill({ json: { success: true } });
+    }
+    return route.fulfill({ json: { success: true, data: { qualifications: [
+      { id: 'qualification-1', player_name: 'Jamie Lane', hours_logged: 22, is_qualified: true, attendance },
+      { id: 'qualification-2', player_name: 'Lee White', hours_logged: 4, is_qualified: false },
+    ] } } });
+  });
+  await dashboard.open('/commander/dashboard?card=tournaments');
+  await roomDialog(page, 'Tournaments & Events').getByRole('button', { name: 'Free Rolls', exact: true }).click();
+  const opener = page.getByRole('button', { name: /Friday Free Roll/ });
+  await opener.click();
+  const roster = page.getByRole('region', { name: 'Free Roll Roster' });
+  await roster.getByRole('searchbox').fill('jAmIe');
+  await expect(roster.getByText('Lee White')).toHaveCount(0);
+  await expect(roster.getByText('22 of 20 cash-game hours')).toBeVisible();
+  await roster.getByRole('button', { name: 'Register', exact: true }).click();
+  await roster.getByRole('button', { name: 'Check In', exact: true }).click();
+  await page.reload();
+  await opener.click();
+  await roster.getByRole('combobox').selectOption('Checked In');
+  await expect(roster.getByText('Jamie Lane')).toBeVisible();
+  await expect(roster.getByText('Lee White')).toHaveCount(0);
+});
+
+test('two Back presses restore a filtered subpage and its originating tool menu', async ({ page, dashboard }) => {
+  await dashboard.open('/commander/dashboard?card=tournaments');
+  const menu = roomDialog(page, 'Tournaments & Events');
+  await menu.getByRole('button', { name: 'Free Rolls', exact: true }).click();
+  await page.getByRole('button', { name: 'Leagues', exact: true }).click();
+  await expect(page).toHaveURL(/\/commander\/leagues$/);
+  const back = page.getByRole('button', { name: 'Go Back', exact: true }).first();
+  await back.click();
+  await expect(page).toHaveURL(/\/commander\/leagues\?tab=freerolls$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Free Rolls', exact: true })).toBeVisible();
+  await back.click();
+  await expect(menu).toBeVisible();
+});
+
 test('owner reviews test data and this device’s offline history in the selected club', async ({ dashboard, page }) => {
   await dashboard.open();
   let malformedReadiness = false;
@@ -1421,4 +1473,17 @@ test('members, CSV, tournaments and live tables honor the test data selector', a
   await page.getByLabel('Filter Test Data').selectOption('hide');
   await expect(page.getByText(/Regular Table/).first()).toBeVisible();
   await expect(page.getByText(/Fixture Table/)).toHaveCount(0);
+});
+
+test('cashier full-screen forms carry the satin surface on phone and desktop', async ({ page, dashboard }) => {
+  await dashboard.open();
+  await page.goto('/commander/cashier');
+  await page.getByRole('button', { name: 'Cash Game Buy-In Receipt', exact: true }).click();
+  const sheet = page.locator('.fixed.inset-0 > .w-full.h-full.overflow-y-auto');
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(sheet).toBeVisible();
+    await expect(sheet).toHaveCSS('background-image', /gradient/);
+    await expect(sheet).toHaveCSS('box-shadow', /inset/);
+  }
 });

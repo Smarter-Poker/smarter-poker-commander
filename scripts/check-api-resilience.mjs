@@ -83,6 +83,10 @@ async function visit(ctx, route, mode) {
     if (m.type() === 'error' && /TypeError|ReferenceError|is not a function|Cannot read|undefined is not|Minified React error/.test(m.text())) errors.push(m.text().split('\n')[0].slice(0, 160));
   });
   try {
+    if (mode === 'empty-array') {
+      await page.goto(ORIGIN + '/commander/dashboard?card=tournaments', { waitUntil: 'domcontentloaded' });
+      await page.getByRole('dialog', { name: 'Tournaments & Events' }).waitFor({ state: 'visible' });
+    }
     await page.goto(ORIGIN + concrete(route), { waitUntil: 'load', timeout: 45000 });
   } catch (e) {
     errors.push(`navigation: ${e.message.split('\n')[0]}`);
@@ -104,6 +108,24 @@ async function visit(ctx, route, mode) {
   if (mode === 'phone-width') {
     overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth).catch(() => 0);
     if (overflow > PHONE_TOLERANCE_PX && !phoneBaseline.includes(route)) errors.push(`scrolls sideways by ${overflow}px at phone width`);
+  }
+  if (mode === 'empty-array') {
+    try {
+      // An owner with no public club page receives a delayed reminder on the
+      // dashboard. It can appear while Playwright is checking the Back button.
+      if (route === '/commander/dashboard') {
+        const reminder = page.getByRole('dialog', { name: 'Create Your Club Page', exact: true });
+        await page.addLocatorHandler(reminder, async () => {
+          await reminder.getByRole('button', { name: 'Remind Me Later', exact: true }).click();
+        });
+      }
+      const back = page.getByRole('button', { name: 'Go Back', exact: true }).filter({ visible: true }).first();
+      await back.click({ timeout: 5000 });
+      await page.waitForURL(ORIGIN + '/commander/dashboard?card=tournaments', { timeout: 5000 });
+      await page.getByRole('dialog', { name: 'Tournaments & Events' }).waitFor({ state: 'visible', timeout: 5000 });
+    } catch (err) {
+      errors.push('Back did not restore the originating tool menu: ' + err.message.slice(0, 2400));
+    }
   }
   await page.close();
   const ok = errors.length === 0 && !crashed && (header > 0 || pinGate || signIn);

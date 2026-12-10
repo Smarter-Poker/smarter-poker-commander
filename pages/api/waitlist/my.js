@@ -1,3 +1,5 @@
+import { venueTimeZone } from '../../../src/lib/commander/businessDate';
+import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { deadlineElapsed } from '../../../src/lib/commander/waitlistDeadline';
 /**
  * Commander My Waitlists API - GET /api/commander/waitlist/my
@@ -71,6 +73,7 @@ export default async function handler(req, res) {
             name,
             city,
             state,
+            timezone,
             phone
           ),
           commander_games (
@@ -94,29 +97,33 @@ export default async function handler(req, res) {
 
       // Compute the LIVE 1-based position for each entry using normalized game_type & stakes
       const livePositions = {};
-      await Promise.all((entries || []).map(async (entry) => {
+      const activeEntries = (entries || []).filter(entry => !deadlineElapsed(entry));
+      await Promise.all(activeEntries.filter(entry => entry.status === 'waiting').map(async (entry) => {
         try {
           const { data: aheadRows, error: posErr } = await getSupabase()
             .from('commander_waitlist')
-            .select('id, stakes, status, hold_expires_at, call_expires_at')
+            .select('id, stakes, status, position, created_at, hold_expires_at')
             .eq('venue_id', entry.venue_id)
             .ilike('game_type', entry.game_type || '')
-            .in('status', ['waiting', 'called'])
-            .lte('created_at', entry.created_at);
+            .eq('status', 'waiting')
+            .order('position', { ascending: true }).order('created_at', { ascending: true });
           if (posErr) {
             console.warn('[App] Waitlist live position warning:', posErr?.message || posErr);
             return;
           }
           const targetStakes = normalizeStakes(entry.stakes);
-          const count = (aheadRows || []).filter(r => !deadlineElapsed(r) && normalizeStakes(r.stakes) === targetStakes).length;
-          if (count > 0) livePositions[entry.id] = count;
+          const queue = (aheadRows || []).filter(r => !deadlineElapsed(r) && normalizeStakes(r.stakes) === targetStakes);
+          const index = queue.findIndex(r => r.id === entry.id);
+          if (index >= 0) livePositions[entry.id] = index + 1;
         } catch (posErr) { console.warn('[App] Handled exception:', posErr?.message || posErr); }
       }));
 
       // Format response
-      const formattedEntries = (entries || []).filter(entry => !deadlineElapsed(entry)).map(entry => ({
+      const formattedEntries = activeEntries.map(entry => ({
         waitlist_entry: {
           id: entry.id,
+          status_token: signWaitlistSelfToken(entry.id),
+          venue_time_zone: venueTimeZone(entry.poker_venues),
           game_type: entry.game_type,
           stakes: entry.stakes,
           status: entry.status,
@@ -130,7 +137,7 @@ export default async function handler(req, res) {
         },
         venue: entry.poker_venues,
         game: entry.commander_games,
-        position: livePositions[entry.id] || entry.position,
+        position: livePositions[entry.id] ?? null,
         estimated_wait: entry.estimated_wait_minutes
       }));
 

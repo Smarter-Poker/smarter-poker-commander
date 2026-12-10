@@ -7,6 +7,7 @@
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -691,10 +692,10 @@ export default function TDResults() {
                         onRetry={() => { setLoading(true); fetchAll(); }}
                     >
                         <button
-                            onClick={() => navigateTo('')}
+                            onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
                             className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium"
                         >
-                            Back To Control Center
+                            Back
                         </button>
                     </LoadError>
                 </div>
@@ -1162,9 +1163,9 @@ export default function TDResults() {
                 {isCashier ? (
                 <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40 no-print">
                     <div className="flex items-center justify-center h-16 max-w-2xl mx-auto">
-                        <button onClick={() => router.push('/commander/cashier')}
+                        <button onClick={() => returnToPreviousPage(router, '/commander/cashier')}
                             className="min-h-[44px] px-6 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90">
-                            <DollarSign className="w-4 h-4" /> Back To Cashier
+                            <DollarSign className="w-4 h-4" /> Back
                         </button>
                     </div>
                 </nav>

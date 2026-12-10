@@ -277,6 +277,10 @@ test.describe('signed-in staff pages', () => {
           await expect(picker).toHaveCSS('box-shadow', /inset/);
           await picker.click();
           await expect(picker).toHaveAttribute('aria-expanded', 'true');
+          if (!FAKE) {
+            await expect(drawer.getByRole('button', { name: /\(current\)$/i })).toBeVisible();
+            await expect(drawer.getByText(/Loading Accounts/i)).toHaveCount(0);
+          }
           await page.screenshot({ path: shotFile(path + '-menu-' + width) });
           await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
           await expect(drawer).toBeHidden();
@@ -287,6 +291,11 @@ test.describe('signed-in staff pages', () => {
       if (await masthead.isVisible()) {
         await expect.soft(masthead, path).toHaveCSS('border-image-source', 'none');
         await expect.soft(masthead, path).toHaveCSS('box-shadow', /inset/);
+        const panel = page.locator('.cmd-panel:visible').first();
+        if (await panel.isVisible()) {
+          await expect.soft(panel, path).toHaveCSS('box-shadow', /inset/);
+          await expect.soft(panel, path).toHaveCSS('background-image', /gradient/);
+        }
         if (route === '/commander/members' || route === '/commander/membership-plans') {
           const members = route === '/commander/members';
           for (const width of [390, 1440]) {

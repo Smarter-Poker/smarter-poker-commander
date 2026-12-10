@@ -10,6 +10,7 @@
  * - Active dealer puck and name from dealer rotations
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { returnToPreviousPage } from '../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -319,10 +320,10 @@ export default function TableSeating() {
           <div className="flex gap-3">
             <button
               type="button"
-              onClick={() => router.push('/commander/tables')}
+              onClick={() => returnToPreviousPage(router, '/commander/tables')}
               className="min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] text-sm font-semibold"
             >
-              Back To Tables
+              Back
             </button>
             <button
               type="button"
@@ -367,8 +368,8 @@ export default function TableSeating() {
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => router.push('/commander/tables')}
-              aria-label="Back To Tables"
+              onClick={() => returnToPreviousPage(router, '/commander/tables')}
+              aria-label="Back"
               className="w-11 h-11 rounded-lg flex-shrink-0 flex items-center justify-center"
               style={{ background: '#132A42', border: '1px solid #2A4560' }}
             >

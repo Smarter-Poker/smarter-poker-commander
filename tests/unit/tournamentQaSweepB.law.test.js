@@ -135,8 +135,8 @@ describe('a bounty is only advertised where one is collected', () => {
   it('the tournament list and template launcher gate the bounty on bounty or PKO formats', () => {
     const page = read('pages/commander/tournaments/index.js');
     expect(page).toMatch(/t\.bounty_amount > 0 && isBountyFormat\(t\.tournament_type\)/);
-    expect(page).toMatch(/bounty_amount: !isBountyFormat\(tpl\.tournament_type\) \? null/);
-    const fn = extractFunction(page, 'isBountyFormat');
+    expect(read('pages/commander/tournament-settings.js')).toMatch(/bounty_amount: !isBountyFormat\(launchTemplate\.tournament_type\) \? null/);
+    const fn = extractFunction(read('src/lib/commander/tournamentFormat.js'), 'isBountyFormat');
     expect(fn('pko')).toBe(true);
     expect(fn('Bounty')).toBe(true);
     expect(fn('rebuy')).toBe(false);

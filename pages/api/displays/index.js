@@ -72,6 +72,8 @@ async function handleGet(req, res, staff) {
       .from('commander_table_displays')
       .select(`
         *,
+        assigned_event:commander_tournaments!commander_table_displays_clock_tournament_id_fkey(name),
+        reported_event:commander_tournaments!commander_table_displays_reported_tournament_id_fkey(name),
         commander_tables (
           id,
           table_number,
@@ -189,8 +191,7 @@ async function handlePost(req, res, staff) {
           display_mode: safeDisplayMode,
           rotation_screens: safeScreens,
           rotation_interval: safeInterval,
-          is_online: true,
-          last_heartbeat: new Date().toISOString()
+          // Existing heartbeat belongs to the physical screen.
         })
         .eq('id', existing.id)
         .select()
@@ -218,8 +219,8 @@ async function handlePost(req, res, staff) {
         display_mode: safeDisplayMode,
         rotation_screens: safeScreens,
         rotation_interval: safeInterval,
-        is_online: true,
-        last_heartbeat: new Date().toISOString()
+        is_online: false,
+        last_heartbeat: null
       })
       .select()
       .maybeSingle();

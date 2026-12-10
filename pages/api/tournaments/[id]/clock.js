@@ -642,9 +642,30 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       }
     }
 
+    let screenPreset;
+    if (include.includes('preset') && tournament.settings?.clock_preset_id) {
+      const { data, error } = await getSupabase().from('commander_clock_presets')
+        .select('id,theme,display_options').eq('venue_id', tournament.venue_id)
+        .eq('id', tournament.settings.clock_preset_id).maybeSingle();
+      if (error) console.warn('[clock] Could not load screen preset:', error.message);
+      if (data) {
+        // This endpoint is public. Only expose the selected TV's rendering options.
+        const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
+        screenPreset = {
+          id: data.id,
+          theme: pick(data.theme, ['background','text','accent','blinds','headerBg']),
+          display_options: pick(data.display_options, ['show_prize_pool','show_payouts','show_icm','show_chip_chop','show_chip_colors','show_next_round','show_schedule_preview','show_seating','screen_cycle_enabled','screen_cycle_interval','sound_level_change','sound_break','sound_final_table','voice_announcements','burn_in_prevention','sound_pack','logo_url','background_image_url']),
+        };
+        if (Array.isArray(data.display_options?.chip_denominations)) {
+          screenPreset.display_options.chip_denominations = data.display_options.chip_denominations.map(chip => pick(chip, ['value','color','label']));
+        }
+      }
+    }
+
     return res.status(200).json({
       success: true,
       data: {
+        preset: screenPreset,
         server_now: new Date(serverNowMs).toISOString(),
         server_now_ms: serverNowMs,
         is_bba: isBba,

@@ -9,6 +9,7 @@ import { guardWriteStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../../../src/lib/commander/audit';
+import { matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/lib/commander/tournamentTicket';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 
@@ -110,7 +111,7 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, _g, tournament)) return;
 
 
-      const { chips } = req.body || {};
+      const { chips, expected_chips } = req.body || {};
       // 2026-07-28 audit fix: `chips === undefined || chips < 0` let non-numeric
       // values through - "abc" < 0 is false - and the raw value was written to
       // current_chips, which feeds the ICM equity calculation, i.e. money.
@@ -124,7 +125,7 @@ export default async function handler(req, res) {
 
       const { data: entry, error: entryErr } = await getSupabase()
         .from('commander_tournament_entries')
-        .select('id, player_name, current_chips, status, metadata')
+        .select('id, player_name, current_chips, status, table_number, seat_number, metadata')
         .eq('id', entryId)
         .eq('tournament_id', tournamentId)
         .maybeSingle();
@@ -134,6 +135,7 @@ export default async function handler(req, res) {
       }
       if (!entry) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
 
+      if (expected_chips !== undefined && expected_chips !== (entry.current_chips ?? null)) return rejectChangedEntry(res);
       const previousChips = entry.current_chips || 0;
       const delta = parsedChips - previousChips;
       const correctedAt = new Date().toISOString();
@@ -164,7 +166,7 @@ export default async function handler(req, res) {
       };
       const chipCorrections = [...priorCorrections, correction].slice(-MAX_CHIP_CORRECTIONS);
 
-      const { data: updated, error: uErr } = await getSupabase()
+      let write = getSupabase()
         .from('commander_tournament_entries')
         .update({
           current_chips: parsedChips,
@@ -176,9 +178,9 @@ export default async function handler(req, res) {
             chip_corrections: chipCorrections
           }
         })
-        .eq('id', entryId)
-        .select()
-        .maybeSingle();
+        .eq('id', entryId).eq('tournament_id', tournamentId);
+      write = entry.current_chips == null ? write.is('current_chips', null) : write.eq('current_chips', entry.current_chips);
+      const { data: updated, error: uErr } = await matchEntrySnapshot(write, entry).select('id').maybeSingle();
 
       if (uErr) {
         console.error('[tournaments/entries/chips] chip write failed', {
@@ -186,6 +188,8 @@ export default async function handler(req, res) {
         });
         return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Update Chips' } });
       }
+
+      if (!updated) return rejectChangedEntry(res);
 
       // Audit log. Written AFTER the successful write so the log never records a
       // correction that did not happen. A logging failure is swallowed inside

@@ -29,13 +29,7 @@ import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles
 import { tournamentStartLabel } from '../../../src/lib/commander/tournamentSchedule';
 const TournamentScheduleDialog = dynamic(() => import('../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 
-// 2026-12-07 QA sweep: only a bounty or PKO event carves a bounty out of the
-// buy-in (bountyPortionPerEntry in payout.js). A rebuy event launched with a
-// "$25 Bounty" showed it on its card but never collected or paid it.
-export function isBountyFormat(type) {
-  const t = String(type || '').toLowerCase();
-  return t === 'bounty' || t === 'pko';
-}
+import { isBountyFormat } from '../../../src/lib/commander/tournamentFormat';
 
 const UnfinishedEventsBanner = dynamic(() => import('../../../src/components/commander/tournaments/UnfinishedEventsBanner'), { ssr: false });
 const CopyDayModal = dynamic(() => import('../../../src/components/commander/tournaments/CopyDayModal'), { ssr: false });
@@ -56,7 +50,7 @@ const STATUS_CONFIG = {
 
 const ACTIVE_STATUSES = ['running', 'paused', 'break', 'hand_for_hand', 'final_table'];
 const UPCOMING_STATUSES = ['scheduled', 'registration', 'registering'];
-const COMPLETED_STATUSES = ['completed', 'cancelled'];
+const COMPLETED_STATUSES = ['completed'];
 
 const FILTER_OPTIONS = [
   { value: 'current_future', label: 'Current & Future' },
@@ -164,7 +158,6 @@ export default function CommanderTournamentsPage() {
   // Set after mount so the server and first client render agree.
   const [bannerNow, setBannerNow] = useState(0);
   useEffect(() => { setBannerNow(Date.now()); }, [tournaments]);
-  const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -187,23 +180,6 @@ export default function CommanderTournamentsPage() {
   const [cloneInterval, setCloneInterval] = useState(7);
   const [cloning, setCloning] = useState(false);
 
-  // Quick-Launch From Venue Template modal state (P1-01)
-  const [templateModalOpen, setTemplateModalOpen] = useState(false);
-  const [selectedTplId, setSelectedTplId] = useState('');
-  const [tplLaunchForm, setTplLaunchForm] = useState({
-    name: '',
-    scheduled_start: '',
-    buyin_amount: '0',
-    buyin_fee: '0',
-    bounty_amount: '',
-    is_multi_day: false,
-    total_days: '2',
-    day_number: '1',
-    flight_label: '',
-    parent_tournament_id: '',
-    bag_and_tag_level: '',
-  });
-  const [launchingTpl, setLaunchingTpl] = useState(false);
   const [savingTplId, setSavingTplId] = useState(null);
 
   // Toast state + auto-dismiss
@@ -214,7 +190,30 @@ export default function CommanderTournamentsPage() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  useEffect(() => { setPage(1); }, [filter, formatFilter, searchQuery]);
+  // Keep list state on this specific history entry. Returning from an event
+  // restores the staff member's search and page, while a new visit starts fresh.
+  const [listRestored, setListRestored] = useState(false);
+  useEffect(() => {
+    let view;
+    try {
+      view = JSON.parse(sessionStorage.getItem('commander_tournament_list_' + window.history.state?.key));
+    } catch { /* Storage may be disabled. */ }
+    if (view) {
+      setFilter(view.filter);
+      setTestData(['hide', 'only'].includes(view.testData) ? view.testData : 'all');
+      setFormatFilter(view.formatFilter);
+      setSearchQuery(view.searchQuery);
+      setPage(view.page);
+    }
+    setListRestored(true);
+  }, []);
+  useEffect(() => {
+    if (listRestored && router.pathname === '/commander/tournaments') {
+      try {
+        sessionStorage.setItem('commander_tournament_list_' + window.history.state?.key, JSON.stringify({ filter, testData, formatFilter, searchQuery, page }));
+      } catch { /* The list remains usable with storage disabled. */ }
+    }
+  }, [listRestored, router.pathname, filter, testData, formatFilter, searchQuery, page]);
 
   /* ─── Init staff session ─── */
   useEffect(() => {
@@ -260,27 +259,12 @@ export default function CommanderTournamentsPage() {
     }
   }, [venueId, testData]);
 
-  /* ─── Fetch saved venue templates ─── */
-  const fetchTemplates = useCallback(async (signal = undefined) => {
-    if (!venueId) return;
-    try {
-      const res = await commanderFetch(`/api/commander/tournaments/templates?venue_id=${encodeURIComponent(venueId)}`, signal ? { signal } : {});
-      const json = await readJson(res);
-      if (!apiFailed(res, json)) {
-        setTemplates(asArray(apiData(json).templates));
-      }
-    } catch (err) {
-      if (err?.name !== 'AbortError') console.warn('Fetch templates:', err);
-    }
-  }, [venueId]);
-
   useEffect(() => {
     if (!venueId) return;
     const c = new AbortController();
     fetchTournaments(false, c.signal);
-    fetchTemplates(c.signal);
     return () => c.abort();
-  }, [venueId, fetchTournaments, fetchTemplates]);
+  }, [venueId, fetchTournaments]);
 
   /* ─── Real-time sync (never pass entity string as signal/boolean!) ─── */
   useCommanderSync(venueId, () => { fetchTournaments(false); }, { entities: ['tournaments'] });
@@ -302,11 +286,6 @@ export default function CommanderTournamentsPage() {
   );
   const cancelledTournaments = useMemo(
     () => tournaments.filter(t => t.status === 'cancelled'),
-    [tournaments]
-  );
-
-  const multiDayParentCandidates = useMemo(
-    () => tournaments.filter(t => !COMPLETED_STATUSES.includes(t.status)),
     [tournaments]
   );
 
@@ -413,126 +392,12 @@ export default function CommanderTournamentsPage() {
         setToast({ type: 'error', text: extractError(json, 'Failed To Save Template.') });
       } else {
         setToast({ type: 'success', text: `Saved "${t.name || 'Tournament'}" As A Venue Template.` });
-        fetchTemplates();
       }
     } catch (err) {
       console.warn('Save template error:', err);
       setToast({ type: 'error', text: 'Failed To Save Template.' });
     } finally {
       setSavingTplId(null);
-    }
-  };
-
-  /* ─── Launch from saved venue template modal ─── */
-  const hydrateLaunchFromTemplate = (tpl) => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    tomorrow.setHours(19, 0, 0, 0);
-    setSelectedTplId(tpl?.id || '');
-    setTplLaunchForm({
-      name: tpl?.name?.replace(/\s+Template$/i, '') || '',
-      scheduled_start: toDateTimeLocalValue(tomorrow),
-      buyin_amount: String(tpl?.buyin_amount ?? 0),
-      buyin_fee: String(tpl?.buyin_fee ?? 0),
-      bounty_amount: tpl?.bounty_amount != null ? String(tpl.bounty_amount) : '',
-      is_multi_day: false,
-      total_days: '2',
-      day_number: '1',
-      flight_label: '',
-      parent_tournament_id: '',
-      bag_and_tag_level: '',
-    });
-  };
-
-  const openTemplateLauncher = () => {
-    if (templates.length > 0) {
-      hydrateLaunchFromTemplate(templates[0]);
-    } else {
-      hydrateLaunchFromTemplate(null);
-    }
-    setTemplateModalOpen(true);
-  };
-
-  const submitTemplateLaunch = async () => {
-    const tpl = templates.find(x => x.id === selectedTplId);
-    if (!tpl) {
-      setToast({ type: 'error', text: 'Select A Venue Template First.' });
-      return;
-    }
-    if (!tplLaunchForm.name.trim() || !tplLaunchForm.scheduled_start) {
-      setToast({ type: 'error', text: 'Event Name And Start Date/Time Are Required.' });
-      return;
-    }
-    const startDate = new Date(tplLaunchForm.scheduled_start);
-    if (Number.isNaN(startDate.getTime())) {
-      setToast({ type: 'error', text: 'Enter A Valid Start Date And Time.' });
-      return;
-    }
-    const buyinNum = Number(tplLaunchForm.buyin_amount);
-    const feeNum = Number(tplLaunchForm.buyin_fee);
-    if (!Number.isFinite(buyinNum) || buyinNum < 0 || !Number.isFinite(feeNum) || feeNum < 0) {
-      setToast({ type: 'error', text: 'Buy-In And Fee Must Be Zero Or Greater.' });
-      return;
-    }
-
-    setLaunchingTpl(true);
-    try {
-      const payload = {
-        venue_id: venueId,
-        name: tplLaunchForm.name.trim(),
-        tournament_type: tpl.tournament_type || 'freezeout',
-        buyin_amount: buyinNum,
-        buyin_fee: feeNum,
-        starting_chips: tpl.starting_chips || 15000,
-        scheduled_start: startDate.toISOString(),
-        blind_structure: tpl.blind_structure,
-        break_schedule: tpl.break_schedule || [],
-        payout_structure: tpl.payout_structure || [],
-        late_registration_levels: tpl.late_registration_levels ?? 6,
-        allows_rebuys: Boolean(tpl.allows_rebuys),
-        rebuy_amount: tpl.rebuy_amount ?? null,
-        rebuy_chips: tpl.rebuy_chips ?? null,
-        max_rebuys: tpl.max_rebuys ?? null,
-        rebuy_end_level: tpl.rebuy_end_level ?? null,
-        allows_addon: Boolean(tpl.allows_addon),
-        addon_amount: tpl.addon_amount ?? null,
-        addon_chips: tpl.addon_chips ?? null,
-        max_entries: tpl.max_entries ?? null,
-        bounty_amount: !isBountyFormat(tpl.tournament_type) ? null : (tplLaunchForm.bounty_amount !== '' ? Number(tplLaunchForm.bounty_amount) : (tpl.bounty_amount ?? null)),
-        leaderboard_id: tpl.leaderboard_id ?? null,
-        is_multi_day: tplLaunchForm.is_multi_day,
-        total_days: tplLaunchForm.is_multi_day ? Math.max(2, Number(tplLaunchForm.total_days) || 2) : 1,
-        day_number: tplLaunchForm.is_multi_day ? Math.max(1, Number(tplLaunchForm.day_number) || 1) : 1,
-        flight_label: tplLaunchForm.is_multi_day && tplLaunchForm.flight_label.trim() ? tplLaunchForm.flight_label.trim() : null,
-        parent_tournament_id: tplLaunchForm.is_multi_day && tplLaunchForm.parent_tournament_id ? tplLaunchForm.parent_tournament_id : null,
-        bag_and_tag_level: tplLaunchForm.is_multi_day && tplLaunchForm.bag_and_tag_level ? Number(tplLaunchForm.bag_and_tag_level) : null,
-        settings: tpl.settings || {},
-        broadcast_to_smarter: true,
-      };
-      const res = await commanderFetch('/api/commander/tournaments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        setToast({ type: 'error', text: extractError(json, 'Failed To Launch Tournament.') });
-        return;
-      }
-      const created = apiData(json).tournament;
-      broadcastChange('tournaments');
-      setTemplateModalOpen(false);
-      setToast({ type: 'success', text: `"${tplLaunchForm.name.trim()}" Created.` });
-      if (created?.id) {
-        router.push(`/commander/td/${created.id}`);
-      } else {
-        fetchTournaments(true);
-      }
-    } catch (err) {
-      console.warn('Launch from template error:', err);
-      setToast({ type: 'error', text: 'Failed To Launch Tournament.' });
-    } finally {
-      setLaunchingTpl(false);
     }
   };
 
@@ -569,7 +434,7 @@ export default function CommanderTournamentsPage() {
               <RefreshCw size={16} style={{ animation: refreshing ? 'spin 1s linear infinite' : 'none' }} />
             </button>
             <button
-              onClick={openTemplateLauncher}
+              onClick={() => router.push('/commander/tournament-settings')}
               style={{ padding: '8px 14px', borderRadius: 10, background: '#132A42', border: '1px solid #2A4560', color: '#86DAFF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
             >
               <Sparkles size={15} /> From Template
@@ -675,13 +540,13 @@ export default function CommanderTournamentsPage() {
               <input
                 type="text"
                 value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
+                onChange={e => { setSearchQuery(e.target.value); setPage(1); }}
                 placeholder="Search Tournaments By Name, Flight, Or Format..."
                 style={{ ...S.input, paddingLeft: 38, paddingRight: searchQuery ? 36 : 14 }}
               />
               {searchQuery && (
                 <button
-                  onClick={() => setSearchQuery('')}
+                  onClick={() => { setSearchQuery(''); setPage(1); }}
                   aria-label="Clear Search"
                   style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#93A9C0', cursor: 'pointer', padding: 4 }}
                 >
@@ -753,10 +618,16 @@ export default function CommanderTournamentsPage() {
               <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
                 {(searchQuery.trim() || formatFilter !== 'all') && (
                   <button
-                    onClick={() => { setSearchQuery(''); setFormatFilter('all'); }}
+                    onClick={() => { setSearchQuery(''); setFormatFilter('all'); setFilter('all'); setPage(1); }}
                     style={{ padding: '10px 20px', borderRadius: 10, background: '#2A4560', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
                   >
                     Clear Filters
+                  </button>
+                )}
+                {filter === 'current_future' && !searchQuery.trim() && formatFilter === 'all' && completedTournaments.length > 0 && (
+                  <button onClick={() => { setFilter('completed'); setPage(1); }}
+                    style={{ padding: '10px 20px', borderRadius: 10, color: '#F2F7FF', background: '#132A42', cursor: 'pointer' }}>
+                    View Completed
                   </button>
                 )}
                 <button
@@ -844,16 +715,16 @@ export default function CommanderTournamentsPage() {
                           role="button"
                           tabIndex={0}
                           title="Tournament Director"
-                          aria-label="Open Tournament Director"
+                          aria-label={`Open ${t.name || 'Tournament'} In Director`}
                           onClick={e => { e.stopPropagation(); router.push(`/commander/td/${t.id}`); }}
                           onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); router.push(`/commander/td/${t.id}`); } }}
                           style={{
-                            width: 34, height: 34, borderRadius: 9, background: 'rgba(34, 211, 238,0.14)',
+                            padding: '0 8px', minHeight: 36, gap: 4, borderRadius: 9, background: 'rgba(34, 211, 238,0.14)',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                             cursor: 'pointer', flexShrink: 0
                           }}
                         >
-                          <Sliders size={15} style={{ color: '#22D3EE' }} />
+                          <Sliders size={15} style={{ color: '#22D3EE' }} /> Open In Director
                         </span>
                         <span
                           role="button"
@@ -960,203 +831,6 @@ export default function CommanderTournamentsPage() {
         }}
         venueId={venueId}
       />
-
-      {/* ── Launch From Venue Template Modal (P1-01) ── */}
-      {templateModalOpen && (
-        <div
-          style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
-          onClick={() => !launchingTpl && setTemplateModalOpen(false)}
-        >
-          <div style={{ ...S.panel, width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto', padding: 20 }} onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: 'rgba(34,211,238,0.14)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Sparkles size={17} style={{ color: '#22D3EE' }} />
-                </div>
-                <h2 style={{ fontSize: 16, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>Launch From Venue Template</h2>
-              </div>
-              <button
-                onClick={() => !launchingTpl && setTemplateModalOpen(false)}
-                aria-label="Close Template Launcher"
-                style={{ width: 34, height: 34, borderRadius: 9, background: '#2A4560', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-              >
-                <X size={16} style={{ color: '#BDD0E2' }} />
-              </button>
-            </div>
-
-            {templates.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '24px 12px' }}>
-                <p style={{ fontSize: 14, color: '#BDD0E2', marginBottom: 12 }}>No Saved Venue Templates Yet.</p>
-                <p style={{ fontSize: 12, color: '#9FB3C8', marginBottom: 16 }}>
-                  Save Any Tournament With The Bookmark Button Or Create Templates In Tournament Settings.
-                </p>
-                <button
-                  onClick={() => { setTemplateModalOpen(false); router.push('/commander/tournament-settings'); }}
-                  style={{ padding: '10px 18px', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
-                >
-                  Open Template Manager
-                </button>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div>
-                  <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>Saved Venue Template</label>
-                  <select
-                    value={selectedTplId}
-                    onChange={e => {
-                      const next = templates.find(x => x.id === e.target.value);
-                      hydrateLaunchFromTemplate(next);
-                    }}
-                    style={S.input}
-                  >
-                    {templates.map(tpl => (
-                      <option key={tpl.id} value={tpl.id}>
-                        {tpl.name} ({Number(tpl.buyin_amount) === 0 ? 'Freeroll' : `$${tpl.buyin_amount}+$${tpl.buyin_fee || 0}`})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>Tournament Name</label>
-                  <input
-                    type="text"
-                    value={tplLaunchForm.name}
-                    onChange={e => setTplLaunchForm(f => ({ ...f, name: e.target.value }))}
-                    placeholder="Friday Night Freezeout"
-                    style={S.input}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>Start Date And Time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</label>
-                  <input
-                    type="datetime-local"
-                    value={tplLaunchForm.scheduled_start}
-                    onChange={e => setTplLaunchForm(f => ({ ...f, scheduled_start: e.target.value }))}
-                    style={{ ...S.input, colorScheme: 'dark' }}
-                  />
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-                  <div>
-                    <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>Buy-In ($)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={tplLaunchForm.buyin_amount}
-                      onChange={e => setTplLaunchForm(f => ({ ...f, buyin_amount: e.target.value }))}
-                      style={S.input}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>House Fee ($)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={tplLaunchForm.buyin_fee}
-                      onChange={e => setTplLaunchForm(f => ({ ...f, buyin_fee: e.target.value }))}
-                      style={S.input}
-                    />
-                  </div>
-                  {isBountyFormat(templates.find(x => x.id === selectedTplId)?.tournament_type) && <div>
-                    <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>Bounty ($)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={tplLaunchForm.bounty_amount}
-                      onChange={e => setTplLaunchForm(f => ({ ...f, bounty_amount: e.target.value }))}
-                      placeholder="0"
-                      style={S.input}
-                    />
-                  </div>}
-                </div>
-
-                {/* Multi-Flight / Multi-Day Series Linking */}
-                <div style={{ padding: 12, borderRadius: 10, background: '#0D192E', border: '1px solid #2A4560' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}>
-                    <input
-                      type="checkbox"
-                      checked={tplLaunchForm.is_multi_day}
-                      onChange={e => setTplLaunchForm(f => ({ ...f, is_multi_day: e.target.checked }))}
-                      style={{ accentColor: '#1981EC' }}
-                    />
-                    Multi-Day / Multi-Flight Series Event
-                  </label>
-                  {tplLaunchForm.is_multi_day && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-                        <div>
-                          <label style={{ ...S.label, display: 'block', marginBottom: 4 }}>Flight Label</label>
-                          <input
-                            type="text"
-                            value={tplLaunchForm.flight_label}
-                            onChange={e => setTplLaunchForm(f => ({ ...f, flight_label: e.target.value }))}
-                            placeholder="Day 1A"
-                            style={S.input}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ ...S.label, display: 'block', marginBottom: 4 }}>Day Number</label>
-                          <input
-                            type="number"
-                            min="1"
-                            value={tplLaunchForm.day_number}
-                            onChange={e => setTplLaunchForm(f => ({ ...f, day_number: e.target.value }))}
-                            style={S.input}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ ...S.label, display: 'block', marginBottom: 4 }}>Bag Level</label>
-                          <input
-                            type="number"
-                            min="1"
-                            value={tplLaunchForm.bag_and_tag_level}
-                            onChange={e => setTplLaunchForm(f => ({ ...f, bag_and_tag_level: e.target.value }))}
-                            placeholder="14"
-                            style={S.input}
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label style={{ ...S.label, display: 'block', marginBottom: 4 }}>Link Flight To Day 2 Parent Event</label>
-                        <select
-                          value={tplLaunchForm.parent_tournament_id}
-                          onChange={e => setTplLaunchForm(f => ({ ...f, parent_tournament_id: e.target.value }))}
-                          style={S.input}
-                        >
-                          <option value="">Standalone Multi-Day Event</option>
-                          {multiDayParentCandidates.map(cand => (
-                            <option key={cand.id} value={cand.id}>{cand.name}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
-                  <button
-                    onClick={() => setTemplateModalOpen(false)}
-                    disabled={launchingTpl}
-                    style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#2A4560', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={submitTemplateLaunch}
-                    disabled={launchingTpl}
-                    style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: launchingTpl ? 0.6 : 1 }}
-                  >
-                    {launchingTpl ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> : <Play size={15} />}
-                    {launchingTpl ? 'Launching...' : 'Launch Tournament'}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
 
       {copyDayOpen && (
         <CopyDayModal

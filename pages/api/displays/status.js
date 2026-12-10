@@ -49,7 +49,7 @@ export default async function handler(req, res) {
           const tabletsOnly = req.query.kind === 'paired_tablets';
           let query = getSupabase()
               .from('commander_table_displays')
-              .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, last_heartbeat')
+              .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, last_heartbeat, clock_tournament_id, reported_screen, reported_tournament_id, reported_at')
               .eq('venue_id', resolvedVenueId)
               .order('last_heartbeat', { ascending: false });
           // Limit the registry to the current issuance version and unexpired credentials.

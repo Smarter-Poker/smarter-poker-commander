@@ -1,0 +1,149 @@
+import { expect, test, type BrowserContext } from '@playwright/test';
+
+const event = { id: 'td-fixture', name: 'Floor Rehearsal', status: 'running', venue_id: 990001 };
+const ticketId = 'aabbee11-2222-4444-8888-333333333333';
+const base = `/commander/td/${event.id}`;
+
+async function room(context: BrowserContext, baseURL?: string, initialStatus = 'running', loseFirstReply = false) {
+  const origin = new URL(baseURL!).origin;
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) throw new Error('Local browser rehearsal only');
+  const entry = { entry_id: ticketId, user_id: null, player_name: 'Sam Flooor', status: 'active', table_number: 1, seat_number: 4, current_chips: 25000 };
+  const submissions: string[] = [];
+  await context.addInitScript(() => {
+    const now = Date.now();
+    localStorage.setItem('commander_staff', JSON.stringify({ id: 'fixture', venue_id: 990001, role: 'owner', auth_type: 'pin', pin_verified: true, sig: 'fixture-only', session_ts: now, expires_at: new Date(now + 864e5).toISOString() }));
+    localStorage.setItem('commander_subscription', JSON.stringify({venue_id: 990001, tier:'enterprise', status:'active'}));
+    localStorage.setItem('commander_venue', JSON.stringify({id:990001,name:'Rehearsal Room',timezone:'America/Chicago'}));
+    localStorage.setItem('commander_td_auto_print_ticket', 'false');
+  });
+  await context.routeWebSocket('**/*', ws => ws.close());
+  await context.route('**/*', async route => {
+    const req = route.request();
+    const u = new URL(req.url());
+    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, PUT, OPTIONS' };
+    if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
+    if (u.pathname.startsWith('/api/')) {
+      let data: unknown = {};
+      if (u.pathname.endsWith('/floor-view')) {
+        const tables = [1,2,3].map(n => ({table_number:n, max_seats:9, available_seats: n===entry.table_number ? 8:9, players:n===entry.table_number ? [entry]:[]}));
+        data = { tournament:event, stats:{}, tables, entries:[entry] };
+      } else if (u.pathname.endsWith('/chips')) {
+        const body = req.postDataJSON();
+        expect(body.expected_chips).toBe(entry.current_chips);
+        entry.current_chips = body.chips;
+        data = {current_chips:entry.current_chips};
+      } else if (u.pathname.endsWith('/ticket')) {
+        const body = req.postDataJSON();
+        expect(body.expected_name).toBe(entry.player_name);
+        data = {from:entry.player_name,to:body.ticket_name};
+        entry.player_name = body.ticket_name;
+      } else if (u.pathname.endsWith('/move-player')) {
+        const body = req.postDataJSON();
+        if (body.expected_seat.table !== entry.table_number || body.expected_seat.seat !== entry.seat_number) {
+          return route.fulfill({status:409,headers,json:{success:false,error:{code:'ENTRY_CHANGED',message:'Entry changed. Reopen the player.'}}});
+        }
+        data = { move:{from_table:entry.table_number,from_seat:entry.seat_number,to_table:body.to_table,to_seat:body.to_seat} };
+        entry.table_number = body.to_table;
+        entry.seat_number = body.to_seat;
+      } else if (u.pathname.endsWith('/register') && req.method() === 'POST') {
+        const id = req.postDataJSON().registration_id;
+        expect(id).toMatch(/^[a-f0-9-]{36}$/);
+        const duplicate = submissions.includes(id);
+        submissions.push(id);
+        if (loseFirstReply && submissions.length === 1) return route.abort('connectionreset');
+        if (duplicate) return route.fulfill({status:409,headers,json:{success:false,error:{code:'TICKET_ALREADY_SUBMITTED',message:'Review The Player Roster And Cage Payment'}}});
+        data = {entry:{id}};
+      } else if (u.pathname.endsWith('/tournaments')) data = {tournaments:[{...event,status:initialStatus}]};
+      else if (u.pathname.endsWith('/settings')) data = {security_gate_enabled:false};
+      return route.fulfill({headers,json:{success:true,data}});
+    }
+    if (u.pathname.startsWith('/rest/v1/')) return route.fulfill({headers,json:[]});
+    if (u.origin !== origin) return route.abort();
+    return route.continue();
+  });
+  return { entry, submissions };
+}
+
+test.use({serviceWorkers:'block',video:'off'});
+for (const viewport of [{width:393,height:430},{width:768,height:620}]) {
+  test(`floor ticket correction and seat move survive refresh at ${viewport.width}px`, async ({page,context,baseURL}) => {
+    const {entry} = await room(context,baseURL);
+    // Short visual viewport represents the space remaining above the keyboard.
+    await page.setViewportSize(viewport);
+    await page.goto(`${base}/players`);
+    await page.getByPlaceholder('Search Players Or Ticket Number').fill('AABBEE11');
+    await page.getByRole('button',{name:/Sam Flooor/}).click();
+    await page.getByRole('button',{name:'Correct Ticket Name'}).click();
+    await page.getByLabel('Ticket Name', { exact:true }).fill('Sam Floor');
+    await page.getByRole('button',{name:'Confirm Ticket Correction'}).click();
+    await page.getByRole('button',{name:/Sam Floor/}).click();
+    await page.getByRole('button',{name:'Move Player'}).click();
+    await expect(page.getByText(/Floor Rehearsal · Ticket AABBEE11/)).toBeVisible();
+    await page.getByRole('button',{name:/T2 \(/}).click();
+    await page.getByRole('button',{name:'3 Open'}).click();
+    await expect(page.getByText('Table 1, Seat 4 → Table 2, Seat 3')).toBeVisible();
+    await page.getByRole('button',{name:'Confirm Move'}).click();
+    await expect.poll(()=>[entry.table_number,entry.seat_number]).toEqual([2,3]);
+    await page.reload();
+    await page.getByRole('button',{name:/Sam Floor/}).click();
+    await expect(page.getByText(/Table 2 Seat 3/).last()).toBeVisible();
+    await page.getByRole('button',{name:'Move Player'}).click();
+    await page.getByRole('button',{name:/T1 \(/}).click();
+    await page.getByRole('button',{name:'2 Open'}).click();
+    entry.table_number = 3; entry.seat_number = 5;
+    await page.getByRole('button',{name:'Confirm Move'}).click();
+    await expect(page.getByText('Entry changed. Reopen the player.')).toBeVisible();
+    await page.getByRole('button',{name:/Sam Floor/}).click();
+    await expect(page.getByText(/Table 3 Seat 5/).last()).toBeVisible();
+    await page.getByRole('button',{name:'Update Chips'}).click();
+    await page.getByPlaceholder('Enter Chip Count').fill('24875');
+    await expect(page.getByText(/25,000 → 24,875 Chips/)).toBeVisible();
+    await page.getByRole('button',{name:'Save',exact:true}).click();
+    await expect.poll(()=>entry.current_chips).toBe(24875);
+  });
+}
+
+test('double activation registers one walk-in ticket', async ({page,context,baseURL}) => {
+  const state = await room(context,baseURL);
+  await page.goto(`${base}/register`);
+  await page.getByPlaceholder(/Scan Member Card Or Search/).fill('Alex Floor');
+  await page.getByRole('button',{name:/Register "Alex Floor" As A Walk-In/}).click();
+  const button = page.getByRole('button',{name:'Register Player',exact:true});
+  await button.evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); });
+  await expect(page.getByText(/Alex Floor · Ticket/)).toBeVisible();
+  expect(state.submissions.length).toBe(1);
+});
+
+test('the event, archive filter and search survive a Director round trip', async ({page, context, baseURL}) => {
+  await room(context, baseURL, 'completed');
+  await page.goto('/commander/tournaments');
+  await expect(page.getByRole('heading',{name:'No Active Or Upcoming Tournaments'})).toBeVisible();
+  await page.getByRole('button',{name:'View Completed'}).click();
+  const search = page.getByPlaceholder(/Search Tournaments By Name/);
+  await search.fill('unmatched');
+  await page.getByRole('button',{name:'Clear Filters'}).click();
+  await page.getByRole('button',{name:'Completed',exact:true}).click();
+  await search.fill('Rehearsal');
+  await page.getByRole('button',{name:'Open Floor Rehearsal In Director',exact:true}).click();
+  await expect(page).toHaveURL(new RegExp(base + '$'));
+  await page.getByRole('button',{name:'Go Back',exact:true}).first().click();
+  await expect(search).toHaveValue('Rehearsal');
+  await expect(page.getByRole('button',{name:'Open Floor Rehearsal In Director',exact:true})).toBeVisible();
+});
+
+test('a lost registration response reuses the ticket after reload', async ({page,context,baseURL}) => {
+  const state = await room(context,baseURL,'running',true);
+  await page.goto(`${base}/register`);
+  async function submit() {
+    await page.getByPlaceholder(/Scan Member Card Or Search/).fill('Alex Floor');
+    await page.getByRole('button',{name:/Register "Alex Floor" As A Walk-In/}).click();
+    await page.getByRole('button',{name:'Register Player',exact:true}).click();
+  }
+  await submit();
+  await expect(page.getByText(/Response Unavailable/)).toBeVisible();
+  await page.reload();
+  await submit();
+  await expect(page.getByText(/Review The Player Roster And Cage Payment/)).toBeVisible();
+  expect(state.submissions).toHaveLength(2);
+  expect(new Set(state.submissions).size).toBe(1);
+});
