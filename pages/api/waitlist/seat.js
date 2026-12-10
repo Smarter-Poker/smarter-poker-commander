@@ -12,7 +12,7 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isSamePlayer, findSeatedElsewhere } from '../../../src/lib/commander/playerIdentity';
-import { releaseTableSeat, releaseGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
+import { seatWaitlistAtomic } from '../../../src/lib/commander/seatWaitlistAtomic';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -272,185 +272,53 @@ export default async function handler(req, res) {
             }
           });
         }
-        const freed = await releaseTableSeat(getSupabase(), {
-          venueId: entry.venue_id, tableNumber: alreadySeated.table_number, seatNumber: alreadySeated.seat_number,
-        });
-        const freedGame = await releaseGameSeatForTableSeat(getSupabase(), {
-          venueId: entry.venue_id, tableNumber: alreadySeated.table_number, seatNumber: alreadySeated.seat_number,
-        });
-        if (freed?.error || freedGame?.error) {
-          console.warn('Waitlist seat old-seat release error:', (freed?.error || freedGame?.error)?.message);
-          return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Failed To Free The Old Seat' } });
-        }
       }
 
-      const now = new Date().toISOString();
-
-      // 6. Write seat to commander_seats FIRST (so if DB write fails, waitlist entry is preserved)
-      const { error: seatUpsertErr } = await getSupabase()
-        .from('commander_seats')
-        .upsert({
-          game_id: gameId,
-          seat_number: seatNum,
-          status: 'occupied',
-          player_name: entry.player_name || 'Player',
-          player_id: entry.player_id || null,
-          buyin_amount: buyin_amount || null,
-          seated_at: now
-        }, { onConflict: 'game_id,seat_number' });
-
-      if (seatUpsertErr) {
-        console.warn('Waitlist seat commander_seats upsert error:', seatUpsertErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'SEAT_WRITE_FAILED', message: 'Failed To Assign Seat On Game Table' }
-        });
-      }
-
-      // 7. Sync commander_table_seats (keeps GET /api/commander/tables & Seat Modal in sync)
-      const tableSeatPayload = {
-        venue_id: entry.venue_id,
-        table_number: resolvedTableNumber,
-        seat_number: seatNum,
-        status: 'occupied',
-        player_name: entry.player_name || 'Player',
-        member_id: entry.member_id || null,
-        seated_at: now
-      };
-      const { error: tableSeatErr } = await getSupabase()
-        .from('commander_table_seats')
-        .upsert(tableSeatPayload, { onConflict: 'venue_id,table_number,seat_number' });
-
-      if (tableSeatErr) {
-        // Retry without member_id in case FK constraint rejects null/non-member
-        const { error: retryErr } = await getSupabase()
-          .from('commander_table_seats')
-          .upsert({
-            venue_id: entry.venue_id,
-            table_number: resolvedTableNumber,
-            seat_number: seatNum,
-            status: 'occupied',
-            player_name: entry.player_name || 'Player',
-            seated_at: now
-          }, { onConflict: 'venue_id,table_number,seat_number' });
-        if (retryErr) {
-          console.warn('Waitlist seat commander_table_seats sync warning:', retryErr);
-        }
-      }
-
-      // 8. Recompute exact player count & update commander_games (and flip waiting -> running)
-      let currentPlayers = (targetGame.current_players || 0) + 1;
-      try {
-        const { count: occupiedCount, error: countErr } = await getSupabase()
-          .from('commander_seats')
-          .select('id', { count: 'exact', head: true })
-          .eq('game_id', gameId)
-          .eq('status', 'occupied');
-        if (countErr) {
-          console.warn('Waitlist seat count warning:', countErr?.message || countErr);
-        } else if (typeof occupiedCount === 'number') {
-          currentPlayers = occupiedCount;
-        }
-      } catch { /* fallback to incremented count */ }
-
-      const gameUpdates = { current_players: currentPlayers };
-      if (targetGame.status === 'waiting') {
-        gameUpdates.status = 'running';
-        gameUpdates.started_at = now;
-      }
-      const { error: gameUpdErr } = await getSupabase()
-        .from('commander_games')
-        .update(gameUpdates)
-        .eq('id', gameId);
-      if (gameUpdErr) {
-        console.warn('Waitlist seat commander_games update warning:', gameUpdErr?.message || gameUpdErr);
-      }
-
-      // 9. Log to waitlist history (non-blocking)
-      try {
-        const { error: histErr } = await getSupabase().from('commander_waitlist_history').insert({
-          venue_id: entry.venue_id,
-          player_id: entry.player_id,
-          game_type: entry.game_type,
-          stakes: entry.stakes,
-          wait_time_minutes: entry.created_at
-            ? Math.max(0, Math.round((Date.now() - new Date(entry.created_at).getTime()) / (1000 * 60)))
-            : 0,
-          was_seated: true,
-          signup_method: entry.signup_method
-        });
-        if (histErr) {
-          console.warn('Waitlist seat history insert warning:', histErr?.message || histErr);
-        }
-      } catch { /* history is non-critical */ }
-
-      // 10. Mark waitlist entry as seated (preserving audit & waitlist analytics history, matching /waitlist/[id]/seat)
-      const { error: wlError } = await getSupabase()
-        .from('commander_waitlist')
-        .update({
-          status: 'seated',
-          seated_at: now
-        })
-        .eq('id', waitlist_id)
-        .eq('venue_id', entry.venue_id);
-
-      if (wlError) {
-        console.warn('Waitlist seat status update error:', wlError);
-        const { error: rbSeatErr } = await getSupabase()
-          .from('commander_seats')
-          .update({ status: 'empty', player_id: null, player_name: null, buyin_amount: null, seated_at: null })
-          .eq('game_id', gameId)
-          .eq('seat_number', seatNum);
-        if (rbSeatErr) console.warn('Waitlist seat rollback warning:', rbSeatErr?.message || rbSeatErr);
-        const { error: rbTsErr } = await getSupabase()
-          .from('commander_table_seats')
-          .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
-          .eq('venue_id', entry.venue_id)
-          .eq('table_number', resolvedTableNumber)
-          .eq('seat_number', seatNum);
-        if (rbTsErr) console.warn('Waitlist table seat rollback warning:', rbTsErr?.message || rbTsErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'WAITLIST_UPDATE_FAILED', message: 'Failed To Update Waitlist Entry' }
-        });
-      }
+      const receipt = await seatWaitlistAtomic(getSupabase(), res, {
+        entry, gameId, tableId: targetTable.id, seatNumber: seatNum, buyin: buyin_amount, moving: alreadySeated,
+      });
+      if (!receipt) return;
+      const { current_players: currentPlayers, seated_at: now } = receipt;
 
       // 11. Cross-game multi-list auto-clear: remove the seated player's other
       // active waitlist rows at this venue. Same identity rule as the one-seat
       // check above (QA wave 2 A13): a walk-in with no phone is matched by name.
-      let clearedOtherCount = 0;
-      if (req.body?.clear_other_lists !== false) {
-        try {
-          const { data: activeOthers, error: othersErr } = await getSupabase()
-            .from('commander_waitlist')
-            .select('id, player_id, player_name, player_phone, status')
-            .eq('venue_id', entry.venue_id)
-            .in('status', ['waiting', 'called'])
-            .limit(500);
-
-          if (othersErr) {
-            console.warn('Waitlist seat multi-list lookup warning:', othersErr?.message || othersErr);
-          } else {
-            const matchingIds = (activeOthers || [])
-              .filter((row) => row && String(row.id) !== String(waitlist_id) && isSamePlayer(row, entry))
-              .map((row) => row.id);
-            if (matchingIds.length > 0) {
-              const { error: clearErr } = await getSupabase()
-                .from('commander_waitlist')
-                .update({ status: 'removed' })
-                .eq('venue_id', entry.venue_id)
-                .in('id', matchingIds);
-              if (clearErr) {
-                console.warn('Waitlist seat multi-list auto-clear warning:', clearErr?.message || clearErr);
-              } else {
-                clearedOtherCount = matchingIds.length;
-              }
-            }
-          }
-        } catch (clearCatchErr) {
-          console.warn('Waitlist seat multi-list auto-clear exception:', clearCatchErr?.message || clearCatchErr);
+      const otherLists = { removed: [], remaining: [], confirmed: false };
+      const gameSummary = ({ id, game_type, stakes }) => ({ id, game_type, stakes });
+      async function otherEntries() {
+        let lastId;
+        const matches = [];
+        for (;;) {
+          let query = getSupabase().from('commander_waitlist')
+            .select('id, player_id, player_name, player_phone, game_type, stakes')
+            .eq('venue_id', entry.venue_id).in('status', ['waiting', 'called'])
+            .neq('id', waitlist_id).order('id').limit(250);
+          if (lastId) query = query.gt('id', lastId);
+          const { data, error } = await query;
+          if (error) throw error;
+          matches.push(...(data || []).filter(row => isSamePlayer(row, entry)));
+          if (!data || data.length < 250) return matches;
+          lastId = data[data.length - 1].id;
         }
       }
+      try {
+        const matches = await otherEntries();
+        if (matches.length && req.body?.clear_other_lists !== false) {
+          const { data, error } = await getSupabase().from('commander_waitlist')
+            .update({ status: 'removed' }).eq('venue_id', entry.venue_id)
+            .in('status', ['waiting', 'called']).in('id', matches.map(row => row.id))
+            .select('id,game_type,stakes');
+          if (error) throw error;
+          otherLists.removed = (data || []).map(gameSummary);
+          otherLists.remaining = (await otherEntries()).map(gameSummary);
+        } else {
+          otherLists.remaining = matches.map(gameSummary);
+        }
+        otherLists.confirmed = true;
+      } catch (error) {
+        console.warn('Waitlist seat multi-list status unconfirmed:', error.code);
+      }
+      const clearedOtherCount = otherLists.removed.length;
 
       // Audit log
       try {
@@ -482,7 +350,8 @@ export default async function handler(req, res) {
           seat_number: seatNum,
           current_players: currentPlayers,
           seated_at: now,
-          cleared_other_count: clearedOtherCount
+          cleared_other_count: clearedOtherCount,
+          other_lists: otherLists
         }
       });
     } catch (err) {

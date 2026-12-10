@@ -80,6 +80,12 @@ beforeEach(() => {
     commander_notifications: [],
     commander_waitlist_history: [],
   });
+  harness.db.rpcHandlers.commander_seat_waitlist_atomic = ({ p_entry }) => {
+    const entry = harness.db.tables.commander_waitlist.find(row => row.id === p_entry);
+    const seated_at = new Date().toISOString();
+    Object.assign(entry, { status: 'seated', seated_at });
+    return { data: { entry, current_players: 1, seated_at }, error: null };
+  };
 });
 
 const send = {
@@ -206,4 +212,38 @@ describe('POST /api/waitlist/[id]/call: free text needs Send Notifications', () 
       }),
     }));
   });
+});
+
+describe('desk signup transport retries', () => {
+  it('returns the original row for the same request, keeping different games independent', async () => {
+    const headers = await staffHeader(S.floor);
+    const body = { venue_id: 12, game_type: 'plo', stakes: '2/5', player_name: 'Test Walk In', signup_method: 'walk_in',
+      client_entry_id: '341614bf-861d-4a42-bfb1-8ac86e6246d1' };
+    const post = (payload) => call(routes.add, { method:'POST', headers, body:payload });
+    harness.db.uniqueKeys = { commander_waitlist: ['id'] };
+    const result = await Promise.all([post(body),post(body)]);
+    expect(result.map(r => r.statusCode).sort()).toEqual([200,201]);
+    expect((await post(body)).body.data.replayed).toBe(true);
+    expect((await post({...body,stakes:'5/10'})).statusCode).toBe(409);
+    expect((await post({...body,stakes:'5/10',client_entry_id:'341614bf-861d-4a42-bfb1-8ac86e6246d2'})).statusCode).toBe(201);
+    expect(harness.db.tables.commander_waitlist.filter(r => r.player_name === body.player_name)).toHaveLength(2);
+  });
+});
+
+describe('seating returns the other games affected', () => {
+  for (const clear of [true, false]) {
+    it(`reports actual removed and remaining games when clear_other_lists is ${clear}`, async () => {
+      const [primary] = harness.db.tables.commander_waitlist;
+      const other = {...primary, id:'w-other',game_type:'plo',stakes:'2/5'};
+      const namesake = {...other, id:'w-namesake', player_phone:'+12025550199'};
+      harness.db.tables.commander_waitlist.push(other,namesake);
+      const result = await call(routes.seatBody, { method:'POST', headers:await staffHeader(S.floor),
+        body:{waitlist_id:primary.id,table_id:'tb-1',seat_number:3,clear_other_lists:clear} });
+      expect(result.statusCode).toBe(200);
+      const expected = [{id:'w-other',game_type:'plo',stakes:'2/5'}];
+      expect(result.body.data.other_lists).toEqual({confirmed:true,removed:clear ? expected : [],remaining:clear ? [] : expected});
+      expect(other.status).toBe(clear ? 'removed' : 'waiting');
+      expect(namesake.status).toBe('waiting');
+    });
+  }
 });

@@ -1,11 +1,12 @@
+import checkin from '../checkin';
+import { deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../../../src/lib/commander/waitlistDeadline';
 /**
  * Waitlist Entry Player Self-Action API
  * POST /api/commander/waitlist/[id]/self-action
  *
  * Allows walk-in SMS waitlist players on /commander/waitlist/status/[id] to
  * persist self-service actions directly in `commander_waitlist`:
- *  - `on_my_way`: records arrival hold timestamp (`checked_in_at`) and appends
- *    `[On My Way - 10m Hold]` idempotently to `notes`.
+ *  - `on_my_way`: uses the same one-time extension as the check-in endpoint.
  *  - `pass`: enforces a max of 2 player self-passes, reverts `'called'` to
  *    `'waiting'`, increments `call_count`, and appends `[Player Self-Pass]` to `notes`.
  *
@@ -19,9 +20,9 @@ import { verifyWaitlistSelfToken } from '../../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const HOLD_MINUTES = 10;
+
 const MAX_SELF_PASSES = 2;
-const ON_MY_WAY_MARKER = '[On My Way - 10m Hold]';
+
 const SELF_PASS_MARKER = '[Player Self-Pass]';
 const TERMINAL_STATUSES = new Set(['seated', 'cancelled', 'removed', 'no_show']);
 
@@ -76,6 +77,13 @@ export default async function handler(req, res) {
       });
     }
 
+    if (action === 'on_my_way') {
+      // Older phone clients use this name. Both entry points use the same
+      // one-time arrival extension and the same exclusion and deadline checks.
+      req.body = { ...body, waitlist_id: entryId, action: 'extend' };
+      return checkin(req, res, { writeLimitApplied: true });
+    }
+
     // The entry id alone is not authorization: public feeds publish it. The
     // caller must hold the capability minted into the holder's own status link.
     if (!verifyWaitlistSelfToken(entryId, typeof body.k === 'string' ? body.k.trim() : '')) {
@@ -89,7 +97,7 @@ export default async function handler(req, res) {
 
     const { data: entry, error: fetchError } = await supabase
       .from('commander_waitlist')
-      .select('id, venue_id, status, checked_in_at, call_count, notes')
+      .select('id, venue_id, status, checked_in_at, call_count, notes, call_expires_at, hold_expires_at, last_called_at')
       .eq('id', entryId)
       .maybeSingle();
 
@@ -115,6 +123,7 @@ export default async function handler(req, res) {
       });
     }
 
+    if (deadlineElapsed(entry)) return waitlistChanged(res);
     const currentStatus = String(entry.status || '').trim().toLowerCase();
     if (TERMINAL_STATUSES.has(currentStatus) || (currentStatus && currentStatus !== 'waiting' && currentStatus !== 'called')) {
       return res.status(409).json({
@@ -124,52 +133,6 @@ export default async function handler(req, res) {
     }
 
     const existingNotes = typeof entry.notes === 'string' ? entry.notes.trim() : '';
-
-    if (action === 'on_my_way') {
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      const holdExpiresAt = new Date(nowMs + HOLD_MINUTES * 60 * 1000).toISOString();
-      const nextNotes = existingNotes.includes(ON_MY_WAY_MARKER)
-        ? existingNotes
-        : (existingNotes ? `${existingNotes} ${ON_MY_WAY_MARKER}` : ON_MY_WAY_MARKER);
-
-      const { data: updated, error: updateError } = await supabase
-        .from('commander_waitlist')
-        .update({
-          checked_in_at: nowIso,
-          notes: nextNotes,
-        })
-        .eq('id', entryId)
-        .eq('venue_id', venueId)
-        .select('id, venue_id, status, checked_in_at, call_count, notes')
-        .maybeSingle();
-
-      if (updateError) {
-        console.error('[WaitlistSelfAction] On My Way update error:', updateError);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Record Arrival Hold' },
-        });
-      }
-
-      if (!updated) {
-        return res.status(404).json({
-          success: false,
-          error: { code: 'NOT_FOUND', message: 'Waitlist Entry Not Found' },
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          id: updated.id,
-          action: 'on_my_way',
-          hold_minutes: HOLD_MINUTES,
-          hold_expires_at: holdExpiresAt,
-          checked_in_at: updated.checked_in_at || nowIso,
-        },
-      });
-    }
 
     // action === 'pass'
     const passMarkerMatches = existingNotes.match(/\[Player Self-Pass\]/g);
@@ -190,7 +153,7 @@ export default async function handler(req, res) {
     const nextStatus = currentStatus === 'called' ? 'waiting' : (currentStatus || 'waiting');
     const nextNotes = existingNotes ? `${existingNotes} ${SELF_PASS_MARKER}` : SELF_PASS_MARKER;
 
-    const { data: updated, error: updateError } = await supabase
+    const { data: updated, error: updateError } = await matchWaitlistVersion(supabase
       .from('commander_waitlist')
       .update({
         status: nextStatus,
@@ -198,22 +161,16 @@ export default async function handler(req, res) {
         notes: nextNotes,
       })
       .eq('id', entryId)
-      .eq('venue_id', venueId)
-      .select('id, venue_id, status, checked_in_at, call_count, notes')
+      .eq('venue_id', venueId), entry)
+      .select('id, venue_id, status, checked_in_at, call_count, notes, call_expires_at, hold_expires_at, last_called_at')
       .maybeSingle();
 
+    if (updateError?.message === 'WAITLIST_DEADLINE_ELAPSED' || (!updateError && !updated)) return waitlistChanged(res);
     if (updateError) {
       console.error('[WaitlistSelfAction] Pass update error:', updateError);
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Record Pass Request' },
-      });
-    }
-
-    if (!updated) {
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Waitlist Entry Not Found' },
       });
     }
 

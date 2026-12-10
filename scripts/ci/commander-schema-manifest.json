@@ -1785,13 +1785,16 @@
     },
     "commander_waitlist": {
       "accept_split": "boolean | null",
+      "arrival_extension_used": "boolean",
       "call_count": "number | null",
+      "call_expires_at": "string | null",
       "checked_in_at": "string | null",
       "created_at": "string | null",
       "estimated_wait_minutes": "number | null",
       "game_id": "string | null",
       "game_type": "string",
       "group_id": "string | null",
+      "hold_expires_at": "string | null",
       "id": "string",
       "last_called": "string | null",
       "last_called_at": "string | null",
@@ -2426,6 +2429,21 @@
         "p_ended_by"
       ]
     },
+    "commander_seat_waitlist_atomic": {
+      "params": [
+        "p_buyin",
+        "p_entry",
+        "p_game",
+        "p_move_seat",
+        "p_move_table",
+        "p_seat",
+        "p_seen_called_at",
+        "p_seen_status",
+        "p_table",
+        "p_venue"
+      ],
+      "sourceMigration": "20261210233000_commander_waitlist_deadlines.sql"
+    },
     "commander_txn_award_comp": {
       "params": [
         "p_member_id",
@@ -2665,5 +2683,5 @@
       ]
     }
   },
-  "rpcCount": 41
+  "rpcCount": 43
 }

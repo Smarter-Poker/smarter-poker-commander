@@ -17,6 +17,9 @@ vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => {}), AuditActions: {} }));
 vi.mock('../../src/lib/commander/waitEstimate', async (orig) => ({ ...(await orig()), estimateWaitMinutes: () => 10, venueMinutesPerPosition: async () => 10 }));
 
+const timeoutSms = vi.hoisted(() => vi.fn(async () => ({ success: true })));
+vi.mock('../../src/lib/commander/twilio', () => ({ isTwilioConfigured: () => true, sendSMS: timeoutSms }));
+
 const { default: venueList } = await import(process.env.W2C_WL_VENUE || '../../pages/api/waitlist/venue/[venueId].js');
 const { default: entry } = await import(process.env.W2C_WL_ID || '../../pages/api/waitlist/[id].js');
 
@@ -30,11 +33,11 @@ beforeEach(() => {
   harness.reset({
     commander_staff: [BRUSH_A, BRUSH_B],
     poker_venues: [{ id: 12, is_active: true }],
-    commander_venue_settings: [{ venue_id: 12, desk_customization: {}, call_timeout_minutes: 10 }],
+    commander_venue_settings: [{ venue_id: 12, desk_customization: {}, room_open: true, call_timeout_minutes: 10 }],
     commander_waitlist: [
-      { id: 'overdue', venue_id: 12, game_type: 'NLH', stakes: '1/3', status: 'waiting', signup_method: 'phone', notes: null, checked_in_at: null, created_at: minutesAgo(90), player_name: 'Olive Overdue', player_id: 'user-overdue', position: 1 },
+      { id: 'overdue', hold_expires_at: minutesAgo(30), venue_id: 12, game_type: 'NLH', stakes: '1/3', status: 'waiting', signup_method: 'phone', notes: null, checked_in_at: null, created_at: minutesAgo(90), player_name: 'Olive Overdue', player_id: 'user-overdue', position: 1 },
       { id: 'walkin', venue_id: 12, game_type: 'NLH', stakes: '1/3', status: 'waiting', signup_method: 'walk_in', notes: null, checked_in_at: null, created_at: minutesAgo(90), player_name: 'Wally Walkin', player_id: null, position: 2 },
-      { id: 'fresh', venue_id: 12, game_type: 'NLH', stakes: '1/3', status: 'waiting', signup_method: 'phone', notes: null, checked_in_at: null, created_at: minutesAgo(5), player_name: 'Fran Fresh', player_id: null, position: 3 },
+      { id: 'fresh', hold_expires_at: minutesAgo(-55), venue_id: 12, game_type: 'NLH', stakes: '1/3', status: 'waiting', signup_method: 'phone', notes: null, checked_in_at: null, created_at: minutesAgo(5), player_name: 'Fran Fresh', player_id: null, position: 3 },
     ],
   });
   harness.db.users['token-overdue'] = { id: 'user-overdue' };
@@ -43,6 +46,77 @@ beforeEach(() => {
 const aliases = (res) => res.body.data.waitlists.flatMap((w) => w.players.map((p) => p.alias));
 
 describe('GET /api/waitlist/venue/[venueId]', () => {
+  it.each([{ is_suppressed: true }, { canonical_venue_id: 34 }, { is_active: false }])('keeps nonpublic rooms and their options private %j', async change => {
+    Object.assign(harness.db.tables.poker_venues[0], change);
+    const res = await call(venueList, { query: { venueId: '12', mobile_access: '1' } });
+    expect(res.statusCode).toBe(404);
+    expect(res.body.data).toBeUndefined();
+    expect(waitlistWrites()).toEqual([]);
+  });
+
+  it('bases the QR mode on an actual joinable mobile option', async () => {
+    const readMode = async () => (await call(venueList, { query: { venueId: '12', mobile_access: '1' } })).body.data.mobile_waitlist_mode;
+    expect(await readMode()).toBe('view');
+    harness.db.tables.poker_venues[0].commander_enabled = true;
+    expect(await readMode()).toBe('join'); // A public queue is already open.
+    harness.db.tables.commander_waitlist = [];
+    harness.db.tables.commander_tables = [{ id: 'p', venue_id: 12, table_number: 6, status: 'in_use', game_type: 'PLO', stakes: '5/10' }];
+    harness.db.tables.commander_games = [{ id: 'g', table_id: 'p', venue_id: 12, status: 'closed', game_type: 'PLO', stakes: '5/10' }];
+    expect(await readMode()).toBe('view');
+    harness.db.tables.commander_games[0].status = 'waiting';
+    expect(await readMode()).toBe('join');
+    harness.db.tables.commander_venue_settings[0].room_open = false;
+    expect(await readMode()).toBe('view');
+  });
+
+  it('reports the reason and distinguishes active seats from stale and tournament tables', async () => {
+    const info = async () => (await call(venueList, { query: { venueId: '12', mobile_access: '1' } })).body.data;
+    harness.db.tables.poker_venues[0].commander_enabled = true;
+    harness.db.tables.commander_waitlist = [];
+    harness.db.tables.commander_tables = [
+      { id: 'cash', venue_id: 12, table_number: 2, status: 'in_use', game_type: 'nlh', stakes: '2/5' },
+      { id: 'tournament', venue_id: 12, table_number: 3, status: 'in_use', tournament_id: 14, game_type: 'plo', stakes: '5/10' },
+    ];
+    harness.db.tables.commander_table_sessions = [
+      { venue_id: 12, table_number: 2, status: 'active', started_at: minutesAgo(24 * 60 + 5) },
+      { venue_id: 12, table_number: 3, status: 'active', started_at: minutesAgo(5) },
+    ];
+    expect(await info()).toMatchObject({ mobile_waitlist_mode: 'view', mobile_waitlist_reason: 'no_games', mobile_games: [] });
+    harness.db.tables.commander_table_sessions[0].started_at = minutesAgo(20);
+    expect(await info()).toMatchObject({ mobile_waitlist_mode: 'join', mobile_games: [{ game_type: 'NLH', stakes: '2/5', kind: 'running' }] });
+    harness.db.tables.commander_waitlist = [{ venue_id: 12, game_type: 'plo', stakes: '2/2', created_at: minutesAgo(5), status: 'waiting' }];
+    harness.db.tables.commander_venue_settings[0].max_waitlist_size = 1;
+    const full = await info();
+    expect(full.mobile_waitlist_mode).toBe('view');
+    expect(full.mobile_waitlist_reason).toBe('full');
+    expect(full.mobile_games).toContainEqual({ game_type: 'PLO', stakes: '2/2', kind: 'interest' });
+    const stale = harness.db.tables.commander_waitlist[0];
+    stale.hold_expires_at = minutesAgo(1);
+    harness.db.tables.commander_waitlist.push({ ...stale, status: 'called', hold_expires_at: null, call_expires_at: minutesAgo(1) });
+    expect(await info()).toMatchObject({ mobile_waitlist_mode: 'join', mobile_waitlist_reason: 'open' });
+    stale.hold_expires_at = minutesAgo(-10);
+    expect(await info()).toMatchObject({ mobile_waitlist_reason: 'full' });
+  });
+
+  it.each([null, Infinity])('treats a missing or invalid capacity count as unavailable', async count => {
+    const { mobileWaitlistAccess } = await import('../../src/lib/commander/publicWaitlistAccess');
+    const client = harness.client();
+    const from = client.from;
+    const room = { id: 12, commander_enabled: true };
+    harness.db.tables.commander_venue_settings[0].max_waitlist_size = 2;
+    const countedClient = { from: name => {
+      const q = from(name);
+      const select = q.select.bind(q);
+      q.select = (columns, options) => {
+        if (options?.head) q.then = (ok, bad) => Promise.resolve({ count, error: null }).then(ok, bad);
+        return select(columns, options);
+      };
+      return q;
+    } };
+    expect(await mobileWaitlistAccess(countedClient, room, 60, [{ game_type: 'nlh', stakes: '1/2' }]))
+      .toMatchObject({ mobile_waitlist_mode: 'view', mobile_waitlist_reason: 'unavailable' });
+  });
+
   it('restricted: an anonymous read writes nothing', async () => {
     const res = await call(venueList, { query: { venueId: '12' } });
     expect(res.statusCode).toBe(200);
@@ -102,5 +176,59 @@ describe('GET /api/waitlist/[id]', () => {
     const staff = await call(entry, { query: { id: 'walkin' }, headers: await staffHeader(BRUSH_A) });
     expect(staff.statusCode).toBe(200);
     expect(row('overdue').status).toBe('passed');
+  });
+});
+
+describe('authoritative seat-call expiry', () => {
+  it('hides an overdue call on phone and TV with the desk closed, then only the winning staff reader notifies', async () => {
+    const target = row('walkin');
+    Object.assign(target, { status: 'called', last_called_at: minutesAgo(11), call_expires_at: minutesAgo(1), player_phone: '+15550001111' });
+    const phone = await call(entry, { query: { id: target.id } });
+    expect(phone.body.data.status).toBe('passed');
+    const tv = await call(venueList, { query: { venueId: '12' } });
+    expect(aliases(tv)).not.toContain('Wally W.');
+    expect(target.status).toBe('called');
+    expect(waitlistWrites()).toHaveLength(0);
+    const headers = await staffHeader(BRUSH_A);
+    const staffRead = () => call(venueList, { query: { venueId: '12' }, headers });
+    const results = await Promise.all([staffRead(), staffRead()]);
+    expect(results.map(r => r.statusCode)).toEqual([200, 200]);
+    expect(target.status).toBe('passed');
+    expect(timeoutSms).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves undated calls for explicit resolution and silently expires dated historic calls', async () => {
+    timeoutSms.mockClear();
+    Object.assign(row('overdue'), { status: 'called', last_called_at: null, call_expires_at: null, hold_expires_at: null, player_phone: '+15550001112' });
+    Object.assign(row('walkin'), { status: 'called', last_called_at: minutesAgo(1450), call_expires_at: minutesAgo(1440), player_phone: '+15550001113' });
+    const result = await call(venueList, { query: { venueId: '12' }, headers: await staffHeader(BRUSH_A) });
+    expect(result.statusCode).toBe(200);
+    expect(row('overdue').status).toBe('called');
+    expect(row('walkin').status).toBe('passed');
+    expect(timeoutSms).not.toHaveBeenCalled();
+  });
+
+  it('scopes the authenticated mobile join cleanup to the joining account', async () => {
+    const { expireSeatCalls } = await import('../../src/lib/commander/waitlistTimeout');
+    for (const id of ['overdue', 'walkin']) {
+      Object.assign(row(id), { status: 'called', call_expires_at: minutesAgo(1) });
+    }
+    await expireSeatCalls(harness.client(), 12, { playerId: 'user-overdue' });
+    expect(row('overdue').status).toBe('passed');
+    expect(row('walkin').status).toBe('called');
+  });
+  it('accepts one desk extension for the observed deadline and refuses a stale replay', async () => {
+    const target = row('walkin');
+    const original = minutesAgo(-8);
+    Object.assign(target, { status: 'called', last_called_at: minutesAgo(2), call_expires_at: original, call_count: 1 });
+    const headers = await staffHeader(BRUSH_A);
+    const extend = () => call(entry, { method: 'PATCH', query: { id: target.id }, headers,
+      body: { action: 'extend_call', expected_call_expires_at: original } });
+    const results = await Promise.all([extend(), extend()]);
+    expect(results.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    expect(Date.parse(target.call_expires_at)).toBe(Date.parse(original) + 5 * 60000);
+    expect((await extend()).statusCode).toBe(409);
+    const readback = await call(entry, { query: { id: target.id } });
+    expect(readback.body.data.call_expires_at).toBe(target.call_expires_at);
   });
 });

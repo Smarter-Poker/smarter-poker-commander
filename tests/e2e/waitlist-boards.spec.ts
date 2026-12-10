@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import bwipjs from 'bwip-js';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
@@ -29,7 +28,7 @@ function entry(id: string, player_name: string, game: string, position: number, 
   return { id, player_name, game_type, stakes, position, status, signup_method: 'walk_in', created_at: now, called_at: status === 'called' ? now : null, last_called_at: status === 'called' ? now : null, called_table_number: null as number | null };
 }
 
-async function room(page: Page, context: BrowserContext, baseURL: string | undefined, entries: ReturnType<typeof entry>[] = [], announcement = '', publicWaitlistAvailable = true) {
+async function room(page: Page, context: BrowserContext, baseURL: string | undefined, entries: ReturnType<typeof entry>[] = [], announcement = '', publicWaitlistAvailable = true, mode: 'join' | 'view' = 'join') {
   const origin = new URL(baseURL || '').origin;
   if (!/^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(origin)) throw new Error('Waitlist fixtures require a local server.');
   const writes: { path: string; body: Record<string, unknown> }[] = [];
@@ -54,6 +53,7 @@ async function room(page: Page, context: BrowserContext, baseURL: string | undef
       const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
       let data: unknown = {};
       if (req.method() === 'GET') {
+        if (path === '/waitlist/venue/' + venueId) data = { venue_id: venueId, waitlists: [], mobile_waitlist_mode: mode };
         if (path === '/tables') data = { tables: [...tables, mainTable, unlinkedTable] };
         if (path === '/games/must-move-status') data = { must_move_groups: [{ game_type: 'MIXED', stakes: '5/10', main: chainMain, chain: [chainMain, chainFeeder] }] };
         if (path === '/waitlist/table-changes') data = { requests: [{ id: 'pref-1', player_name: 'Riley North', from_table: 6, from_seat: 1, target_table: 'any' }] };
@@ -82,9 +82,7 @@ async function room(page: Page, context: BrowserContext, baseURL: string | undef
     if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ headers, json: { user: null, session: null } });
     if (url.origin === 'https://api.qrserver.com' && url.pathname === '/v1/create-qr-code/') {
       qrRequests.push(url.toString());
-      // Model only the image service. The actual card must size, preserve and display a scannable code.
-      const body = await bwipjs.toBuffer({ bcid: 'qrcode', text: url.searchParams.get('data') || 'missing', scale: 3, padding: 8, backgroundcolor: 'FFFFFF' });
-      return route.fulfill({ contentType: 'image/png', body });
+      return route.abort('blockedbyclient');
     }
     if (url.origin !== origin) return route.abort('blockedbyclient');
     return route.continue();
@@ -187,9 +185,8 @@ for (const [width, height] of [[1920, 1080], [768, 1024], [390, 844]]) {
     expect(q.y + q.height).toBeLessThanOrEqual(height + 1);
     const joinURL = 'https://smarter.poker/hub/commander/waitlist/' + venueId;
     await expect(qr).toHaveAttribute('href', joinURL);
-    const qrSource = new URL((await qr.locator('img').getAttribute('src'))!);
-    expect(qrSource.searchParams.get('data')).toBe(joinURL);
-    const scan = await readBarcodes(await qr.locator('img').screenshot(), { formats: ['QRCode'] });
+    const scan = await readBarcodes(await qr.locator('svg').screenshot(), { formats: ['QRCode'] });
+    expect(state.qrRequests).toEqual([]);
     expect(scan.map(result => result.text)).toEqual([joinURL]);
     for (const card of await page.getByRole('article').all()) {
       const box = await bounds(card);
@@ -203,6 +200,36 @@ for (const [width, height] of [[1920, 1080], [768, 1024], [390, 844]]) {
     expect(state.errors).toEqual([]);
   });
 }
+
+test('a public room without an open mobile option has a first-party room-view QR', async ({ page, context, baseURL }) => {
+  const state = await room(page, context, baseURL, [], '', true, 'view');
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const link = page.getByRole('link', { name: 'Scan To View', exact: true });
+  const target = 'https://smarter.poker/hub/venues/' + venueId;
+  await expect(link).toHaveAttribute('href', target);
+  const scan = await readBarcodes(await link.locator('svg').screenshot(), { formats: ['QRCode'] });
+  expect(scan.map(result => result.text)).toEqual([target]);
+  expect(state.qrRequests).toEqual([]);
+});
+
+test('the TV keeps its queue and last refresh time during a disconnection and recovers', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL, [entry('saved', 'Alex Green', games[0], 1)]);
+  await page.clock.install();
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const player = page.getByText('Alex G.', { exact: true });
+  await expect(player).toBeVisible();
+  const read = '**/api/commander/waitlist?*';
+  await context.route(read, route => route.fulfill({ status: 503, json: { success: false } }));
+  await page.clock.fastForward(30001);
+  const alert = page.getByRole('alert').filter({ hasText: /Reconnecting To The Live Waitlist/ });
+  await expect(alert.locator('time')).toHaveAttribute('datetime', /T/);
+  await expect(page.getByText('Now Calling')).toHaveCount(0);
+  if (!(await player.isVisible())) await page.getByRole('button', { name: 'Previous Page' }).click();
+  await expect(player).toBeVisible();
+  await context.unroute(read);
+  await alert.getByRole('button', { name: 'Retry' }).click();
+  await expect(alert).toHaveCount(0);
+});
 
 test('an open display removes its QR when the eligibility refresh fails', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
@@ -265,3 +292,242 @@ test('a long queue reaches its final player and missing settings keep player nam
   expect(state.writes).toEqual([]);
   expect(state.errors).toEqual([]);
 });
+
+test('tablet seat timers advance without regrouping sixty desk entries every second', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const now = new Date();
+  await page.clock.install({ time: now });
+  const rows = Array.from({ length: 60 }, (_, i) => ({
+    ...entry('load-' + i, 'Guest ' + i, games[i % games.length], Math.floor(i / games.length) + 1, i === 0 ? 'called' : 'waiting'),
+    call_expires_at: i === 0 ? new Date(now.getTime() + 10 * 60000).toISOString() : null,
+  }));
+  await room(page, context, baseURL, rows);
+  await page.goto('/commander/waitlist/desk');
+  await expect(page.getByRole('button', { name: /^More Actions For Guest /i })).toHaveCount(60);
+  await page.clock.runFor(2000);
+  // Count actual game-queue sorts independently of render implementation.
+  await page.evaluate(() => {
+    let sorts = 0;
+    const originalSort = Array.prototype.sort;
+    Array.prototype.sort = function(compare) {
+      if (this.length && String(this[0]?.id || '').startsWith('load-')) sorts++;
+      return originalSort.call(this, compare);
+    };
+    Object.defineProperty(window, 'deskQueueSorts', { get: () => sorts });
+  });
+  const before = await page.getByRole('region', { name: games[0], exact: true }).innerText();
+  await page.clock.runFor(5000);
+  const after = await page.getByRole('region', { name: games[0], exact: true }).innerText();
+  const sorts = await page.evaluate(() => Reflect.get(window, 'deskQueueSorts'));
+  console.log('768x1024 desk, 60 entries, 5 clock seconds: ' + sorts + ' game-queue sorts');
+  expect(after).not.toBe(before);
+  expect(sorts).toBe(0);
+});
+
+test('same-game suggestions open the existing row, distinguish namesakes and preserve other games', async ({ page, context, baseURL }) => {
+  const guest = { ...entry('known', 'Alex Lake', games[0], 1), player_phone: '3125550187' };
+  const state = await room(page, context, baseURL, [guest]);
+  await page.goto('/commander/waitlist/desk');
+  const add = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
+  const first = page.getByRole('region', { name: games[0], exact: true });
+  await first.getByRole('button', { name: 'Add Player To ' + games[0] }).click();
+  await add.getByPlaceholder('Enter Player Name').fill('Alex Lake');
+  await expect(add.getByText('Possible Same-Game Match')).toBeVisible();
+  await add.getByRole('button', { name: /Open Alex Lake/ }).click();
+  await expect(first.getByRole('button', { name: 'More Actions For Alex Lake' })).toHaveAttribute('aria-expanded', 'true');
+  expect(state.writes).toHaveLength(0);
+
+  await first.getByRole('button', { name: 'Add Player To ' + games[0] }).click();
+  await add.getByPlaceholder('Enter Player Name').fill('Alex Lake');
+  await add.getByRole('button', { name: games[1], exact: true }).click();
+  await add.getByRole('button', { name: 'Add To Other Selected Lists' }).click();
+  await expect(add.getByRole('status')).toContainText(games[0] + ' · Already Listed');
+  await expect(add.getByRole('status')).toContainText(games[1] + ' · Added');
+  expect(state.writes).toHaveLength(1);
+  expect(state.writes[0].body.stakes).toBe('2/5');
+  await add.getByRole('button', { name: 'Done' }).click();
+
+  await first.getByRole('button', { name: 'Add Player To ' + games[0] }).click();
+  await add.getByPlaceholder('Enter Player Name').fill('Alex Lake');
+  await add.getByRole('button', { name: 'Add As Different Player' }).click();
+  await expect(add).toBeHidden();
+  expect(state.writes).toHaveLength(2);
+  expect(state.writes[1].body.stakes).toBe('1/2');
+});
+
+test('partial signup names each result and retries only the failed game with its original identifier', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  const posts: Record<string, string>[] = [];
+  await page.route(/\/api\/(?:commander\/)?waitlist(?:\?|$)/, async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const body = route.request().postDataJSON();
+    posts.push(body);
+    const fail = body.stakes === '2/5' && posts.filter(p => p.stakes === '2/5').length === 1;
+    return route.fulfill({
+      status: fail ? 422 : 200,
+      json: fail ? { success: false, error: 'Room Limit' } : { success: true, data: { id: body.client_entry_id } },
+    });
+  });
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'Add Player To ' + games[0], exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
+  await form.getByPlaceholder('Enter Player Name').fill('Taylor Hart');
+  await form.getByRole('button', { name: games[1], exact: true }).click();
+  await form.getByRole('button', { name: 'Add To 2 Waitlists' }).click();
+  await expect(form.getByRole('status')).toContainText(games[0] + ' · Added');
+  await expect(form.getByRole('status')).toContainText(games[1] + ' · Failed · Room Limit');
+  await form.getByRole('button', { name: 'Retry Failed Lists' }).click();
+  await expect(form.getByRole('status')).toContainText(games[1] + ' · Added');
+  expect(posts.filter(p => p.stakes === '1/2')).toHaveLength(1);
+  const repeated = posts.filter(p => p.stakes === '2/5');
+  expect(repeated).toHaveLength(2);
+  expect(repeated[0].client_entry_id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(repeated[1].client_entry_id).toBe(repeated[0].client_entry_id);
+});
+
+test('the desk reads text outcomes across reloads, retries a failed text once, and reports other lists after seating', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  const called = {
+    ...entry('call-receipt', 'Blair Snow', games[0], 1, 'called'),
+    player_phone: '3125550191',
+    call_expires_at: new Date(Date.now() + 20 * 60000).toISOString(),
+    call_delivery: { sms_status: 'failed', notification_id: 'n-1', retry_key: 'a-1', retryable: true },
+  };
+  let seated = false;
+  const writes: string[] = [];
+  await page.route(/\/api\/(?:commander\/)?waitlist(?:\?|$|\/call-receipt\/|\/seat$)/, async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() === 'GET') {
+      if (new URL(route.request().url()).searchParams.get('include_call_delivery') !== '1') return route.fallback();
+      return route.fulfill({ json: { success: true, data: seated ? [] : [called], hold_minutes: 45 } });
+    }
+    writes.push(path.split('/').pop()!);
+    if (path.endsWith('/retry-text')) {
+      expect(route.request().postDataJSON()).toEqual({ retry_key: 'a-1', notification_id: 'n-1' });
+      called.call_delivery = { ...called.call_delivery, sms_status: 'delivered', retryable: false };
+      return route.fulfill({ json: { success: true } });
+    }
+    if (path.endsWith('/seat')) {
+      seated = true;
+      return route.fulfill({ json: { success: true, data: { other_lists: {
+        confirmed: true,
+        removed: [{ id: 'other-1', game_type: 'NLH', stakes: '5/10' }],
+        remaining: [{ id: 'other-2', game_type: 'PLO', stakes: '1/2' }],
+      } } } });
+    }
+    return route.fulfill({ status: 405 });
+  });
+  await page.goto('/commander/waitlist/desk');
+  const card = page.getByRole('region', { name: games[0], exact: true });
+  await expect(card.getByText('Text Failed')).toBeVisible();
+  await page.reload();
+  await card.getByRole('button', { name: 'Retry Text' }).click();
+  await expect(card.getByText('Text Delivered')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Retry Text' })).toHaveCount(0);
+  await card.getByRole('button', { name: 'Seat Blair Snow' }).click();
+  await page.getByRole('group', { name: 'Table 1', exact: true }).getByRole('button', { name: /^1\s*Open$/i }).click();
+  await expect(page.getByText(/Blair Snow Seated At Table 1 Seat 1/)).toContainText('Removed From NLH 5/10 · Still On PLO 1/2');
+  expect(writes).toEqual(['retry-text', 'seat']);
+});
+
+test('desk uses venue deadlines, retains last update through an outage and refreshes on return', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  const now = new Date();
+  await page.clock.install({ time: now });
+  const deadline = new Date(now.getTime() + 5000).toISOString();
+  const called = { ...entry('held-call', 'Call Hold', games[0], 1, 'called'), call_expires_at: deadline };
+  const remote = { ...entry('arrival', 'Phone Guest', games[1], 1), signup_method: 'phone', hold_expires_at: deadline };
+  let available = true;
+  let expired = false;
+  const mutations: string[] = [];
+  await page.route(/\/api\/(?:commander\/)?waitlist(?:\?|$|\/held-call(?:\?|$))/, async route => {
+    if (route.request().method() !== 'GET') {
+      mutations.push(route.request().method());
+      return route.fulfill({ status: 405 });
+    }
+    return route.fulfill(available ? { json: { success: true, data: expired ? [] : [called, remote], hold_minutes: 45 } }
+      : { status: 503, json: { success: false } });
+  });
+  await page.goto('/commander/waitlist/desk');
+  const last = page.getByRole('status').filter({ hasText: 'Last Update' }).locator('time');
+  await expect(last).toBeVisible();
+  const confirmedAt = await last.getAttribute('datetime');
+  await expect(page.getByText('Check In By', { exact: false })).toHaveAttribute('datetime', deadline);
+  await page.getByRole('button', { name: 'Add Player', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
+  await form.getByRole('button', { name: 'Call-In', exact: true }).click();
+  await expect(form.getByText('Arrival Hold · 45 Min From Signup')).toBeVisible();
+  await form.getByRole('button', { name: 'Close Modal' }).click();
+  available = false;
+  await page.clock.runFor(6000);
+  await expect(page.getByRole('button', { name: 'Seat Call Hold' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Call Phone Guest' })).toHaveCount(0);
+  await expect(page.getByText(/Updates Paused/)).toBeVisible();
+  expect(await last.getAttribute('datetime')).toBe(confirmedAt);
+  available = true;
+  expired = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.getByText(/Updates Paused/)).toHaveCount(0);
+  await expect(last).not.toHaveAttribute('datetime', confirmedAt!);
+  expect(mutations).toEqual([]);
+});
+
+test('the phone uses its saved seat deadline after extension and reload', async ({ page, context, baseURL }) => {
+  const { errors } = await room(page, context, baseURL);
+  const now = new Date('2026-12-10T21:00:00Z');
+  await page.clock.install({ time: now });
+  let deadline: string | null = '2026-12-10T21:04:00Z';
+  let extended = false;
+  let writes = 0;
+  await context.route('**/api/commander/waitlist/test-call', route => route.fulfill({ json: {
+    success: true, data: { id: 'test-call', venue_id: venueId, status: 'called', player_name: 'Alex', game_type: 'NLH', stakes: '1/2',
+      last_called_at: '2026-12-10T20:00:00Z', call_timeout: 2, call_expires_at: deadline, arrival_extension_used: extended },
+  } }));
+  await context.route('**/api/commander/waitlist/checkin', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ action: 'extend', waitlist_id: 'test-call', k: 'fixture' });
+    writes++;
+    extended = true;
+    deadline = '2026-12-10T21:19:00Z';
+    return route.fulfill({ json: { success: true, data: { call_expires_at: deadline } } });
+  });
+  await page.goto('/commander/waitlist/status/test-call?k=fixture');
+  await expect(page.getByText(/^(4:00|3:5\d)$/)).toBeVisible();
+  await page.getByRole('button', { name: 'On My Way (+15m)' }).click();
+  await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
+  await expect(page.getByText(/^(19:00|18:5\d)$/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
+  await expect(page.getByText(/^(19:00|18:5\d)$/)).toBeVisible();
+  expect(writes).toBe(1);
+  deadline = null;
+  await page.reload();
+  await expect(page.getByText('--:--', { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+for (const [status, label] of [['failed', 'Text Failed'], ['suppressed', 'Text Suppressed'], ['unknown', 'Text Status Unknown']]) {
+  test('desk retains ' + status + ' text receipt when the readback is offline and clears private data on denial', async ({ page, context, baseURL }) => {
+    await room(page, context, baseURL);
+    let readStatus = 200;
+    const row = { ...entry('retry-call', 'Casey Reed', games[0], 1, 'called'),
+      call_expires_at: new Date(Date.now() + 600_000).toISOString(),
+      call_delivery: { sms_status: 'failed', notification_id: 'notification', retry_key: 'attempt', retryable: true } };
+    await page.route(/\/api\/(?:commander\/)?waitlist(?:\?|$|\/retry-call\/retry-text)/, async route => {
+      if (route.request().method() === 'POST') {
+        readStatus = 503;
+        return route.fulfill({ json: { success: true, data: { sms_status: status } } });
+      }
+      return route.fulfill({ status: readStatus, json: readStatus === 200 ? { success: true, data: [row] } : { success: false } });
+    });
+    await page.goto('/commander/waitlist/desk');
+    const card = page.getByRole('region', { name: games[0], exact: true });
+    await card.getByRole('button', { name: 'Retry Text' }).click();
+    await expect(card.getByText(label)).toBeVisible();
+    await expect(page.getByText(/Updates Paused/)).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Retry Text' })).toHaveCount(0);
+    readStatus = 403;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.getByText('Staff Waitlist Access Required')).toBeVisible();
+    await expect(page.getByText('Casey Reed')).toHaveCount(0);
+  });
+}

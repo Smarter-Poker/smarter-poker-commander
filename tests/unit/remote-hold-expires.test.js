@@ -27,7 +27,7 @@ describe('remote hold rule', () => {
 describe('expireRemoteHolds', () => {
   it('stores overdue holds as passed with a note, leaves the rest', async () => {
     const rows = [
-      { id: 'a', venue_id: 1, status: 'waiting', signup_method: 'phone', notes: null, created_at: new Date(T0 - 61 * 60000).toISOString(), checked_in_at: null },
+      { id: 'a', hold_expires_at: new Date(T0 - 60000).toISOString(), venue_id: 1, status: 'waiting', signup_method: 'phone', notes: null, created_at: new Date(T0 - 61 * 60000).toISOString(), checked_in_at: null },
       { id: 'b', venue_id: 1, status: 'waiting', signup_method: 'walk_in', notes: null, created_at: new Date(T0 - 61 * 60000).toISOString(), checked_in_at: null },
     ];
     const writes = [];
@@ -38,7 +38,7 @@ describe('expireRemoteHolds', () => {
           select() { return api; },
           eq(k, v) { f.push((r) => r[k] === v); return api; },
           is(k, v) { f.push((r) => r[k] === v); return api; },
-          lt() { return api; },
+          lte(k, v) { f.push(r => r[k] != null && r[k] <= v); return api; },
           update(p) { upd = p; return api; },
           maybeSingle() { return Promise.resolve({ data: name === 'commander_venue_settings' ? null : null, error: null }); },
           limit() { return Promise.resolve({ data: rows.filter((r) => f.every((fn) => fn(r))), error: null }); },

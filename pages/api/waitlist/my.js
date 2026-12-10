@@ -1,3 +1,4 @@
+import { deadlineElapsed } from '../../../src/lib/commander/waitlistDeadline';
 /**
  * Commander My Waitlists API - GET /api/commander/waitlist/my
  * Get current user's waitlist entries
@@ -97,7 +98,7 @@ export default async function handler(req, res) {
         try {
           const { data: aheadRows, error: posErr } = await getSupabase()
             .from('commander_waitlist')
-            .select('id, stakes')
+            .select('id, stakes, status, hold_expires_at, call_expires_at')
             .eq('venue_id', entry.venue_id)
             .ilike('game_type', entry.game_type || '')
             .in('status', ['waiting', 'called'])
@@ -107,13 +108,13 @@ export default async function handler(req, res) {
             return;
           }
           const targetStakes = normalizeStakes(entry.stakes);
-          const count = (aheadRows || []).filter(r => normalizeStakes(r.stakes) === targetStakes).length;
+          const count = (aheadRows || []).filter(r => !deadlineElapsed(r) && normalizeStakes(r.stakes) === targetStakes).length;
           if (count > 0) livePositions[entry.id] = count;
         } catch (posErr) { console.warn('[App] Handled exception:', posErr?.message || posErr); }
       }));
 
       // Format response
-      const formattedEntries = (entries || []).map(entry => ({
+      const formattedEntries = (entries || []).filter(entry => !deadlineElapsed(entry)).map(entry => ({
         waitlist_entry: {
           id: entry.id,
           game_type: entry.game_type,
@@ -121,6 +122,8 @@ export default async function handler(req, res) {
           status: entry.status,
           call_count: entry.call_count,
           last_called_at: entry.last_called_at,
+          call_expires_at: entry.call_expires_at,
+          hold_expires_at: entry.hold_expires_at,
           checked_in_at: entry.checked_in_at,
           venue_id: entry.venue_id,
           created_at: entry.created_at

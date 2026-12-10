@@ -406,6 +406,11 @@ export default async function handler(req, res) {
           });
         }
         if (denyCrossVenue(res, staff, existing, 'Notification')) return;
+        if (existing.channel === 'sms' && existing.notification_type === 'called_for_seat' && existing.metadata?.waitlist_id) {
+          return res.status(409).json({ success: false, error: {
+            code: 'USE_WAITLIST_DESK', message: 'Check The Current Seat Call At The Waitlist Desk'
+          } });
+        }
         // A retried text to a typed number is another text to that number.
         if ((existing.channel || 'in_app') === 'sms' && existing.metadata?.phone) {
           if (await denyTypedPhoneSms(res, existing.venue_id ?? venue_id, existing.metadata.phone)) return;

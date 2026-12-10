@@ -75,7 +75,9 @@ function makeQueryBuilder(tableName) {
 
 const mockSupabaseClient = {
   from: (tableName) => makeQueryBuilder(tableName),
-  rpc: vi.fn(async () => ({ data: 1, error: null })),
+  rpc: vi.fn(async (name) => name === 'commander_seat_waitlist_atomic'
+    ? { data: { entry: { status: 'seated' }, seated_at: new Date().toISOString(), current_players: 3 }, error: null }
+    : { data: 1, error: null }),
 };
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({
@@ -210,23 +212,10 @@ describe('P0-1: POST /api/waitlist/seat honors table_number & eliminates split-b
     expect(res.body.data.seat_number).toBe(5);
     expect(res.headers['cache-control']).toBe('private, no-store');
 
-    const seatUpsert = mockState.ops.find(o => o.table === 'commander_seats' && o.op === 'upsert');
-    expect(seatUpsert).toBeTruthy();
-    expect(seatUpsert.payload.game_id).toBe('game-t4');
-    expect(seatUpsert.payload.seat_number).toBe(5);
-    expect(seatUpsert.options).toEqual({ onConflict: 'game_id,seat_number' });
-
-    const tableSeatUpsert = mockState.ops.find(o => o.table === 'commander_table_seats' && o.op === 'upsert');
-    expect(tableSeatUpsert).toBeTruthy();
-    expect(tableSeatUpsert.payload.table_number).toBe(4);
-    expect(tableSeatUpsert.payload.seat_number).toBe(5);
-    expect(tableSeatUpsert.payload.status).toBe('occupied');
-    expect(tableSeatUpsert.options).toEqual({ onConflict: 'venue_id,table_number,seat_number' });
-
-    const gameUpdate = mockState.ops.find(o => o.table === 'commander_games' && o.op === 'update');
-    expect(gameUpdate).toBeTruthy();
-    expect(gameUpdate.payload.current_players).toBe(3);
-    expect(gameUpdate.payload.status).toBe('running');
+    expect(mockSupabaseClient.rpc).toHaveBeenCalledWith('commander_seat_waitlist_atomic', expect.objectContaining({
+      p_entry: 'wl-1', p_game: 'game-t4', p_table: 'tbl-4', p_seat: 5, p_venue: 100,
+    }));
+    expect(mockState.ops.some(o => ['commander_seats', 'commander_table_seats', 'commander_games'].includes(o.table) && o.op !== 'select')).toBe(false);
   });
 
   it('returns 409 SEAT_TAKEN if seat is already occupied in commander_table_seats and does NOT delete waitlist entry', async () => {

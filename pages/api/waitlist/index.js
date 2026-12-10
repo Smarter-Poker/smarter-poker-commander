@@ -12,6 +12,9 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { withCalledTables } from '../../../src/lib/commander/waitlistCalledTables';
+import { withCallDelivery } from '../../../src/lib/commander/waitlistCallDelivery';
+import { expireSeatCalls } from '../../../src/lib/commander/waitlistTimeout';
+import { deadlineElapsed } from '../../../src/lib/commander/waitlistDeadline';
 import { expireRemoteHolds, withHoldExpiry } from '../../../src/lib/commander/remoteHold';
 
 let _supabase = null;
@@ -67,6 +70,7 @@ export default async function handler(req, res) {
 
         // Call-in / phone / web arrival holds expire on read (QA wave 2 A24):
         // the desk and TV refresh this list, so no scheduler is needed.
+        await expireSeatCalls(getSupabase(), venue_id);
         const { holdMinutes } = await expireRemoteHolds(getSupabase(), venue_id);
 
         const includeNoShow = req.query.include_no_show === 'true' || req.query.include_no_show === '1';
@@ -102,11 +106,14 @@ export default async function handler(req, res) {
           });
         }
 
-        const rows = historyOnly ? data : await withLiveWaits(getSupabase(), venue_id, data);
+        const activeRows = (data || []).filter(row => !deadlineElapsed(row));
+        const rows = historyOnly ? data : await withLiveWaits(getSupabase(), venue_id, activeRows);
         const visibleRows = !historyOnly && req.query.include_call_tables === '1'
           ? await withCalledTables(getSupabase(), venue_id, rows)
           : rows;
-        return res.status(200).json({ success: true, data: withHoldExpiry(visibleRows, holdMinutes), hold_minutes: holdMinutes });
+        const enrichedRows = !historyOnly && req.query.include_call_delivery === '1'
+          ? await withCallDelivery(getSupabase(), venue_id, visibleRows) : visibleRows;
+        return res.status(200).json({ success: true, data: withHoldExpiry(enrichedRows, holdMinutes), hold_minutes: holdMinutes });
       } catch (error) {
         captureException(error, { action: 'waitlist_get', endpoint: '/api/commander/waitlist' });
         return res.status(500).json({
@@ -193,6 +200,31 @@ export default async function handler(req, res) {
 
       const normTargetStakes = normalizeStakes(stakes);
 
+      const clientId = req.body?.client_entry_id;
+      if (clientId != null && (typeof clientId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(clientId))) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Signup Request ID' } });
+      }
+      // The client keeps one UUID per selected game across transport retries.
+      async function replyToReplay() {
+        if (!clientId) return false;
+        const { data: prior, error } = await getSupabase().from('commander_waitlist')
+          .select('*').eq('id', clientId).eq('venue_id', venue_id).maybeSingle();
+        if (error) throw error;
+        if (!prior) return false;
+        if (prior.game_type !== game_type || normalizeStakes(prior.stakes) !== normTargetStakes ||
+            String(prior.player_id || '') !== String(player_id || '') ||
+            String(prior.player_name || '') !== String(player_name || '').trim() ||
+            String(prior.player_phone || '') !== String(player_phone || '').trim()) {
+          res.status(409).json({ success: false, error: { code: 'REQUEST_CONFLICT', message: 'Signup Request Details Changed' } });
+        } else {
+          res.status(200).json({ success: true, data: { entry: prior, position: prior.position, replayed: true,
+            status_token: signWaitlistSelfToken(prior.id), estimated_wait: prior.estimated_wait_minutes,
+            sms_alerts: venue.auto_text_enabled !== false && String(prior.player_phone || '').replace(/\D/g, '').length >= 10 } });
+        }
+        return true;
+      }
+      if (await replyToReplay()) return;
+
       // Check if player already on this waitlist (if player_id provided) using normalized stakes
       if (player_id) {
         const { data: existingRows, error: existingErr } = await getSupabase()
@@ -213,6 +245,7 @@ export default async function handler(req, res) {
 
         const existing = (existingRows || []).find(r => normalizeStakes(r.stakes) === normTargetStakes);
         if (existing) {
+          if (clientId && String(existing.id) === clientId && await replyToReplay()) return;
           return res.status(400).json({
             success: false,
             error: { code: 'ALREADY_ON_WAITLIST', message: 'Player Already On This Waitlist' }
@@ -257,6 +290,7 @@ export default async function handler(req, res) {
       // The room's "Max Waitlist Size" setting (wave-2 QA D-8).
       const cap = await waitlistCapacity(getSupabase(), venue_id);
       if (cap.full) {
+        if (await replyToReplay()) return;
         return res.status(409).json({
           success: false,
           error: { code: 'WAITLIST_FULL', message: `${WAITLIST_FULL_MESSAGE} (${cap.max} Names)` },
@@ -306,6 +340,7 @@ export default async function handler(req, res) {
       }
 
       const insertPayload = {
+        ...(clientId ? { id: clientId } : {}),
         venue_id,
         game_id: activeGame?.id || null,
         game_type,
@@ -344,6 +379,7 @@ export default async function handler(req, res) {
         insertError = fallbackResult.error;
       }
 
+      if (insertError?.code === '23505' && await replyToReplay()) return;
       if (insertError || !entry) {
         console.warn('Commander waitlist insert error:', insertError);
         return res.status(500).json({

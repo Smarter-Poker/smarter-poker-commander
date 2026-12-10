@@ -1,3 +1,4 @@
+import { callWindowMinutes, nextCallTimestamp, deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../../src/lib/commander/waitlistDeadline';
 /**
  * Call Waitlist Player
  * POST /api/commander/waitlist/call
@@ -5,7 +6,7 @@
  * sends an SMS when a phone number is on file, and fires a seat-ready push to app users.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { isTwilioConfigured, sendSMS } from '../../../src/lib/commander/twilio';
+import { recordSeatSms } from '../../../src/lib/commander/waitlistCallDelivery';
 import { notifySeatReady } from '../../../src/lib/commander/pushNotifications';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { planSeatCallNotifications } from '../../../src/lib/commander/seatCallNotify';
@@ -91,20 +92,23 @@ export default async function handler(req, res) {
         });
       }
 
+      if (deadlineElapsed(entry)) return waitlistChanged(res);
+
       const isRecall = entry.status === 'called';
       const nextCallCount = (entry.call_count || 0) + 1;
-      const calledAt = new Date().toISOString();
+      const calledAt = nextCallTimestamp(entry);
 
-      const { data, error } = await getSupabase()
+      const { data, error } = await matchWaitlistVersion(getSupabase()
         .from('commander_waitlist')
         .update({
           status: 'called',
           last_called_at: calledAt,
           call_count: nextCallCount
         })
-        .eq('id', waitlist_id)
+        .eq('id', waitlist_id).eq('venue_id', entry.venue_id), entry)
         .select()
         .maybeSingle();
+      if (error?.message === 'WAITLIST_DEADLINE_ELAPSED' || (!error && !data)) return waitlistChanged(res);
 
       if (error) {
         return res.status(500).json({
@@ -113,15 +117,17 @@ export default async function handler(req, res) {
         });
       }
 
+      let autoText = false;
       let venueName = 'Your Poker Room';
       let timeoutMinutes = 5;
       try {
         const [{ data: venue, error: venueErr }, { data: venueSettings, error: venueSettingsErr }] = await Promise.all([
-          getSupabase().from('poker_venues').select('name').eq('id', entry.venue_id).maybeSingle(),
+          getSupabase().from('poker_venues').select('name,auto_text_enabled').eq('id', entry.venue_id).maybeSingle(),
           getSupabase().from('commander_venue_settings').select('call_timeout_minutes').eq('venue_id', entry.venue_id).maybeSingle()
         ]);
         if (venueErr) console.error('[waitlist/call] venue lookup failed:', venueErr.message || venueErr);
         if (venueSettingsErr) console.error('[waitlist/call] venueSettings lookup failed:', venueSettingsErr.message || venueSettingsErr);
+        autoText = Boolean(venue) && venue.auto_text_enabled !== false;
         if (venue?.name) venueName = venue.name;
         if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
           timeoutMinutes = Number(venueSettings.call_timeout_minutes);
@@ -131,6 +137,8 @@ export default async function handler(req, res) {
       const gameLabel = `${entry.stakes || ''} ${(entry.game_type || 'Cash Game').toUpperCase()}`.trim();
       const tableInfo = table_number ? ` at Table ${table_number}` : '';
 
+      timeoutMinutes = callWindowMinutes(data, timeoutMinutes);
+
       // Settings: SMS on/off, cooldown and template; push on/off (D-8).
       const plan = planSeatCallNotifications({
         settings: await loadVenueSettings(entry.venue_id, getSupabase()),
@@ -139,16 +147,9 @@ export default async function handler(req, res) {
         timeoutMinutes,
       });
 
-      let smsResult = null;
-      if (entry.player_phone) {
-        if (!plan.sendSms) {
-          smsResult = { success: false, reason: plan.smsReason };
-        } else if (isTwilioConfigured()) {
-          smsResult = await sendSMS(entry.player_phone, `${plan.smsBody} (${gameLabel}${tableInfo})`);
-        } else {
-          smsResult = { success: false, reason: 'Twilio not configured' };
-        }
-      }
+      const smsStatus = await recordSeatSms(getSupabase(), data, {
+        message: `${plan.smsBody} (${gameLabel}${tableInfo})`, enabled: plan.sendSms && autoText
+      });
 
       let pushResult = null;
       if (entry.player_id && plan.sendPush) {
@@ -207,8 +208,8 @@ export default async function handler(req, res) {
         data: {
           ...data,
           is_recall: isRecall,
-          sms_sent: smsResult?.success || false,
-          sms_status: smsResult?.success ? 'sent' : (entry.player_phone ? (smsResult?.reason || 'no_config') : 'no_phone'),
+          sms_sent: smsStatus === 'sent',
+          sms_status: smsStatus,
           push_sent: Boolean(pushResult?.success || (webPushResult?.sent || 0) > 0),
           push_status: pushResult?.success
             ? 'sent'

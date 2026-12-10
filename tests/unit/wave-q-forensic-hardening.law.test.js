@@ -192,6 +192,9 @@ function makeQueryBuilder(tableName) {
       ctx.op = 'delete';
       return builder;
     },
+    is(col, val) { ctx.filters.push(['is', col, val]); return builder; },
+    neq(col, val) { ctx.filters.push(['neq', col, val]); return builder; },
+    limit() { return builder; },
     eq(col, val) {
       ctx.filters.push(['eq', col, val]);
       return builder;
@@ -430,59 +433,26 @@ const SELF_KEY = signWaitlistSelfToken(VALID_UUID);
     expect(mockState.ops.filter((op) => op.op === 'update')).toHaveLength(0);
   });
 
-  it('POST /api/waitlist/[id]/self-action `on_my_way` persists checked_in_at + [On My Way - 10m Hold] and returns 200 with hold_minutes: 10', async () => {
+  it('extends the stored remote deadline once without recording an arrival', async () => {
     const { default: handler } = await import('../../pages/api/waitlist/[id]/self-action.js');
-
-    mockState.tables.commander_waitlist = (ctx) => {
-      if (ctx.op === 'select') {
-        return {
-          data: {
-            id: VALID_UUID,
-            venue_id: 100,
-            status: 'called',
-            checked_in_at: null,
-            call_count: 0,
-            notes: 'SMS Walk-In',
-          },
-          error: null,
-        };
-      }
-      if (ctx.op === 'update') {
-        return {
-          data: {
-            id: VALID_UUID,
-            venue_id: 100,
-            status: 'called',
-            checked_in_at: ctx.payload.checked_in_at,
-            call_count: 0,
-            notes: ctx.payload.notes,
-          },
-          error: null,
-        };
-      }
-      return { data: null, error: null };
+    const hold = Date.now() + 120000;
+    const entry = { id: VALID_UUID, venue_id: 100, status: 'waiting', signup_method: 'phone', checked_in_at: null,
+      hold_expires_at: new Date(hold).toISOString(), arrival_extension_used: false };
+    mockState.tables.commander_waitlist = ctx => {
+      if (ctx.op === 'update') Object.assign(entry, ctx.payload);
+      return { data: { ...entry }, error: null };
     };
-
+    const request = () => ({ method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'on_my_way', k: SELF_KEY } });
     const res = mockRes();
-    await handler(
-      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'on_my_way', k: SELF_KEY } },
-      res
-    );
-
+    await handler(request(), res);
     expect(res.statusCode).toBe(200);
-    expect(res.headers['cache-control']).toBe('private, no-store');
-    expect(res.body?.success).toBe(true);
-    expect(res.body?.data?.action).toBe('on_my_way');
-    expect(res.body?.data?.hold_minutes).toBe(10);
-    expect(typeof res.body?.data?.hold_expires_at).toBe('string');
-    expect(typeof res.body?.data?.checked_in_at).toBe('string');
-
-    const updateOps = mockState.ops.filter((op) => op.table === 'commander_waitlist' && op.op === 'update');
-    expect(updateOps).toHaveLength(1);
-    expect(updateOps[0].payload.checked_in_at).toBeTruthy();
-    expect(updateOps[0].payload.notes).toContain('[On My Way - 10m Hold]');
-    expect(updateOps[0].filters).toContainEqual(['eq', 'id', VALID_UUID]);
-    expect(updateOps[0].filters).toContainEqual(['eq', 'venue_id', 100]);
+    expect(entry.hold_expires_at).toBe(new Date(hold + 15 * 60000).toISOString());
+    expect(entry.checked_in_at).toBeNull();
+    expect(entry.arrival_extension_used).toBe(true);
+    const repeat = mockRes();
+    await handler(request(), repeat);
+    expect(repeat.statusCode).toBe(409);
+    expect(mockState.ops.filter(op => op.op === 'update')).toHaveLength(1);
   });
 
   it('POST /api/waitlist/[id]/self-action `pass` updates status/call_count/[Player Self-Pass] and rejects a 3rd self-pass with 409 MAX_PASSES_REACHED', async () => {
@@ -573,7 +543,8 @@ const SELF_KEY = signWaitlistSelfToken(VALID_UUID);
   it('pages/commander/waitlist/status/[id].js calls self-action API and NEVER fakes local success', () => {
     const src = read('pages/commander/waitlist/status/[id].js');
     expect(src).toContain('/api/commander/waitlist/${id}/self-action');
-    expect(src).toContain("action: 'on_my_way'");
+    expect(src).toContain("action: 'extend'");
+    expect(src).not.toContain("action: 'on_my_way'"); // a second write must never mark a remote player as physically present
     expect(src).toContain("action: 'pass'");
     expect(src).not.toContain('Hold Timer Started Locally');
     expect(src).not.toContain('Pass Request Noted');

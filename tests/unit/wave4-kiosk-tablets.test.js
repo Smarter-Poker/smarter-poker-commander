@@ -367,7 +367,7 @@ describe('P0: GET /api/waitlist/[id] scopes queue_position by game_type AND norm
           : makeQueryBuilder({ data: mixedQueue, error: null });
       }
       if (table === 'commander_venue_settings') {
-        return makeQueryBuilder({ data: { waitlist_call_timeout_minutes: 10 }, error: null });
+        return makeQueryBuilder({ data: { call_timeout_minutes: 10 }, error: null });
       }
       return makeQueryBuilder({ data: null, error: null });
     };

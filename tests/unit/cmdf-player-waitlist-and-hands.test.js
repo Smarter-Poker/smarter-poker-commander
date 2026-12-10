@@ -63,8 +63,8 @@ function recordRanges() {
 beforeEach(() => {
   resetWithExtras({
     commander_staff: [BRUSH],
-    poker_venues: [{ id: 12, name: 'Room Twelve', commander_enabled: true }],
-    commander_venue_settings: [{ venue_id: 12, desk_customization: {} }],
+    poker_venues: [{ id: 12, name: 'Room Twelve', commander_enabled: true, is_active: true }],
+    commander_venue_settings: [{ venue_id: 12, room_open: true, desk_customization: {} }],
     profiles: [
       { id: 'user-verified', display_name: 'Vera Verified', phone: '+15550002222', phone_verified: true },
       { id: 'user-unverified', display_name: 'Uma Unverified', phone: '+15550003333', phone_verified: false },
@@ -74,7 +74,9 @@ beforeEach(() => {
       { id: ENTRY_ID, venue_id: 12, game_type: 'nlh', stakes: '1/3', status: 'called', position: 1, player_name: 'Ada Lovelace', player_phone: '+15550001111', player_id: 'user-owner', created_at: '2026-12-10T10:00:00Z', checked_in_at: '2026-12-10T10:01:00Z' },
     ],
     commander_members: [],
+    commander_tables: [{ id: 'test-table', table_number: 20, venue_id: 12, status: 'in_use', game_type: 'nlh', stakes: '2/5' }],
     commander_games: [
+      { id: 'open-cash', table_id: 'test-table', venue_id: 12, status: 'running', game_type: 'nlh', stakes: '2/5' },
       { id: 'g-mine', status: 'closed', game_type: 'nlh', stakes: '1/3', started_at: '2026-12-09T20:00:00Z', closed_at: '2026-12-09T23:00:00Z', table_id: 'tb-1', commander_tables: { id: 'tb-1', table_number: 1, venue_id: 12, poker_venues: { id: 12, name: 'Room Twelve' } } },
       { id: 'g-other-room', status: 'closed', game_type: 'plo', stakes: '5/5', started_at: '2026-12-09T21:00:00Z', closed_at: '2026-12-09T23:30:00Z', table_id: 'tb-9', commander_tables: { id: 'tb-9', table_number: 9, venue_id: 99, poker_venues: { id: 99, name: 'Private Room Ninety-Nine' } } },
     ],
@@ -143,6 +145,29 @@ describe('POST /api/waitlist/public-join: the phone is the caller\'s own verifie
     const res = await join('t-verified', { player_name: 'Vera' });
     expect(res.statusCode).toBe(201);
     expect(joined('user-verified').player_name).toBe('Vera');
+  });
+
+  it.each([{ is_suppressed: true }, { canonical_venue_id: 64 }, { is_active: false }])('refuses a nonpublic room before writing %j', async change => {
+    Object.assign(harness.db.tables.poker_venues[0], change);
+    const res = await join('t-verified');
+    expect(res.statusCode).toBe(404);
+    expect(joined('user-verified')).toBeUndefined();
+  });
+
+  it('does not open an unavailable game by posting its name', async () => {
+    const res = await join('t-verified', { game_type: 'plo', stakes: '25/50' });
+    expect(res.statusCode).toBe(409);
+    expect(joined('user-verified')).toBeUndefined();
+  });
+
+  it('reports a failed game separately from entries actually inserted in a batch', async () => {
+    harness.db.tables.commander_waitlist[0].created_at = new Date().toISOString();
+    harness.db.uniqueKeys = { commander_waitlist: ['game_type', 'stakes'] }; // force just the 1/3 insert to fail
+    const res = await join('t-verified', { games: [{ game_type: 'nlh', stakes: '2/5' }, { game_type: 'nlh', stakes: '1/3' }] });
+    expect(res.statusCode).toBe(201);
+    expect(res.body.data.entries.map(entry => entry.stakes)).toEqual(['2/5']);
+    expect(res.body.data.failed_games).toEqual([{ game_type: 'nlh', stakes: '1/3', code: 'DATABASE_ERROR' }]);
+    expect(res.body.data.skipped_duplicates).toEqual([]);
   });
 
   it('unchanged: no token is 401', async () => {

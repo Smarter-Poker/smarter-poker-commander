@@ -36,8 +36,10 @@ describe('Commander SMS suppression and delivery-receipt callback law', () => {
     expect(broadcast).toContain('statusCallback: smsStatusCallbackUrl()');
 
     const waitlistCall = readFileSync(resolve(ROOT, 'pages/api/waitlist/[id]/call.js'), 'utf8');
-    expect(waitlistCall).toContain('isSmsNumberSuppressed');
-    expect(waitlistCall).toContain('StatusCallback: smsStatusCallbackUrl()');
+    expect(waitlistCall).toContain('recordSeatSms(');
+    const sender = readFileSync(resolve(ROOT, 'src/lib/commander/waitlistCallDelivery.js'), 'utf8');
+    expect(sender).toContain('await isSmsNumberSuppressed(');
+    expect(sender).toContain('StatusCallback: smsStatusCallbackUrl()');
 
     const verifySms = readFileSync(resolve(ROOT, 'pages/api/commander/verify-sms.js'), 'utf8');
     expect(verifySms).toContain('statusCallback: smsStatusCallbackUrl()');

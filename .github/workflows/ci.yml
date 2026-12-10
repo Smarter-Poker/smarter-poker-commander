@@ -123,7 +123,9 @@ jobs:
         env:
           PG_BIN: /usr/lib/postgresql/17/bin
           TMPDIR: ${{ runner.temp }}
-        run: node scripts/ci/test-room-opening-invariants.mjs
+        run: |
+          node scripts/ci/test-room-opening-invariants.mjs
+          node scripts/ci/test-waitlist-deadlines.mjs
       - name: Global header ownership
         run: npm run test:global-header
       - name: Build

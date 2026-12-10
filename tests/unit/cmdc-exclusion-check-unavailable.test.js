@@ -34,15 +34,16 @@ const member = (id, player, phone = null) => ({ id, group_id: 'sq-1', player_id:
 
 beforeEach(() => {
   resetWithExtras({
-    poker_venues: [{ id: 12, name: 'Test Room', commander_enabled: true }],
+    poker_venues: [{ id: 12, name: 'Test Room', commander_enabled: true, is_active: true }],
     profiles: [{ id: 'user-lead', display_name: 'Lee Lead', phone: '5550101' }],
     commander_waitlist_groups: [{ id: 'sq-1', venue_id: 12, leader_id: 'user-lead', game_type: 'nlh', stakes: '1/3', group_status: 'forming', invite_code: 'SECRET1' }],
     commander_waitlist_group_members: [member('gm-1', 'user-lead'), member('gm-2', 'user-two', '5550102')],
     commander_waitlist: [],
     commander_self_exclusions: [],
     commander_members: [],
-    commander_venue_settings: [{ venue_id: 12 }],
-    commander_games: [],
+    commander_venue_settings: [{ venue_id: 12, room_open: true }],
+    commander_tables: [{ id: 'test-table', table_number: 20, venue_id: 12, status: 'in_use', game_type: 'nlh', stakes: '1/3' }],
+    commander_games: [{ id: 'cash', table_id: 'test-table', venue_id: 12, status: 'running', game_type: 'nlh', stakes: '1/3' }],
   });
   harness.db.users['token-lead'] = { id: 'user-lead', email: 'lead@example.test' };
 });

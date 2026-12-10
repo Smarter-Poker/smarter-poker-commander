@@ -23,11 +23,6 @@
     },
     {
       "file": "pages/api/waitlist/[id]/call.js",
-      "text": "Twilio not configured",
-      "reason": "same text is the machine `reason` of the shared Twilio helper (vendor lib/commander/twilio.js, pages/api/waitlist/call.js) returned in sms results"
-    },
-    {
-      "file": "pages/api/waitlist/[id]/call.js",
       "text": "OneSignal not configured",
       "reason": "same text is the machine `reason` of the shared push helper (vendor lib/commander/pushNotifications.js)"
     },
