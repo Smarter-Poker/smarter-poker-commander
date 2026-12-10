@@ -7,6 +7,7 @@
  *   - Cash Game (dynamic Game Type + Stakes from /api/commander/game-types)
  *   - Tournament (linked to active tournament, with bulk table allocation)
  */
+import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -97,6 +98,7 @@ export default function TableAssignments() {
   const [bulkWorking, setBulkWorking] = useState(false);
 
   // Filter
+  const [tableQuery, setTableQuery] = useState('');
   const [filterMode, setFilterMode] = useState('all');
 
   useEffect(() => {
@@ -330,9 +332,9 @@ export default function TableAssignments() {
   const inactive = tables.filter(t => t.mode === 'inactive' || !t.mode).length;
   const totalPlayers = tables.reduce((s, t) => s + (t.active_players || 0), 0);
 
-  const filteredTables = filterMode === 'all'
-    ? tables
-    : tables.filter(t => (t.mode || 'inactive') === filterMode);
+  const query = tableQuery.trim().toLowerCase();
+  const filteredTables = tables.filter(t => (filterMode === 'all' || (t.mode || 'inactive') === filterMode) &&
+    `table ${t.table_number} ${t.table_name || ''}`.toLowerCase().includes(query));
 
   if (loading) {
     return (
@@ -538,6 +540,8 @@ export default function TableAssignments() {
         )}
 
         {/* Table Grid */}
+        <div className="px-4 pb-3"><input aria-label="Find A Table" placeholder="Find Table By Number Or Name" type="search" value={tableQuery} onChange={event => setTableQuery(event.target.value)} className="w-full max-w-md rounded-lg border border-[#445E77] bg-[#091a2a] px-3 py-2 text-white" /></div>
+        {filteredTables.length === 0 && <p role="status" className="px-4 pb-4">No Matching Tables.</p>}
         <div data-tour="ta-grid" className="px-4 pb-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
           {filteredTables.map(table => {
             const mode = table.mode || 'inactive';
@@ -554,6 +558,7 @@ export default function TableAssignments() {
                 style={{
                   borderColor: isBulkChecked ? '#22D3EE' : mc.border,
                   background: '#0A1829',
+                  fontFamily: 'var(--font-inter), sans-serif',
                 }}
               >
                 {/* Mode Badge Bar */}
@@ -580,13 +585,13 @@ export default function TableAssignments() {
                 {/* Table Info */}
                 <div className="px-3 py-3">
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-xl font-bold text-white">T{table.table_number}</span>
+                    <FloorTableNumber number={table.table_number} />
                     {table.table_name && table.table_name !== `Table ${table.table_number}` && (
                       <span className="text-xs text-[#BDD0E2] truncate ml-1">{table.table_name}</span>
                     )}
                   </div>
 
-                  <div className="mb-3 min-h-[36px]">
+                  <div className="mb-3">
                     {mode === 'cash' && (
                       <>
                         <p className="text-sm font-semibold text-[#31A24C]">

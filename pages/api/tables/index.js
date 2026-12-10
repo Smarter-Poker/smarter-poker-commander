@@ -528,13 +528,15 @@ async function handlePatchBatch(req, res, staff) {
       if (Number.isFinite(Number(item.rotation))) patch.rotation = Math.round(Number(item.rotation)) % 360;
       if (Object.keys(patch).length === 0) continue;
 
-      const { error: uErr } = await getSupabase()
+      const { data: saved, error: uErr } = await getSupabase()
         .from('commander_tables')
         .update(patch)
         .eq('id', item.id)
-        .eq('venue_id', effectiveVenueId);
+        .eq('venue_id', effectiveVenueId)
+        .select('id')
+        .maybeSingle();
 
-      if (uErr) {
+      if (uErr || !saved) {
         failedIds.push(item.id);
       } else {
         updatedCount += 1;
@@ -550,7 +552,7 @@ async function handlePatchBatch(req, res, staff) {
 
     return res.status(200).json({
       success: true,
-      data: { updated: updatedCount, failed: failedIds.length }
+      data: { updated: updatedCount, failed: failedIds.length, failedIds }
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

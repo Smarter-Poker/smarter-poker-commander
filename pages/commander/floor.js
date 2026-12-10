@@ -377,6 +377,14 @@ export default function FloorMap() {
         setToast({ type: 'error', text: extractErr(json, 'Failed To Save Floor Layout') });
         return;
       }
+      const receipt = json.data;
+      if (receipt?.failed || receipt?.updated !== updates.length) {
+        if (Array.isArray(receipt?.failedIds) && receipt.failedIds.length) {
+          dirtyIdsRef.current = new Set(receipt.failedIds);
+        }
+        setToast({ type: 'error', text: 'Some Table Positions Could Not Be Saved. Review The Layout And Retry.' });
+        return;
+      }
       dirtyIdsRef.current.clear();
       setHasChanges(false);
       setSaved(true);
@@ -420,7 +428,7 @@ export default function FloorMap() {
   };
 
   const handleDragStart = (e, tableId) => {
-    if (!editMode) return;
+    if (!editMode || saving) return;
     e.preventDefault();
     const pos = positions[tableId] || { x: 0, y: 0 };
     const { clientX, clientY } = getEventPos(e);
@@ -616,6 +624,7 @@ export default function FloorMap() {
                 </button>
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={handleAutoArrange}
                   aria-label="Auto-Arrange Grid"
                   style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: '#BDD0E2', fontSize: 12, fontWeight: 700 }}
@@ -628,16 +637,18 @@ export default function FloorMap() {
             {/* Edit/View toggle */}
             <button
               type="button"
+              disabled={saving || (editMode && hasChanges)}
               onClick={() => { setEditMode(!editMode); setSelectedTableId(null); }}
               title={editMode ? 'Lock Layout' : 'Unlock To Edit'}
               aria-label={editMode ? 'Lock Layout' : 'Unlock To Edit'}
               style={{
-                ...btnStyle,
+                ...btnStyle, width: 'auto', padding: '0 12px', gap: 6,
                 background: editMode ? 'rgba(34,211,238,0.16)' : '#0A1829',
                 border: `1px solid ${editMode ? '#22D3EE' : '#2A4560'}`,
               }}
             >
               {editMode ? <Unlock size={18} color="#22D3EE" /> : <Lock size={18} color="#9FB3C8" />}
+              {editMode ? 'Lock Layout' : 'Edit Layout'}
             </button>
 
             {/* Save button */}
@@ -707,6 +718,14 @@ export default function FloorMap() {
             />
           </div>
         </div>
+
+        {!editMode && tables.length > 0 && <label className="px-4 py-2 flex items-center gap-3 text-sm text-[#BDD0E2]">
+          Find Table
+          <select value={selectedTableId ?? ''} onChange={event => setSelectedTableId(tables.find(t => String(t.id) === event.target.value)?.id ?? null)} className="rounded-lg border border-[#445E77] bg-[#10263a] px-3 py-2 text-white">
+            <option value="">Select A Table</option>
+            {tables.map(t => <option key={t.id} value={t.id}>Table {t.table_number ?? t.number}{t.table_name && t.table_name !== `Table ${t.table_number ?? t.number}` ? ` · ${t.table_name}` : ''}</option>)}
+          </select>
+        </label>}
 
         {/* Stats & Legend strip */}
         <div style={{ padding: '8px 16px', display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
@@ -838,6 +857,16 @@ export default function FloorMap() {
                 return (
                   <div
                     key={table.id}
+                    role={editMode ? undefined : 'button'}
+                    tabIndex={editMode ? undefined : 0}
+                    aria-label={editMode ? undefined : `Table ${table.table_number ?? table.number} Details`}
+                    aria-expanded={editMode ? undefined : isSelected}
+                    onKeyDown={event => {
+                      if (!editMode && (event.key === 'Enter' || event.key === ' ')) {
+                        event.preventDefault();
+                        setSelectedTableId(isSelected ? null : table.id);
+                      }
+                    }}
                     onMouseDown={(e) => handleDragStart(e, table.id)}
                     onTouchStart={(e) => handleDragStart(e, table.id)}
                     onClick={() => {
@@ -1020,6 +1049,7 @@ export default function FloorMap() {
                         }} />
                         <button
                           type="button"
+                          disabled={saving}
                           aria-label={`Rotate Table ${tNum}`}
                           onClick={(e) => {
                             e.stopPropagation();

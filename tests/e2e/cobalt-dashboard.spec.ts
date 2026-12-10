@@ -395,7 +395,12 @@ for (const viewport of [
       const dialog = roomDialog(page, card.title);
       await expect(dialog).toBeVisible();
       await expect(dialog.locator('[data-cobalt-tool-title]')).toHaveText(card.features.map(([label]) => label));
-      await expect(dialog.locator('svg[data-cobalt-tool-illustration][aria-hidden="true"]')).toHaveCount(card.features.length);
+      if (card.id === 'floor') {
+        const seals = dialog.locator('[data-cobalt-tool-card] img[alt=""]');
+        await expect(seals).toHaveCount(card.features.length);
+        await expect.poll(() => seals.evaluateAll(images => images.every(image => (image as HTMLImageElement).naturalWidth > 0))).toBeTruthy();
+        expect(new Set(await seals.evaluateAll(images => images.map(image => image.getAttribute('src')))).size).toBe(card.features.length);
+      } else await expect(dialog.locator('svg[data-cobalt-tool-illustration][aria-hidden="true"]')).toHaveCount(card.features.length);
       const hero = dialog.locator('[data-cobalt-tools-hero]');
       await expect.poll(() => hero.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
       const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
@@ -826,4 +831,25 @@ test('switching venues updates tier locks and hides the prior room closing time 
   await expect(venueHeading(page)).toHaveText('Cobalt Verified Room');
   await expect(dialog.getByRole('button', { name: 'Revenue Report', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
+});
+
+test('floor staff can open table details, edit the map, filter calls and inspect tablet pairing', async ({ page, dashboard }) => {
+  await dashboard.open();
+  await page.route('**/api/commander/tables?**', route => route.fulfill({ json: { success: true, data: { tables: [
+    { id: 'table-seven', table_number: 7, table_name: 'Featured', max_seats: 9, status: 'available' },
+  ] } } }));
+  await page.goto('/commander/floor');
+  await page.getByRole('combobox', { name: 'Find Table' }).selectOption('table-seven');
+  await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveAttribute('aria-expanded', 'true');
+  await page.goto('/commander/floor');
+  await page.getByRole('button', { name: 'Unlock To Edit' }).click();
+  await expect(page.getByRole('button', { name: 'Auto-Arrange Grid' })).toBeVisible();
+  await page.goto('/commander/floor-calls');
+  await page.getByText('Filter Calls', { exact: true }).click();
+  await page.getByRole('button', { name: 'Urgent', exact: true }).click();
+  await page.getByRole('button', { name: 'New Call', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+  await page.goto('/commander/table-tablets');
+  await page.getByRole('button', { name: 'Tablet Assignment' }).click();
+  await expect(page.getByRole('link', { name: 'Preview In New Tab' }).first()).toHaveAttribute('href', /tablet\/7\?venue=990001$/);
 });
