@@ -19,12 +19,17 @@ function getSupabase() {
     return _supabase;
 }
 
-// commander_seat_preferences.venue_id is a uuid column (verified against
-// information_schema) while app venue ids are integers, so passing a
-// non-uuid value straight through fails with 22P02 invalid uuid syntax.
-// Non-uuid values are treated as the venue-agnostic (null) preference row,
-// which matches all live rows in the table.
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// 2026-12-10 route audit (CMD-I): the comment that stood here said
+// commander_seat_preferences.venue_id is a uuid column. It is an integer
+// (information_schema, read 2026-12-10), like every room id, so the UUID test
+// sent every save to the venue_id-null row: one row shared by every room the
+// player visited (and, nulls being distinct under the unique key, a new one
+// per save). A save now lands on the caller's own room row; a read prefers
+// that row and falls back to the older shared row until the room saves one.
+function roomIdOf(staff) {
+  const v = staff && staff !== true ? Number(staff.venue_id) : NaN;
+  return Number.isInteger(v) && v > 0 ? v : null;
+}
 
 // Auth: STAFF_WRITE - requires manager or owner role
 export default async function handler(req, res) {
@@ -53,8 +58,8 @@ export default async function handler(req, res) {
       });
     }
 
-    if (req.method === 'GET') return getPreferences(req, res);
-    if (req.method === 'POST') return savePreferences(req, res);
+    if (req.method === 'GET') return getPreferences(req, res, _staff);
+    if (req.method === 'POST') return savePreferences(req, res, _staff);
     return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED' } });
 
   } catch (err) {
@@ -93,28 +98,37 @@ async function playerIsAtVenue(playerId, staff) {
   return (sessionsRes.count || 0) > 0 || (waitlistRes.count || 0) > 0;
 }
 
-async function getPreferences(req, res) {
-  const { player_id, venue_id } = req.query;
+async function getPreferences(req, res, staff) {
+  const { player_id } = req.query;
 
   if (!player_id) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'player_id required' } });
   }
 
   try {
-    let query = getSupabase()
-      .from('commander_seat_preferences')
-      .select('*')
-      .eq('player_id', player_id)
-          .limit(100);
-
-    if (venue_id) {
-      query = UUID_RE.test(String(venue_id))
-        ? query.eq('venue_id', venue_id)
-        : query.is('venue_id', null);
+    const roomId = roomIdOf(staff);
+    let prefs = null;
+    if (roomId !== null) {
+      const { data, error } = await getSupabase()
+        .from('commander_seat_preferences')
+        .select('*')
+        .eq('player_id', player_id)
+        .eq('venue_id', roomId)
+        .limit(1);
+      if (error) throw error;
+      prefs = Array.isArray(data) ? data[0] || null : null;
     }
-
-    const { data: prefs, error } = await query.maybeSingle();
-    if (error) throw error;
+    if (!prefs) {
+      const { data, error } = await getSupabase()
+        .from('commander_seat_preferences')
+        .select('*')
+        .eq('player_id', player_id)
+        .is('venue_id', null)
+        .order('updated_at', { ascending: false })
+        .limit(1);
+      if (error) throw error;
+      prefs = Array.isArray(data) ? data[0] || null : null;
+    }
 
     return res.status(200).json({
       success: true,
@@ -127,22 +141,29 @@ async function getPreferences(req, res) {
   }
 }
 
-async function savePreferences(req, res) {
-  const { player_id, venue_id, preferred_seats, left_handed, near_tv, away_from_tv, notes } = req.body || {};
+async function savePreferences(req, res, staff) {
+  const { player_id, preferred_seats, left_handed, near_tv, away_from_tv, notes } = req.body || {};
 
   if (!player_id) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'player_id required' } });
   }
 
+  const roomId = roomIdOf(staff);
+  if (roomId === null) {
+    return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'A Room Session Is Required' } });
+  }
+
   try {
     const data = {
       player_id,
-      venue_id: venue_id && UUID_RE.test(String(venue_id)) ? venue_id : null,
-      preferred_seats: preferred_seats || [],
+      venue_id: roomId,
+      preferred_seats: Array.isArray(preferred_seats)
+        ? preferred_seats.map((n) => Number.parseInt(n, 10)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 12).slice(0, 12)
+        : [],
       left_handed: left_handed || false,
       near_tv: near_tv ?? null,
       away_from_tv: away_from_tv ?? null,
-      notes: notes?.trim() || null,
+      notes: typeof notes === 'string' ? (notes.trim().slice(0, 500) || null) : null,
       updated_at: new Date().toISOString()
     };
 
@@ -152,11 +173,10 @@ async function savePreferences(req, res) {
       .select()
       .maybeSingle();
 
+    if (error) throw error;
     if (!pref) {
       throw new Error('Failed to upsert preferences');
     }
-
-    if (error) throw error;
 
     return res.status(200).json({ success: true, data: { preferences: pref } });
   } catch (error) {

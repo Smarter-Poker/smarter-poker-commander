@@ -379,31 +379,46 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
       .replace(/\{\{comp_offer\}\}/gi, `$${offerUsd}`);
 
     if (issueComps && offerUsd > 0 && memberRow) {
-      const before = Number(memberRow.comp_balance) || 0;
-      const after = Math.round((before + offerUsd) * 100) / 100;
-      const lifetimeEarned = Math.round(((Number(memberRow.comp_lifetime_earned) || 0) + offerUsd) * 100) / 100;
+      // 2026-12-10 route audit (CMD-I): this read the balance, added the
+      // offer and wrote the sum back, with the once-per-day check done as a
+      // read before it. Two submits (or a comp awarded at the desk in
+      // between) lost or doubled money. The credit now goes through the
+      // comp ledger's own atomic function, keyed once per member per
+      // campaign day, so a repeat is a replay and the balance moves once.
+      const { data: award, error: awardErr } = await sb.rpc('commander_txn_award_comp', {
+        p_member_id: mid,
+        p_venue_id: Number(venueId),
+        p_log_amount: offerUsd,
+        p_comp_delta: offerUsd,
+        p_time_delta: 0,
+        p_earned_delta: offerUsd,
+        p_redeemed_delta: 0,
+        p_type: 'award',
+        p_reason: `VIP Win-Back Offer ($${offerUsd})`,
+        p_authorized_by: staff?.display_name || staff?.name || 'Staff',
+        p_authorized_pin: false,
+        p_processed_by: staff?.id || null,
+        p_comp_category: 'win_back',
+        p_notes: `Win-Back Campaign ${campaignKey}`,
+        p_idempotency_key: `win_back:${campaignKey}:${mid}`,
+      });
 
-      const { error: balErr } = await sb
-        .from('commander_members')
-        .update({
-          comp_balance: after,
-          comp_lifetime_earned: lifetimeEarned,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', mid)
-        .eq('venue_id', venueId);
-
-      if (balErr) {
-        console.error('[analytics/room-economics] Member comp update failed:', mid, balErr.message || balErr);
+      if (awardErr) {
+        console.error('[analytics/room-economics] Member comp award failed:', mid, awardErr.message || awardErr);
+        continue;
+      }
+      if (award && award.replayed) {
+        skippedDuplicate += 1;
         continue;
       }
 
+      const after = Number(award?.member?.comp_balance);
       const { error: txErr } = await sb.from('commander_comp_transactions').insert({
         venue_id: venueId,
         transaction_type: 'bonus',
         amount: offerUsd,
-        balance_before: before,
-        balance_after: after,
+        balance_before: Number.isFinite(after) ? Math.round((after - offerUsd) * 100) / 100 : null,
+        balance_after: Number.isFinite(after) ? after : null,
         source_type: 'win_back_campaign',
         source_id: campaignKey,
         description: `VIP Win-Back Offer ($${offerUsd})`,
@@ -415,10 +430,9 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
       });
       if (txErr) {
         console.error('[analytics/room-economics] Comp tx insert failed:', mid, txErr.message || txErr);
-      } else {
-        compsCredited += 1;
-        totalCompAwardedUsd = Math.round((totalCompAwardedUsd + offerUsd) * 100) / 100;
       }
+      compsCredited += 1;
+      totalCompAwardedUsd = Math.round((totalCompAwardedUsd + offerUsd) * 100) / 100;
     }
 
     // Queue an in-app notification record (never auto-sends external SMS/email to players in bulk).
