@@ -13,6 +13,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import {
@@ -114,6 +115,12 @@ export default async function handler(req, res) {
     }
 
     // PATCH / POST: update table rule tags
+    // 2026-12-10 route audit (CMD-F): changing a table's rule tags (they are
+    // written into the table and its running game) stopped at a staff
+    // session. The tag drawer sits on Tables (Manage Games) and the waitlist
+    // desk (Manage Waitlist). Reading the tags is unchanged.
+    if (denyUnlessAnyPermission(res, staff, WAITLIST_FLOOR_KEYS, 'Changing Table Rule Tags')) return;
+
     const tableId = body.table_id;
     const rawTags = Array.isArray(body.tags) ? body.tags : [];
     if (!tableId) {

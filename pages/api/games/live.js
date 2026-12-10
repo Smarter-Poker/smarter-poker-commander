@@ -109,8 +109,11 @@ export default async function handler(req, res) {
         const targetStakes = normalizeStakes(game.stakes);
         const count = (wlRows || []).filter(w => normalizeStakes(w.stakes) === targetStakes).length;
 
+        // 2026-12-10 route audit (CMD-F): this route is public and sent
+        // every column of the game, the staff row id of its dealer included.
+        const { dealer_staff_id: _dealerStaffId, ...publicGame } = game;
         return {
-          ...game,
+          ...publicGame,
           waitlist_count: count
         };
       }));

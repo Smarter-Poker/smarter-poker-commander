@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -272,6 +273,11 @@ async function handlePost(req, res, staff) {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const { action, venue_id, assignments: requestedAssignments, breaks_required: requestedBreaks, policy: requestedPolicy } = body;
 
+  // 2026-12-10 route audit (CMD-F): applying a push reassigns dealers across
+  // the room and stopped at a staff session. The optimizer is on Dealer
+  // Rotation and Dealers, pages for owner, manager, dual rate and floor.
+  // The preview writes nothing and is unchanged.
+  if (action === 'apply_push' && denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Applying A Dealer Push')) return;
   if (action !== 'preview_push' && action !== 'apply_push') {
     return res.status(400).json({
       success: false,

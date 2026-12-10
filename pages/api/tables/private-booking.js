@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -236,6 +237,13 @@ export default async function handler(req, res) {
     }
 
     // POST - create | release_deposit | cancel
+    // 2026-12-10 route audit (CMD-F): booking a private table (it reserves the
+    // table and records a deposit as held), releasing the deposit and
+    // cancelling stopped at a staff session. The booking sheet is on the
+    // Tables page, a Manage Games page, the rule PATCH /api/tables/[id] uses
+    // for the same change of table status.
+    if (denyUnlessPermission(res, staff, 'manage_games', 'Private Table Bookings')) return;
+
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = String(body.action || 'create').trim().toLowerCase();
     const nowIso = new Date().toISOString();

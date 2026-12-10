@@ -11,6 +11,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
@@ -50,6 +51,12 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+
+    // 2026-12-10 route audit (CMD-F): any staff session could push its own
+    // title and text to every subscribed device of the room, or have the
+    // server send to an address of its choosing. The test button is on
+    // System Info, an owner and manager page.
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'The Test Push')) { timer.flush(); return; }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const venueId = Number(body.venue_id ?? staff.venue_id);

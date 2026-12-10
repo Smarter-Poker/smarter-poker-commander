@@ -43,7 +43,7 @@ export default async function handler(req, res) {
     try {
       const { data: target, error: loadError } = await getSupabase()
         .from('commander_notifications')
-        .select('id, venue_id')
+        .select('id, venue_id, player_id')
         .eq('id', id)
         .maybeSingle();
 
@@ -57,6 +57,15 @@ export default async function handler(req, res) {
       }
 
       if (denyCrossVenue(res, _staff, target, 'Notification')) return;
+      // 2026-12-10 route audit (CMD-F): PATCH /api/notifications/[id] lets
+      // the room mark only its own room-level notifications read; this route
+      // marked a player's notification read for them. Same rule here.
+      if (target.player_id) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Only The Addressee Can Mark This Notification Read' }
+        });
+      }
 
       const { data: notification, error } = await getSupabase()
         .from('commander_notifications')

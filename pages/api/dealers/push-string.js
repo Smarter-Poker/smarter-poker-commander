@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -254,6 +255,11 @@ async function handlePost(req, res, staff) {
   }
 
   if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Dealer Push String')) return;
+  // 2026-12-10 route audit (CMD-F): advancing the string moves every dealer
+  // in the room and stopped at a staff session. The panel is on Dealer
+  // Rotation and Dealers, pages for owner, manager, dual rate and floor.
+  // A dealer tablet pushes one dealer through /dealers/rotations, unchanged.
+  if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Advancing The Dealer String')) return;
 
   const pushIntervalMinutes = clampPushInterval(push_interval_minutes);
 

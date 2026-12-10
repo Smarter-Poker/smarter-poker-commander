@@ -15,6 +15,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -45,6 +46,11 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, LIMITS.write)) return;
     const staff = await guardWriteStaff(req, res);
     if (!staff) return;
+    // 2026-12-10 route audit (CMD-F): this stopped at a staff session, while
+    // opening, changing and closing a game need a supervisor role
+    // (POST /api/games, PATCH and DELETE /api/games/[id]). Breaking a
+    // table moves every player; Tables and Floor send it.
+    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Breaking A Table')) return;
 
     const gameId = req.query.id;
     const dryRun = req.body?.dry_run === true;
