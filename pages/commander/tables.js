@@ -11,6 +11,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { Plus, Table2, Loader2, Bell, Search, Lock } from 'lucide-react';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -517,18 +518,16 @@ export default function CommanderTablesPage() {
   }, [filteredTables.length, page]);
 
   if (!staff || loading || loadError) {
-    if (loadError) {
-      return (
-        <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#fff' }}>
-          <span style={{ fontSize: 16 }}>{loadError}</span>
-          <button onClick={() => { setLoading(true); setLoadError(null); fetchTables(); }} style={{ padding: '8px 20px', minHeight: 44, background: '#1981EC', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Retry</button>
-        </div>
-      );
-    }
     return (
-      <div role="status" aria-label="Loading Tables" className="cmd-page flex items-center justify-center" style={{ minHeight: '100vh', background: '#040D18' }}>
-        <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
-      </div>
+      <CommanderLayout title="Tables" backHref="/commander/dashboard?card=floor">
+        {loadError ? (
+          <LoadError message={loadError} onRetry={() => { setLoading(true); setLoadError(null); fetchTables(); }} />
+        ) : (
+          <div role="status" aria-label="Loading Tables" className="cmd-page flex items-center justify-center py-12">
+            <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          </div>
+        )}
+      </CommanderLayout>
     );
   }
 
