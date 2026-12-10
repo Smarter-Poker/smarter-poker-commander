@@ -1,0 +1,1 @@
+Commander staff surfaces now use the approved satin artwork for header lighting, bevels and member rows. Members and Membership Plans use their respective scene and seal. The production staff browser check captures both pages and their creation forms at phone and desktop sizes.
