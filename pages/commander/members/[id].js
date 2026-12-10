@@ -12,6 +12,7 @@
  */
 import dynamic from 'next/dynamic';
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { returnToPreviousPage } from '../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -568,10 +569,10 @@ export default function MemberProfile() {
             <LoadError message={loadError} onRetry={() => fetchMember()}>
               <button
                 type="button"
-                onClick={() => router.push('/commander/members')}
+                onClick={() => returnToPreviousPage(router, '/commander/members')}
                 className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-medium"
               >
-                <ArrowLeft className="w-4 h-4" /> Back To Members
+                <ArrowLeft className="w-4 h-4" /> Back
               </button>
             </LoadError>
           </div>
@@ -583,10 +584,10 @@ export default function MemberProfile() {
             <div className="flex gap-3">
               <button
                 type="button"
-                onClick={() => router.push('/commander/members')}
+                onClick={() => returnToPreviousPage(router, '/commander/members')}
                 className="px-5 py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-semibold"
               >
-                Back To Members
+                Back
               </button>
               <button
                 type="button"

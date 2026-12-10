@@ -129,7 +129,7 @@ export default async function handler(req, res) {
           break;
 
         case 'clock':
-          content = await getClockContent(display.venue_id);
+          content = await getClockContent(display.venue_id, display.clock_tournament_id);
           break;
 
         case 'promotions':
@@ -244,16 +244,16 @@ async function getWaitlistContent(venueId) {
   };
 }
 
-async function getClockContent(venueId) {
+async function getClockContent(venueId, tournamentId) {
   // Get running tournament
-  const { data: tournament, error: tournamentErr } = await getSupabase()
+  let tournamentQuery = getSupabase()
     .from('commander_tournaments')
     .select('*')
-    .eq('venue_id', venueId)
-    .in('status', ['running', 'paused', 'final_table'])
-    .order('actual_start', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .eq('venue_id', venueId);
+  if (tournamentId) tournamentQuery = tournamentQuery.eq('id', tournamentId);
+  else tournamentQuery = tournamentQuery.in('status', ['running', 'paused', 'final_table']);
+  const { data: tournament, error: tournamentErr } = await tournamentQuery
+    .order('actual_start', { ascending: false }).limit(1).maybeSingle();
   if (tournamentErr) {
     console.error('[displays/content] tournament query error:', tournamentErr.message || tournamentErr);
     throw tournamentErr;

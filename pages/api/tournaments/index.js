@@ -4,6 +4,7 @@
  * GET /api/commander/tournaments - List tournaments
  * POST /api/commander/tournaments - Create tournament
  */
+import { createHash } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
 import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
@@ -394,12 +395,34 @@ async function createTournament(req, res, staff) {
       created_by: staff.role === 'owner' ? null : staff.id
     };
 
+    // The setup review keeps this UUID across retries. The primary key makes
+    // an interrupted submit or a double-click a single event creation.
+    const requestId = req.body.setup_request_id;
+    if (requestId !== undefined) {
+      if (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+        return res.status(400).json({ success: false, error: { code: 'INVALID_REQUEST_ID', message: 'Invalid Setup Request' } });
+      }
+      insertRow.id = requestId;
+      // Compare the original submitted configuration, even after the Director
+      // has edited the event or the room has changed its defaults.
+      baseSettings.setup_request_hash = createHash('sha256').update(JSON.stringify(req.body)).digest('hex');
+    }
+
     const { data: tournament, error } = await getSupabase()
       .from('commander_tournaments')
       .insert(insertRow)
       .select()
       .maybeSingle();
 
+    if (requestId && error?.code === '23505') {
+      const { data: existing, error: lookupError } = await getSupabase().from('commander_tournaments')
+        .select('*').eq('venue_id', venue_id).eq('id', requestId).maybeSingle();
+      if (lookupError) throw lookupError;
+      if (existing?.settings?.setup_request_hash !== baseSettings.setup_request_hash) {
+        return res.status(409).json({ success: false, error: { code: 'SETUP_CONFLICT', message: 'This Setup Was Already Submitted With Different Details. Check Tournament Manager.' } });
+      }
+      return res.status(200).json({ success: true, data: { tournament: existing } });
+    }
     if (error) throw error;
 
     // Audit log (guard: .maybeSingle() can return null even without error)

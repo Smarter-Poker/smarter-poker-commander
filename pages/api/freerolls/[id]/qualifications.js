@@ -64,12 +64,25 @@ export default async function handler(req, res) {
       }
 
       if (req.method === 'GET') return listQualifications(req, res, freerollId, freerollRow);
+      if (req.method === 'PATCH') {
+          const { action, qualification_id } = req.body || {};
+          if (!['register', 'check_in'].includes(action) || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(qualification_id || '')) {
+              return res.status(400).json({ success: false, error: 'Select A Player And Attendance Action' });
+          }
+          const { data, error } = await getSupabase().rpc('commander_freeroll_mark_attendance', {
+              p_venue_id: freerollRow.venue_id, p_freeroll_id: freerollId, p_qualification_id: qualification_id, p_action: action,
+          });
+          if (error) throw error;
+          if (data === 'not_found') return res.status(404).json({ success: false, error: 'Player Or Event Unavailable' });
+          if (data !== 'ok') return res.status(409).json({ success: false, error: data === 'registration_required' ? 'Register This Player Before Check-In' : 'Player Or Event Is No Longer Eligible' });
+          return res.status(200).json({ success: true });
+      }
       if (req.method === 'POST') return upsertQualification(req, res, freerollId);
       if (req.method === 'DELETE') return removeQualification(req, res, freerollId);
 
       return res.status(405).json({
           success: false,
-          error: { code: 'METHOD_NOT_ALLOWED', message: 'GET, POST, DELETE Allowed' }
+          error: { code: 'METHOD_NOT_ALLOWED', message: 'GET, POST, PATCH, DELETE Allowed' }
       });
 
   } catch (err) {
@@ -98,19 +111,20 @@ async function listQualifications(req, res, freerollId, freerollRow) {
             playerScope = user.id;
         }
 
-        let query = getSupabase()
-            .from('commander_freeroll_qualifications')
-            .select(QUALIFICATION_COLUMNS)
-            .eq('freeroll_id', freerollId)
-            .order('is_qualified', { ascending: false })
-            .order('hours_logged', { ascending: false })
-            .limit(2000);
-
-        if (playerScope) query = query.eq('player_id', playerScope);
-
-        const { data: quals, error } = await query;
-
-        if (error) throw error;
+        const columns = playerScope ? QUALIFICATION_COLUMNS : QUALIFICATION_COLUMNS + ',attendance:commander_freeroll_attendance(registered_at,checked_in_at)';
+        const quals = [];
+        const pageSize = 500;
+        for (let offset = 0; ; offset += pageSize) {
+            let query = getSupabase().from('commander_freeroll_qualifications')
+                .select(columns).eq('freeroll_id', freerollId)
+                .order('is_qualified', { ascending: false }).order('hours_logged', { ascending: false }).order('id')
+                .range(offset, offset + pageSize - 1);
+            if (playerScope) query = query.eq('player_id', playerScope);
+            const { data, error } = await query;
+            if (error) throw error;
+            quals.push(...(data || []));
+            if (!data || data.length < pageSize) break;
+        }
 
         return res.status(200).json({
             success: true,

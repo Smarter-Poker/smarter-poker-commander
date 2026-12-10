@@ -12,6 +12,7 @@
  *    show/hide PIN toggle, and lockout remaining-minutes messaging.
  */
 import { useState, type FormEvent } from 'react';
+import { returnToPreviousPage } from '../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { Shield, Eye, EyeOff, Delete, ArrowLeft, Loader2, Lock } from 'lucide-react';
@@ -278,13 +279,13 @@ export default function PinEntry() {
           </form>
 
           <div className="mt-6 pt-4 border-t border-[#445E77] flex items-center justify-between text-sm">
-            <Link
-              href="/commander/dashboard"
+            <button type="button" aria-label="Go Back"
+              onClick={() => returnToPreviousPage(router, '/commander/dashboard')}
               className="inline-flex items-center gap-1.5 text-[#BDD0E2] hover:text-white transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
-              Back To Dashboard
-            </Link>
+              Back
+            </button>
             <Link href="/commander/login" className="text-[#86DAFF] hover:underline">
               Switch Account
             </Link>

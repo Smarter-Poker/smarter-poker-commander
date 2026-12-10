@@ -19,6 +19,8 @@ import PageBar from '../../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, readJson } from '../../../../src/lib/commander/apiShape';
 
+import { ticketNumber, assignmentLabel, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
+
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
 
@@ -66,6 +68,7 @@ export default function TDPlayers() {
   const [actionLoading, setActionLoading] = useState(null);
   const [chipModal, setChipModal] = useState(null);
   const [chipValue, setChipValue] = useState('');
+  const [ticketName, setTicketName] = useState(null);
   const [moveModal, setMoveModal] = useState(null);
   const [moveTable, setMoveTable] = useState('');
   const [moveSeat, setMoveSeat] = useState('');
@@ -199,7 +202,7 @@ export default function TDPlayers() {
 
   const filtered = allPlayers.filter(p => {
     if (filter !== 'all' && p.status !== filter) return false;
-    if (search && !p.player_name?.toLowerCase().includes(search.toLowerCase())) return false;
+    if (search && ![p.player_name, p.entry_id].some(value => value?.toLowerCase().includes(search.trim().toLowerCase()))) return false;
     return true;
   }).sort((a, b) => {
     // Alternates are a queue, not a name list: first registered is next up.
@@ -431,13 +434,14 @@ export default function TDPlayers() {
   const performQuickReentry = async (player) => {
     setActionLoading('reentry');
     try {
+      const attempt = await registrationAttempt(tournamentId, player.user_id || player.player_name.trim().toLowerCase(), player.entry_id);
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           player_id: player.user_id || null,
           player_name: player.player_name,
-          is_reentry: true,
+          is_reentry: true, registration_id: attempt.id,
           reentry_of: player.entry_id
         })
       });
@@ -628,8 +632,8 @@ export default function TDPlayers() {
 
   const handleUpdateChips = async () => {
     if (!chipModal || chipValue === '') return;
-    const parsedChips = parseInt(chipValue, 10);
-    if (!Number.isFinite(parsedChips) || parsedChips < 0) {
+    const parsedChips = Number(chipValue);
+    if (!Number.isInteger(parsedChips) || parsedChips < 0) {
       setToast({ type: 'error', text: 'Enter A Valid Non-Negative Chip Count.' });
       return;
     }
@@ -638,7 +642,7 @@ export default function TDPlayers() {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${chipModal.entry_id}/chips`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chips: parsedChips })
+        body: JSON.stringify({ chips: parsedChips, expected_chips: chipModal.current_chips ?? null })
       });
       const json = await readJson(res);
       if (res.ok && json?.success) {
@@ -651,6 +655,11 @@ export default function TDPlayers() {
         broadcastChange('tournaments');
       } else {
         setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Update Chips.') });
+        if (res.status === 409) {
+          setChipModal(null);
+          setSelectedPlayer(null);
+          await fetchFloor();
+        }
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Failed To Update Chips. Check Console.' }); }
     finally { setActionLoading(null); }
@@ -679,64 +688,62 @@ export default function TDPlayers() {
     setMoveModal(player);
   };
 
-  // ── Assign Seat ─────────────────────────────────────────────────────────
-  // PUT /api/commander/tournaments/[id]/entries/[entryId]/seat
-  //     body { table_number, seat_number }
-  //     -> { success, data: { entry_id, player_name, from_table, from_seat,
-  //          to_table, to_seat } }
-  // Error codes: VALIDATION_ERROR (400, seat must be a whole number 1 to 12),
-  //              PLAYER_NOT_ACTIVE (400), SEAT_OCCUPIED (409, names the
-  //              occupant), NOT_FOUND (404), DB_ERROR / SERVER_ERROR (500).
-  // This is the only path that seats a specific registered player in a
-  // specific chair: it advances 'registered' to 'seated', which the bulk seat
-  // draw and the late-registration auto-claim otherwise own. move-player
-  // leaves the status untouched, so it cannot be used to seat a registrant.
-  const performAssignSeat = async () => {
-    if (!moveModal || !moveTable || !moveSeat) return;
-    setActionLoading('move');
+  const dismissStaleSelection = async () => {
+    closeMoveModal();
+    setSelectedPlayer(null);
+    setTicketName(null);
+    await fetchFloor();
+  };
+
+  const saveTicketName = async () => {
+    setActionLoading('ticket');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${moveModal.entry_id}/seat`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ table_number: parseInt(moveTable, 10), seat_number: parseInt(moveSeat, 10) })
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${selectedPlayer.entry_id}/ticket`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expected_name: selectedPlayer.player_name, ticket_name: ticketName.trim() })
       });
       const json = await readJson(res);
-      if (res.ok && json?.success) {
-        const d = apiData(json);
-        setToast({
-          type: 'success',
-          text: `${d.player_name || moveModal.player_name} Seated At Table ${d.to_table} Seat ${d.to_seat}.`
-        });
-        closeMoveModal();
-        setSelectedPlayer(null);
-        await fetchFloor();
-        broadcastChange('tournaments');
-      } else {
-        setToast({ type: 'error', text: extractErrorMessage(json?.error, `Could Not Assign That Seat (${res.status}).`) });
+      if (!res.ok || !json?.success) {
+        if (res.status === 409) await dismissStaleSelection();
+        throw new Error(extractErrorMessage(json?.error, 'Could Not Save Ticket.'));
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Could Not Assign That Seat. Check Console.' }); }
-    finally { setActionLoading(null); }
+      const correction = apiData(json);
+      setToast({ type: 'success', text: `Ticket ${ticketNumber(selectedPlayer.entry_id)} Changed From ${correction.from} To ${correction.to}.` });
+      await dismissStaleSelection();
+      broadcastChange('tournaments');
+    } catch (err) {
+      setToast({ type: 'error', text: err.message });
+    } finally { setActionLoading(null); }
   };
 
   const handleMove = async () => {
     if (!moveModal || !moveTable || !moveSeat) return;
-    if (moveMode === 'assign') return performAssignSeat();
     setActionLoading('move');
+    const assign = moveMode === 'assign';
+    const table = Number(moveTable);
+    const seat = Number(moveSeat);
+    const expected = { table: moveModal.table_number ?? null, seat: moveModal.seat_number ?? null };
+    const path = assign ? `entries/${moveModal.entry_id}/seat` : 'move-player';
+    const body = assign ? { table_number: table, seat_number: seat } :
+      { entry_id: moveModal.entry_id, to_table: table, to_seat: seat };
     try {
-      const res = await apiCall(`/api/commander/tournaments/${tournamentId}/move-player`, {
-        entry_id: moveModal.entry_id, to_table: parseInt(moveTable, 10), to_seat: parseInt(moveSeat, 10)
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/${path}`, {
+        method: assign ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, expected_seat: expected })
       });
-      if (res.success) {
-        setToast({ type: 'success', text: `${moveModal.player_name} Moved To Table ${moveTable} Seat ${moveSeat}.` });
-        closeMoveModal();
-        setSelectedPlayer(null);
-        await fetchFloor();
-        broadcastChange('tournaments');
-      } else {
-        setToast({ type: 'error', text: extractErrorMessage(res.error, 'Move Failed. Seat May Be Occupied.') });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        if (res.status === 409) await dismissStaleSelection();
+        throw new Error(extractErrorMessage(json?.error, 'Could Not Save The Assignment.'));
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Move Failed. Check Console.' }); }
-    finally { setActionLoading(null); }
+      const result = apiData(json);
+      const move = assign ? result : result.move;
+      setToast({ type: 'success', text: `${moveModal.player_name}: ${assignmentLabel(move.from_table, move.from_seat)} → ${assignmentLabel(move.to_table, move.to_seat)}.` });
+      await dismissStaleSelection();
+      broadcastChange('tournaments');
+    } catch (err) {
+      setToast({ type: 'error', text: err.message });
+    } finally { setActionLoading(null); }
   };
 
   const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
@@ -879,7 +886,7 @@ export default function TDPlayers() {
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search Players..."
+              placeholder="Search Players Or Ticket Number"
               className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-10 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
             />
             {search && (
@@ -937,7 +944,7 @@ export default function TDPlayers() {
           {filtered.map(player => (
             <button
               key={player.entry_id}
-              onClick={() => setSelectedPlayer(player)}
+              onClick={() => { setTicketName(null); setSelectedPlayer(player); }}
               className="w-full flex items-center gap-3 px-4 py-3 bg-[#0A1829] rounded-xl border border-[#445E77] active:bg-[#132A42] text-left"
             >
               {player.avatar_url ? (
@@ -990,7 +997,7 @@ export default function TDPlayers() {
         {/* ===== PLAYER ACTION SHEET ===== */}
         {selectedPlayer && !chipModal && !moveModal && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center" onClick={() => setSelectedPlayer(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5" onClick={e => e.stopPropagation()}>
+            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 max-h-[90dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <div className="flex items-center gap-3 mb-4">
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center ${['alternate', 'bagged'].includes(selectedPlayer.status) ? 'bg-[#22D3EE]/20' : 'bg-[#0C55C0]/20'}`}>
                   {selectedPlayer.status === 'bagged'
@@ -1021,6 +1028,22 @@ export default function TDPlayers() {
                 </div>
               </div>
 
+              <p className="text-sm text-[#BDD0E2] mb-2">{floor?.tournament?.name} · Ticket {ticketNumber(selectedPlayer.entry_id)}</p>
+              {selectedPlayer.previous_ticket_name && <p className="text-sm mb-2">Ticket Corrected From {selectedPlayer.previous_ticket_name}</p>}
+              {selectedPlayer.last_moved_from && <p className="text-sm mb-2">Moved From {assignmentLabel(selectedPlayer.last_moved_from.table, selectedPlayer.last_moved_from.seat)}</p>}
+              {!selectedPlayer.user_id && ['registered','seated','active','alternate','bagged'].includes(selectedPlayer.status) && (
+                ticketName === null
+                  ? <button onClick={() => setTicketName(selectedPlayer.player_name)} className="py-2 text-[#86DAFF]">Correct Ticket Name</button>
+                  : <div className="space-y-2 mb-3">
+                    <label className="block text-sm">Ticket Name
+                      <input value={ticketName} maxLength={80} onChange={e => setTicketName(e.target.value)}
+                        className="block w-full rounded-lg p-2 bg-[#132A42] text-white" />
+                    </label>
+                    <p>{selectedPlayer.player_name} → {ticketName.trim()}</p>
+                    <button disabled={actionLoading === 'ticket' || !ticketName.trim() || ticketName.trim() === selectedPlayer.player_name}
+                      onClick={saveTicketName} className="rounded-lg p-2 bg-[#0C55C0] disabled:opacity-50">Confirm Ticket Correction</button>
+                  </div>
+              )}
               <div className="space-y-2">
                 {selectedPlayer.status === 'active' && (
                   <>
@@ -1100,9 +1123,11 @@ export default function TDPlayers() {
         {/* ===== CHIP UPDATE MODAL ===== */}
         {chipModal && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center" onClick={() => setChipModal(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5" onClick={e => e.stopPropagation()}>
+            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 max-h-[90dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <h3 className="text-lg font-bold text-white mb-1">Update Chip Count</h3>
-              <p className="text-sm text-[#BDD0E2] mb-4">{chipModal.player_name}</p>
+              <p className="text-sm text-[#BDD0E2] mb-4">{chipModal.player_name} · {floor?.tournament?.name} · Ticket {ticketNumber(chipModal.entry_id)}<br />
+                {Number(chipModal.current_chips || 0).toLocaleString()} → {(Number(chipValue) || 0).toLocaleString()} Chips
+              </p>
               <input
                 type="number"
                 value={chipValue}
@@ -1135,11 +1160,12 @@ export default function TDPlayers() {
         {/* ===== MOVE PLAYER MODAL ===== */}
         {moveModal && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center" onClick={closeMoveModal}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5" onClick={e => e.stopPropagation()}>
+            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 max-h-[90dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <h3 className="text-lg font-bold text-white mb-1">
                 {moveMode === 'assign' ? 'Assign Seat' : 'Move Player'}
               </h3>
               <p className="text-sm text-[#BDD0E2] mb-4">
+                {floor?.tournament?.name} · Ticket {ticketNumber(moveModal.entry_id)}<br />
                 {moveModal.player_name}
                 {moveModal.table_number
                   ? `, Currently Table ${moveModal.table_number} Seat ${moveModal.seat_number}`
@@ -1223,7 +1249,10 @@ export default function TDPlayers() {
                   </div>
                 </div>
               )}
-              <div className="flex gap-3">
+              {moveTable && moveSeat && <p aria-live="polite" className="mb-3 text-sm font-semibold">
+                {assignmentLabel(moveModal.table_number, moveModal.seat_number)} → {assignmentLabel(moveTable, moveSeat)}
+              </p>}
+              <div className="flex gap-3 sticky bottom-0 bg-[#0A1829] py-1">
                 <button onClick={closeMoveModal}
                   className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
                 <button onClick={handleMove}
@@ -1231,7 +1260,7 @@ export default function TDPlayers() {
                   className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50">
                   {actionLoading === 'move'
                     ? (moveMode === 'assign' ? 'Seating...' : 'Moving...')
-                    : (moveMode === 'assign' ? 'Assign Seat' : 'Move')}
+                    : (moveMode === 'assign' ? 'Confirm Assignment' : 'Confirm Move')}
                 </button>
               </div>
             </div>

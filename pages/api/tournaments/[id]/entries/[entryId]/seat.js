@@ -13,6 +13,8 @@ import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 
+import { seatHasChanged, matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/lib/commander/tournamentTicket';
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -92,6 +94,8 @@ export default async function handler(req, res) {
       }
       if (!entry) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
 
+      if (seatHasChanged(entry, req.body?.expected_seat)) return rejectChangedEntry(res, entry);
+
       // Only live entries hold seats. Without this an eliminated or cancelled
       // player could be given a live seat that the floor then could not fill.
       // 'bagged' is permitted: this is the only route that puts a NAMED
@@ -162,7 +166,7 @@ export default async function handler(req, res) {
         ? 'seated'
         : entry.status;
 
-      const { error: uErr } = await getSupabase()
+      const write = getSupabase()
         .from('commander_tournament_entries')
         .update({
           table_number: tableNum,
@@ -177,6 +181,7 @@ export default async function handler(req, res) {
         })
         .eq('id', entryId)
         .eq('tournament_id', tournamentId);
+      const { data: updated, error: uErr } = await matchEntrySnapshot(write, entry).select().maybeSingle();
 
       if (uErr) {
         // The occupancy probe above is a read, so a seat can still be filled
@@ -189,6 +194,8 @@ export default async function handler(req, res) {
         });
         return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Change Seat' } });
       }
+
+      if (!updated) return rejectChangedEntry(res);
 
       return res.status(200).json({
         success: true,

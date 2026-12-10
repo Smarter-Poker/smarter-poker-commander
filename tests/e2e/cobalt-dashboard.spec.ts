@@ -936,3 +936,55 @@ test('floor staff can open table details, edit the map, filter calls and inspect
   await page.getByRole('button', { name: 'Tablet Assignment' }).click();
   await expect(page.getByRole('link', { name: 'Preview In New Tab' }).first()).toHaveAttribute('href', /tablet\/7\?venue=990001$/);
 });
+
+test('Free Rolls roster searches by name and preserves registration and check-in after reopening', async ({ page, dashboard }) => {
+  const event = { id: 'free-roll', name: 'Friday Free Roll', status: 'qualifying', qualification_type: 'cash_hours', qualification_threshold: 20 };
+  const attendance = { registered_at: null as string | null, checked_in_at: null as string | null };
+  await page.route('**/api/commander/freerolls?*', route => route.fulfill({ json: { success: true, data: { freerolls: [event] } } }));
+  await page.route('**/api/commander/freerolls/free-roll/qualifications', route => {
+    if (route.request().method() === 'PATCH') {
+      const payload = route.request().postDataJSON();
+      expect(payload.qualification_id).toBe('qualification-1');
+      if (payload.action === 'register') attendance.registered_at = '2026-12-10T12:00:00Z';
+      else {
+        expect(payload.action).toBe('check_in');
+        expect(attendance.registered_at).toBeTruthy();
+        attendance.checked_in_at = '2026-12-10T12:02:00Z';
+      }
+      return route.fulfill({ json: { success: true } });
+    }
+    return route.fulfill({ json: { success: true, data: { qualifications: [
+      { id: 'qualification-1', player_name: 'Jamie Lane', hours_logged: 22, is_qualified: true, attendance },
+      { id: 'qualification-2', player_name: 'Lee White', hours_logged: 4, is_qualified: false },
+    ] } } });
+  });
+  await dashboard.open('/commander/dashboard?card=tournaments');
+  await roomDialog(page, 'Tournaments & Events').getByRole('button', { name: 'Free Rolls', exact: true }).click();
+  const opener = page.getByRole('button', { name: /Friday Free Roll/ });
+  await opener.click();
+  const roster = page.getByRole('region', { name: 'Free Roll Roster' });
+  await roster.getByRole('searchbox').fill('jAmIe');
+  await expect(roster.getByText('Lee White')).toHaveCount(0);
+  await expect(roster.getByText('22 of 20 cash-game hours')).toBeVisible();
+  await roster.getByRole('button', { name: 'Register', exact: true }).click();
+  await roster.getByRole('button', { name: 'Check In', exact: true }).click();
+  await page.reload();
+  await opener.click();
+  await roster.getByRole('combobox').selectOption('Checked in');
+  await expect(roster.getByText('Jamie Lane')).toBeVisible();
+  await expect(roster.getByText('Lee White')).toHaveCount(0);
+});
+
+test('two Back presses restore a filtered subpage and its originating tool menu', async ({ page, dashboard }) => {
+  await dashboard.open('/commander/dashboard?card=tournaments');
+  const menu = roomDialog(page, 'Tournaments & Events');
+  await menu.getByRole('button', { name: 'Free Rolls', exact: true }).click();
+  await page.getByRole('button', { name: 'Leagues', exact: true }).click();
+  await expect(page).toHaveURL(/\/commander\/leagues$/);
+  const back = page.getByRole('button', { name: 'Go Back', exact: true }).first();
+  await back.click();
+  await expect(page).toHaveURL(/\/commander\/leagues\?tab=freerolls$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Free Rolls', exact: true })).toBeVisible();
+  await back.click();
+  await expect(menu).toBeVisible();
+});

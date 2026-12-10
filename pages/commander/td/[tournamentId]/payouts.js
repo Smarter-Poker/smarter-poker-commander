@@ -7,6 +7,7 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 
@@ -415,10 +416,10 @@ export default function TDPayouts() {
                         onRetry={() => { setLoading(true); fetchPayouts(); }}
                     >
                         <button
-                            onClick={() => navigateTo('')}
+                            onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
                             className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium"
                         >
-                            Back To Control Center
+                            Back
                         </button>
                     </LoadError>
                 </div>

@@ -16,6 +16,8 @@ import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential'
 import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
+import { DISPLAY_SCREENS } from '../../../src/lib/commander/displayRegistration';
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -93,6 +95,24 @@ export default async function handler(req, res) {
       try {
           const now = new Date().toISOString();
 
+          const observation = {};
+          if (body.screen !== undefined) {
+              if (!DISPLAY_SCREENS.includes(body.screen)) return res.status(400).json({ success: false, error: 'Invalid Display Screen' });
+              const eventId = body.tournament_id ?? null;
+              if (eventId !== null) {
+                  if (!['clock', 'combined'].includes(body.screen) || typeof eventId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(eventId)) {
+                      return res.status(400).json({ success: false, error: 'Invalid Clock Event' });
+                  }
+                  const { data: event, error } = await getSupabase().from('commander_tournaments')
+                      .select('id').eq('id', eventId).eq('venue_id', venue_id).maybeSingle();
+                  if (error) throw error;
+                  if (!event) return res.status(400).json({ success: false, error: 'Invalid Clock Event' });
+              }
+              observation.reported_screen = body.screen;
+              observation.reported_tournament_id = eventId;
+              observation.reported_at = now;
+          }
+
           // 2026-07-25 audit fix: UPDATE only - never create rows from an
           // unauthenticated heartbeat. Unregistered devices get a 404.
           const { data: updated, error } = await getSupabase()
@@ -100,6 +120,7 @@ export default async function handler(req, res) {
               .update({
                   is_online: true,
                   last_heartbeat: now,
+                  ...observation,
               })
               .eq('device_id', deviceId)
               .eq('venue_id', venue_id)

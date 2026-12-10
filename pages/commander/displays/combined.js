@@ -116,7 +116,7 @@ export default function CombinedDisplay() {
   const wakeLockRef = useRef(null);
 
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
-  useDisplayHeartbeat({ venueId, currentScreen: 'combined' });
+  useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
 
   // Strip any stray query corruption and normalize panel names.
   // Next.js decodes '+' in query strings to spaces, so split on '+', whitespace, or commas.

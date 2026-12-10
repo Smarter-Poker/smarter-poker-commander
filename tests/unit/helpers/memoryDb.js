@@ -14,6 +14,7 @@
  * them, as production does once Club Arena migrations 20261210071232 and
  * 20261210071238 are installed.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { installDeskPatch, installTournamentPayouts } from './cmdRpcHarness';
 
 export function createMemoryDb(seed = {}) {
@@ -33,6 +34,10 @@ export function createMemoryDb(seed = {}) {
 
   const matches = (row, filters) => filters.every(([kind, col, val]) => {
     const cell = typeof col === 'string' && col.startsWith('metadata->>') ? row.metadata?.[col.slice(11)] : row[col];
+    // PostgREST accepts a JSON-encoded filter for equality on a jsonb column.
+    if (kind === 'eq' && col === 'metadata' && cell && typeof cell === 'object' && typeof val === 'string') {
+      try { return isDeepStrictEqual(cell, JSON.parse(val)); } catch { return false; }
+    }
     if (kind === 'eq') return cell !== null && cell !== undefined && String(cell) === String(val);
     if (kind === 'neq') return String(cell) !== String(val);
     if (kind === 'ilike') return typeof cell === 'string' && cell.toLowerCase() === String(val).toLowerCase();

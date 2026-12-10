@@ -7,6 +7,7 @@
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -810,9 +811,9 @@ export default function TDControlCenter() {
       <CommanderLayout title="Commander - Control Center" backHref="/commander/tournament-controls">
         <div className="bg-[#040D18] p-4">
           <LoadError message={error || 'Tournament Not Found'} onRetry={() => { setLoading(true); fetchFloor(); }}>
-            <button onClick={() => router.push('/commander/tournaments')}
+            <button onClick={() => returnToPreviousPage(router, '/commander/tournaments')}
               className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium">
-              Back To Tournaments
+              Back
             </button>
           </LoadError>
         </div>

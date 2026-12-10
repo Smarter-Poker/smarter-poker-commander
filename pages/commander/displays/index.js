@@ -20,6 +20,7 @@ import { getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 
 const DISPLAY_STEPS = [
@@ -129,7 +130,7 @@ export default function DisplayManagement() {
     const opts = signal ? { signal } : {};
     try {
       const [tournJson, tablesJson, displaysJson, statusJson, takeoverJson] = await Promise.all([
-        commanderFetchJSON(`/api/commander/tournaments?venue_id=${vid}`, opts).catch(() => null),
+        commanderFetchJSON(`/api/commander/tournaments?venue_id=${vid}&status=current_future&limit=500`, opts).catch(() => null),
         commanderFetchJSON(`/api/commander/tables?venue_id=${vid}`, opts).catch(() => null),
         commanderFetchJSON(`/api/commander/displays?venue_id=${vid}`, opts).catch(() => null),
         commanderFetchJSON(`/api/commander/displays/status?venue_id=${vid}`, opts).catch(() => null),
@@ -190,7 +191,7 @@ export default function DisplayManagement() {
   useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments', 'tables', 'displays', 'settings'] });
 
   const activeTournaments = tournaments.filter(t =>
-    ['running', 'paused', 'break', 'final_table', 'registration', 'registering'].includes(t.status)
+    ['running', 'paused', 'break', 'final_table', 'hand_for_hand', 'registration', 'registering', 'scheduled'].includes(t.status)
   );
 
   useEffect(() => {
@@ -883,6 +884,42 @@ export default function DisplayManagement() {
 
         </>}
         {clockOnly && <nav className="flex flex-wrap items-center justify-end gap-4 px-4 py-3" aria-label="Clock Tools"><Link href="/commander/clock-setup">Clock Setup</Link><Link href="/commander/displays">All Displays</Link></nav>}
+        {clockOnly && (
+          <section className="px-4 pb-4" aria-label="Paired Clock Screens">
+            <h2 className="text-sm font-semibold mb-2">Paired Clock Screens</h2>
+            {!loading && !devices.some(d => ['tv', 'monitor', 'projector'].includes(d.device_type)) && (
+              <p className="text-sm text-[#BDD0E2]">Pair A TV In <Link href="/commander/displays">All Displays</Link> to assign its tournament.</p>
+            )}
+            {devices.filter(d => ['tv', 'monitor', 'projector'].includes(d.device_type)).map(d => {
+              const name = d.device_name || d.device_id;
+              const assignedName = d.assigned_event?.name || tournaments.find(t => t.id === d.clock_tournament_id)?.name;
+              const reportedName = d.reported_event?.name || tournaments.find(t => t.id === d.reported_tournament_id)?.name;
+              const reported = d.reported_screen === 'clock' ? (reportedName || 'Tournament Clock') : d.reported_screen;
+              const recent = d.reported_at && Date.now() - Date.parse(d.reported_at) < 120000;
+              const confirmed = recent && d.is_online && d.reported_screen === 'clock' && d.reported_tournament_id === d.clock_tournament_id;
+              const path = buildScreenUrl('clock', d.device_id, venueId, d.clock_tournament_id);
+              return (
+                <article key={d.device_id} className="rounded-xl border border-[#445E77] p-3 mb-2 space-y-2">
+                  <h3 className="font-semibold">{name} · {d.is_online ? 'Online' : 'Offline'}</h3>
+                  <p className="text-sm">Last Connected {d.last_heartbeat ? new Date(d.last_heartbeat).toLocaleString() : 'never'}</p>
+                  <p className="text-sm">Last Reported Screen: {reported || 'No Screen Reported'}{d.reported_at ? ' · ' + new Date(d.reported_at).toLocaleTimeString() : ''}</p>
+                  {d.display_mode === 'clock' && d.clock_tournament_id && <p role="status" className="text-sm">{!d.is_online ? 'Screen Offline' : confirmed ? 'Showing Assigned Event' : 'Assigned Event Is Unconfirmed'} · {assignedName || 'Assigned Tournament'}</p>}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label>Assigned Event <select aria-label={`Assigned Event For ${name}`} className="bg-[#0A1829] text-white p-2" value={d.display_mode === 'clock' ? d.clock_tournament_id || '' : ''} disabled={Boolean(updatingDeviceId)}
+                      onChange={e => handleUpdateDeviceConfig(d.device_id, { display_mode: e.target.value ? 'clock' : 'rotation', clock_tournament_id: e.target.value || null })}>
+                      <option value="">No Assigned Event</option>
+                      {d.clock_tournament_id && !activeTournaments.some(t => t.id === d.clock_tournament_id) && <option value={d.clock_tournament_id}>{assignedName || 'Assigned Tournament'}</option>}
+                      {activeTournaments.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select></label>
+                    {d.display_mode === 'clock' && d.clock_tournament_id && (
+                      <button type="button" onClick={() => copyUrl(getBaseUrl() + path)}>{copied === getBaseUrl() + path ? 'Copied' : 'Copy TV Link'}</button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        )}
         {/* Tournament Clock Displays */}
         <div className="px-4 pb-3">
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">

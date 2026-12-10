@@ -161,6 +161,14 @@ async function handleRegister(req, res, tournamentId, staff) {
  * @returns {Promise<{ status: number, body: object }>}
  */
 export async function registerPlayerForTournament({ tournamentId, body = {}, staff, req }) {
+  // The registration screen reuses one UUID for repeated submissions of the
+  // same ticket. The entry primary key rejects the second insert before any
+  // cash or seat side effects, including for a walk-in with no player_id.
+  const ticketId = body.registration_id;
+  if (ticketId !== undefined && (typeof ticketId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ticketId))) {
+    return _result(400, { success: false, error: { code: 'INVALID_TICKET', message: 'Invalid Registration ID' } });
+  }
   const rawPlayerId = body?.player_id;
   const player_id = (typeof rawPlayerId === 'string' && rawPlayerId.trim()) ? rawPlayerId.trim() : null;
   const trimmedName = typeof body?.player_name === 'string' ? body.player_name.trim() : '';
@@ -518,6 +526,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     const { data: entry, error } = await getSupabase()
       .from('commander_tournament_entries')
       .insert({
+        ...(ticketId ? { id: ticketId } : {}),
         tournament_id: tournamentId,
         player_id: player_id || null,
         ...(trimmedName ? { player_name: trimmedName } : {}),
@@ -550,6 +559,17 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       .maybeSingle();
 
     if (error) {
+      if (ticketId && isUniqueViolation(error)) {
+        const { data: saved, error: lookupError } = await getSupabase().from('commander_tournament_entries')
+          .select('id').eq('tournament_id', tournamentId).eq('id', ticketId).maybeSingle();
+        if (lookupError) throw lookupError;
+        if (saved) {
+          return _result(409, { success: false, error: {
+            code: 'TICKET_ALREADY_SUBMITTED',
+            message: `Ticket ${ticketId.slice(0, 8).toUpperCase()} Was Already Submitted. Review The Player Roster And Cage Payment Before Recording Another Registration.`
+          } });
+        }
+      }
       console.error('[tournaments/register] commander_tournament_entries insert failed', {
         tournamentId, player_id, cashier_staff_id: cashierStaffId,
         payment_method: paymentMethod, reentry_of: priorEntry?.id || null,

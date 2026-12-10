@@ -26,6 +26,8 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src/lib/commander/apiShape';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
+import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
+
 const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
@@ -69,6 +71,7 @@ export default function TDRegisterPlayer() {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
     const [registering, setRegistering] = useState(false);
+    const registrationLock = useRef(false);
     const [printingTicket, setPrintingTicket] = useState(false);
     const [paymentMethod, setPaymentMethod] = useState(DEFAULT_PAYMENT_METHOD);
     const [autoPrintTicket, setAutoPrintTicket] = useState(true);
@@ -332,7 +335,7 @@ export default function TDRegisterPlayer() {
      * and blocks popups, so the job goes to the queue instead and the station
      * renders a byte-identical receipt from the same template.
      */
-    const queueBuyinReceipt = async ({ playerName, playerId, tableNumber, seatNumber }) => {
+    const queueBuyinReceipt = async ({ playerName, playerId, tableNumber, seatNumber, entryId }) => {
         const cfg = tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
         const copies = [];
         if (cfg.player !== false) copies.push('PLAYER COPY');
@@ -346,7 +349,7 @@ export default function TDRegisterPlayer() {
         let venue = {};
         try { venue = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; }
         catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-        const receiptNum = String(Date.now()).slice(-4);
+        const receiptNum = ticketNumber(entryId);
         const timestamp = new Date().toISOString();
 
         // snake_case keys - buildBuyinReceiptHtml accepts either shape, and the
@@ -423,7 +426,7 @@ export default function TDRegisterPlayer() {
         try { venue = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; }
         catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
 
-        const receiptNum = String(Date.now()).slice(-4);
+        const receiptNum = ticketNumber(result.entryId);
         let blocked = false;
 
         copies.forEach((copyLabel, index) => {
@@ -456,12 +459,17 @@ export default function TDRegisterPlayer() {
 
     const registerPlayer = async () => {
         if (!selectedPlayer) { setMessage({ type: 'error', text: 'Select A Player First' }); return; }
+        if (registrationLock.current) return;
+        registrationLock.current = true;
         setRegistering(true);
         try {
+            const identity = selectedPlayer.member_id || selectedPlayer.id || selectedPlayer.player_name.trim().toLowerCase();
+            const attempt = await registrationAttempt(tournamentId, identity, reentryOf);
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/register`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
+                    registration_id: attempt.id,
                     player_id: selectedPlayer.id || null,
                     player_name: selectedPlayer.player_name,
                     // 2026-12-07 QA sweep: without these the server-side member
@@ -484,6 +492,7 @@ export default function TDRegisterPlayer() {
                 return;
             }
 
+            attempt.acknowledge();
             const playerName = selectedPlayer.player_name;
             const playerId = selectedPlayer.id;
             const resData = apiData(json);
@@ -495,7 +504,7 @@ export default function TDRegisterPlayer() {
             const buyin = tournament?.buyin_amount || 0;
 
             setLastResult({
-                playerName, playerId, isAlternate, tableNumber, seatNumber,
+                playerName, playerId, isAlternate, tableNumber, seatNumber, entryId: entry.id,
                 reentry: !!reentryOf,
                 printed: false
             });
@@ -509,7 +518,7 @@ export default function TDRegisterPlayer() {
             });
 
             if (autoPrintTicket) {
-                const printed = await queueBuyinReceipt({ playerName, playerId, tableNumber, seatNumber });
+                const printed = await queueBuyinReceipt({ playerName, playerId, tableNumber, seatNumber, entryId: entry.id });
                 setLastResult(prev => (prev ? { ...prev, printed: !!printed } : prev));
             }
 
@@ -523,8 +532,9 @@ export default function TDRegisterPlayer() {
             setTimeout(() => { searchInputRef.current?.focus(); }, 0);
         } catch (err) {
             console.warn('Registration error:', err);
-            setMessage({ type: 'error', text: 'Network Error. Try Again.' });
+            setMessage({ type: 'error', text: 'Response Unavailable. Retry The Same Registration Or Verify The Ticket And Cage Payment.' });
         } finally {
+            registrationLock.current = false;
             setRegistering(false);
         }
     };
@@ -534,6 +544,7 @@ export default function TDRegisterPlayer() {
         setPrintingTicket(true);
         try {
             const ok = await queueBuyinReceipt({
+                entryId: lastResult.entryId,
                 playerName: lastResult.playerName,
                 playerId: lastResult.playerId,
                 tableNumber: lastResult.tableNumber,
@@ -754,7 +765,7 @@ export default function TDRegisterPlayer() {
                         border: `1px solid ${lastResult.isAlternate ? 'rgba(34, 211, 238,0.4)' : 'rgba(49,162,76,0.4)'}` }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                             <p style={{ fontSize: 13, fontWeight: 700, color: '#fff', margin: 0 }}>
-                                {lastResult.playerName}
+                                {lastResult.playerName} · Ticket {ticketNumber(lastResult.entryId)}
                             </p>
                             <button
                                 onClick={() => setLastResult(null)}
