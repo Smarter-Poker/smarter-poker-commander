@@ -61,7 +61,9 @@ export function gameChoiceTitles(labels, venueGameTypes) {
     const { gameType, stakes } = parseGameLabel(label);
     const name = names.get(waitlistGameKey(gameType, stakes)) || gameType.replace(/_+/g, ' ');
     const named = parseGameLabel(name);
-    const hasStakes = named.stakes && normalizeWaitStakes(named.stakes) === normalizeWaitStakes(stakes);
+    const offered = normalizeWaitStakes(stakes);
+    const namedStakes = normalizeWaitStakes(named.stakes);
+    const hasStakes = namedStakes === offered || (/^\d+(?:\/\d+)+$/.test(offered) && namedStakes.startsWith(offered + '/'));
     const title = [name.trim(), hasStakes ? '' : stakes].filter(Boolean).join(' ');
     titles.set(label, title);
     const key = normalizeWaitStakes(title);

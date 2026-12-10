@@ -18,7 +18,8 @@ export function usePublicWaitlistDetails(venueId, profile) {
       let details = deskOnly;
       try {
         const response = await fetch('/api/commander/waitlist/venue/' + encodeURIComponent(room) + '?mobile_access=1', {
-          signal: controller.signal, credentials: 'omit', cache: 'no-store',
+          // Keep the browser's same-origin edge session. This public read sends no floor credentials.
+          signal: controller.signal, credentials: 'same-origin', cache: 'no-store',
         });
         const json = response.ok ? await response.json() : null;
         const data = json?.success ? json.data : null;
