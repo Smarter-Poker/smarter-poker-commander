@@ -1,4 +1,4 @@
-import { seatWaitlistAtomic } from '../../../../src/lib/commander/seatWaitlistAtomic';
+import { seatTakenError, seatWaitlistAtomic } from '../../../../src/lib/commander/seatWaitlistAtomic';
 /**
  * Commander Seat Player API - POST /api/commander/waitlist/:id/seat [Staff]
  * Seat a player from the waitlist onto a specific game seat, keeping
@@ -156,7 +156,7 @@ export default async function handler(req, res) {
       if (existingSeat && existingSeat.status === 'occupied') {
         return res.status(409).json({
           success: false,
-          error: { code: 'SEAT_TAKEN', message: `Seat ${seatNum} Is Already Occupied` }
+          error: seatTakenError(resolvedTableNumber, seatNum)
         });
       }
 
@@ -178,13 +178,13 @@ export default async function handler(req, res) {
         if (existingTableSeat && existingTableSeat.status === 'occupied') {
           return res.status(409).json({
             success: false,
-            error: { code: 'SEAT_TAKEN', message: `Seat ${seatNum} Is Already Occupied` }
+            error: seatTakenError(resolvedTableNumber, seatNum)
           });
         }
       }
 
       const receipt = await seatWaitlistAtomic(getSupabase(), res, {
-        entry, gameId: game_id, tableId: game.table_id, seatNumber: seatNum, buyin: buyin_amount,
+        entry, gameId: game_id, tableId: game.table_id, tableNumber: resolvedTableNumber, seatNumber: seatNum, buyin: buyin_amount,
       });
       if (!receipt) return;
       const { entry: updatedEntry, current_players: currentPlayers, seated_at: now } = receipt;

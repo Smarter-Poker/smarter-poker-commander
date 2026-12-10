@@ -232,3 +232,44 @@ describe('authoritative seat-call expiry', () => {
     expect(readback.body.data.call_expires_at).toBe(target.call_expires_at);
   });
 });
+
+describe('personal waitlist next steps', () => {
+  it('shows the room timezone and exact current call table only to the holder', async () => {
+    const { signWaitlistSelfToken } = await import('../../src/lib/commander/auth');
+    const { clearVenueTimeZoneCache } = await import('../../src/lib/commander/venueTimeZone');
+    clearVenueTimeZoneCache();
+    harness.db.tables.poker_venues[0].timezone = 'America/Los_Angeles';
+    const target = row('fresh');
+    const calledAt = minutesAgo(1);
+    Object.assign(target, { status: 'called', last_called_at: calledAt, call_count: 2, call_expires_at: minutesAgo(-3) });
+    const audit = { target_id: target.id, venue_id: 12, action_category: 'waitlist', action: 'call', target_type: 'commander_waitlist',
+      metadata: { called_at: calledAt, call_count: 2, table_number: 8 } };
+    harness.db.tables.commander_audit_logs = [audit];
+    const url = { id: target.id };
+    const read = async headers => (await call(entry, { query: url, headers })).body.data;
+    expect((await read({})).called_table_number).toBeNull();
+    const key = { 'x-waitlist-key': signWaitlistSelfToken(target.id) };
+    const owned = await read(key);
+    expect(owned).toMatchObject({ called_table_number: 8, venue_time_zone: 'America/Los_Angeles', call_expires_at: target.call_expires_at });
+    expect(owned).not.toHaveProperty('metadata');
+    target.call_count = 3;
+    expect((await read(key)).called_table_number).toBeNull();
+    target.status = 'seated';
+    expect((await read(key)).called_table_number).toBeNull();
+    clearVenueTimeZoneCache();
+  });
+
+  it('returns status capabilities only for the authenticated account’s active entries', async () => {
+    const { default: mine } = await import('../../pages/api/waitlist/my');
+    const { verifyWaitlistSelfToken } = await import('../../src/lib/commander/auth');
+    Object.assign(row('fresh'), { player_id: 'user-overdue', poker_venues: { timezone: 'America/Los_Angeles' } });
+    const res = await call(mine, { headers: { authorization: 'Bearer token-overdue' } });
+    expect(res.statusCode).toBe(200);
+    const list = res.body.data.entries;
+    expect(list).toHaveLength(1);
+    expect(list[0].waitlist_entry.venue_time_zone).toBe('America/Los_Angeles');
+    expect(list[0].position).toBe(2);
+    expect(verifyWaitlistSelfToken('fresh', list[0].waitlist_entry.status_token)).toBe(true);
+    expect(verifyWaitlistSelfToken('walkin', list[0].waitlist_entry.status_token)).toBe(false);
+  });
+});

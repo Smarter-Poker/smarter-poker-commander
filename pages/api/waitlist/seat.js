@@ -12,7 +12,7 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isSamePlayer, findSeatedElsewhere } from '../../../src/lib/commander/playerIdentity';
-import { seatWaitlistAtomic } from '../../../src/lib/commander/seatWaitlistAtomic';
+import { seatTakenError, seatWaitlistAtomic } from '../../../src/lib/commander/seatWaitlistAtomic';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -47,6 +47,11 @@ export default async function handler(req, res) {
     try {
       const staff = _g;
       const { waitlist_id, table_number, table_id, seat_number, buyin_amount } = req.body || {};
+      const removeIds = req.body?.remove_other_ids;
+      if (removeIds !== undefined && (!Array.isArray(removeIds) ||
+        removeIds.some(id => typeof id !== 'string' || !id.trim()))) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Other Waitlist Selection' } });
+      }
       const seatNum = parseInt(seat_number, 10);
       const parsedTableNum = table_number !== undefined && table_number !== null && table_number !== ''
         ? parseInt(table_number, 10)
@@ -220,7 +225,7 @@ export default async function handler(req, res) {
       ) {
         return res.status(409).json({
           success: false,
-          error: { code: 'SEAT_TAKEN', message: `Seat ${seatNum} At Table ${resolvedTableNumber} Is Already Occupied` }
+          error: seatTakenError(resolvedTableNumber, seatNum)
         });
       }
 
@@ -275,7 +280,7 @@ export default async function handler(req, res) {
       }
 
       const receipt = await seatWaitlistAtomic(getSupabase(), res, {
-        entry, gameId, tableId: targetTable.id, seatNumber: seatNum, buyin: buyin_amount, moving: alreadySeated,
+        entry, gameId, tableId: targetTable.id, tableNumber: resolvedTableNumber, seatNumber: seatNum, buyin: buyin_amount, moving: alreadySeated,
       });
       if (!receipt) return;
       const { current_players: currentPlayers, seated_at: now } = receipt;
@@ -303,10 +308,15 @@ export default async function handler(req, res) {
       }
       try {
         const matches = await otherEntries();
-        if (matches.length && req.body?.clear_other_lists !== false) {
+        // Explicit selections from the desk never clear a new or unseen queue entry.
+        // Legacy callers can still request their established all-or-none behavior.
+        const selected = removeIds !== undefined
+          ? matches.filter(row => removeIds.includes(row.id))
+          : (req.body?.clear_other_lists === false ? [] : matches);
+        if (selected.length) {
           const { data, error } = await getSupabase().from('commander_waitlist')
             .update({ status: 'removed' }).eq('venue_id', entry.venue_id)
-            .in('status', ['waiting', 'called']).in('id', matches.map(row => row.id))
+            .in('status', ['waiting', 'called']).in('id', selected.map(row => row.id))
             .select('id,game_type,stakes');
           if (error) throw error;
           otherLists.removed = (data || []).map(gameSummary);

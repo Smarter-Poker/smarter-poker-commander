@@ -12,6 +12,7 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { withCalledTables } from '../../../src/lib/commander/waitlistCalledTables';
+import { activeDeskWaitlist } from '../../../src/lib/commander/activeDeskWaitlist';
 import { withCallDelivery } from '../../../src/lib/commander/waitlistCallDelivery';
 import { expireSeatCalls } from '../../../src/lib/commander/waitlistTimeout';
 import { deadlineElapsed } from '../../../src/lib/commander/waitlistDeadline';
@@ -96,7 +97,10 @@ export default async function handler(req, res) {
             .order('position', { ascending: true })
             .order('created_at', { ascending: true });
         }
-        const { data, error } = await listQuery.limit(200);
+        const fetchAllActive = !historyOnly && !includeNoShow && req.query.include_all_active === '1';
+        const { data, error } = fetchAllActive
+          ? await activeDeskWaitlist(getSupabase(), venue_id)
+          : await listQuery.limit(200);
 
         if (error) {
           console.warn('Commander waitlist GET error:', error);
