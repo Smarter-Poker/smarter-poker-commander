@@ -101,6 +101,8 @@ export default function WaitlistDisplay() {
   const [fetchError, setFetchError] = useState('');
   const [venueName, setVenueName] = useState('');
   const [venueId, setVenueId] = useState(null);
+  const [publicWaitlistVenue, setPublicWaitlistVenue] = useState(null);
+  const latestSettingsRequest = useRef(0);
   const [currentPage, setCurrentPage] = useState(0);
   const [custom, setCustom] = useState(DEFAULT_CUSTOM);
   const [pixelShift, setPixelShift] = useState({ x: 0, y: 0 });
@@ -153,9 +155,15 @@ export default function WaitlistDisplay() {
 
   // Fetch customization settings
   const fetchSettings = useCallback(async (signal) => {
+    if (!venueId) return;
+    const request = ++latestSettingsRequest.current;
     try {
       const opts = signal ? { signal } : {};
       const json = await commanderFetchJSON('/api/commander/settings', opts);
+      if (signal?.aborted || request !== latestSettingsRequest.current) return;
+      const profile = apiData(json).venue_profile;
+      setPublicWaitlistVenue(json?.success && profile?.id != null && String(profile.id) === String(venueId) && profile.public_waitlist_available === true
+        ? venueId : null);
       if (json?.success && apiData(json).desk_customization) {
         setCustom(prev => ({ ...prev, ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS) }));
       }
@@ -165,13 +173,14 @@ export default function WaitlistDisplay() {
         setCallTimeout(Number(apiData(json).call_timeout_minutes) > 0 ? Number(apiData(json).call_timeout_minutes) : 10);
         setRefreshMs(displayRefreshMs(apiData(json).auto_refresh_interval));
       }
-    } catch (err) {
-      if (err?.name !== 'AbortError') { /* non-fatal */ }
+    } catch {
+      if (!signal?.aborted && request === latestSettingsRequest.current) setPublicWaitlistVenue(null);
     }
-  }, []);
+  }, [venueId]);
 
   useEffect(() => {
     const controller = new AbortController();
+    setPublicWaitlistVenue(null);
     fetchSettings(controller.signal);
     const settingsInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -420,7 +429,8 @@ export default function WaitlistDisplay() {
   ];
   const slides = [...new Set(messages.map(value => String(value || '').trim()).filter(Boolean))].flatMap(messageSlides);
   const slideIndex = useSlideIndex(slides.length);
-  const joinQrTarget = venueId ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(venueId)}` : '';
+  const requestedVenue = router.query.venue_id || router.query.venue || venueId;
+  const joinQrTarget = venueId && venueId === requestedVenue && publicWaitlistVenue === venueId ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(venueId)}` : '';
   const joinQrSrc = joinQrTarget
     ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&qzone=4&data=${encodeURIComponent(joinQrTarget)}&bgcolor=ffffff&color=040D18`
     : '';
@@ -530,12 +540,12 @@ export default function WaitlistDisplay() {
             </article>;
           })}
         </section>
-        {(slides.length > 0 || joinQrTarget) && <footer aria-label="Player Display Footer" className={styles.footer}>
+        <footer aria-label="Player Display Footer" className={styles.footer}>
           {slides.length > 0 && <p aria-label="Room Announcement">{slides[slideIndex]}</p>}
-          {joinQrTarget && <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
+          {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
             <span>Scan To Join</span><img src={joinQrSrc} width="120" height="120" alt="" />
-          </a>}
-        </footer>}
+          </a> : <span className={styles.join}>Join At The Desk</span>}
+        </footer>
       </main>
       <TvTakeoverOverlay venueId={venueId} />
     </>

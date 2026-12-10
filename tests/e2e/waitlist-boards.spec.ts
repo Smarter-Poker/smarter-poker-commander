@@ -29,11 +29,12 @@ function entry(id: string, player_name: string, game: string, position: number, 
   return { id, player_name, game_type, stakes, position, status, signup_method: 'walk_in', created_at: now, called_at: status === 'called' ? now : null, last_called_at: status === 'called' ? now : null, called_table_number: null as number | null };
 }
 
-async function room(page: Page, context: BrowserContext, baseURL: string | undefined, entries: ReturnType<typeof entry>[] = [], announcement = '') {
+async function room(page: Page, context: BrowserContext, baseURL: string | undefined, entries: ReturnType<typeof entry>[] = [], announcement = '', publicWaitlistAvailable = true) {
   const origin = new URL(baseURL || '').origin;
   if (!/^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(origin)) throw new Error('Waitlist fixtures require a local server.');
   const writes: { path: string; body: Record<string, unknown> }[] = [];
   const errors: string[] = [];
+  const qrRequests: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.addInitScript(({ origin, venueId }) => {
@@ -56,7 +57,7 @@ async function room(page: Page, context: BrowserContext, baseURL: string | undef
         if (path === '/tables') data = { tables: [...tables, mainTable, unlinkedTable] };
         if (path === '/games/must-move-status') data = { must_move_groups: [{ game_type: 'MIXED', stakes: '5/10', main: chainMain, chain: [chainMain, chainFeeder] }] };
         if (path === '/waitlist/table-changes') data = { requests: [{ id: 'pref-1', player_name: 'Riley North', from_table: 6, from_seat: 1, target_table: 'any' }] };
-        if (path === '/settings') data = { venue_profile: { id: venueId, name: 'Fixture Poker Room' }, show_player_names_on_display: false, desk_customization: { gameTypes: games, tickerMessage: announcement } };
+        if (path === '/settings') data = { venue_profile: { id: venueId, name: 'Fixture Poker Room', public_waitlist_available: publicWaitlistAvailable }, show_player_names_on_display: false, desk_customization: { gameTypes: games, tickerMessage: announcement } };
         if (path === '/waitlist') data = entries;
         if (path === '/social/pages' || path === '/game-types') data = [];
       } else if (path.startsWith('/waitlist')) {
@@ -80,6 +81,7 @@ async function room(page: Page, context: BrowserContext, baseURL: string | undef
     if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: url.pathname.endsWith('/poker_venues') ? { timezone: 'America/Chicago' } : [] });
     if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ headers, json: { user: null, session: null } });
     if (url.origin === 'https://api.qrserver.com' && url.pathname === '/v1/create-qr-code/') {
+      qrRequests.push(url.toString());
       // Model only the image service. The actual card must size, preserve and display a scannable code.
       const body = await bwipjs.toBuffer({ bcid: 'qrcode', text: url.searchParams.get('data') || 'missing', scale: 3, padding: 8, backgroundcolor: 'FFFFFF' });
       return route.fulfill({ contentType: 'image/png', body });
@@ -87,7 +89,7 @@ async function room(page: Page, context: BrowserContext, baseURL: string | undef
     if (url.origin !== origin) return route.abort('blockedbyclient');
     return route.continue();
   });
-  return { writes, errors };
+  return { writes, errors, qrRequests };
 }
 
 async function bounds(locator: Locator) {
@@ -202,6 +204,35 @@ for (const [width, height] of [[1920, 1080], [768, 1024], [390, 844]]) {
   });
 }
 
+test('an open display removes its QR when the eligibility refresh fails', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.clock.install();
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const footer = page.getByLabel('Player Display Footer');
+  const qr = footer.getByRole('link', { name: 'Scan To Join', exact: true });
+  await expect(qr).toBeVisible();
+  await context.route('**/api/commander/settings*', route => route.fulfill({ status: 503, json: { success: false } }));
+  await page.clock.fastForward(30001);
+  await expect(footer.getByText('Join At The Desk', { exact: true })).toBeVisible();
+  await expect(qr).toHaveCount(0);
+});
+
+for (const scenario of [
+  { description: 'disabled venue', requestedVenue: venueId, eligible: false },
+  { description: 'different venue in settings', requestedVenue: venueId + 1, eligible: true },
+]) {
+  test('a ' + scenario.description + ' directs players to the desk', async ({ page, context, baseURL }) => {
+    const state = await room(page, context, baseURL, [], '', scenario.eligible);
+    await page.goto('/commander/displays/waitlist?venue_id=' + scenario.requestedVenue);
+    await expect(page.getByRole('article', { name: games[0], exact: true })).toBeVisible();
+    const footer = page.getByLabel('Player Display Footer');
+    await expect(footer.getByText('Join At The Desk', { exact: true })).toBeVisible();
+    await expect(footer.getByRole('link')).toHaveCount(0);
+    expect(state.qrRequests).toEqual([]);
+    expect(state.errors).toEqual([]);
+  });
+}
+
 test('a long queue reaches its final player and missing settings keep player names private', async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   const entries = Array.from({ length: 18 }, (_, i) => entry('entry-' + i, 'Guest' + (i + 1) + ' Surname', games[0], i + 1));
@@ -226,6 +257,10 @@ test('a long queue reaches its final player and missing settings keep player nam
     await expect(page.getByText(/Surname/)).toHaveCount(0);
   }
   expect(found.size).toBe(entries.length);
+  const footer = page.getByLabel('Player Display Footer');
+  await expect(footer.getByText('Join At The Desk', { exact: true })).toBeVisible();
+  await expect(footer.getByRole('link')).toHaveCount(0);
+  expect(state.qrRequests).toEqual([]);
   await expect(page.getByLabel('Room announcement')).toHaveCount(0);
   expect(state.writes).toEqual([]);
   expect(state.errors).toEqual([]);

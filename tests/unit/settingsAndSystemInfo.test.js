@@ -237,6 +237,22 @@ describe('/api/commander/settings (pages/api/settings.js)', () => {
     expect(mockState.lastVenueSelect).not.toContain('hours_of_operation');
   });
 
+  it.each([
+    [{ is_active: true, is_suppressed: false, canonical_venue_id: null }, true],
+    [{ is_active: true, is_suppressed: true, canonical_venue_id: null }, false],
+    [{ is_active: false }, false],
+    [{ is_active: true, canonical_venue_id: 8 }, false],
+    [{}, false],
+  ])('publishes the public waitlist availability for the staff room %j', async (visibility, expected) => {
+    Object.assign(mockState.venueRow, visibility);
+    const res = mockRes();
+    await settingsHandler({ method: 'GET', headers: {} }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.venue_profile.public_waitlist_available).toBe(expected);
+    expect(res.body.data.venue_profile).not.toHaveProperty('is_suppressed');
+    expect(mockState.lastVenueSelect).toContain('canonical_venue_id');
+  });
+
   it('GET returns 401 when staff authentication fails', async () => {
     mockState.staff = null;
     const res = mockRes();
