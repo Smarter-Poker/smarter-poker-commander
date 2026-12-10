@@ -4,6 +4,10 @@ import { DESK_SIGN, deskTextDirection, fitDeskName, normalizeDeskName, renderDes
 const measure = (text, size) => Array.from(text).length * size * 0.6;
 
 describe('venue desk image lettering', () => {
+  it.each(['Club JAQK', 'club jaqk', 'McKay Poker', 'aCe HOUSE'])('keeps the saved capitalization on the desk for %s', name => {
+    expect(fitDeskName(name, measure).lines).toEqual([name]);
+  });
+
   it('accepts only text and keeps missing names neutral', () => {
     for (const name of [null, undefined, {}, [], 17, '', ' \n\t ']) {
       expect(normalizeDeskName(name)).toBe('');
