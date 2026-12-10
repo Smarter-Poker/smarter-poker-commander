@@ -85,7 +85,8 @@ describe('staff screens speed', () => {
     expect(shell).toContain('srcSet={`${ENTRY_ASSETS}/glass-bridge-scene-620.webp 620w, ${ENTRY_ASSETS}/glass-bridge-scene-992.webp 992w`}');
     expect(shell).toContain('sizes="100vw"');
     expect(shell).toContain('src={`${ENTRY_ASSETS}/glass-bridge-scene-992.webp`}');
-    expect(shell).toContain('${ENTRY_ASSETS}/electric-blue-cta-skin.webp');
+    expect(shell).not.toContain('electric-blue-cta-skin.webp');
+    expect(readFileSync(join(ROOT, 'src/components/commander/auth/CommanderEntryShell.module.css'), 'utf8')).toContain('background: var(--sd-cobalt);');
     // The 2026-12-09 entry redesign replaces the baked login-form background
     // with the owner's approved World Hub bridge artwork. Bound those exact
     // source assets here; the independent first-load JS budget is unchanged.

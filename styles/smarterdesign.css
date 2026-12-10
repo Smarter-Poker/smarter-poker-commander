@@ -1,5 +1,3 @@
-/* #SMARTERDESIGN. These nine-slice rims are the original Club Arena console
-   assets. Only their edges are painted; type and figures remain live DOM. */
 .smarterdesign, .bankroll-modal {
   --sd-ink: #040d18;
   --sd-surface: #0a1829;
@@ -7,9 +5,7 @@
   --sd-silver: #bdd0e2;
   --sd-ice: #86daff;
   --sd-line: #445e77;
-  --sd-navy: linear-gradient(155deg, #182d43 0%, #0b1c2c 43%, #050e18 87%);
-  --sd-control: linear-gradient(180deg, #263f58, #112338 39%, #071420 77%, #12283c);
-  --sd-cobalt: linear-gradient(180deg, #1981ec, #0c55c0 26%, #07377e 76%, #125bba);
+
   --sd-type: var(--font-rajdhani, 'Arial Narrow'), 'Arial Narrow', sans-serif;
   color: var(--sd-text);
   font-family: var(--font-inter, Inter), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -23,8 +19,9 @@
   min-width: 0;
   color: var(--sd-text, #f2f7ff);
   background: var(--sd-navy, #091828);
-  border: 5px solid transparent;
-  border-image: url('/images/smarterdesign/chrome-readout.webp') 21 / 8px stretch;
+  border: 1px solid #46627d;
+  border-radius: 12px;
+  box-shadow: var(--sd-panel-depth);
 }
 .sd-masthead {
   position: relative;
@@ -42,21 +39,8 @@
   text-shadow: 0 2px 0 #243951, 0 3px 6px #020914;
 }
 .sd-panel { padding: clamp(10px, 2.3vw, 22px); }
-/* THE IMAGE-HEADER "?" (Dan, 2026-11-27, BINDING). Every image header uses the
-   one painted chrome "?" (src/components/smarterdesign/headerHelp.js), tucked
-   into the upper-right corner as close to the rim as it can sit WITHOUT
-   touching it. The geometry is arithmetic, not eyeballing:
-     icon edge = painted rim + 3px clear of it, on both top and right.
-   The painted rim is the OPAQUE part of the nine-slice, not the border-image
-   width: chrome-readout.webp paints 9 of its 21px slice, so drawn at 8px the
-   chrome is 3.43px (3.5px) and the rest of the slice is transparent. Measuring
-   from the 8px box left a visible 8px gap. The button is positioned from the
-   header's padding edge, which sits inside the CSS border, and the 36px icon
-   is centred in a 44px touch target, so the offset subtracts both (it is
-   negative: the invisible hit area overlaps the border, the icon never does).
-   A header with a different rim declares --sd-help-rim (painted chrome width)
-   and/or --sd-help-border (its CSS border width).
-   Pinned by __tests__/image-header-help-icon.law.test.mjs. */
+/* Leave 3px between the visible help icon and the header rim. Account for
+   the larger invisible touch target when positioning its outer box. */
 .sd-header-help {
   --sd-help-icon: 36px;
   --sd-help-gap: 3px;
@@ -153,8 +137,9 @@
   min-width: 0;
   padding: 5px 11px;
   align-content: center;
-  border: 3px solid transparent;
-  border-image: url('/images/smarterdesign/chrome-row.webp') 13 / 4px stretch;
+  border: 1px solid #46627d;
+  border-radius: 7px;
+  box-shadow: var(--sd-key-depth);
   background: var(--sd-control, #0e2236);
   color: var(--sd-text, #f2f7ff);
   font-family: var(--sd-type, sans-serif);
@@ -169,13 +154,8 @@
 .sd-tabs > :is(.active, [aria-current="page"], [aria-selected="true"], [aria-pressed="true"]),
 .bankroll-sidebar .bankroll-sidebar-item.sd-button.active {
   color: #fff;
-  border-image-source: url('/images/smarterdesign/chrome-active-v2.webp');
-  border-image-slice: 11;
+  border-color: #3987ca;
   background: var(--sd-cobalt, #0c4ea9);
-  /* The cobalt fills inside the bevel only. chrome-active-v2 carries its glow
-     as real transparency (chrome-active.webp had it painted onto opaque navy,
-     which read as a black box over every image-header scene), so the fill
-     must not paint square corners under the rounded rim. */
   background-clip: padding-box;
 }
 .sd-button:active, .sd-tabs > :is(a,button):active { filter: brightness(.89); }
@@ -189,8 +169,9 @@
   min-width: 0;
   color: var(--sd-text, #f2f7ff);
   background: var(--sd-navy, #0b1929);
-  border: 3px solid transparent;
-  border-image: url('/images/smarterdesign/chrome-stat.webp') 11 / 4px stretch;
+  border: 1px solid #46627d;
+  border-radius: 9px;
+  box-shadow: var(--sd-panel-depth);
   padding: .65rem .85rem;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;

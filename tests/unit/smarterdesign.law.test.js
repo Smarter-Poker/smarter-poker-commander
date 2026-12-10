@@ -147,14 +147,18 @@ describe('#SMARTERDESIGN image headers', () => {
 });
 
 describe('#SMARTERDESIGN skin', () => {
-  it('loads the primitives and the Commander skin with the chrome rims', () => {
+  it('loads the primitives and the Commander skin with satin surfaces, controls and dialog sheets', () => {
     const app = read('pages/_app.js');
     expect(app).toMatch(/import '\.\.\/styles\/smarterdesign\.css';/);
     expect(app).toMatch(/import '\.\.\/styles\/commander-smarterdesign\.css';/);
     const skin = read('styles/commander-smarterdesign.css');
-    for (const asset of ['chrome-readout.webp', 'chrome-row.webp', 'chrome-active-v2.webp']) {
-      expect(skin).toContain(asset);
-      expect(existsSync(join(ROOT, 'public/images/smarterdesign', asset))).toBe(true);
+    const primitives = read('styles/smarterdesign.css');
+    for (const css of [skin, primitives]) {
+      expect(css).not.toMatch(/border-image[^;]*chrome-/);
+      expect(css).toContain('var(--sd-panel-depth)');
+      expect(css).toContain('var(--sd-key-depth)');
     }
+    expect(skin).toContain('var(--sd-field-depth)');
+    expect(skin).toContain('[role="dialog"].inset-0 >');
   });
 });

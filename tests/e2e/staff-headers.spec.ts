@@ -248,6 +248,22 @@ test.describe('signed-in staff pages', () => {
           visited += 1;
         });
       }
+
+      const masthead = page.locator('.cmd-sd-header');
+      if (await masthead.isVisible()) {
+        await expect.soft(masthead, path).toHaveCSS('border-image-source', 'none');
+        await expect.soft(masthead, path).toHaveCSS('box-shadow', /inset/);
+        if (route === '/commander/members' || route === '/commander/membership-plans') {
+          await masthead.locator('button[data-page-help]').click();
+          const sheet = page.locator('.cmd-tutorial-panel[role="dialog"]');
+          await expect(sheet).toBeVisible();
+          await expect(sheet).toHaveCSS('border-image-source', 'none');
+          await expect(sheet).toHaveCSS('box-shadow', /inset/);
+          await page.screenshot({ path: shotFile(path + '-help') });
+          await page.keyboard.press('Escape');
+          await expect(sheet).toBeHidden();
+        }
+      }
     }
 
     info.annotations.push({ type: 'visited', description: String(visited) });
