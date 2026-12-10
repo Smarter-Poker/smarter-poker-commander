@@ -34,6 +34,22 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { hasPermission } from '../../../src/lib/commander/roleGuard';
+
+// 2026-12-10 route audit (CMD-B). Creating tables (up to 50 a call) and saving
+// the floor layout answered any staff session. The staff page's own keys say
+// who runs the floor: Manage Games (owner, manager, dual rate, floor) for the
+// Tables and Floor pages, and Manage Waitlist (those plus brush) for the
+// waitlist desk, which opens a table when it seats the first player. A
+// dealer, cashier or security session holds neither unless the owner grants it.
+function denyTableChange(res, staff, keys) {
+  if (keys.some((key) => hasPermission(staff, key))) return false;
+  res.status(403).json({
+    success: false,
+    error: { code: 'FORBIDDEN', message: 'Changing Tables Is Not Available For Your Role' }
+  });
+  return true;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -239,6 +255,7 @@ async function handleGet(req, res, staff) {
 
 async function handlePost(req, res, _authResult) {
   try {
+    if (denyTableChange(res, _authResult, ['manage_games', 'manage_waitlist'])) return;
     const {
       venue_id,
       table_number,
@@ -468,6 +485,7 @@ async function handlePost(req, res, _authResult) {
 
 async function handlePatchBatch(req, res, staff) {
   try {
+    if (denyTableChange(res, staff, ['manage_games'])) return;
     const { venue_id, updates } = req.body || {};
     const effectiveVenueId = venue_id ?? staff?.venue_id;
 

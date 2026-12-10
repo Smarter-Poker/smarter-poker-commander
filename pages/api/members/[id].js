@@ -269,6 +269,13 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
 }
 
 async function handleDelete(req, res, id, existingMember, staff) {
+  // 2026-12-10 route audit (CMD-B): this suspends the member (they can no
+  // longer check in, buy time or be issued comps) and answered any staff
+  // session. No screen sends it today; the Members pages are open to owner,
+  // manager, dual rate, floor and cashier, so those are the roles it answers.
+  if (!hasRole(staff, CASHIER_VIEW_ROLES)) {
+    return res.status(403).json({ success: false, error: 'Suspending A Member Is Not Available For Your Role' });
+  }
   const { data: member, error } = await getSupabase()
     .from('commander_members')
     .update({

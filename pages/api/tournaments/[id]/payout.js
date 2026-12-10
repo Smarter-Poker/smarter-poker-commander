@@ -27,6 +27,16 @@ import {
   evaluateTournamentPayoutCompliance,
 } from '../../../../src/lib/commander/complianceGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+
+// 2026-12-10 route audit (CMD-B). Recording what a place is paid, saving a
+// deal and clearing one were open to every staff session: a dealer, brush or
+// security session could write any payout amount onto any entry, and the cage
+// then pays what is recorded (entries/[entryId]/pay caps at this amount).
+// The screens that send these are the Tournament Director pages (owner,
+// manager, dual rate, floor) and the TD Results page the cage works from
+// (cashier), so the route now answers the same roles.
+const PAYOUT_WRITE_ROLES = CASHIER_VIEW_ROLES;
 
 /**
  * Non-blocking Automated ITM Payout Cage-Window Slip Dispatch.
@@ -175,6 +185,8 @@ export default async function handler(req, res) {
     const { id } = req.query;
 
     if (req.method === 'GET') return handleGetPayouts(req, res, id, _staff);
+    if ((req.method === 'POST' || req.method === 'PUT')
+      && denyUnlessRole(res, _staff, PAYOUT_WRITE_ROLES, 'Recording Tournament Payouts')) return;
     if (req.method === 'POST') return handlePayout(req, res, id, _staff);
     if (req.method === 'PUT') return handleBulkPayouts(req, res, id, _staff);
 

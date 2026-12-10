@@ -19,6 +19,14 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 const MIN_PURCHASE_MINUTES = 15;
 const MAX_PURCHASE_MINUTES = 720;
 const MAX_PAYMENT_AMOUNT = 10000;
+// The kiosk prices a purchase at the room's Time Billing Rate (Settings), and
+// at 12 an hour when the room has not set one (pages/commander/kiosk.js).
+const KIOSK_DEFAULT_RATE_PER_HOUR = 12;
+
+/** The kiosk's own price formula, so the server and the screen agree to the cent. */
+export function kioskTimePrice(minutes, ratePerHour) {
+  return Math.max(1, Math.round((minutes / 60) * ratePerHour * 100) / 100);
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -197,6 +205,33 @@ export default async function handler(req, res) {
         });
       }
 
+      // 2026-12-10 route audit (CMD-B). The minutes AND the price both came
+      // from the request, so a staff PIN approved whatever pair was sent: 720
+      // minutes for one dollar was a valid purchase. The price is now the
+      // room's own rate for the minutes bought, worked out here exactly as the
+      // kiosk works it out; a request that names any other amount is refused
+      // before the PIN is even looked at, and the ledger records the room's
+      // price. A rate that cannot be read refuses the sale.
+      const { data: rateRow, error: rateErr } = await getSupabase()
+        .from('commander_venue_settings')
+        .select('time_billing_rate')
+        .eq('venue_id', member.venue_id)
+        .maybeSingle();
+      if (rateErr) {
+        console.error('[kiosk/buy-time] time billing rate lookup failed:', rateErr.message || rateErr);
+        return res.status(503).json({ success: false, error: 'The Time Rate Could Not Be Read. Please See The Front Desk.' });
+      }
+      const roomRate = Number(rateRow?.time_billing_rate);
+      const ratePerHour = Number.isFinite(roomRate) && roomRate > 0 ? roomRate : KIOSK_DEFAULT_RATE_PER_HOUR;
+      const price = kioskTimePrice(purchasedMinutes, ratePerHour);
+      if (Math.abs(parsedAmount - price) > 0.005) {
+        return res.status(409).json({
+          success: false,
+          code: 'PRICE_MISMATCH',
+          error: `${purchasedMinutes} Minutes Cost $${price.toFixed(2)} At This Room's Rate. Please Start The Purchase Again.`
+        });
+      }
+
       const cleanPin = typeof staff_pin === 'string' ? staff_pin.trim() : '';
       if (!/^\d{4,8}$/.test(cleanPin)) {
         return res.status(403).json({
@@ -249,7 +284,7 @@ export default async function handler(req, res) {
           p_minutes: purchasedMinutes,
           p_session_id: isSeated ? activeSession[0].id : null,
           p_venue_id: member.venue_id,
-          p_amount_paid: parsedAmount,
+          p_amount_paid: price,
           p_payment_method: payment_method || 'kiosk',
           p_purchased_by: `kiosk_staff:${approvingStaff.id}`,
           p_idempotency_key: idempotencyKey
@@ -275,7 +310,7 @@ export default async function handler(req, res) {
         data: {
           member_id,
           minutes_added: purchasedMinutes,
-          amount_paid: parsedAmount,
+          amount_paid: price,
           previous_balance: result?.previous_balance ?? currentBalance,
           new_balance: newBalance,
           added_to_active_session: result?.added_to_active_session ?? isSeated,

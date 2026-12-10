@@ -73,7 +73,7 @@ const ROUTES = {
   },
   'kiosk/buy-time approval': {
     by: FLOOR,
-    send: (pin, h) => call(kiosk, { method: 'POST', headers: h, body: { member_id: 'mem-1', minutes: 60, amount: 20, payment_method: 'cash', staff_pin: pin, idempotency_key: `k-${pin}` } }),
+    send: (pin, h) => call(kiosk, { method: 'POST', headers: h, body: { member_id: 'mem-1', minutes: 60, amount: 12, payment_method: 'cash', staff_pin: pin, idempotency_key: `k-${pin}` } }),
     wrongStatus: 403, rightPin: MANAGER.pin,
   },
   'close-day reopen owner PIN': {

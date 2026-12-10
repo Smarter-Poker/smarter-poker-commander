@@ -32,6 +32,17 @@ function getSupabase() {
 
 const COMP_ROLES = ['owner', 'manager', 'dualrate'];
 
+// 2026-12-10 route audit (CMD-B). One award had no ceiling at all: a single
+// request could credit any number of comp dollars, prepaid minutes or
+// membership days. These are sanity ceilings, not room policy, and reuse the
+// largest values other routes already accept for the same things: 100,000 is
+// the most a time-billing payment or a jackpot drop may be, 100,000 minutes is
+// the most PUT /api/members/[id] adds to a time balance in one step, and ten
+// years of membership days is beyond any plan a room sells.
+const MAX_COMP_AWARD_AMOUNT = 100000;
+const MAX_COMP_AWARD_MINUTES = 100000;
+const MAX_COMP_AWARD_DAYS = 3660;
+
 /**
  * Resolve the effective authorizing staff member for a comp write.
  * If a floor/cashier terminal submits a manager PIN override (signed session from
@@ -122,7 +133,6 @@ async function awardComp(req, res, terminalStaff) {
       reason,
       type,
       authorized_by,
-      authorized_pin,
       comp_category,
       notes,
       membership_days,
@@ -148,6 +158,15 @@ async function awardComp(req, res, terminalStaff) {
     }
     if (isFreeTimeComp && parsedTimeMinutes <= 0) {
       return res.status(400).json({ success: false, error: 'Time Minutes Required For Free Time Comps' });
+    }
+    const amountNumber = Number(amount);
+    if ((amount !== undefined && amount !== null && amount !== '' && Number.isFinite(amountNumber) && Math.abs(amountNumber) > MAX_COMP_AWARD_AMOUNT)
+      || parsedTimeMinutes > MAX_COMP_AWARD_MINUTES
+      || parsedMembershipDays > MAX_COMP_AWARD_DAYS) {
+      return res.status(400).json({
+        success: false,
+        error: `One Comp Award May Not Exceed $${MAX_COMP_AWARD_AMOUNT.toLocaleString()}, ${MAX_COMP_AWARD_MINUTES.toLocaleString()} Minutes Or ${MAX_COMP_AWARD_DAYS.toLocaleString()} Membership Days`,
+      });
     }
 
     // Look up member in commander_members first, then fallback to commander_staff match
@@ -256,7 +275,7 @@ async function awardComp(req, res, terminalStaff) {
           p_type: type || 'award',
           p_reason: reason || `Free Membership - ${parsedMembershipDays} Days`,
           p_authorized_by: authorizerDisplayName,
-          p_authorized_pin: Boolean(authorized_pin || resolved.overrideUsed),
+          p_authorized_pin: Boolean(resolved.overrideUsed),
           p_processed_by: staffRecord.id,
           p_comp_category: 'free_membership',
           p_notes: notes || null,
@@ -334,7 +353,7 @@ async function awardComp(req, res, terminalStaff) {
           p_type: type || 'award',
           p_reason: reason || `Free Time - ${timeLabel}`,
           p_authorized_by: authorizerDisplayName,
-          p_authorized_pin: Boolean(authorized_pin || resolved.overrideUsed),
+          p_authorized_pin: Boolean(resolved.overrideUsed),
           p_processed_by: staffRecord.id,
           p_comp_category: 'free_time',
           p_notes: `${parsedTimeMinutes} minutes${notes ? ' - ' + notes : ''}`,
@@ -375,7 +394,7 @@ async function awardComp(req, res, terminalStaff) {
         p_type: type || 'award',
         p_reason: reason || 'Manual Comp Award',
         p_authorized_by: authorizerDisplayName,
-        p_authorized_pin: Boolean(authorized_pin || resolved.overrideUsed),
+        p_authorized_pin: Boolean(resolved.overrideUsed),
         p_processed_by: staffRecord.id,
         p_comp_category: comp_category || 'cash_bonus',
         p_notes: notes || null,
@@ -784,7 +803,10 @@ async function voidComp(req, res, terminalStaff) {
     }
     const staffAuth = resolved.staff;
 
-    const { comp_log_id, authorized_by, authorized_pin, void_reason } = req.body || {};
+    // `authorized_pin` in the body is no longer read (2026-12-10, CMD-B): the
+    // ledger's PIN flag said a PIN was checked whenever the request said so.
+    // It is now set only by a verified override session, as in comps/redeem.
+    const { comp_log_id, authorized_by, void_reason } = req.body || {};
     if (!comp_log_id) return res.status(400).json({ success: false, error: 'Comp Log ID Required' });
 
     if (staffAuth && staffAuth !== true && staffAuth.role && !COMP_ROLES.includes(staffAuth.role)) {
@@ -885,7 +907,7 @@ async function voidComp(req, res, terminalStaff) {
         p_type: 'void',
         p_reason: `VOIDED: ${logEntry.reason || logEntry.comp_category || 'Comp'}`,
         p_authorized_by: authorizerDisplayName,
-        p_authorized_pin: Boolean(authorized_pin || resolved.overrideUsed),
+        p_authorized_pin: Boolean(resolved.overrideUsed),
         p_processed_by: staffAuth.id,
         p_comp_category: compCategory,
         p_notes: `VOID-REF:${comp_log_id} | ${void_reason || 'Voided By Staff'}`,

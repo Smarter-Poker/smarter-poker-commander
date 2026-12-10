@@ -20,7 +20,7 @@ import {
 } from '../../../src/lib/commander/roomEconomics';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessPermission, hasPermission, hasRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -145,6 +145,14 @@ export default async function handler(req, res) {
     const todayStartIso = businessDayStartISO(now, timeZone, rolloverHour);
 
     if (req.method === 'GET') {
+      // 2026-12-10 route audit (CMD-B): the room's revenue per table hour,
+      // labor cost, margin, cage buy-in volume and the lapsed-member list
+      // answered any staff session. The panel that reads this is on the
+      // Analytics, Churn and Promotions pages: owner and manager, plus dual
+      // rate and floor on Promotions. Anyone granted View Analytics also reads it.
+      if (!hasRole(staff, SUPERVISOR_ROLES) && !hasPermission(staff, 'view_analytics')) {
+        return res.status(403).json({ success: false, error: 'Room Economics Is Not Available For Your Role' });
+      }
       return handleGetRoomEconomics(req, res, sb, {
         venueId,
         timeZone,
