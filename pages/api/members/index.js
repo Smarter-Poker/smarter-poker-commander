@@ -226,6 +226,20 @@ async function handleCreate(req, res, staff) {
     return;
   }
 
+  // CMD-H 2026-12-10: a new member starts with no comp or prepaid-time
+  // balance. Comps and time are value the room owes the player and move only
+  // through their ledgers (commander_txn_award_comp, the time-billing and cage
+  // routes); this route wrote whatever opening balance the body named, with no
+  // ledger row, for any role that may create members (floor included). The Add
+  // Member screen never sends one.
+  const nonZero = (v) => v !== undefined && v !== null && v !== '' && Number(v) !== 0;
+  if (nonZero(comp_balance) || nonZero(time_balance_minutes)) {
+    return res.status(400).json({
+      success: false,
+      error: 'A New Member Starts With No Comp Or Time Balance. Add Comps Or Time From The Member Page.',
+    });
+  }
+
   const dobResult = coerceDateField(date_of_birth);
   const idExpiryResult = coerceDateField(id_expiry);
   const memExpiryResult = coerceDateField(membership_expires);
@@ -354,12 +368,6 @@ async function handleCreate(req, res, staff) {
 
     if (memExpiryResult.value !== undefined) {
       insertRow.membership_expires = memExpiryResult.value;
-    }
-    if (time_balance_minutes !== undefined && Number.isFinite(Number(time_balance_minutes))) {
-      insertRow.time_balance_minutes = Math.max(0, Math.round(Number(time_balance_minutes)));
-    }
-    if (comp_balance !== undefined && Number.isFinite(Number(comp_balance))) {
-      insertRow.comp_balance = Math.max(0, Number(comp_balance));
     }
 
     let member = null;

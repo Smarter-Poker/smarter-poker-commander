@@ -25,6 +25,8 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, no-store');
   if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (!applyRateLimit(req, res, LIMITS.read)) {
+      return;
     }
 
     if (req.method !== 'GET') { const _u = await guardUser(req, res); if (!_u) return; }
@@ -34,7 +36,10 @@ export default async function handler(req, res) {
 
       if (req.method === 'GET') {
         // Public access - no auth required
-        const { sort = 'recent', limit = 20, offset = 0 } = req.query;
+        const { sort = 'recent' } = req.query;
+        // Bounded page (CMD-H, 2026-12-10): `limit` went straight into range().
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
+        const offset = Math.min(Math.max(parseInt(req.query.offset, 10) || 0, 0), 10000);
 
         // NOTE: commander_venue_reviews.reviewer_id has no FK to profiles, so a
         // PostgREST embed (`reviewer:reviewer_id (...)`) errors and 500s. Select
@@ -125,6 +130,10 @@ export default async function handler(req, res) {
           games_played
         } = req.body || {};
 
+        const reviewError = venueReviewFieldError(req.body || {});
+        if (reviewError) {
+          return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: reviewError } });
+        }
         if (!overall_rating || overall_rating < 1 || overall_rating > 5) {
           return res.status(400).json({
             success: false,
@@ -237,4 +246,30 @@ export default async function handler(req, res) {
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
+}
+
+// Bounds on a public room review (CMD-H, 2026-12-10): any signed-in player can
+// write one and it moves the room's public trust score. Sub-ratings, text and
+// the games list were stored as sent. Pure.
+export function venueReviewFieldError(b) {
+  const rating = (v, required) => {
+    if (v === undefined || v === null || v === '') return !required;
+    const n = Number(v);
+    return (typeof v === 'number' || typeof v === 'string') && Number.isInteger(n) && n >= 1 && n <= 5;
+  };
+  if (!rating(b.overall_rating, true)) return 'Overall Rating (1-5) Required';
+  for (const key of ['game_selection_rating', 'staff_rating', 'atmosphere_rating', 'food_rating']) {
+    if (!rating(b[key], false)) return 'Ratings Must Be Whole Numbers From 1 To 5';
+  }
+  if (b.title !== undefined && b.title !== null && (typeof b.title !== 'string' || b.title.length > 120)) return 'Title Is Too Long';
+  if (b.content !== undefined && b.content !== null && (typeof b.content !== 'string' || b.content.length > 5000)) return 'Review Is Too Long';
+  if (b.visit_date !== undefined && b.visit_date !== null && b.visit_date !== ''
+      && (typeof b.visit_date !== 'string' || b.visit_date.length > 40 || Number.isNaN(Date.parse(b.visit_date)))) return 'Invalid Visit Date';
+  if (b.games_played !== undefined && b.games_played !== null) {
+    const g = b.games_played;
+    const okList = Array.isArray(g) && g.length <= 20 && g.every((x) => typeof x === 'string' && x.length <= 40);
+    const okText = typeof g === 'string' && g.length <= 200;
+    if (!okList && !okText) return 'Games Played Must Be A Short List';
+  }
+  return null;
 }
