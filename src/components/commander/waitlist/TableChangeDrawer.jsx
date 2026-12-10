@@ -28,6 +28,7 @@ function formatWaitMins(createdAt, nowMs) {
 }
 
 export default function TableChangeDrawer({
+  children,
   entries = [],
   nowMs = null,
   custom = {},
@@ -57,7 +58,7 @@ export default function TableChangeDrawer({
         style={{
           width: '100%', maxWidth: '460px', height: '100%', background: '#0A1829',
           borderLeft: `2px solid ${border}`, display: 'flex', flexDirection: 'column',
-          overflow: 'hidden'
+          overflowY: 'auto'
         }}
         onClick={e => e.stopPropagation()}
       >
@@ -92,6 +93,8 @@ export default function TableChangeDrawer({
           </button>
         </div>
 
+        {children}
+
         {/* Add Transfer CTA */}
         <div style={{ padding: '12px 16px', borderBottom: `1px solid ${border}` }}>
           <button
@@ -109,7 +112,7 @@ export default function TableChangeDrawer({
         </div>
 
         {/* Queue List */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           {entries.length === 0 ? (
             <div style={{
               textAlign: 'center', padding: '48px 16px', borderRadius: '10px',

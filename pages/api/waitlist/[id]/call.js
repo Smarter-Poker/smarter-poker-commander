@@ -409,6 +409,7 @@ export default async function handler(req, res) {
           targetType: 'commander_waitlist',
           targetName: entry.player_name || 'Player',
           metadata: {
+            called_at: now,
             call_count: nextCallCount,
             is_recall: isRecall,
             ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})

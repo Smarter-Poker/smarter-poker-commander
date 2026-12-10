@@ -12,7 +12,7 @@ import { Flame, ArrowRightLeft, Tag, Trophy } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 
-export default function RoomBoardTickerStrip({ venueId }) {
+export default function RoomBoardTickerStrip({ venueId, displayedHighHand = false, displayedJackpot = null }) {
   const [board, setBoard] = useState(null);
 
   const load = useCallback(async () => {
@@ -38,13 +38,15 @@ export default function RoomBoardTickerStrip({ venueId }) {
   }, [load]);
 
   if (!board) return null;
-  const jackpots = asArray(board.jackpots);
+  const jackpots = asArray(board.jackpots).filter(jp => !displayedJackpot ||
+    (jp?.name || 'Bad Beat Jackpot') !== displayedJackpot.name ||
+    Number(jp?.current_amount) !== Number(displayedJackpot.prize_value));
   const mustMoveChains = asArray(board.must_move_chains);
   const tableTags = asArray(board.table_tags);
   const hasJackpots = jackpots.length > 0;
   const hasMustMove = mustMoveChains.length > 0;
   const hasTags = tableTags.length > 0;
-  const hasHighHand = Boolean(board.high_hand_leader && typeof board.high_hand_leader === 'object');
+  const hasHighHand = !displayedHighHand && Boolean(board.high_hand_leader && typeof board.high_hand_leader === 'object');
 
   if (!hasJackpots && !hasMustMove && !hasTags && !hasHighHand) return null;
 
@@ -58,7 +60,7 @@ export default function RoomBoardTickerStrip({ venueId }) {
           {jackpots.slice(0, 2).map((jp, idx) => (
             <span
               key={jp?.id || idx}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#22D3EE]/20 border border-[#22D3EE]/60 text-[#FDE68A] font-extrabold tracking-wide"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#22D3EE]/20 border border-[#22D3EE]/60 text-[#86DAFF] font-extrabold tracking-wide"
             >
               <Flame className="w-3.5 h-3.5 text-[#22D3EE]" />
               {jp?.name || 'Jackpot'}: ${Number(jp?.current_amount || 0).toLocaleString()}
@@ -95,7 +97,7 @@ export default function RoomBoardTickerStrip({ venueId }) {
           {tableTags.slice(0, 4).map((tb, idx) => (
             <span
               key={tb?.table_id || idx}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/50 text-[#DDD6FE] font-semibold"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/50 text-[#BDD0E2] font-semibold"
             >
               <Tag className="w-3 h-3 text-[#93C5FD]" />
               T{tb?.table_number ?? '?'}: {asArray(tb?.tags).slice(0, 3).map((t) => t?.shortLabel || t?.label || '').filter(Boolean).join(' • ')}

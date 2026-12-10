@@ -11,6 +11,7 @@ import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/c
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { withCalledTables } from '../../../src/lib/commander/waitlistCalledTables';
 import { expireRemoteHolds, withHoldExpiry } from '../../../src/lib/commander/remoteHold';
 
 let _supabase = null;
@@ -102,7 +103,10 @@ export default async function handler(req, res) {
         }
 
         const rows = historyOnly ? data : await withLiveWaits(getSupabase(), venue_id, data);
-        return res.status(200).json({ success: true, data: withHoldExpiry(rows, holdMinutes), hold_minutes: holdMinutes });
+        const visibleRows = !historyOnly && req.query.include_call_tables === '1'
+          ? await withCalledTables(getSupabase(), venue_id, rows)
+          : rows;
+        return res.status(200).json({ success: true, data: withHoldExpiry(visibleRows, holdMinutes), hold_minutes: holdMinutes });
       } catch (error) {
         captureException(error, { action: 'waitlist_get', endpoint: '/api/commander/waitlist' });
         return res.status(500).json({

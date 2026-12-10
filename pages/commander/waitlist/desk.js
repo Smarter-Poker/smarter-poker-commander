@@ -12,12 +12,11 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { busEmit } from '../../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import Pagination from '../../../src/components/commander/shared/Pagination';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import {
   Loader2, Users, UserPlus, ArrowLeft, ArrowRight, ArrowRightLeft,
-  MessageSquare, Phone, X, Settings, Plus, CheckCircle,
-  Search, Clock, Pause, Play, AlertTriangle, RefreshCw,
+  MessageSquare, Phone, X, Plus, CheckCircle,
+  Search, Clock, AlertTriangle, RefreshCw,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { getVenueId, getStaffData, getStaffSession } from '../../../src/lib/commander/clientAuth';
@@ -36,6 +35,7 @@ import ClubArenaTableFelt, {
   SEAT_BOX_CLASS, SEAT_BOX_STYLE
 } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData } from '../../../src/lib/commander/apiShape';
+import { groupWaitMinutes } from '../../../src/lib/commander/waitEstimate';
 
 const DealerTicker = dynamic(() => import('../../../src/components/commander/shared/DealerTicker'), { ssr: false });
 const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
@@ -63,8 +63,6 @@ const triggerAnnounceSeatReady = (payload, opts) => (
 // Seat Player badges scale with the seat box; ~658px is its width in the 700px modal on desktop.
 const sp = seatScale(658);
 
-const GAMES_PER_PAGE = 4;
-const ROTATE_INTERVAL = 10000;
 
 // Default customization (shared with displays/waitlist.js, every hex is an approved SD_SWATCHES color).
 const DEFAULT_CUSTOM = {
@@ -81,7 +79,9 @@ const DEFAULT_CUSTOM = {
 };
 
 const SOURCE_FILTERS = [
-  { id: 'all', label: 'All' },
+  { id: 'all', label: 'Filter' },
+  { id: 'kiosk', label: 'Kiosk' },
+  { id: 'web', label: 'Web' },
   { id: 'walk_in', label: 'Walk-In' },
   { id: 'call_in', label: 'Call-In' },
   { id: 'phone', label: 'Phone' },
@@ -242,8 +242,10 @@ export default function WaitlistDesk() {
   const [showRuleTagsDrawer, setShowRuleTagsDrawer] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [venueName, setVenueName] = useState('');
-  const [currentPage, setCurrentPage] = useState(0);
-  const [rotatePaused, setRotatePaused] = useState(false);
+  const [selectedGame, setSelectedGame] = useState('');
+  const [showMore, setShowMore] = useState(false);
+  const [showAudio, setShowAudio] = useState(false);
+  const [preferenceCount, setPreferenceCount] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
   const [custom, setCustom] = useState(DEFAULT_CUSTOM);
   const [callTimeoutMinutes, setCallTimeoutMinutes] = useState(10);
@@ -263,7 +265,8 @@ export default function WaitlistDesk() {
   const [sourceFilter, setSourceFilter] = useState('all');
   const searchInputRef = useRef(null);
   const initialCustomRef = useRef(null);
-  const waitlistsRef = useRef([]);
+  const waitlistsRef = useRef({ desktop: [], mobile: [] });
+  const modalOpen = Boolean(seatModal || showAddWalkIn || showAddGame || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
   const handleCallRef = useRef(null);
 
   // Hydration-safe 1-second live clock for Call-In & Hold countdowns
@@ -413,8 +416,12 @@ export default function WaitlistDesk() {
       const wlJson = wlRes ? await wlRes.json().catch(() => ({})) : { success: false };
       const mmJson = mmRes ? await mmRes.json().catch(() => ({})) : { success: false };
 
-      if ((!tabRes || !tabRes.ok || !tabJson.success) && (!wlRes || !wlRes.ok || !wlJson.success)) {
-        setLoadError(extractApiError(wlJson, extractApiError(tabJson, 'Failed To Load Waitlist Board')));
+      if (!wlRes?.ok || !wlJson.success) {
+        setLoadError(extractApiError(wlJson, 'Could Not Refresh The Waitlist.'));
+      } else if (!tabRes?.ok || !tabJson.success) {
+        setLoadError(extractApiError(tabJson, 'Could Not Refresh The Tables.'));
+      } else if (!mmRes?.ok || !mmJson.success) {
+        setLoadError(extractApiError(mmJson, 'Could Not Refresh Must-Move Games.'));
       } else {
         setLoadError(null);
       }
@@ -439,14 +446,16 @@ export default function WaitlistDesk() {
           (now - new Date(e.last_called_at).getTime()) > timeoutMs
         );
         if (expiredCalled.length > 0) {
-          await Promise.all(expiredCalled.map(e =>
-            commanderFetch(`/api/commander/waitlist/${e.id}`, {
+          const expiredIds = new Set();
+          await Promise.all(expiredCalled.map(async e => {
+            const response = await commanderFetch(`/api/commander/waitlist/${e.id}`, {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ status: 'no_show' })
-            }).catch(err => { console.warn('[App] Non-critical no-show update:', err?.message || err); })
-          ));
-          const expiredIds = new Set(expiredCalled.map(e => e.id));
+            }).catch(() => null);
+            if (response?.ok && (await response.json().catch(() => null))?.success) expiredIds.add(e.id);
+          }));
+          if (expiredIds.size !== expiredCalled.length) setLoadError('Could Not Update An Expired Seat Call.');
           setWaitlists(entries.filter(e => !expiredIds.has(e.id)));
         } else {
           setWaitlists(entries);
@@ -487,9 +496,14 @@ export default function WaitlistDesk() {
         }
         setShowSettings(false);
         setShowTableChanges(false);
+        setShowFairnessAudit(false);
+        setShowHistory(false);
+        setShowRuleTagsDrawer(false);
         setSelectedPlayer(null);
+        setShowMore(false);
         return;
       }
+      if (modalOpen || e.target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === '/') {
@@ -497,9 +511,13 @@ export default function WaitlistDesk() {
         searchInputRef.current?.focus();
       } else if (String(e.key || '').toLowerCase() === 'n') {
         e.preventDefault();
+        setAddDefaultSource('walk_in');
+        setAddGameType('');
         setShowAddWalkIn(true);
       } else if (String(e.key || '').toLowerCase() === 'c') {
-        const nextWaiting = waitlistsRef.current?.find((w) => w && w.status === 'waiting');
+        const queue = window.matchMedia('(max-width: 700px)').matches
+          ? waitlistsRef.current.mobile : waitlistsRef.current.desktop;
+        const nextWaiting = queue?.find((w) => w.status === 'waiting');
         if (nextWaiting && handleCallRef.current) {
           e.preventDefault();
           handleCallRef.current(nextWaiting);
@@ -508,7 +526,7 @@ export default function WaitlistDesk() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [modalOpen]);
 
   // ── ACTION HANDLERS (All parse JSON BEFORE checking !res.ok) ─────
   const handleCall = async (entry) => {
@@ -569,7 +587,6 @@ export default function WaitlistDesk() {
       setActionLock(null);
     }
   };
-  waitlistsRef.current = waitlists;
   handleCallRef.current = handleCall;
 
   const handleHoldExtend = async (entry, extraMinutes = 5) => {
@@ -1044,7 +1061,7 @@ export default function WaitlistDesk() {
           }
         }
       } catch (err) {
-        console.warn('Add game table error:', err);
+        console.warn('Add Game table error:', err);
       }
     }
 
@@ -1132,17 +1149,19 @@ export default function WaitlistDesk() {
     });
 
   const searchLower = searchQuery.trim().toLowerCase();
-  const filteredWaitlist = activeWaitlist.filter(w => {
+  const searchDigits = /^[\d\s()+.-]+$/.test(searchLower) ? searchLower.replace(/\D/g, '') : '';
+  const matchesFilter = w => {
     const src = resolveEntrySource(w);
     if (sourceFilter !== 'all' && src !== sourceFilter) return false;
     if (searchLower) {
       const nameMatch = String(w.player_name || '').toLowerCase().includes(searchLower);
-      const phoneMatch = String(w.player_phone || '').toLowerCase().includes(searchLower);
+      const phone = String(w.player_phone || '');
+      const phoneMatch = phone.includes(searchLower) || (searchDigits && phone.replace(/\D/g, '').includes(searchDigits));
       const noteMatch = String(w.notes || '').toLowerCase().includes(searchLower);
       if (!nameMatch && !phoneMatch && !noteMatch) return false;
     }
     return true;
-  });
+  };
 
   // Canonicalize column keys by normalized (game_type + stakes) so "$1/$3" and "1/3" merge cleanly!
   const canonicalLabelByNormKey = {};
@@ -1166,12 +1185,12 @@ export default function WaitlistDesk() {
     if (!t || t.is_active === false || t.status === 'maintenance') return;
     const games = Array.isArray(t.commander_games) ? t.commander_games : [];
     const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
-    const gameType = (t.game_type || activeGame?.game_type || '').toUpperCase();
-    const stakes = (t.stakes || activeGame?.stakes || '').trim();
+    const gameType = (t.game_type || t.current_game_type || activeGame?.game_type || '').toUpperCase();
+    const stakes = (t.stakes || t.current_stakes || activeGame?.stakes || '').trim();
     if (!gameType) return;
     ensureColumn(stakes ? `${gameType} ${stakes}` : gameType);
   });
-  filteredWaitlist.forEach(w => {
+  activeWaitlist.forEach(w => {
     const gt = (w.game_type || 'NLH').toUpperCase();
     const st = (w.stakes || '').trim();
     const label = ensureColumn(st ? `${gt} ${st}` : gt);
@@ -1194,6 +1213,18 @@ export default function WaitlistDesk() {
     });
   });
 
+  const mmGroups = Array.isArray(mustMoveData?.must_move_groups) ? mustMoveData.must_move_groups : [];
+  const tableRoles = new Map();
+  for (const group of mmGroups) {
+    const chain = Array.isArray(group?.chain) ? group.chain : [];
+    const feeders = chain.filter(game => game.is_must_move && game.move_target_game_id);
+    if (!feeders.length) continue;
+    if (group.main?.table_number != null) tableRoles.set(String(group.main.table_number), 'Main');
+    for (const feeder of feeders) {
+      if (feeder.table_number != null) tableRoles.set(String(feeder.table_number), 'Feeder');
+    }
+  }
+
   const getTableNums = (gameLabel) => {
     const { gameType, stakes: rawStakes } = parseGameLabel(gameLabel);
     const cleanStakes = normStakes(rawStakes);
@@ -1202,8 +1233,8 @@ export default function WaitlistDesk() {
         if (!t || t.is_active === false || t.status === 'maintenance') return false;
         const games = Array.isArray(t.commander_games) ? t.commander_games : [];
         const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
-        const tGame = (t.game_type || activeGame?.game_type || '').toUpperCase();
-        const tStakes = normStakes(t.stakes || activeGame?.stakes || '');
+        const tGame = (t.game_type || t.current_game_type || activeGame?.game_type || '').toUpperCase();
+        const tStakes = normStakes(t.stakes || t.current_stakes || activeGame?.stakes || '');
         return tGame === gameType && tStakes === cleanStakes;
       })
       .map(t => t.table_number)
@@ -1219,40 +1250,21 @@ export default function WaitlistDesk() {
   const totalWaiting = activeWaitlist.filter(w => w.status === 'waiting').length;
   const totalCalled = activeWaitlist.filter(w => w.status === 'called').length;
 
-  let gameEntries = Object.entries(waitlistByGame);
-  if (searchLower || sourceFilter !== 'all') {
-    gameEntries = gameEntries.filter(([, entries]) => entries.length > 0);
-  }
-
-  // ── PAGINATION ─────────────────────────────────────────────────
-  const totalPages = Math.max(1, Math.ceil(gameEntries.length / GAMES_PER_PAGE));
-  const visibleGames = gameEntries.slice(
-    currentPage * GAMES_PER_PAGE,
-    (currentPage + 1) * GAMES_PER_PAGE
-  );
-
-  useEffect(() => {
-    if (totalPages <= 1 || rotatePaused) return;
-    if (selectedPlayer || seatModal || showAddWalkIn || showTableChanges || showSettings || searchLower) return;
-    const timer = setInterval(() => {
-      setCurrentPage(prev => (prev + 1) % totalPages);
-    }, ROTATE_INTERVAL);
-    return () => clearInterval(timer);
-  }, [totalPages, rotatePaused, selectedPlayer, seatModal, showAddWalkIn, showTableChanges, showSettings, searchLower]);
-
-  useEffect(() => {
-    if (currentPage >= totalPages) setCurrentPage(0);
-  }, [totalPages, currentPage]);
-
-  // Ticker
-  const tickerParts = [];
-  if (breakTables.length > 0) tickerParts.push(`BREAK ${breakTables.join('--')}`);
-  if (custom.tickerMessage) tickerParts.push(custom.tickerMessage);
-  else tickerParts.push('Download The Smarter Poker App For Live Waitlist Updates');
-  tickerParts.push(`${totalWaiting} Players Currently Waiting`);
-  const NBSP = String.fromCharCode(160);
-  const tickerMessage = tickerParts.join(`   ${NBSP}${NBSP}${NBSP}-${NBSP}${NBSP}${NBSP}   `);
-
+  const filtering = Boolean(searchLower || sourceFilter !== 'all');
+  const allGames = Object.entries(waitlistByGame);
+  const gameEntries = filtering
+    ? allGames.map(([label, entries]) => [label, entries.filter(matchesFilter)]).filter(([, entries]) => entries.length)
+    : allGames;
+  const mobileGame = gameEntries.some(([label]) => label === selectedGame) ? selectedGame : gameEntries[0]?.[0];
+  waitlistsRef.current = {
+    desktop: gameEntries.flatMap(([, entries]) => entries),
+    mobile: gameEntries.find(([label]) => label === mobileGame)?.[1] || [],
+  };
+  const openAddPlayer = (label = '', source = 'walk_in') => {
+    setAddGameType(label);
+    setAddDefaultSource(source);
+    setShowAddWalkIn(true);
+  };
   const c = custom;
   const headerGradient = `linear-gradient(180deg, ${lighten(c.headerColor, 15)}, ${c.headerColor}, ${darken(c.headerColor, 25)})`;
   const headerBorderBottom = `2px solid ${darken(c.headerColor, 30)}`;
@@ -1274,7 +1286,8 @@ export default function WaitlistDesk() {
   return (
     <>
       <SEOHead title="The Board - Poker Waiting List" noindex={true} />
-      <div style={{ minHeight: '100vh', background: c.bgColor, color: c.textColor, fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", display: 'flex', flexDirection: 'column' }}>
+      <div className="wl-desk"
+        style={{ minHeight: '100vh', background: c.bgColor, color: c.textColor, fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", display: 'flex', flexDirection: 'column' }}>
 
         {/* ═══ TOP BAR ═══ */}
         <PageHelp
@@ -1291,139 +1304,37 @@ export default function WaitlistDesk() {
               {venueName || 'Poker Room'}
             </span>
           </div>
-          <div style={{ flex: '1 1 auto', minWidth: 0, textAlign: 'center' }}>
-            <span style={{ fontSize: 'clamp(16px, 4.6vw, 30px)', fontWeight: 800, color: c.accentColor, letterSpacing: 'clamp(1px, 0.4vw, 3px)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
-              Poker Waiting List
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: '0 0 auto' }}>
-            <span style={{ fontSize: '12px', color: `${c.textColor}99`, textAlign: 'right', lineHeight: '1.3', letterSpacing: '0.3px', textTransform: 'uppercase' }}>
-              Powered By<br /><strong>Club Commander</strong>
-            </span>
-          </div>
+          <span className="wl-summary">{totalWaiting} Waiting · {totalCalled} Called · {allGames.length} Games</span>
         </div>
 
-        {/* ═══ CONTROLS & TABLE CAPTAIN FILTER BAR ═══ */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '8px 16px', borderBottom: `1px solid ${c.borderColor}33`, background: c.cardBgColor }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '15px', color: `${c.textColor}BB`, fontWeight: 700 }}>
-              {totalWaiting} Waiting · {totalCalled} Called · {gameEntries.length} Game{gameEntries.length !== 1 ? 's' : ''}
-            </span>
-            <Pagination
-              currentPage={currentPage + 1}
-              totalPages={totalPages}
-              onPageChange={(p) => setCurrentPage(p - 1)}
-            />
-            {totalPages > 1 && (
-              <button
-                type="button"
-                onClick={() => setRotatePaused(p => !p)}
-                title={rotatePaused ? 'Resume Auto-Rotate' : 'Pause Auto-Rotate'}
-                style={{
-                  display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '6px 10px',
-                  borderRadius: '6px', background: rotatePaused ? '#0C55C0' : '#0F2236',
-                  border: `1px solid ${c.borderColor}`, color: '#F2F7FF', fontSize: '12px', fontWeight: 700, cursor: 'pointer'
-                }}
-              >
-                {rotatePaused ? <Play size={13} /> : <Pause size={13} />}
-                {rotatePaused ? 'Paused' : 'Auto'}
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              aria-expanded={showDemandAdvisor}
-              onClick={() => setShowDemandAdvisor((v) => !v)}
-              style={{
-                ...makeBtn(c),
-                background: showDemandAdvisor ? '#0C55C0' : '#0D192E',
-                border: `2px solid ${showDemandAdvisor ? '#22D3EE' : c.borderColor}`,
-                color: showDemandAdvisor ? '#FFFFFF' : '#86DAFF',
-                fontSize: '13px', padding: '7px 12px',
-              }}
-            >
-              <Clock size={15} aria-hidden="true" /> Demand Advisor
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowTableChanges(true)}
-              style={{
-                ...makeBtn(c),
-                background: tableChangeEntries.length > 0 ? 'rgba(34,211,238,0.18)' : '#0F2236',
-                border: `2px solid ${tableChangeEntries.length > 0 ? '#22D3EE' : c.borderColor}`,
-                color: '#22D3EE',
-                fontSize: '13px', padding: '7px 12px'
-              }}
-            >
-              <ArrowRightLeft size={15} /> Table Changes ({tableChangeEntries.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowRuleTagsDrawer(true)}
-              style={{
-                ...makeBtn(c),
-                background: showRuleTagsDrawer ? '#0C55C0' : '#0F2236',
-                border: `2px solid ${showRuleTagsDrawer ? '#22D3EE' : c.borderColor}`,
-                color: '#86DAFF',
-                fontSize: '13px', padding: '7px 12px',
-              }}
-            >
-              Rule Tags
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowFairnessAudit(true)}
-              style={{
-                ...makeBtn(c),
-                background: showFairnessAudit ? '#0C55C0' : '#0F2236',
-                border: `2px solid ${showFairnessAudit ? '#22D3EE' : c.borderColor}`,
-                color: '#86DAFF',
-                fontSize: '13px', padding: '7px 12px',
-              }}
-            >
-              <CheckCircle size={15} /> Fairness Audit
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowHistory(true)}
-              style={{
-                ...makeBtn(c),
-                background: showHistory ? '#0C55C0' : '#0F2236',
-                border: `2px solid ${showHistory ? '#22D3EE' : c.borderColor}`,
-                color: '#86DAFF',
-                fontSize: '13px', padding: '7px 12px',
-              }}
-            >
-              <Clock size={15} /> History
-            </button>
-            <button
-              type="button"
-              onClick={() => { setAddDefaultSource('walk_in'); setAddGameType(''); setShowAddWalkIn(true); }}
-              style={{ ...makeBtn(c), fontSize: '13px', padding: '7px 14px' }}
-            >
-              <UserPlus size={15} /> Add Player
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAddGame(true)}
-              style={{ ...makeBtn(c), fontSize: '13px', padding: '7px 12px', background: `${c.accentColor}22`, border: `1px solid ${c.accentColor}`, color: c.accentColor }}
-            >
-              <Plus size={15} /> Add Game
-            </button>
-            <button
-              type="button"
-              onClick={() => { initialCustomRef.current = custom; setShowSettings(true); }}
-              style={{ ...makeBtn(c), padding: '7px 10px' }}
-              title="Customize Desk"
-              aria-label="Customize Desk"
-            >
-              <Settings size={16} />
-            </button>
-          </div>
+        <div className="wl-toolbar" role="group" aria-label="Waitlist Controls">
+          <label className="wl-search">
+            <Search size={16} aria-hidden="true" />
+            <input ref={searchInputRef} type="search" aria-label="Search Waitlist Players"
+              placeholder="Search Player Or Phone" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+          </label>
+          <select aria-label="Source Filter" value={sourceFilter} onChange={e => setSourceFilter(e.target.value)}>
+            {SOURCE_FILTERS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+          </select>
+          <button className="wl-primary" type="button" onClick={() => openAddPlayer()}><UserPlus size={16} />Add Player</button>
+          <button type="button" onClick={() => setShowTableChanges(true)}><ArrowRightLeft size={16} />Table Changes{preferenceCount !== null && ` (${tableChangeEntries.length + preferenceCount})`}</button>
+          <button type="button" aria-expanded={showMore} aria-controls="wl-tools" onClick={() => setShowMore(v => !v)}>More</button>
         </div>
-
+        {showMore && (
+          <div id="wl-tools" className="wl-tools">
+            {[
+              ['Demand', () => setShowDemandAdvisor(v => !v)],
+              ['Rules', () => setShowRuleTagsDrawer(true)],
+              ['History', () => setShowHistory(true)],
+              ['Fairness Audit', () => setShowFairnessAudit(true)],
+              ['Announcements & Audio', () => setShowAudio(v => !v)],
+              ['Add Game', () => setShowAddGame(true)],
+              ['Desk Settings', () => { initialCustomRef.current = custom; setShowSettings(true); }],
+            ].map(([label, open]) => (
+              <button type="button" key={label} onClick={() => { setShowMore(false); open(); }}>{label}</button>
+            ))}
+          </div>
+        )}
         {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
         {showDemandAdvisor && venueId && (
           <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: `1px solid ${c.borderColor}33` }}>
@@ -1436,86 +1347,26 @@ export default function WaitlistDesk() {
         )}
 
         {/* ═══ LAZY-LOADED DESK POWER PANEL (PA VOICE, ETA PILLS, AI GAME-START RADAR) ═══ */}
-        <DeskPowerPanel
-          venueId={venueId}
-          tables={tables}
-          waitlists={waitlists}
-          onOpenGamePrompt={(gt, st) => {
-            setNewGameType(gt || '');
-            setNewGameStakes(st || '');
-            setNewGameTable('');
-            setShowAddGame(true);
-          }}
-          onRefresh={() => fetchData()}
-          onToast={setToast}
-        />
-
-        {/* ═══ LAZY-LOADED TABLE-CHANGE SEAT-PREFERENCE BOARD ═══ */}
-        <TableChangeBoardPanel
-          venueId={venueId}
-          tables={tables}
-          nowMs={nowMs}
-          onToast={setToast}
-          onRefresh={() => fetchData()}
-        />
-
-        {/* ═══ SEARCH + SOURCE FILTER STRIP ═══ */}
-        <div style={{
-          display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px',
-          padding: '6px 16px', background: '#071422', borderBottom: `1px solid ${c.borderColor}33`
-        }}>
-          <div style={{ position: 'relative', minWidth: '200px', flex: '0 1 260px' }}>
-            <Search size={14} color="#9FB3C8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Search Player Or Phone (/)"
-              aria-label="Search Waitlist Players"
-              style={{
-                width: '100%', height: '34px', padding: '0 28px 0 30px',
-                background: '#0F2236', border: `1px solid ${c.borderColor}`,
-                borderRadius: '6px', color: '#F2F7FF', fontSize: '13px', outline: 'none', boxSizing: 'border-box'
+        {showAudio && (
+          <section className="wl-operations">
+            <button className="wl-close" type="button" onClick={() => setShowAudio(false)}>Close Audio And Announcements</button>
+            <DeskPowerPanel
+              venueId={venueId}
+              tables={tables}
+              waitlists={waitlists}
+              onOpenGamePrompt={(gt, st) => {
+                setNewGameType(gt || '');
+                setNewGameStakes(st || '');
+                setNewGameTable('');
+                setShowAddGame(true);
               }}
+              onRefresh={() => fetchData()}
+              onToast={setToast}
             />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear Search"
-                style={{
-                  position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)',
-                  background: 'none', border: 'none', color: '#9FB3C8', cursor: 'pointer', padding: '2px'
-                }}
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
-            {SOURCE_FILTERS.map(f => {
-              const active = sourceFilter === f.id;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setSourceFilter(f.id)}
-                  style={{
-                    padding: '5px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 700,
-                    cursor: 'pointer',
-                    background: active ? c.accentColor : '#0F2236',
-                    color: active ? '#040D18' : '#BDD0E2',
-                    border: `1px solid ${active ? c.accentColor : c.borderColor}`
-                  }}
-                >
-                  {f.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+            <DealerTicker accentColor={c.accentColor} bgColor={c.cardBgColor} borderColor={c.borderColor} fontSize={16} />
+          </section>
+        )}
+        {breakTables.length > 0 && <div className="wl-breaks">Tables On Break · {breakTables.join(', ')}</div>}
 
         {/* ═══ LOAD ERROR BANNER ═══ */}
         {loadError && (
@@ -1570,21 +1421,28 @@ export default function WaitlistDesk() {
 
         {/* ═══ BRAVO GRID (with overflowX: auto) ═══ */}
         {gameEntries.length === 0 ? (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '80px 20px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '40px 16px' }}>
             <Users size={40} color={`${c.textColor}33`} />
             <p style={{ color: `${c.textColor}88`, marginTop: '12px', fontSize: '16px', fontWeight: 600 }}>
-              {searchLower || sourceFilter !== 'all'
-                ? 'No Waitlist Players Match Current Filter'
-                : 'No Games - Tap "Add Game" To Create An Interest List'}
+              {loadError ? 'Game List Unavailable' : filtering ? 'No Players Match This Filter' : 'No Games Yet'}
             </p>
+            {!loadError && !filtering && <button type="button" className="wl-close" onClick={() => setShowAddGame(true)}>Add Game</button>}
           </div>
         ) : (
-          <div style={{ flex: 1, display: 'flex', padding: '12px 16px', gap: '4px', alignItems: 'stretch', overflowX: 'auto' }}>
-            {visibleGames.map(([gameLabel, entries]) => {
+          <div>
+            <label className="wl-game-selector">Game
+              <select aria-label="Game" value={mobileGame} onChange={e => setSelectedGame(e.target.value)}>
+                {gameEntries.map(([label]) => <option key={label}>{label}</option>)}
+              </select>
+            </label>
+            <div className="wl-games">
+            {gameEntries.map(([gameLabel, entries]) => {
               const tableNums = getTableNums(gameLabel);
+              const fullQueue = waitlistByGame[gameLabel];
+              const waiting = fullQueue.filter(entry => entry.status === 'waiting');
+              const waitMinutes = groupWaitMinutes(waiting);
 
               // Find must-move chain for this game using NORMALIZED stakes and multi-word safe parser
-              const mmGroups = Array.isArray(mustMoveData?.must_move_groups) ? mustMoveData.must_move_groups : [];
               const parsedCol = parseGameLabel(gameLabel);
               const colGameType = parsedCol.gameType.toLowerCase();
               const colStakesNorm = normStakes(parsedCol.stakes);
@@ -1596,31 +1454,18 @@ export default function WaitlistDesk() {
               const mmTables = chain.filter((g, i) => i > 0 && g.is_must_move && Array.isArray(g.seats) && g.seats.length > 0);
 
               return (
-                <div
-                  key={gameLabel}
-                  style={{
-                    display: 'flex', gap: '4px',
-                    flex: mmTables.length > 0 ? `0 0 calc(${25 * (1 + mmTables.length * 0.6)}% - 4px)` : '0 0 calc(25% - 4px)',
-                    minWidth: mmTables.length > 0 ? '340px' : '220px'
-                  }}
-                >
-                  {/* ═══ WAITLIST COLUMN ═══ */}
-                  <div style={{ flex: '1 1 0', minWidth: '200px', border: `3px solid ${c.borderColor}`, borderRadius: '6px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                    {/* Column Header - Click to Edit */}
-                    <div
-                      onClick={() => {
-                        const parsed = parseGameLabel(gameLabel);
-                        setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes });
-                      }}
-                      style={{
-                        padding: '12px 10px', textAlign: 'center', fontWeight: 800, fontSize: '24px',
-                        color: '#FFFFFF', textTransform: 'uppercase', letterSpacing: '1px',
-                        background: headerGradient, textShadow: '0 2px 4px rgba(0,0,0,0.5)',
-                        borderBottom: headerBorderBottom, cursor: 'pointer'
-                      }}
-                      title="Click To Edit Game Name & Stakes"
-                    >
-                      {gameLabel}
+                <section key={gameLabel} aria-label={gameLabel} className="wl-game" data-selected={gameLabel === mobileGame}>
+                  <div className="wl-card" style={{ borderColor: c.borderColor }}>
+                    <div className="wl-card-heading" style={{ background: headerGradient, borderBottom: headerBorderBottom }}>
+                      <button type="button" className="wl-game-title" aria-label={`Edit ${gameLabel}`}
+                        onClick={() => {
+                          const parsed = parseGameLabel(gameLabel);
+                          setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes });
+                        }}>{gameLabel}</button>
+                      <span className="wl-count">{waiting.length} Waiting{waitMinutes > 0 ? ` · ~${waitMinutes} Min` : ''}</span>
+                      <button type="button" className="wl-game-add" aria-label={`Add Player To ${gameLabel}`} onClick={() => openAddPlayer(gameLabel)}>
+                        <Plus size={17} />
+                      </button>
                     </div>
 
                     {/* Active Table Numbers Sub-Row */}
@@ -1628,16 +1473,17 @@ export default function WaitlistDesk() {
                       {tableNums.length > 0 ? tableNums.map((tn, i) => (
                         <span key={tn}>
                           {i > 0 && ' · '}
-                          <span style={{ color: i === 0 ? c.accentColor : `${c.textColor}88` }}>
-                            T{tn}{tableNums.length > 1 ? (i === 0 ? ' Main' : ' Feeder') : ''}
+                          <span style={{ color: tableRoles.get(String(tn)) === 'Main' ? c.accentColor : c.textColor }}>
+                            {[`T${tn}`, tableRoles.get(String(tn))].filter(Boolean).join(' ')}
                           </span>
                         </span>
                       )) : 'Interest List'}
                     </div>
 
                     {/* Player Rows */}
-                    <div style={{ flex: 1, background: c.bgColor }}>
-                      {entries.map((entry, entryIdx) => {
+                    <div style={{ background: c.bgColor }}>
+                      {entries.map((entry) => {
+                        const entryIdx = fullQueue.indexOf(entry);
                         const isCalled = entry.status === 'called';
                         const isSelected = selectedPlayer?.id === entry.id;
                         const source = resolveEntrySource(entry);
@@ -1663,12 +1509,11 @@ export default function WaitlistDesk() {
                         return (
                           <div key={entry.id}>
                             <div
-                              onClick={() => setSelectedPlayer(isSelected ? null : entry)}
                               style={{
                                 padding: '8px 10px',
                                 borderBottom: `1px solid ${c.bgColor === '#000000' ? '#132A42' : c.borderColor + '22'}`,
-                                cursor: 'pointer', display: 'flex', alignItems: 'center',
-                                justifyContent: 'space-between', gap: '6px',
+                                display: 'flex', alignItems: 'center',
+                                justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap',
                                 backgroundColor: isCalled
                                   ? `${c.accentColor}16`
                                   : isArrivalExpired
@@ -1678,14 +1523,14 @@ export default function WaitlistDesk() {
                                       : 'transparent'
                               }}
                             >
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: 1 }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: '1 1 110px', overflowWrap: 'anywhere' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <span style={{
                                     fontSize: `${c.playerFontSize}px`, fontWeight: 700, letterSpacing: '0.2px',
                                     color: isCalled ? c.accentColor : isArrivalExpired ? '#F87171' : c.textColor,
                                     lineHeight: 1.15
                                   }}>
-                                    {titleCase(entry.player_name)}
+                                    {isCalled ? 'Called · ' : `${entry.place_in_line ?? (waiting.indexOf(entry) + 1)}. `}{titleCase(entry.player_name)}
                                   </span>
                                   {isCheckedIn && <CheckCircle size={14} color="#10B981" title="Arrived" />}
                                 </div>
@@ -1723,6 +1568,15 @@ export default function WaitlistDesk() {
                                 </div>
                               </div>
 
+                              <div className="wl-row-actions">
+                                <button className="wl-next" type="button" disabled={Boolean(actionLock || callLoading)}
+                                  aria-label={`${isCalled ? 'Seat' : 'Call'} ${titleCase(entry.player_name)}`}
+                                  onClick={() => isCalled ? setSeatModal(entry) : handleCall(entry)}>
+                                  {isCalled ? 'Seat' : 'Call'}
+                                </button>
+                                <button type="button" aria-label={`More Actions For ${titleCase(entry.player_name)}`}
+                                  aria-expanded={isSelected} onClick={() => setSelectedPlayer(isSelected ? null : entry)}>•••</button>
+                              </div>
                               {isCalled && (
                                 <span style={{
                                   fontSize: '12px', fontWeight: 800, flexShrink: 0,
@@ -1732,6 +1586,7 @@ export default function WaitlistDesk() {
                                   display: 'inline-flex', alignItems: 'center', gap: '4px'
                                 }}>
                                   <Clock size={11} />
+                                  {entry.last_called_at && <time dateTime={entry.last_called_at}>{new Date(entry.last_called_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · </time>}
                                   {calledRemainingMs !== null ? formatCountdownMMSS(calledRemainingMs) : 'Called'}
                                 </span>
                               )}
@@ -1742,15 +1597,15 @@ export default function WaitlistDesk() {
                               <WaitlistSecondaryModals
                                 section="playerActions"
                                 entry={entry}
-                                entries={entries}
+                                entries={fullQueue}
                                 entryIdx={entryIdx}
                                 isCheckedIn={isCheckedIn}
                                 isCalled={isCalled}
                                 custom={c}
                                 actionLock={actionLock}
                                 callLoading={callLoading}
-                                canMoveUp={!isCalled && entryIdx > 0 && sameSortTier(entry, entries[entryIdx - 1])}
-                                canMoveDown={!isCalled && entryIdx < entries.length - 1 && sameSortTier(entry, entries[entryIdx + 1])}
+                                canMoveUp={!isCalled && entryIdx > 0 && sameSortTier(entry, fullQueue[entryIdx - 1])}
+                                canMoveDown={!isCalled && entryIdx < fullQueue.length - 1 && sameSortTier(entry, fullQueue[entryIdx + 1])}
                                 onCheckIn={handleCheckIn}
                                 onCall={handleCall}
                                 onHoldExtend={handleHoldExtend}
@@ -1781,28 +1636,6 @@ export default function WaitlistDesk() {
                       })}
                     </div>
 
-                    {/* Join Wait List CTA */}
-                    <div style={{ padding: '8px', background: c.cardBgColor, borderTop: `1px solid ${c.borderColor}44`, marginTop: 'auto' }}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddGameType(gameLabel);
-                          setAddDefaultSource('walk_in');
-                          setShowAddWalkIn(true);
-                        }}
-                        style={{
-                          width: '100%', padding: '11px 8px', fontSize: '15px', fontWeight: 800,
-                          letterSpacing: '1px', textTransform: 'uppercase',
-                          background: `linear-gradient(180deg, ${lighten(c.headerColor, 15)}, ${c.headerColor})`,
-                          border: `2px solid ${c.accentColor}`,
-                          borderRadius: '6px', color: '#FFFFFF', cursor: 'pointer',
-                          boxShadow: `0 2px 8px ${c.accentColor}33`,
-                          textShadow: '0 1px 3px rgba(0,0,0,0.5)'
-                        }}
-                      >
-                        Join Wait List
-                      </button>
-                    </div>
                   </div>
 
                   {/* ═══ MUST-MOVE SIDE COLUMNS ═══ */}
@@ -1824,7 +1657,7 @@ export default function WaitlistDesk() {
                       <div
                         key={`mm-${mmGame.id}`}
                         style={{
-                          flex: '0 0 180px', minWidth: '150px',
+                          minWidth: 0,
                           border: `3px solid ${c.accentColor}44`,
                           borderRadius: '6px', display: 'flex', flexDirection: 'column',
                           overflow: 'hidden', background: c.bgColor
@@ -1921,48 +1754,14 @@ export default function WaitlistDesk() {
                       </div>
                     );
                   })}
-                </div>
+                </section>
               );
             })}
+            </div>
           </div>
         )}
 
-        {/* ═══ PAGE DOTS ═══ */}
-        {totalPages > 1 && (
-          <div style={{ display: 'flex', justifyContent: 'center', gap: '6px', padding: '6px 0', background: c.cardBgColor }}>
-            {Array.from({ length: totalPages }, (_, i) => (
-              <span
-                key={i}
-                onClick={() => setCurrentPage(i)}
-                style={{
-                  width: '8px', height: '8px', borderRadius: '50%',
-                  cursor: 'pointer', transition: 'all 0.2s',
-                  background: i === currentPage ? c.accentColor : `${c.textColor}33`,
-                  transform: i === currentPage ? 'scale(1.3)' : 'scale(1)'
-                }}
-              />
-            ))}
-          </div>
-        )}
-
-        {/* ═══ SCROLLING TICKER ═══ */}
-        <div style={{ padding: '16px 0', borderTop: `2px solid ${c.borderColor}55`, background: c.cardBgColor, overflow: 'hidden', whiteSpace: 'nowrap', position: 'relative' }}>
-          <div style={{ display: 'inline-flex', animation: 'tickerScroll 30s linear infinite' }}>
-            <span style={{ fontSize: '36px', color: c.accentColor, fontWeight: 700, letterSpacing: '1px', paddingRight: '150px', whiteSpace: 'nowrap' }}>{tickerMessage}</span>
-            <span style={{ fontSize: '36px', color: c.accentColor, fontWeight: 700, letterSpacing: '1px', paddingRight: '150px', whiteSpace: 'nowrap' }}>{tickerMessage}</span>
-          </div>
-        </div>
-
-        {/* ═══ DEALER PUSH & BREAK TICKER ═══ */}
-        <DealerTicker
-          accentColor={c.accentColor}
-          bgColor={c.cardBgColor}
-          fontSize={24}
-          borderColor={c.borderColor}
-          speed={20}
-          showBorder={true}
-        />
-
+        <div className="wl-dialogs">
         {/* ═══ SEAT MODAL - Club Arena Oval Poker Table Visual (Dynamic 2..10-Max Seats) ═══ */}
         {seatModal && (() => {
           const seatGameType = (seatModal.game_type || '').toUpperCase();
@@ -2006,11 +1805,10 @@ export default function WaitlistDesk() {
                     <p style={{ color: `${c.textColor}88`, textAlign: 'center', padding: '24px', fontSize: '14px' }}>
                       No Active Tables With Open Seats For {seatStakesRaw} {seatGameType}
                     </p>
-                  ) : tablesWithOpen.map((table, tIdx) => {
+                  ) : tablesWithOpen.map((table) => {
                     const maxSeats = table.max_seats || 9;
                     const seats = Array.isArray(table.seats) ? table.seats : [];
-                    const isMain = tIdx === 0 && tablesWithOpen.length > 1;
-                    const isFeeder = tIdx > 0 && tablesWithOpen.length > 1;
+                    const tableRole = tableRoles.get(String(table.table_number));
                     const games = Array.isArray(table.commander_games) ? table.commander_games : [];
                     const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
                     const tGame = (table.game_type || table.current_game_type || activeGame?.game_type || '').toUpperCase();
@@ -2024,15 +1822,14 @@ export default function WaitlistDesk() {
                     const { dealerPos, seatPositions } = computeTableSeatPositions(seatArr.length);
 
                     return (
-                      <div key={table.id || table.table_number} style={{ background: '#0A1829', borderRadius: '12px', border: `1px solid ${c.borderColor}`, marginBottom: '12px', overflow: 'hidden' }}>
+                      <div key={table.id || table.table_number} role="group" aria-label={`Table ${table.table_number}`} style={{ background: '#0A1829', borderRadius: '12px', border: `1px solid ${c.borderColor}`, marginBottom: '12px', overflow: 'hidden' }}>
                         <div style={{ padding: '10px 16px', background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', color: '#FFFFFF', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <div>
                             <div style={{ fontSize: '15px', fontWeight: 800 }}>Table {table.table_number}</div>
                             <div style={{ fontSize: '12px', opacity: 0.92 }}>{tGame} · {tStakes} · {maxSeats}-Max</div>
                           </div>
                           <div style={{ textAlign: 'right' }}>
-                            {isMain && <span style={{ padding: '3px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, background: 'rgba(255,255,255,0.25)', marginRight: 6 }}>Main</span>}
-                            {isFeeder && <span style={{ padding: '3px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', marginRight: 6 }}>Feeder</span>}
+                            {tableRole && <span style={{ padding: '3px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, background: 'rgba(255,255,255,0.25)', marginRight: 6 }}>{tableRole}</span>}
                             <div style={{ fontSize: 11, marginTop: 4, opacity: 0.9 }}>
                               {occupiedCount}/{maxSeats} Seated
                               {openCount > 0 && <span style={{ color: '#86efac', marginLeft: 4 }}>({openCount} Open)</span>}
@@ -2183,7 +1980,7 @@ export default function WaitlistDesk() {
         )}
 
         {/* ═══ LAZY-LOADED TABLE CHANGE QUEUE DRAWER ═══ */}
-        {showTableChanges && (
+        <div hidden={!showTableChanges}>
           <TableChangeDrawer
             entries={tableChangeEntries}
             nowMs={nowMs}
@@ -2192,15 +1989,17 @@ export default function WaitlistDesk() {
             onClose={() => setShowTableChanges(false)}
             onAddNew={() => {
               setShowTableChanges(false);
-              setAddDefaultSource('table_change');
-              setShowAddWalkIn(true);
+              openAddPlayer('', 'table_change');
             }}
             onCall={handleCall}
             onSeat={(entry) => { setShowTableChanges(false); setSeatModal(entry); }}
             onRemove={handleRemove}
             onReorder={(entry, dir) => handleReorder(entry, dir, tableChangeEntries)}
-          />
-        )}
+          >
+            <TableChangeBoardPanel venueId={venueId} tables={tables} nowMs={nowMs}
+              onCountChange={setPreferenceCount} onToast={setToast} onRefresh={() => fetchData()} />
+          </TableChangeDrawer>
+        </div>
 
         {/* ═══ LAZY-LOADED SECONDARY MODALS (Edit Game, Add Game, Desk Customization) ═══ */}
         {(editGame || showAddGame || showSettings) && (
@@ -2231,6 +2030,7 @@ export default function WaitlistDesk() {
             )}
           />
         )}
+        </div>
       </div>
 
       {/* TOAST */}
@@ -2255,24 +2055,43 @@ export default function WaitlistDesk() {
       <ConfirmDialog />
 
       <InlineStyle css={`
-        @keyframes tickerScroll {
-          0% { transform: translateX(0); }
-          100% { transform: translateX(-50%); }
+        .wl-desk { min-width:0; }
+        .wl-dialogs { position:relative; z-index:1101; }
+        .wl-summary,.wl-count { font-size:14px; font-weight:700; color:#d7e6f3; }
+        .wl-toolbar,.wl-tools,.wl-game-selector,.wl-row-actions,.wl-card-heading { display:flex; align-items:center; gap:8px; }
+        .wl-toolbar,.wl-tools { padding:10px 16px; background:#091827; flex-wrap:wrap; }
+        .wl-tools { border-top:1px solid #324a61; }
+        .wl-toolbar button,.wl-tools button,.wl-toolbar select,.wl-game-selector select,.wl-row-actions button,.wl-game-add,.wl-close {
+          display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:40px; padding:7px 12px;
+          color:#eaf6ff; background:#11283e; border:1px solid #49657c; border-radius:6px; font:inherit; font-size:14px; font-weight:650; cursor:pointer;
+        }
+        .wl-toolbar .wl-primary,.wl-row-actions .wl-next { background:#1054ae; border-color:#72b9f4; color:white; }
+        .wl-desk button:disabled { opacity:.6; }
+        .wl-desk :focus-visible { outline:2px solid #a6e3ff; outline-offset:2px; }
+        .wl-search { display:flex; align-items:center; gap:8px; flex:1 1 180px; max-width:440px; min-width:0; padding:0 12px; background:#101f30; border:1px solid #49657c; border-radius:6px; color:#b5d6ef; }
+        .wl-search input { min-width:0; width:100%; min-height:38px; color:#edf7ff; background:transparent; border:0; font:inherit; font-size:14px; }
+        .wl-games { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; gap:12px; padding:12px 16px; }
+        .wl-card { border:1px solid; border-radius:8px; overflow:hidden; }
+        .wl-game { min-width:0; display:grid; gap:6px; }
+        .wl-card-heading { padding:8px 10px; flex-wrap:wrap; }
+        .wl-game-title { margin-right:auto; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:clamp(18px,2vw,24px); font-weight:800; cursor:pointer; }
+        .wl-count { color:white; }
+        .wl-game-add { min-width:38px; padding:5px; background:#113859; }
+        .wl-row-actions { gap:4px; }
+        .wl-row-actions button { min-height:36px; padding:5px 9px; }
+        .wl-game-selector { display:none; }
+        .wl-close,.wl-breaks { margin:8px 16px; }
+        @media(max-width:1050px) { .wl-games { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+        @media(max-width:700px) {
+          .wl-games { grid-template-columns:minmax(0,1fr); padding:8px; }
+          .wl-game[data-selected="false"] { display:none; }
+          .wl-game-selector { display:flex; margin:8px 8px 0; }
+          .wl-game-selector select { flex:1; }
+          .wl-toolbar,.wl-tools { padding:8px; }
         }
       `} />
     </>
   );
-}
-
-function makeBtn(c) {
-  return {
-    display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px',
-    background: `linear-gradient(180deg, ${lighten(c.cardBgColor, 8)}, ${c.cardBgColor})`,
-    border: `2px solid ${c.accentColor}`, borderRadius: '6px', color: c.accentColor,
-    fontSize: '14px', fontWeight: 700, cursor: 'pointer',
-    boxShadow: `0 2px 8px ${c.accentColor}33`,
-    textTransform: 'uppercase', letterSpacing: '0.4px'
-  };
 }
 
 const overlayStyle = {
