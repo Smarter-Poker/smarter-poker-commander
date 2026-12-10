@@ -253,6 +253,7 @@ body.cmd-sd {
 
 /* Body scope also reaches dialogs mounted through React portals. An overlay
    can itself carry role="dialog"; put the finish on its sheet, not its scrim. */
+.cmd-sd .fixed.inset-0 > .w-full.h-full.overflow-y-auto:is([class*="bg-[#0A1829]"], [class*="bg-[#040D18]"]),
 .cmd-sd :is(dialog, [role="dialog"]:not(.inset-0):not([style*="inset:"]), [role="dialog"].inset-0 > :is(.w-full, [class*="max-w-"])) {
   background-image: var(--sd-navy);
   box-shadow: var(--sd-panel-depth), 0 16px 42px #02091380;
