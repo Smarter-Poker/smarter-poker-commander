@@ -8,6 +8,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { staffSubscriptionView } from '../../src/lib/commander/subscriptionView';
 // Note: No auth guard - this route is called during login BEFORE staff session exists.
 // It has its own inline JWT validation below.
 
@@ -166,7 +167,7 @@ export default async function handler(req, res) {
                           permissions: prefStaff.permissions || {},
                           venue_name: sessionVenueName(resolvedSub),
                       });
-                      return res.status(200).json({ subscription: resolvedSub, staff_session });
+                      return res.status(200).json({ subscription: staffSubscriptionView(resolvedSub), staff_session });
                   }
               }
 
@@ -238,7 +239,7 @@ export default async function handler(req, res) {
                           permissions: staffRow.permissions || {},
                           venue_name: sessionVenueName(resolvedSub),
                       });
-                      return res.status(200).json({ subscription: resolvedSub, staff_session });
+                      return res.status(200).json({ subscription: staffSubscriptionView(resolvedSub), staff_session });
                   }
               }
           }

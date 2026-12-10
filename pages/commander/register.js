@@ -115,6 +115,8 @@ export default function RegisterPage() {
   const [phoneVerificationCode, setPhoneVerificationCode] = useState('');
   const [isVerifyingPhone, setIsVerifyingPhone] = useState(false);
   const [phoneVerified, setPhoneVerified] = useState(false);
+  // Server-signed proof from verify-sms; create-subscription requires it (CMD-H, 2026-12-10).
+  const [phoneProof, setPhoneProof] = useState(null);
 
   // Promo code
   const [promoCode, setPromoCode] = useState('');
@@ -250,6 +252,7 @@ export default function RegisterPage() {
         setPhoneVerificationCode('');
       }
       setPhoneVerified(false);
+      setPhoneProof(null);
     }
   };
 
@@ -470,6 +473,7 @@ export default function RegisterPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.valid) {
+        setPhoneProof(typeof data.phone_proof === 'string' ? data.phone_proof : null);
         setPhoneVerified(true);
         setStep(2);
       } else {
@@ -532,6 +536,7 @@ export default function RegisterPage() {
             email: ownerEmail,
             phone: ownerPhone,
             password: existingAccount ? null : password,
+            phone_proof: existingAccount ? null : phoneProof,
           },
           selectedTier,
           existingAccount,

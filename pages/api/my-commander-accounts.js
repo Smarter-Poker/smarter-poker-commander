@@ -34,6 +34,7 @@ import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { staffSubscriptionView } from '../../src/lib/commander/subscriptionView';
 
 let _supabase = null;
 function getSupabase() {
@@ -315,7 +316,7 @@ export default async function handler(req, res) {
         } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
 
         return res.status(200).json({
-            subscription,
+            subscription: staffSubscriptionView(subscription),
             staff_session,
             role: staffRow.role,
             permissions,

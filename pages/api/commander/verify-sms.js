@@ -17,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { smsStatusCallbackUrl } from '../../../src/lib/commander/smsSafety';
+import { normalizePhone, signPhoneProof } from '../../../src/lib/commander/phoneProof';
 
 const SMS_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const HASH_TOKEN_RE = /^(\d{10,16})\.([0-9a-f]{64})$/;
@@ -54,18 +55,6 @@ function getSmsHmacKey() {
   return crypto.createHmac('sha256', fallbackBase).update('commander:verify-sms:v1').digest();
 }
 
-function normalizePhone(rawPhone) {
-  if (typeof rawPhone !== 'string') return null;
-  const trimmed = rawPhone.trim();
-  if (!trimmed || trimmed.length > 32) return null;
-  const digits = trimmed.replace(/\D/g, '');
-  if (digits.length === 10) return `+1${digits}`;
-  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
-  if (trimmed.startsWith('+') && digits.length >= 10 && digits.length <= 15) {
-    return `+${digits}`;
-  }
-  return null;
-}
 
 function computeVerificationDigest(hmacKey, code, formattedPhone, expiresAt) {
   return crypto
@@ -300,7 +289,7 @@ export default async function handler(req, res) {
           return res.status(400).json({ valid: false, error: 'Verification Code Has Expired.' });
         }
         if (check.approved) {
-          return res.status(200).json({ valid: true });
+          return res.status(200).json({ valid: true, phone_proof: signPhoneProof(formattedPhone) });
         }
         return res.status(400).json({ valid: false, error: 'Invalid Verification Code.' });
       }
@@ -324,7 +313,7 @@ export default async function handler(req, res) {
       const valid = a.length === b.length && crypto.timingSafeEqual(a, b);
 
       if (valid) {
-        return res.status(200).json({ valid: true });
+        return res.status(200).json({ valid: true, phone_proof: signPhoneProof(formattedPhone) });
       }
       return res.status(400).json({ valid: false, error: 'Invalid Verification Code.' });
     }

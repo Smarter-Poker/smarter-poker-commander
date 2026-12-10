@@ -9,6 +9,7 @@ import { signupNetworkRefusal } from '../../src/lib/commander/signupNetwork';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
 import { callBilling } from '../../src/lib/commander/billingRelay';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { verifyPhoneProof } from '../../src/lib/commander/phoneProof';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
 // What it may NOT do is attach a room that already has an owner to the caller:
@@ -198,6 +199,37 @@ export async function resolveVenueClaim(sb, { name, address, callerId }) {
   return { venue, owned: true };
 }
 
+// Bounds on the public registration form (CMD-H, 2026-12-10). The route needs
+// no sign-in, and `clubInfo.tables` drove a loop that built and inserted one
+// table row per number given: a request asking for 100,000,000 tables
+// exhausted the function's memory. The Register page offers 1 to 200 tables.
+export const MAX_REGISTER_TABLES = 200;
+const REGISTER_TEXT_LIMITS = Object.freeze({
+  name: 120, address: 200, city: 80, state: 40, zip: 20, phone: 40, email: 254, website: 300,
+});
+
+/** Error message for an out-of-bounds registration form, or null. Pure. */
+export function registrationFieldError({ clubInfo = {}, ownerInfo = {} } = {}) {
+  const tooLong = (v, max) => v !== undefined && v !== null && (typeof v !== 'string' || v.trim().length > max);
+  for (const [key, max] of Object.entries(REGISTER_TEXT_LIMITS)) {
+    if (tooLong(clubInfo[key], max)) return `Club ${key.charAt(0).toUpperCase() + key.slice(1)} Is Too Long`;
+  }
+  if (tooLong(ownerInfo.name, 120)) return 'Owner Name Is Too Long';
+  if (tooLong(ownerInfo.email, 254)) return 'Email Is Too Long';
+  if (tooLong(ownerInfo.phone, 40)) return 'Phone Is Too Long';
+  if (ownerInfo.password !== undefined && ownerInfo.password !== null
+      && (typeof ownerInfo.password !== 'string' || ownerInfo.password.length > 128)) return 'Password Is Too Long';
+  if (clubInfo.tables !== undefined && clubInfo.tables !== null && clubInfo.tables !== '') {
+    const n = Number(clubInfo.tables);
+    if (!Number.isInteger(n) || n < 0 || n > MAX_REGISTER_TABLES) return `Number Of Tables Must Be 0 To ${MAX_REGISTER_TABLES}`;
+  }
+  if (clubInfo.gamesOffered !== undefined && clubInfo.gamesOffered !== null) {
+    if (!Array.isArray(clubInfo.gamesOffered) || clubInfo.gamesOffered.length > 30
+        || clubInfo.gamesOffered.some((g) => typeof g !== 'string' || g.length > 40)) return 'Games Offered Must Be A Short List';
+  }
+  return null;
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -234,6 +266,21 @@ export default async function handler(req, res) {
 
     if (!tier || !TIER_PRICES[tier]) {
       return res.status(400).json({ error: 'Invalid Subscription Tier' });
+    }
+
+    const signupFieldError = registrationFieldError({ clubInfo, ownerInfo });
+    if (signupFieldError) {
+      return res.status(400).json({ error: signupFieldError, code: 'VALIDATION_ERROR' });
+    }
+
+    // CMD-H 2026-12-10: a new account is created with its phone confirmed, so
+    // the phone must carry the proof verify-sms signs when the code checks
+    // out. Before, the confirmation rested on the Register page's word.
+    if (!existingAccount && !verifyPhoneProof(ownerInfo.phone, ownerInfo.phone_proof)) {
+      return res.status(400).json({
+        error: 'Please Verify Your Phone Number With The Code We Text You, Then Try Again.',
+        code: 'PHONE_NOT_VERIFIED',
+      });
     }
 
     let userId = null;
