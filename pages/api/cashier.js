@@ -12,7 +12,7 @@ import { logAction } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
@@ -285,10 +285,10 @@ async function handleGet(req, res, staff) {
     }
     if (player_name) query = query.eq('player_name', player_name);
     if (date) {
-      // `date` is a venue business day: local midnight to local midnight.
-      const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
-      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone);
-      const day = dayKey ? businessDayRange(dayKey, timeZone) : null;
+      // `date` is a venue business day: the room’s configured rollover to its next rollover.
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone, rolloverHour);
+      const day = dayKey ? businessDayRange(dayKey, timeZone, rolloverHour) : null;
       if (day) query = query.gte('created_at', day.start).lt('created_at', day.end);
     }
 
@@ -306,8 +306,8 @@ async function handleGet(req, res, staff) {
     // The opening bank recorded at Open Day for the day being reconciled, so the
     // drawer bar starts from it instead of $0 (QA 2026-12-07).
     if (date) {
-      const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
-      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone);
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone, rolloverHour);
       const { data: settingsRow, error: settingsErr } = await getSupabase()
         .from('commander_venue_settings')
         .select('desk_customization')
@@ -379,7 +379,7 @@ async function handlePost(req, res, staff) {
 
     // No cage writes into a business day that Close Day has filed (O-6).
     // The prepaid RPC checks the filed day after looking up a committed retry.
-    if (!req.body.prepaid_card && await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
+    if (!req.body?.prepaid_card && await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
 
     if (!VALID_TYPES.includes(type)) {
       return res.status(400).json({ success: false, error: 'Invalid Transaction Type' });
@@ -483,18 +483,19 @@ async function handlePost(req, res, staff) {
       idempotency_key: idempotencyKey,
     };
 
-    if (req.body.prepaid_card) {
-      const { member_id, minutes, operation_id } = req.body.prepaid_card;
+    const prepaidCard = req.body?.prepaid_card;
+    if (prepaidCard) {
+      const { member_id, minutes, operation_id } = prepaidCard;
       if (type !== 'time_purchase' || session_id || !UUID_PATTERN.test(member_id) ||
           !UUID_PATTERN.test(operation_id) || clientIdempotencyKey !== `prepaid_${operation_id}` ||
           !Number.isInteger(minutes) || minutes < 1 || minutes > 100000 || parsedAmount <= 0) {
         return res.status(400).json({ success: false, error: 'Invalid Prepaid Card Purchase' });
       }
-      const zone = await fetchVenueTimeZone(getSupabase(),venue_id);
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(),venue_id);
       const result = await getSupabase().rpc('commander_purchase_card_time', {
         p_venue: venue_id, p_member: member_id, p_minutes: minutes, p_price: baseRow.amount, p_method: normalizedMethod,
         p_actor: actorStaff.id, p_actor_name: actorStaff.display_name || 'Staff', p_operation: operation_id,
-        p_day: businessDateKey(new Date(),zone),
+        p_day: businessDateKey(new Date(), timeZone, rolloverHour),
       });
       return respondPrepaid(req,res,result,actorStaff,'cashier_time_purchase');
     }
@@ -722,11 +723,11 @@ async function handlePatch(req, res, staff) {
     })) return;
 
     if (cardSale) {
-      const zone = await fetchVenueTimeZone(getSupabase(),existing.venue_id);
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(),existing.venue_id);
       const result = await getSupabase().rpc('commander_void_card_time_purchase', {
         p_venue:existing.venue_id,p_sale:existing.id,p_actor:actorStaff.id,p_actor_name:actorStaff.display_name || 'Staff',
-        p_reason:void_reason || 'Voided By Staff',p_today:businessDateKey(new Date(),zone),
-        p_original_day:businessDateKey(new Date(existing.created_at),zone),
+        p_reason:void_reason || 'Voided By Staff',p_today:businessDateKey(new Date(), timeZone, rolloverHour),
+        p_original_day:businessDateKey(new Date(existing.created_at), timeZone, rolloverHour),
       });
       return respondPrepaid(req,res,result,actorStaff,'cashier_void');
     }
