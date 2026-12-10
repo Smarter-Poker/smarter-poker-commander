@@ -6,6 +6,7 @@
  * DELETE /api/commander/home-games/events/[id] - Cancel event
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { homeEventInputError } from '../../../../src/lib/commander/homeGameInput';
 import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -312,6 +313,15 @@ async function updateEvent(req, res, id) {
       'rsvp_closes_at',
     ];
     const body = req.body || {};
+    // 2026-12-10 (security leftovers): editable values were stored at any size.
+    const eventInputError = homeEventInputError(body);
+    if (eventInputError) {
+      return res.status(400).json({ success: false, error: eventInputError });
+    }
+    if (body.rsvp_closes_at !== undefined && body.rsvp_closes_at !== null && body.rsvp_closes_at !== ''
+        && (typeof body.rsvp_closes_at !== 'string' || !Number.isFinite(Date.parse(body.rsvp_closes_at)))) {
+      return res.status(400).json({ success: false, error: 'RSVP Close Time Must Be A Date And Time' });
+    }
     const updates = { updated_at: new Date().toISOString() };
     for (const key of EDITABLE) {
       if (Object.prototype.hasOwnProperty.call(body, key)) {

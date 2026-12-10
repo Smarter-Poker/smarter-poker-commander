@@ -8,6 +8,27 @@ import { guardUser, verifyStaffSession } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { isSameVenue } from '../../src/lib/commander/venueScope';
+import { fieldsError } from '../../src/lib/commander/inputBounds';
+
+// 2026-12-10 (security leftovers): scores were compared as `val < 1 || val > 5`
+// (a string such as "abc" passed and parseInt stored NaN), text was stored at
+// any size, `days` that is not a number threw (500), and the comment check let
+// a staff session with no room read every room's comments.
+const RATING_RULES = Object.freeze({
+  table_number: { type: 'number', integer: true, min: 1, max: 999, required: true },
+  action_level: { type: 'number', integer: true, min: 1, max: 5, required: true },
+  friendliness: { type: 'number', integer: true, min: 1, max: 5, required: true },
+  pace: { type: 'number', integer: true, min: 1, max: 5, required: true },
+  game_type: { type: 'text', max: 40 },
+  stakes: { type: 'text', max: 40 },
+  comment: { type: 'text', max: 1000 },
+  session_id: { type: 'text', max: 64 },
+});
+export function ratingDays(raw) {
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) ? Math.min(Math.max(n, 1), 365) : 30;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -57,11 +78,12 @@ async function submitRating(req, res, user) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'venue_id, table_number, action_level, friendliness, pace required' } });
   }
 
-  // Validate ranges
-  for (const [name, val] of [['action_level', action_level], ['friendliness', friendliness], ['pace', pace]]) {
-    if (val < 1 || val > 5) {
-      return res.status(400).json({ success: false, error: { code: 'INVALID_RANGE', message: `${name} Must Be 1-5` } });
-    }
+  const ratingError = fieldsError(req.body, RATING_RULES);
+  if (ratingError) {
+    return res.status(400).json({ success: false, error: { code: 'INVALID_RANGE', message: ratingError } });
+  }
+  if (typeof venue_id !== 'string' && typeof venue_id !== 'number') {
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'venue_id required' } });
   }
 
   try {
@@ -77,8 +99,8 @@ async function submitRating(req, res, user) {
         action_level: parseInt(action_level),
         friendliness: parseInt(friendliness),
         pace: parseInt(pace),
-        game_type: game_type || null,
-        stakes: stakes || null,
+        game_type: game_type ? game_type.trim() : null,
+        stakes: stakes ? stakes.trim() : null,
         comment: comment?.trim() || null
       })
       .select()
@@ -95,7 +117,8 @@ async function submitRating(req, res, user) {
 }
 
 async function getVibes(req, res) {
-  const { venue_id, days = 30 } = req.query;
+  const { venue_id } = req.query;
+  const days = ratingDays(req.query.days);
 
   if (!venue_id) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'venue_id required' } });
@@ -106,9 +129,7 @@ async function getVibes(req, res) {
   // also echoed recent_comments - raw free text players wrote about a table and
   // the people at it. Comments are now returned only to verified venue staff.
   const sessionResult = await verifyStaffSession(req);
-  const includeComments = !!(sessionResult.staff
-    && (sessionResult.staff.venue_id === undefined || sessionResult.staff.venue_id === null
-      || String(sessionResult.staff.venue_id) === String(venue_id)));
+  const includeComments = Boolean(sessionResult.staff && isSameVenue(sessionResult.staff, { venue_id }));
 
   // Aggregates are safe to cache 30s at the CDN edge only when no
   // session-dependent field is present in the response.
@@ -123,14 +144,15 @@ async function getVibes(req, res) {
     : 'public, s-maxage=30, stale-while-revalidate=120');
 
   try {
-    const since = new Date(Date.now() - parseInt(days) * 86400000).toISOString();
+    const since = new Date(Date.now() - days * 86400000).toISOString();
 
     const { data: ratings, error } = await getSupabase()
       .from('commander_table_ratings')
       .select('table_number, action_level, friendliness, pace, game_type, stakes, comment, created_at')
       .eq('venue_id', venue_id)
       .gte('created_at', since)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(5000);
 
     if (error) throw error;
 
@@ -180,7 +202,7 @@ async function getVibes(req, res) {
 
     return res.status(200).json({
       success: true,
-      data: { vibes, total_ratings: (ratings || []).length, period_days: parseInt(days) }
+      data: { vibes, total_ratings: (ratings || []).length, period_days: days }
     });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

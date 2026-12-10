@@ -723,6 +723,28 @@ async function handlePost(req, res, authStaff) {
   }
 }
 
+const MAX_SHIFT_MS = 48 * 60 * 60 * 1000;
+const FUTURE_SLACK_MS = 5 * 60 * 1000;
+
+/** Message for an out-of-bounds timecard correction, or null. Pure. */
+export function timecardEditError({ clock_in, clock_out, break_minutes, notes }, now = Date.now()) {
+  const badTime = (v) => typeof v !== 'string' || v.length > 40 || !Number.isFinite(Date.parse(v)) || Date.parse(v) > now + FUTURE_SLACK_MS;
+  if (clock_in !== undefined && clock_in !== null && clock_in !== '' && badTime(clock_in)) {
+    return 'Clock-In Must Be A Valid Time, Not In The Future';
+  }
+  if (clock_out !== undefined && clock_out !== null && clock_out !== '' && badTime(clock_out)) {
+    return 'Clock-Out Must Be A Valid Time, Not In The Future';
+  }
+  if (break_minutes !== undefined && break_minutes !== null && break_minutes !== '') {
+    const n = Number(break_minutes);
+    if (!Number.isFinite(n) || n < 0 || n > 1440) return 'Break Minutes Must Be 0 To 1440';
+  }
+  if (notes !== undefined && notes !== null && (typeof notes !== 'string' || notes.length > 1000)) {
+    return 'Notes Must Be At Most 1000 Characters';
+  }
+  return null;
+}
+
 async function handlePatch(req, res) {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -754,6 +776,23 @@ async function handlePatch(req, res) {
 
     if (denyCrossVenue(res, { venue_id }, existing, 'Time Clock Entry')) return;
 
+    // 2026-12-10 (security leftovers). A manager could correct their own
+    // timecard (their own pay), and clock_in / clock_out / break_minutes /
+    // notes were stored as sent (any string, a shift of any length). Another
+    // manager, or the owner, corrects a manager's own card; a force clock-out
+    // stamps "now" and stays open to anyone holding the card.
+    const editsTimes = action !== 'force_clock_out'
+      && (clock_in !== undefined || clock_out !== undefined || break_minutes !== undefined);
+    if (editsTimes && authResult.staff && authResult.staff.role !== 'owner'
+        && String(existing.staff_id) === String(authResult.staff.id)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Another Manager Or The Owner Must Correct Your Own Timecard',
+      });
+    }
+    const timecardError = timecardEditError({ clock_in, clock_out, break_minutes, notes });
+    if (timecardError) return res.status(400).json({ success: false, error: timecardError });
+
     const meta = parseBreakMeta(existing);
     const nextClockIn = clock_in || existing.clock_in;
     let nextClockOut = clock_out !== undefined ? clock_out : existing.clock_out;
@@ -780,6 +819,9 @@ async function handlePatch(req, res) {
         success: false,
         error: 'Clock-Out Time Cannot Be Earlier Than Clock-In Time',
       });
+    }
+    if (nextClockOut && new Date(nextClockOut).getTime() - new Date(nextClockIn).getTime() > MAX_SHIFT_MS) {
+      return res.status(400).json({ success: false, error: 'A Shift Cannot Be Longer Than 48 Hours' });
     }
 
     const nextHours = nextClockOut

@@ -49,75 +49,10 @@ const TIER_PRICES = {
   },
 };
 
-// Robust user lookup - tries multiple methods
-async function findUserByEmail(email) {
-  const normalizedEmail = email.toLowerCase().trim();
-
-  // Method 0 (Most reliable): Look up via profiles table → get auth user ID
-  try {
-    const { data: profile, error: profileErr } = await getSupabase()
-      .from('profiles')
-      .select('id, email')
-      .ilike('email', normalizedEmail)
-      .maybeSingle();
-    if (profileErr) {
-      console.error('[create-subscription] Profile lookup error:', profileErr.message || profileErr);
-    }
-    if (profile?.id) {
-      return { id: profile.id, email: profile.email || normalizedEmail };
-    }
-  } catch (e) {
-    console.warn('Method 0 (profiles) failed:', e.message);
-  }
-
-  // Method 1: Supabase admin getUserByEmail (if available in this SDK version)
-  try {
-    const { data, error } = await getSupabase().auth.admin.getUserById
-      ? await (async () => {
-        // Try listing with a small page and filtering
-        const { data: listData } = await getSupabase().auth.admin.listUsers({ perPage: 50, page: 1 });
-        const found = listData?.users?.find(u => u.email?.toLowerCase() === normalizedEmail);
-        return { data: found ? { user: found } : null, error: null };
-      })()
-      : { data: null, error: null };
-    if (data?.user) {
-      return data.user;
-    }
-  } catch (e) {
-    console.warn('Method 1 failed:', e.message);
-  }
-
-  // Method 2: GoTrue REST API - paginated search (up to 5000 users)
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  try {
-    let page = 1;
-    while (page <= 50) {
-      const url = `${supabaseUrl}/auth/v1/admin/users?page=${page}&per_page=100`;
-      const resp = await fetch(url, {
-        headers: {
-          'Authorization': `Bearer ${serviceKey}`,
-          'apikey': serviceKey,
-          'Content-Type': 'application/json',
-        },
-      });
-      if (!resp.ok) break;
-      const data = await resp.json();
-      const users = data.users || data;
-      if (!Array.isArray(users) || users.length === 0) break;
-      const found = users.find(u => u.email?.toLowerCase() === normalizedEmail);
-      if (found) {
-        return found;
-      }
-      if (users.length < 100) break;
-      page++;
-    }
-  } catch (e) {
-    console.warn('Method 2 failed:', e.message);
-  }
-
-  return null;
-}
+// 2026-12-10 (security leftovers): a dead `findUserByEmail` helper that paged
+// through every account with the service-role key (GoTrue admin list, up to
+// 5,000 users) was removed. Nothing called it; registration identifies the
+// caller only from a verified bearer token or the account it creates.
 
 const VENUE_TAKEN_MESSAGE = 'This Venue Is Already Registered On Club Commander. Sign In As Its Owner, Or Contact Support At admin@smarter.poker.';
 

@@ -1,0 +1,60 @@
+/**
+ * Bounds for home-game groups and events (2026-12-10, security leftovers).
+ * Group create, event create and event edit stored text, numbers and the
+ * `settings` document from the body at any size and of any JSON type.
+ */
+import { fieldsError } from './inputBounds';
+
+const SETTINGS = { type: 'json', maxBytes: 8000 };
+const MONEY = { type: 'number', integer: true, min: 0, max: 1000000 };
+const SEATS = { type: 'number', integer: true, min: 2, max: 100 };
+
+export const HOME_GROUP_RULES = Object.freeze({
+  name: { type: 'text', max: 100, required: true, label: 'Group Name' },
+  description: { type: 'text', max: 2000 },
+  city: { type: 'text', max: 80 },
+  state: { type: 'text', max: 40 },
+  zip_code: { type: 'text', max: 20 },
+  latitude: { type: 'number', min: -90, max: 90 },
+  longitude: { type: 'number', min: -180, max: 180 },
+  default_game_type: { type: 'text', max: 40 },
+  default_stakes: { type: 'text', max: 40 },
+  typical_buyin_min: MONEY,
+  typical_buyin_max: MONEY,
+  max_players: SEATS,
+  typical_day: { type: 'text', max: 20 },
+  typical_time: { type: 'text', max: 20 },
+  frequency: { type: 'text', max: 40 },
+  settings: SETTINGS,
+  profile_photo_url: { type: 'url', label: 'Logo' },
+});
+
+export const HOME_EVENT_RULES = Object.freeze({
+  title: { type: 'text', max: 120 },
+  description: { type: 'text', max: 4000 },
+  game_type: { type: 'text', max: 40 },
+  stakes: { type: 'text', max: 40 },
+  buyin_min: MONEY,
+  buyin_max: MONEY,
+  scheduled_date: { type: 'date' },
+  // Postgres `time` accepts several spellings (19:00, 7:00 PM); bound the size only.
+  start_time: { type: 'text', max: 20 },
+  end_time: { type: 'text', max: 20 },
+  address: { type: 'text', max: 300 },
+  location_notes: { type: 'text', max: 1000 },
+  max_players: SEATS,
+  min_players: SEATS,
+  allow_guests: { type: 'bool' },
+  guest_limit: { type: 'number', integer: true, min: 0, max: 20 },
+  food_drinks: { type: 'text', max: 500 },
+  special_rules: { type: 'text', max: 2000 },
+  settings: SETTINGS,
+});
+
+export function homeGroupInputError(body) {
+  return fieldsError(body, HOME_GROUP_RULES);
+}
+
+export function homeEventInputError(body) {
+  return fieldsError(body, HOME_EVENT_RULES);
+}

@@ -19,6 +19,11 @@ function escapeIlike(val) {
   return String(val || '').replace(/[\\%_]/g, '\\$&');
 }
 
+// A "member already exists" answer names the match; it does not hand the
+// whole row (balances, ID data, notes) to every role that may add members
+// (2026-12-10, security leftovers). Add Member only shows the message.
+export const DUPLICATE_MEMBER_SELECT = 'id, first_name, last_name, member_number, membership_status';
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -264,7 +269,7 @@ async function handleCreate(req, res, staff) {
     if (trimmedMemberNum) {
       const { data: numMatches, error: numErr } = await getSupabase()
         .from('commander_members')
-        .select('*')
+        .select(DUPLICATE_MEMBER_SELECT)
         .eq('venue_id', venue_id)
         .ilike('member_number', escapeIlike(trimmedMemberNum));
 
@@ -281,7 +286,7 @@ async function handleCreate(req, res, staff) {
 
     const { data: nameMatches, error: nameErr } = await getSupabase()
       .from('commander_members')
-      .select('*')
+      .select(DUPLICATE_MEMBER_SELECT)
       .eq('venue_id', venue_id)
       .ilike('first_name', escapeIlike(trimmedFirst))
       .ilike('last_name', escapeIlike(trimmedLast));
@@ -299,7 +304,7 @@ async function handleCreate(req, res, staff) {
     if (trimmedEmail) {
       const { data: emailMatches, error: emailErr } = await getSupabase()
         .from('commander_members')
-        .select('*')
+        .select(DUPLICATE_MEMBER_SELECT)
         .eq('venue_id', venue_id)
         .ilike('email', escapeIlike(trimmedEmail));
 

@@ -5,6 +5,7 @@
  * POST /api/commander/home-games/groups - Create group
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { homeGroupInputError } from '../../../../src/lib/commander/homeGameInput';
 import { getUser, guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -194,6 +195,11 @@ async function createGroup(req, res) {
 
     if (!name) {
       return res.status(400).json({ error: 'Group Name Is Required' });
+    }
+    // 2026-12-10 (security leftovers): every field was stored at any size.
+    const groupInputError = homeGroupInputError(req.body);
+    if (groupInputError) {
+      return res.status(400).json({ error: groupInputError, code: 'VALIDATION_ERROR' });
     }
 
     // ── LOGO HARD REQUIREMENT ───────────────────────────────────────

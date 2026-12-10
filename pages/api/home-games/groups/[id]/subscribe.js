@@ -77,6 +77,17 @@ async function subscribe(req, res, groupId, userId) {
     if (!device_token) {
       return res.status(400).json({ success: false, error: 'Device Token Required' });
     }
+    // 2026-12-10 (security leftovers): token, type and name were stored at any
+    // size and of any JSON type.
+    if (typeof device_token !== 'string' || device_token.length > 4096) {
+      return res.status(400).json({ success: false, error: 'Invalid Device Token' });
+    }
+    if (device_type !== undefined && device_type !== null && (typeof device_type !== 'string' || !/^[a-z_-]{1,20}$/i.test(device_type))) {
+      return res.status(400).json({ success: false, error: 'Invalid Device Type' });
+    }
+    if (device_name !== undefined && device_name !== null && (typeof device_name !== 'string' || device_name.length > 80)) {
+      return res.status(400).json({ success: false, error: 'Device Name Must Be At Most 80 Characters' });
+    }
 
     // Check membership
     const { data: membership, error: membershipErr } = await getSupabase()
@@ -103,7 +114,7 @@ async function subscribe(req, res, groupId, userId) {
         group_id: groupId,
         device_token,
         device_type: device_type || 'web',
-        device_name,
+        device_name: device_name || null,
         is_active: true,
         last_used: new Date().toISOString()
       }, {
