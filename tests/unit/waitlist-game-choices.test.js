@@ -19,6 +19,18 @@ describe('desk game choices', () => {
     expect([...choices.values()]).toEqual(['Five Card Omaha 1/3 (PLO5X)', 'Five Card Omaha 1/3 (PLO5Y)', 'Hold’em $2/$5', 'BIG O 4/8']);
   });
 
+  it('keeps a named straddle without repeating its base blinds or hiding different stakes', () => {
+    const options = [
+      { short_code: 'PLOA', name: 'PLO 1/2/5', stakes: '1/2' },
+      { short_code: 'PLOB', name: 'PLO $2 / $5 / $10', stakes: '$2/$5' },
+      { short_code: 'PLOC', name: 'PLO 1/20/40', stakes: '1/2' },
+    ];
+    const labels = options.map(game => gameLabelFromParts(game.short_code, game.stakes));
+    const titles = gameChoiceTitles(labels, options);
+    expect([...titles.values()]).toEqual(['PLO 1/2/5', 'PLO $2 / $5 / $10', 'PLO 1/20/40 1/2']);
+    expect([...titles.keys()]).toEqual(['PLOA 1/2', 'PLOB $2/$5', 'PLOC 1/2']);
+  });
+
   it('uses the published game and stakes plus room-wide restrictions', () => {
     const games = new Map([[waitlistGameKey('PLO5', '$2/$5'), 'running'], [waitlistGameKey('BIG O', '2/5'), 'interest']]);
     const join = { mode: 'join', reason: 'open', games };

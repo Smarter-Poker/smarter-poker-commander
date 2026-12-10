@@ -122,6 +122,26 @@ test('desk shows per-game online access and preserves exact identifiers behind r
   await expect.poll(() => state.writes.map(write => [write.body.game_type, write.body.stakes]).sort()).toEqual([['BIG O', '10/20'], ['PLO_Y', '5/10']]);
 });
 
+test('desk and TV public availability reads retain the same-origin browser session', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch;
+    window.fetch = (input, init) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname.includes('/waitlist/venue/')) {
+        if (request.credentials !== 'same-origin' || request.headers.has('x-staff-session') || request.headers.has('x-device-credential')) {
+          return Promise.resolve(new Response(null, { status: 403 }));
+        }
+      }
+      return nativeFetch(input, init);
+    };
+  });
+  await page.goto('/commander/waitlist/desk');
+  await expect(page.getByText(/Players Can Join Online/)).toBeVisible();
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId + '&preview=1');
+  await expect(page.getByRole('link', { name: 'Scan To Join', exact: true })).toBeVisible();
+});
+
 test('a host adds, calls, and seats from the selected game and the desk reads back the result', async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const state = await room(page, context, baseURL);
