@@ -10,6 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../src/lib/commander/auth';
+import { MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
@@ -194,6 +195,11 @@ export default async function handler(req, res) {
           .from('commander_staff')
           .select('venue_id')
           .eq('is_active', true)
+          // 2026-12-10 route audit: a staff row of ANY role used to add its
+          // room, so a manager here who deals or brushes at another room was
+          // sent that room's payout totals and tax flags. Only rooms this
+          // person manages count, the rule resolveAdminScope already uses.
+          .in('role', MANAGER_ROLES)
           .or(`user_id.eq.${staff.user_id},linked_user_id.eq.${staff.user_id}`)
           .limit(MAX_VENUES),
         supabase

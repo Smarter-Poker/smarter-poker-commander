@@ -10,6 +10,7 @@ import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { homeGameForViewer } from '../../../../src/lib/commander/homeGameLocation';
 
 let _supabase = null;
 function getSupabase() {
@@ -124,27 +125,15 @@ async function getEvent(req, res, id) {
       }));
     }
 
-    // Check if user can see address
-    let showAddress = false;
-    if (event.address_visible_to === 'all') {
-      showAddress = true;
-    } else if (event.address_visible_to === 'rsvp' && myRsvp?.response === 'yes') {
-      showAddress = true;
-    } else if (event.address_visible_to === 'approved' && myRsvp?.is_confirmed) {
-      showAddress = true;
-    } else if (event.host_id === user.id) {
-      showAddress = true;
-    }
-
-    if (!showAddress) {
-      event.address = null;
-    }
-
     const isHost = event.host_id === user.id;
     const isAdmin = membership.role === 'owner' || membership.role === 'admin';
 
+    // The exact location (address, location notes, notes for attendees)
+    // follows the host's address rule: see homeGameLocation.js.
+    const viewerEvent = homeGameForViewer(event, user.id, myRsvp, { mayEdit: isAdmin });
+
     return res.status(200).json({
-      event,
+      event: viewerEvent,
       my_rsvp: myRsvp || null,
       can_edit: isHost || isAdmin,
       is_host: isHost

@@ -4,6 +4,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -31,6 +32,10 @@ export default async function handler(req, res) {
     // Auth guard: require staff auth
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
+    // 2026-12-10 route audit: any staff session could start, stop or
+    // reconfigure a table stream (hole-card display included). The Streaming
+    // screen is open to owner, manager, dual rate and floor only.
+    if (denyUnlessRole(res, _staff, SUPERVISOR_ROLES, 'Stopping A Stream')) return;
 
     if (req.method !== 'POST') {
       return res.status(405).json({
