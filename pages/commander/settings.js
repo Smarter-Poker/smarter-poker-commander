@@ -765,7 +765,7 @@ export default function CommanderSettingsPage() {
                         {logoUploading ? 'Uploading...' : 'Upload Logo'}
                         <input
                           type="file"
-                          accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
                           className="hidden"
                           disabled={controlsDisabled || logoUploading}
                           onChange={async (e) => {
@@ -848,7 +848,7 @@ export default function CommanderSettingsPage() {
                         </button>
                       )}
                     </div>
-                    <p className="text-xs text-[#9FB3C8]">PNG, JPG, WebP, Or SVG. Max 5MB. Recommended: 200x200px Square.</p>
+                    <p className="text-xs text-[#9FB3C8]">PNG, JPG, WebP, Or GIF. Max 5MB. Recommended: 200x200px Square.</p>
                   </div>
                 </div>
               </div>

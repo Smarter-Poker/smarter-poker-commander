@@ -21,7 +21,7 @@ const handler = mod.default;
 const ENTRY = '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f';
 const ENTRY_ACCOUNT = '1e1e1e1e-1e1e-4e1e-8e1e-1e1e1e1e1e1e';
 const FLOOR = staffRow('floor-1', 12, 'floor');
-const endpoint = (n) => `https://push.example.invalid/send/${n}`;
+const endpoint = (n) => `https://fcm.googleapis.com/fcm/send/${n}`;
 const body = (n, extra = {}) => ({ venue_id: 12, scope: 'waitlist', waitlist_entry_id: ENTRY, subscription: { endpoint: endpoint(n), keys: { p256dh: 'p', auth: 'a' } }, ...extra });
 const subs = () => harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.push_subscriptions || [];
 
@@ -33,7 +33,7 @@ beforeEach(() => {
       { id: ENTRY_ACCOUNT, venue_id: 12, status: 'waiting', player_id: 'user-1' },
     ],
     commander_venue_settings: [{ venue_id: 12, desk_customization: { tc_config: { push_subscriptions: [
-      { endpoint_hash: 'floor-hash', endpoint: 'https://push.example.invalid/floor', scope: 'floor_staff', actor_role: 'floor' },
+      { endpoint_hash: 'floor-hash', endpoint: 'https://fcm.googleapis.com/fcm/send/floor', scope: 'floor_staff', actor_role: 'floor' },
     ] } } }],
   });
   harness.db.users['t-user-1'] = { id: 'user-1' };

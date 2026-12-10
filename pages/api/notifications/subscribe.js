@@ -7,6 +7,10 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isBrowserPushEndpoint } from '../../../src/lib/commander/pushEndpoint';
+
+// A OneSignal player id is a UUID, never an address.
+const ONESIGNAL_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let _supabase = null;
 function getSupabase() {
@@ -75,6 +79,22 @@ async function subscribe(req, res) {
       return res.status(400).json({
         success: false,
         error: { code: 'MISSING_FIELDS', message: 'Subscription Object Or OneSignal Player ID Required' }
+      });
+    }
+
+    // Route audit 2026-12-10 (CMD-G): the endpoint was stored as sent and the
+    // server's push sender later posted to it. Only a browser push service
+    // address (or a OneSignal player id, which is never fetched) is stored.
+    if (subscription && (typeof subscription !== 'object' || !isBrowserPushEndpoint(subscription.endpoint))) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Browser Push Endpoint Is Required' }
+      });
+    }
+    if (!subscription && !ONESIGNAL_ID_RE.test(String(onesignal_player_id))) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid OneSignal Player ID Is Required' }
       });
     }
 

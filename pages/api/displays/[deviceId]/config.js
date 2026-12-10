@@ -6,6 +6,8 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyUnlessRole, DISPLAY_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../../src/lib/commander/displayRegistration';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -38,7 +40,13 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       return handleGet(req, res, deviceId, _staff);
-    } else if (req.method === 'PATCH') {
+    }
+    // Route audit 2026-12-10 (CMD-G): changing or removing a paired TV is a
+    // Displays page action; any staff session could do both. Reading stays
+    // open, a TV reads its own settings on whatever session opened it.
+    if ((req.method === 'PATCH' || req.method === 'DELETE')
+      && denyUnlessRole(res, _staff, DISPLAY_ROLES, 'Changing A Display')) return;
+    if (req.method === 'PATCH') {
       // 2026-07-25 audit fix: pass the verified staff for venue scoping
       return handlePatch(req, res, deviceId, _staff);
     } else if (req.method === 'DELETE') {
@@ -169,12 +177,38 @@ async function handlePatch(req, res, deviceId, staff) {
     const updates = {};
 
     if (table_id !== undefined) updates.table_id = table_id || null;
-    if (device_name !== undefined) updates.device_name = device_name;
-    if (device_type !== undefined) updates.device_type = device_type;
-    if (display_mode !== undefined) updates.display_mode = display_mode;
-    if (rotation_screens !== undefined) updates.rotation_screens = rotation_screens;
-    if (rotation_interval !== undefined) updates.rotation_interval = rotation_interval;
-    if (config !== undefined) updates.config = config;
+    // Route audit 2026-12-10 (CMD-G): a TV moves to the screen named by its
+    // display_mode, so only the known device types, modes and screens are
+    // stored (the same lists POST /api/displays applies).
+    const bad = (message) => res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message } });
+    if (device_name !== undefined) updates.device_name = cleanDeviceName(device_name, `Display ${String(deviceId).slice(-4)}`);
+    if (device_type !== undefined) {
+      const safe = cleanDeviceType(device_type);
+      if (!safe) return bad('Unknown Device Type');
+      updates.device_type = safe;
+    }
+    if (display_mode !== undefined) {
+      const safe = cleanDisplayMode(display_mode);
+      if (!safe) return bad('Unknown Display Mode');
+      updates.display_mode = safe;
+    }
+    if (rotation_screens !== undefined) {
+      // An emptied playlist is stored as empty, as before; a list naming
+      // only unknown screens is refused.
+      const emptied = Array.isArray(rotation_screens) && rotation_screens.length === 0;
+      const safe = emptied ? [] : cleanRotationScreens(rotation_screens);
+      if (!safe) return bad('Unknown Rotation Screen');
+      updates.rotation_screens = safe;
+    }
+    if (rotation_interval !== undefined) {
+      updates.rotation_interval = Math.min(300, Math.max(5, Number(rotation_interval) || 30));
+    }
+    if (config !== undefined) {
+      if (config !== null && (typeof config !== 'object' || Array.isArray(config) || JSON.stringify(config).length > 4000)) {
+        return bad('Invalid Display Config');
+      }
+      updates.config = config;
+    }
 
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({

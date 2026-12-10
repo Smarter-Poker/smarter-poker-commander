@@ -7,6 +7,8 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { denyUnlessRole, DISPLAY_ROLES } from '../../../src/lib/commander/roleGuard';
+import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../src/lib/commander/displayRegistration';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -129,10 +131,21 @@ async function handlePost(req, res, staff) {
 
   if (denyCrossVenue(res, staff, { venue_id }, 'Display')) return;
 
+  // Route audit 2026-12-10 (CMD-G): pairing a TV is a Displays page action.
+  // Any staff session could register one, with any device type and mode.
+  if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
+  const safeDeviceType = cleanDeviceType(device_type);
+  const safeDisplayMode = cleanDisplayMode(display_mode);
+  if (!safeDeviceType || !safeDisplayMode) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: !safeDeviceType ? 'Unknown Device Type' : 'Unknown Display Mode' }
+    });
+  }
+  const safeDeviceName = cleanDeviceName(device_name, `Display ${cleanDeviceId.slice(-4)}`);
+
   const safeInterval = Math.min(300, Math.max(5, Number(rotation_interval) || 30));
-  const safeScreens = Array.isArray(rotation_screens) && rotation_screens.length > 0
-    ? rotation_screens.map(s => String(s)).slice(0, 10)
-    : ['waitlist', 'high_hand', 'promotions'];
+  const safeScreens = cleanRotationScreens(rotation_screens) || ['waitlist', 'high_hand', 'promotions'];
 
   try {
     // Validate table_id belongs to this venue when supplied
@@ -171,9 +184,9 @@ async function handlePost(req, res, staff) {
         .update({
           venue_id,
           table_id,
-          device_name: device_name || `Display ${cleanDeviceId.slice(-4)}`,
-          device_type,
-          display_mode,
+          device_name: safeDeviceName,
+          device_type: safeDeviceType,
+          display_mode: safeDisplayMode,
           rotation_screens: safeScreens,
           rotation_interval: safeInterval,
           is_online: true,
@@ -200,9 +213,9 @@ async function handlePost(req, res, staff) {
         venue_id,
         table_id,
         device_id: cleanDeviceId,
-        device_name: device_name || `Display ${cleanDeviceId.slice(-4)}`,
-        device_type,
-        display_mode,
+        device_name: safeDeviceName,
+        device_type: safeDeviceType,
+        display_mode: safeDisplayMode,
         rotation_screens: safeScreens,
         rotation_interval: safeInterval,
         is_online: true,

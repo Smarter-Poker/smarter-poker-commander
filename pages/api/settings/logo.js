@@ -30,13 +30,29 @@ export const config = {
 };
 
 const BUCKET = 'club-logos';
+// Route audit 2026-12-10 (CMD-G): SVG is no longer accepted. An SVG is a
+// document that can carry script, and this bucket is public, so an uploaded
+// "logo" opened at its storage address ran whatever it held. Only raster
+// types remain, and the bytes must be the type they claim (logoBytesMatchType).
 const MIME_TO_EXT = {
     'image/png': 'png',
     'image/jpeg': 'jpg',
     'image/webp': 'webp',
-    'image/svg+xml': 'svg',
     'image/gif': 'gif',
 };
+
+/** True when the file's first bytes are the signature of the declared type. */
+export function logoBytesMatchType(buffer, mime) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return false;
+  const hex = buffer.subarray(0, 12).toString('hex');
+  switch (mime) {
+    case 'image/png': return hex.startsWith('89504e470d0a1a0a');
+    case 'image/jpeg': return hex.startsWith('ffd8ff');
+    case 'image/gif': return buffer.subarray(0, 6).toString('latin1') === 'GIF87a' || buffer.subarray(0, 6).toString('latin1') === 'GIF89a';
+    case 'image/webp': return buffer.length >= 12 && buffer.subarray(0, 4).toString('latin1') === 'RIFF' && buffer.subarray(8, 12).toString('latin1') === 'WEBP';
+    default: return false;
+  }
+}
 
 // Ensure bucket exists (idempotent)
 async function ensureBucket() {
@@ -145,11 +161,14 @@ export default async function handler(req, res) {
               // Derive extension strictly from validated MIME type (never trust client filename extension)
               const safeExt = MIME_TO_EXT[String(contentType).toLowerCase()];
               if (!safeExt) {
-                  return res.status(400).json({ success: false, error: 'Invalid File Type. Use PNG, JPG, WebP, SVG, Or GIF.' });
+                  return res.status(400).json({ success: false, error: 'Invalid File Type. Use PNG, JPG, WebP, Or GIF.' });
               }
 
               // Decode base64 to buffer
-              const buffer = Buffer.from(base64Data, 'base64');
+              const buffer = Buffer.from(String(base64Data), 'base64');
+              if (!logoBytesMatchType(buffer, String(contentType).toLowerCase())) {
+                  return res.status(400).json({ success: false, error: 'The File Is Not A PNG, JPG, WebP Or GIF Image.' });
+              }
 
               // Max 5MB
               if (buffer.length > 5 * 1024 * 1024) {

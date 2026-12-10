@@ -14,6 +14,7 @@
  * When VAPID keys are absent, returns `{ sent: 0, skipped: 'vapid_unconfigured' }` cleanly.
  */
 import crypto from 'crypto';
+import { isBrowserPushEndpoint } from './pushEndpoint';
 
 const DEFAULT_VAPID_SUBJECT = 'mailto:support@smarter.poker';
 const DEFAULT_TTL_SECONDS = 3600;
@@ -201,7 +202,9 @@ export async function sendWebPushNotification(subscription, payload, options = {
   }
 
   const endpoint = typeof subscription?.endpoint === 'string' ? subscription.endpoint.trim() : '';
-  if (!endpoint || !endpoint.startsWith('https://')) {
+  // CMD-G 2026-12-10: never post to an address that is not a browser push
+  // service, whatever is already stored (registration now refuses them).
+  if (!endpoint || !isBrowserPushEndpoint(endpoint)) {
     return { ok: false, sent: 0, error: 'invalid_endpoint' };
   }
 

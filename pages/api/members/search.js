@@ -9,6 +9,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { memberSearchRowFor } from '../../../src/lib/commander/memberPrivacy';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -322,7 +323,7 @@ export default async function handler(req, res) {
       };
     });
 
-    return res.status(200).json({ success: true, data: enriched });
+    return res.status(200).json({ success: true, data: enriched.map((row) => memberSearchRowFor(staff, row)) });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);

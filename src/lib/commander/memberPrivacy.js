@@ -28,4 +28,24 @@ export function memberRowFor(staff, row) {
   return out;
 }
 
-export default { MEMBER_ID_DOCUMENT_FIELDS, maySeeMemberIdDocuments, memberRowFor };
+/**
+ * 2026-12-10 route audit (CMD-G). GET /api/members/search is the member
+ * lookup behind the command palette on every staff page, so it answers every
+ * staff role. It sent each match's phone, email, comp and prepaid time
+ * balances, card QR code and the reason for a self-exclusion to all of them.
+ * The roles that work the Members and Cashier screens still get the whole
+ * result; the others get the name, member number, tier, status and the
+ * excluded / banned flags, which is what the palette and the floor need.
+ */
+export const MEMBER_SEARCH_CONTACT_FIELDS = Object.freeze([
+  'phone', 'email', 'comp_balance', 'time_balance_minutes', 'qr_code', 'exclusion_reason', 'exclusion_expires_at',
+]);
+
+export function memberSearchRowFor(staff, row) {
+  if (!row || typeof row !== 'object' || maySeeMemberIdDocuments(staff)) return row;
+  const out = { ...row };
+  for (const field of MEMBER_SEARCH_CONTACT_FIELDS) delete out[field];
+  return out;
+}
+
+export default { MEMBER_ID_DOCUMENT_FIELDS, maySeeMemberIdDocuments, memberRowFor, MEMBER_SEARCH_CONTACT_FIELDS, memberSearchRowFor };
