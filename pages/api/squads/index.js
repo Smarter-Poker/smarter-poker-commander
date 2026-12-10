@@ -4,7 +4,7 @@
  * GET /api/commander/squads
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardUser } from '../../../src/lib/commander/auth';
+import { guardUser, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
@@ -130,17 +130,67 @@ async function handleCreate(req, res, user) {
   }
 }
 
+/**
+ * 2026-12-10 route audit: this list answered anyone, with every column of
+ * every squad. That included `invite_code`, the one thing a private squad
+ * asks for before it lets somebody join, plus each member's account id. No
+ * page calls the list (the hub reads /squads/my), so it is now:
+ *   - a signed staff session: the squads of that room, no invite codes;
+ *   - a signed-in player: the squads they lead or belong to, and the invite
+ *     code only on the ones they lead;
+ *   - anyone else: 401.
+ */
 async function handleList(req, res) {
   const { venue_id, player_id, status } = req.query;
 
   try {
+    let staff = null;
+    let user = null;
+    if (req.headers['x-staff-session']) {
+      const verified = await verifyStaffSession(req);
+      if (verified.error) {
+        return res.status(verified.error.status || 401).json({ success: false, error: verified.error });
+      }
+      staff = verified.staff;
+      if (venue_id && String(venue_id) !== String(staff.venue_id)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'WRONG_VENUE', message: 'Squads Belong To A Different Venue' }
+        });
+      }
+    } else {
+      user = await guardUser(req, res);
+      if (!user) return;
+    }
+
     let query = getSupabase()
       .from('commander_waitlist_groups')
       .select('*')
       .order('created_at', { ascending: false })
           .limit(100);
 
-    if (venue_id) query = query.eq('venue_id', venue_id);
+    if (staff) {
+      query = query.eq('venue_id', staff.venue_id);
+    } else {
+      const { data: mine, error: mineErr } = await getSupabase()
+        .from('commander_waitlist_group_members')
+        .select('group_id')
+        .eq('player_id', user.id)
+        .limit(500);
+      if (mineErr) throw mineErr;
+      const { data: led, error: ledErr } = await getSupabase()
+        .from('commander_waitlist_groups')
+        .select('id')
+        .eq('leader_id', user.id)
+        .limit(500);
+      if (ledErr) throw ledErr;
+      const ownIds = [...new Set([...(mine || []).map(m => m.group_id), ...(led || []).map(g => g.id)].filter(Boolean))];
+      if (ownIds.length === 0) {
+        return res.status(200).json({ success: true, data: { squads: [] } });
+      }
+      query = query.in('id', ownIds);
+      if (venue_id) query = query.eq('venue_id', venue_id);
+    }
     // 2026-07-25 audit fix: real column is group_status.
     if (status) query = query.eq('group_status', status);
 
@@ -167,10 +217,15 @@ async function handleList(req, res) {
         (membersByGroup[m.group_id] = membersByGroup[m.group_id] || []).push(m);
       });
     }
-    const enriched = (squads || []).map(s => ({
-      ...s,
-      commander_waitlist_group_members: membersByGroup[s.id] || []
-    }));
+    const enriched = (squads || []).map(s => {
+      const { invite_code, ...rest } = s;
+      const mayShare = Boolean(user) && String(s.leader_id) === String(user.id);
+      return {
+        ...rest,
+        ...(mayShare ? { invite_code } : {}),
+        commander_waitlist_group_members: membersByGroup[s.id] || []
+      };
+    });
 
     // Filter by player if specified
     let filtered = enriched;

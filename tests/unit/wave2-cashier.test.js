@@ -314,6 +314,11 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
   it('records chip_fill and table_credit, with graceful CHECK-constraint fallback', async () => {
     const { default: handler } = await import('../../pages/api/cashier.js');
     mockSimulateCheckConstraint = true;
+    // 2026-12-10: a chip fill above the room's dual custody threshold (500
+    // when unset) needs a manager or owner, as the cashier screen always
+    // asked. This case is about the CHECK-constraint fallback, so a manager
+    // records the 2,500 fill.
+    mockStaff = { id: 'staff-1', venue_id: 101, role: 'manager', display_name: 'Alice' };
 
     const resFill = makeRes();
     await handler({

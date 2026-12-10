@@ -13,7 +13,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
-import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
+import { denyUnlessRole, hasRole, MANAGER_ROLES, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
@@ -418,6 +418,11 @@ async function handlePost(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Amount Must Be Greater Than Zero' });
     }
 
+    if (isTableChipOp && await refuseWithoutDualCustody(res, {
+      venueId: venue_id, amount: parsedAmount, actorStaff,
+      what: type === 'chip_fill' ? 'A Chip Fill' : 'A Table Credit',
+    })) return;
+
     const defaultMethod = isTableChipOp ? 'chips' : 'cash';
     const normalizedMethod = normalizeCashTxPaymentMethod(payment_method, defaultMethod);
 
@@ -578,6 +583,44 @@ async function replayIdempotentCashierWrite(res, { idempotencyKey, venue_id, typ
 }
 
 // PATCH - Mark transaction as voided (atomic conditional update prevents double-void)
+/**
+ * 2026-12-10 route audit: dual custody was a rule of the cashier screen only.
+ * The screen asks for a manager or owner PIN before a void, a chip fill or a
+ * table credit above the room's Dual Custody Threshold (Settings; 500 when
+ * unset), but this route never looked, so a cage session could send the same
+ * request directly for any amount. The route now applies the room's own rule
+ * to the person who approved (the PIN override when there is one).
+ *
+ * Returns true when it has answered (refused); false to carry on.
+ */
+export const DEFAULT_DUAL_CUSTODY_THRESHOLD = 500;
+async function refuseWithoutDualCustody(res, { venueId, amount, actorStaff, what }) {
+  const { data: row, error } = await getSupabase()
+    .from('commander_venue_settings')
+    .select('desk_customization')
+    .eq('venue_id', venueId)
+    .maybeSingle();
+  if (error) {
+    console.error('[cashier] dual custody threshold lookup error:', error.message || error);
+    res.status(503).json({
+      success: false,
+      code: 'DUAL_CUSTODY_CHECK_UNAVAILABLE',
+      error: 'Could Not Read The Dual Custody Threshold, Try Again',
+    });
+    return true;
+  }
+  const stored = Number(row?.desk_customization?.tc_config?.dual_custody_threshold);
+  const threshold = Number.isFinite(stored) && stored >= 0 ? stored : DEFAULT_DUAL_CUSTODY_THRESHOLD;
+  if (!((Number(amount) || 0) > threshold)) return false;
+  if (hasRole(actorStaff, MANAGER_ROLES)) return false;
+  res.status(403).json({
+    success: false,
+    code: 'MANAGER_APPROVAL_REQUIRED',
+    error: `Manager Or Owner PIN Required For ${what} Over ${threshold}`,
+  });
+  return true;
+}
+
 async function handlePatch(req, res, staff) {
   try {
     const { transaction_id, void_reason } = req.body || {};
@@ -587,7 +630,7 @@ async function handlePatch(req, res, staff) {
 
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_cash_transactions')
-      .select('id, voided_at, venue_id, type, created_at')
+      .select('id, voided_at, venue_id, type, created_at, amount')
       .eq('id', transaction_id)
       .maybeSingle();
 
@@ -619,6 +662,10 @@ async function handlePatch(req, res, staff) {
     if (existing.voided_at) {
       return res.status(400).json({ success: false, error: 'Transaction Already Voided', data: existing });
     }
+
+    if (await refuseWithoutDualCustody(res, {
+      venueId: existing.venue_id, amount: existing.amount, actorStaff, what: 'A Void',
+    })) return;
 
     // Conditional `.is('voided_at', null)` closes concurrent double-void races
     const { data, error } = await getSupabase()

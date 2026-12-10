@@ -13,6 +13,7 @@ import { isDateKey } from '../../../src/lib/commander/businessDate';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { startingMembershipTier } from '../../../src/lib/commander/memberDefaults';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 
 function escapeIlike(val) {
   return String(val || '').replace(/[\\%_]/g, '\\$&');
@@ -177,12 +178,13 @@ async function handleList(req, res, staff) {
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 
-  // Preserve date_of_birth, id_number, id_type, id_state, id_expiry for authenticated staff
-  // so MemberDetailPanel renders real values and never wipes stored PII on save.
+  // date_of_birth, id_number, id_type, id_state, id_expiry and address go to
+  // the desk roles only (memberPrivacy.js, 2026-12-10); MemberDetailPanel
+  // leaves a field it was not sent out of its save, so nothing is wiped.
   return res.status(200).json({
     success: true,
     data: {
-      members: members || [],
+      members: (members || []).map((m) => memberRowFor(staff, m)),
       total: count || 0,
       page: pageNum,
       limit,
