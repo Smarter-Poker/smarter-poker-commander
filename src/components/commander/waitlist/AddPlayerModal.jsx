@@ -49,6 +49,7 @@ export default function AddPlayerModal({
       if (!seen.has(normKey)) seen.set(normKey, clean);
     };
 
+    if (defaultGame) addOpt(defaultGame);
     if (Array.isArray(custom.gameTypes)) {
       custom.gameTypes.forEach(addOpt);
     }
@@ -67,7 +68,6 @@ export default function AddPlayerModal({
         if (lbl) addOpt(lbl);
       });
     }
-    if (defaultGame && defaultGame.includes(' ')) addOpt(defaultGame);
     if (seen.size === 0) {
       addOpt('NLH $1/$3');
       addOpt('NLH $2/$5');

@@ -19,7 +19,7 @@ import { recordStaffAction } from '../../src/lib/commander/staffAudit';
 import { normalizeGameRateOverrides, clearVenueSettingsCache } from '../../src/lib/commander/venueSettings';
 import { markNoVenueChange } from '../../src/lib/commander/venuePush';
 import {
-  VENUE_PROFILE_SELECT,
+  VENUE_PROFILE_SELECT as EDITABLE_PROFILE_SELECT,
   ALLOWED_VENUE_PROFILE_FIELDS,
   validateVenueProfileHours,
   normalizeVenueProfilePatch,
@@ -29,7 +29,18 @@ import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
 import { restrictSettingsRoomOpening } from '../../src/lib/commander/roomOpening';
 
-export { VENUE_PROFILE_SELECT, ALLOWED_VENUE_PROFILE_FIELDS };
+export { ALLOWED_VENUE_PROFILE_FIELDS };
+export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', is_active, is_suppressed, canonical_venue_id';
+
+function venueProfileForDesk(row, venueId) {
+  const { is_active, is_suppressed, canonical_venue_id, ...profile } = row || {};
+  return {
+    ...formatVenueProfile(row ? profile : null, venueId),
+    // Only the listed room owns this public waiting list. A retired alias
+    // must never direct a player to join using the old venue ID.
+    public_waitlist_available: is_active === true && is_suppressed !== true && canonical_venue_id == null,
+  };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -419,7 +430,7 @@ export default async function handler(req, res) {
           success: true,
           data: settingsForRole({
             ...hydrated,
-            venue_profile: formatVenueProfile(venueRow, staff.venue_id),
+            venue_profile: venueProfileForDesk(venueRow, staff.venue_id),
           }, staff),
         });
       }
@@ -670,7 +681,7 @@ export default async function handler(req, res) {
               console.warn('[settings] venue profile update error:', vErr.message);
               return res.status(500).json({ success: false, error: 'Failed To Update Venue Profile' });
             }
-            updatedVenue = formatVenueProfile(vData, staff.venue_id);
+            updatedVenue = venueProfileForDesk(vData, staff.venue_id);
             if (venuePatch.timezone) {
               clearVenueTimeZoneCache();
             }
