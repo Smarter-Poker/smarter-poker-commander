@@ -30,7 +30,11 @@ export default async function handler(req, res) {
       });
     }
 
-    const { gameId, limit = 50, offset = 0 } = req.query;
+    const { gameId } = req.query;
+    // 2026-12-10 route audit (CMD-F): the page size came from the request with
+    // no ceiling.
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const offset = Math.min(100000, Math.max(0, parseInt(req.query.offset, 10) || 0));
 
     // Require authentication
     const authHeader = req.headers.authorization;
@@ -73,7 +77,7 @@ export default async function handler(req, res) {
         .select('*')
         .eq('game_id', gameId)
         .order('hand_number', { ascending: false })
-        .range(parseInt(offset), parseInt(offset) + parseInt(limit) - 1);
+        .range(offset, offset + limit - 1);
 
       if (error) {
         console.warn('Hands error:', error);

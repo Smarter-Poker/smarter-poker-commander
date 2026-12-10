@@ -65,6 +65,25 @@ export function isDeviceCredentialRefusal(status, json) {
 }
 
 /**
+ * A fetch for a table tablet's own writes (service requests): sends the
+ * device credential when this tablet is paired. When the room has unpaired
+ * the tablet since, the stored credential is dropped and the request is sent
+ * once more without it, as an unpaired tablet (2026-12-10).
+ */
+export function deviceCredentialFetch(venueId, tableNumber, fetchImpl) {
+  const send = typeof fetchImpl === 'function' ? fetchImpl : (...args) => fetch(...args);
+  return async (url, init = {}) => {
+    const credential = deviceCredentialHeaders(venueId, tableNumber);
+    if (!credential[DEVICE_CREDENTIAL_HEADER]) return send(url, init);
+    const res = await send(url, { ...init, headers: { ...(init.headers || {}), ...credential } });
+    if (res.status !== 401) return res;
+    const json = await res.clone().json().catch(() => null);
+    if (!isDeviceCredentialRefusal(res.status, json)) return res;
+    clearDeviceCredential(venueId, tableNumber);
+    return send(url, init);
+  };
+}
+/**
  * Pair this tablet with its room and table.
  * `staffSession` is the signed session (the JSON string from localStorage, or
  * the object verify-pin returned). Resolves true when a credential was stored.

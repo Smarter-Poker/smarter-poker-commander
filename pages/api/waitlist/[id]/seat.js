@@ -6,6 +6,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../../src/lib/commander/roleGuard';
 import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -38,6 +39,8 @@ export default async function handler(req, res) {
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
       });
     }
+    // 2026-12-10 route audit (CMD-F): the same rule as /waitlist/seat.
+    if (denyUnlessAnyPermission(res, _staff, WAITLIST_FLOOR_KEYS, 'Seating From The Waitlist')) return;
 
     const { id } = req.query;
 

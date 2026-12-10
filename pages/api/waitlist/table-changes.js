@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -211,6 +212,11 @@ export default async function handler(req, res) {
     }
 
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Table Change Board')) return;
+    // 2026-12-10 route audit (CMD-F): adding to the board and marking a move
+    // done stopped at a staff session. Senders: the board on the waitlist desk
+    // (Manage Waitlist) and the seat drawer (Manage Games). Reading the board
+    // is unchanged.
+    if (req.method === 'POST' && denyUnlessAnyPermission(res, staff, WAITLIST_FLOOR_KEYS, 'Changing The Table Change Board')) return;
 
     const supabase = getSupabase();
 

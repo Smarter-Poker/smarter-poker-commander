@@ -17,6 +17,7 @@ import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { estimateWaitMinutes, venueMinutesPerPosition, normalizeWaitStakes } from '../../../src/lib/commander/waitEstimate';
 import { HOLD_EXPIRED_NOTE, expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHoldMinutes, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { publicAlias } from '../../../src/lib/commander/publicAlias';
 
 let _supabase = null;
 function getSupabase() {
@@ -174,6 +175,10 @@ export default async function handler(req, res) {
           } catch { /* use default 10 */ }
         }
 
+        const rawLinkKey = req.headers?.['x-waitlist-key'];
+        const linkKey = typeof rawLinkKey === 'string' ? rawLinkKey.trim() : '';
+        const holdsEntryLink = Boolean(linkKey) && verifyWaitlistSelfToken(data.id, linkKey);
+
         if (isVenueStaff || isOwnEntry) {
           return res.status(200).json({
             success: true,
@@ -187,7 +192,11 @@ export default async function handler(req, res) {
           data: {
             id: data.id,
             venue_id: data.venue_id,
-            player_name: data.player_name,
+            // 2026-12-10 route audit (CMD-F): the full name went to anyone
+            // holding the entry id. The holder of the entry's own link (the
+            // kiosk QR or the text message) still reads it; anyone else gets
+            // the alias the public list shows.
+            player_name: holdsEntryLink ? data.player_name : publicAlias(data.player_name),
             game_type: data.game_type,
             stakes: data.stakes,
             status: data.status,

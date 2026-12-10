@@ -32,7 +32,7 @@ import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape'
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
-import { deviceCredentialHeaders, getDeviceCredential, clearDeviceCredential, isDeviceCredentialRefusal, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
+import { deviceCredentialHeaders, deviceCredentialFetch, getDeviceCredential, clearDeviceCredential, isDeviceCredentialRefusal, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
 
 const TableConciergeQueuePanel = dynamic(
     () => import('../../../src/components/commander/floor/TableConciergeQueuePanel'),
@@ -603,7 +603,7 @@ export default function TabletDisplay() {
                 {
                     actionType: 'service_request',
                     label: `${label} - Table ${tableNumber}`,
-                    fetchImpl: fetch,
+                    fetchImpl: deviceCredentialFetch(venueId, tableNumber),
                 }
             );
             if (!wr.ok) {
@@ -711,7 +711,7 @@ export default function TabletDisplay() {
         }
         setPickupCallSeat(seatNum);
         try {
-            const res = await fetch('/api/commander/services/request', {
+            const res = await deviceCredentialFetch(venueId, tableNumber)('/api/commander/services/request', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({

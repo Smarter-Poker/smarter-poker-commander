@@ -420,9 +420,15 @@ describe('Wave T.4 — Waitlist Anti-Ghosting & Floor Dispatch Requests', () => 
     const far = haversineDistanceMeters(30.2672, -97.7431, 30.35, -97.7431);
     expect(far).toBeGreaterThan(5000);
 
+    // 2026-12-10 (CMD-F): the signed code needs the environment secret; the
+    // constant fallback this used to exercise is gone.
+    const priorSecret = process.env.SUPABASE_JWT_SECRET;
+    process.env.SUPABASE_JWT_SECRET = 'wave-t-floor-qr-test-secret';
     const token = generateVenueFloorQrToken(18);
     expect(verifyFloorQrToken(token, 18)).toBe(true);
     expect(verifyFloorQrToken(token, 99)).toBe(false);
+    if (priorSecret === undefined) delete process.env.SUPABASE_JWT_SECRET; else process.env.SUPABASE_JWT_SECRET = priorSecret;
+    expect(generateVenueFloorQrToken(18)).toBe(priorSecret === undefined ? null : generateVenueFloorQrToken(18, priorSecret));
     expect(verifyFloorQrToken('SMARTER-CHECKIN-18', 18)).toBe(true);
     expect(verifyFloorQrToken('BAD-TOKEN', 18)).toBe(false);
 

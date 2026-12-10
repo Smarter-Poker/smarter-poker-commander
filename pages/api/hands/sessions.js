@@ -52,6 +52,24 @@ export default async function handler(req, res) {
       }
 
       // Get games where player participated and has hand history
+      // 2026-12-10 route audit (CMD-F): this listed the last closed games of
+      // every room to any signed-in player as their own sessions. A player's
+      // sessions are the games they held a seat in, the rule
+      // /hands/game/[gameId] applies before it shows a game's hands.
+      const { data: seatRows, error: seatErr } = await getSupabase()
+        .from('commander_seats')
+        .select('game_id')
+        .eq('player_id', user.id)
+        .limit(500);
+      if (seatErr) {
+        console.error('[hands/sessions] seat lookup error:', seatErr.message || seatErr);
+        throw seatErr;
+      }
+      const playedGameIds = [...new Set((seatRows || []).map((r) => r.game_id).filter(Boolean))];
+      if (playedGameIds.length === 0) {
+        return res.status(200).json({ success: true, data: { sessions: [] } });
+      }
+
       const { data: sessions, error } = await getSupabase()
         .from('commander_games')
         .select(`
@@ -69,6 +87,7 @@ export default async function handler(req, res) {
           )
         `)
         .eq('status', 'closed')
+        .in('id', playedGameIds)
         .order('started_at', { ascending: false })
         .limit(20);
 

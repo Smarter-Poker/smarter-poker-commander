@@ -1,0 +1,160 @@
+/**
+ * Route audit 2026-12-10 (CMD-F), POST /api/services/request: a request that
+ * said source 'table_tablet' and named a room and table needed no session and
+ * no device credential, so anyone could send floor, chip and cash-out calls to
+ * any room. A paired tablet now proves room and table with its floor device
+ * credential; an unpaired tablet keeps working on a budget counted in
+ * Postgres per table and per room. Real handler, real auth.js, real
+ * deviceCredential.js, in-memory database.
+ * Pre-fix run: CMDF_PRE=1 (see helpers/cmdfHarness.js).
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
+import { routePath } from './helpers/cmdfHarness';
+
+vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
+vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
+vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
+vi.mock('../../src/lib/commander/rateLimit', () => ({ checkMemoryRateLimit: () => ({ allowed: true }) }));
+vi.mock('@supabase/auth-helpers-nextjs', () => ({
+  createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }),
+}));
+
+const { default: request } = await import(routePath('../../pages/api/services/request.js'));
+const { signDeviceCredential } = await import('../../src/lib/commander/deviceCredential');
+
+const DEALER = staffRow('dealer-a', 12, 'dealer');
+let limiter;
+
+beforeEach(() => {
+  harness.reset({
+    commander_staff: [DEALER],
+    commander_tables: [
+      { id: 'tb-3', venue_id: 12, table_number: 3 },
+      { id: 'tb-5', venue_id: 12, table_number: 5 },
+      { id: 'tb-o', venue_id: 99, table_number: 3 },
+    ],
+    commander_venue_settings: [
+      { venue_id: 12, desk_customization: { tc_config: { device_credential_version: 2 } } },
+      { venue_id: 99, desk_customization: {} },
+    ],
+    commander_service_requests: [],
+  });
+  limiter = installPinLimiter(harness.db);
+  harness.db.users['token-player'] = { id: 'user-player' };
+});
+
+const rows = () => harness.db.tables.commander_service_requests;
+const tabletBody = (extra = {}) => ({ venue_id: 12, table_number: 3, seat_number: 4, request_type: 'floor', source: 'table_tablet', details: { notes: 'Floor Please' }, ...extra });
+const post = (body, headers = {}) => call(request, { method: 'POST', body, headers });
+const paired = (over = {}) => ({ 'x-device-credential': signDeviceCredential({ kind: 'tablet', venue_id: 12, table_number: 3, version: 2, ...over }) });
+
+describe('POST /api/services/request from a table tablet', () => {
+  it('restricted: a forged device credential is refused, not treated as an unpaired tablet', async () => {
+    const res = await post(tabletBody(), { 'x-device-credential': 'eyJ2IjoxfQ.not-a-signature' });
+    expect(res.statusCode).toBe(401);
+    expect(res.body.error.code).toBe('DEVICE_CREDENTIAL_INVALID');
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('restricted: a credential the room has unpaired is refused', async () => {
+    const res = await post(tabletBody(), paired({ version: 1 }));
+    expect(res.statusCode).toBe(401);
+    expect(res.body.error.code).toBe('DEVICE_CREDENTIAL_REVOKED');
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('restricted: a tablet paired to table 3 cannot call the floor to table 5', async () => {
+    const res = await post(tabletBody({ table_number: 5 }), paired());
+    expect(res.statusCode).toBe(403);
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('restricted: a tablet paired to room 12 cannot send a call to room 99', async () => {
+    const res = await post(tabletBody({ venue_id: 99 }), paired());
+    expect(res.statusCode).toBe(403);
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('restricted: a table tablet cannot send a cash-out call', async () => {
+    const unpaired = await post(tabletBody({ request_type: 'cashout' }));
+    expect(unpaired.statusCode).toBe(403);
+    const withCredential = await post(tabletBody({ request_type: 'cashout' }), paired());
+    expect(withCredential.statusCode).toBe(403);
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('restricted: an unpaired tablet is refused when the durable budget cannot be read', async () => {
+    limiter.down = true;
+    const res = await post(tabletBody());
+    expect(res.statusCode).toBe(503);
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('restricted: an unpaired table is held to its budget, counted in the database', async () => {
+    const codes = [];
+    for (let i = 0; i < 14; i += 1) codes.push((await post(tabletBody())).statusCode);
+    expect(codes.slice(0, 12).every((c) => c === 201)).toBe(true);
+    expect(codes.slice(12)).toEqual([429, 429]);
+    expect(rows()).toHaveLength(12);
+    expect(harness.db.rpcCalls.some((c) => c.fn === 'fn_rate_limit_hit' && c.args.p_identifier === 'venue:12:table:3')).toBe(true);
+    // Another table of the same room is not locked by it.
+    expect((await post(tabletBody({ table_number: 5 }))).statusCode).toBe(201);
+  });
+
+  it('restricted: an unpaired tablet stores only a short note and the payment choice', async () => {
+    const res = await post(tabletBody({ player_name: 'Somebody Else', table_id: 'anything', details: { notes: 'x'.repeat(900), pay_with_comps: true, payment_preference: 'comps', priority: 'urgent', assigned_to: 'mgr-a' } }));
+    expect(res.statusCode).toBe(201);
+    const d = rows()[0].details;
+    expect(d.notes).toHaveLength(300);
+    expect(d).toMatchObject({ pay_with_comps: true, payment_preference: 'comps', source: 'table_tablet', table_number: 3, seat_number: 4 });
+    expect(d.priority).toBeUndefined();
+    expect(d.assigned_to).toBeUndefined();
+    expect(d.player_name).toBeUndefined();
+  });
+
+  it('allowed: a paired tablet sends a call for its own room and table, outside the unpaired budget', async () => {
+    for (let i = 0; i < 15; i += 1) {
+      const res = await post(tabletBody({ request_type: i % 2 ? 'chips' : 'food' }), paired());
+      expect(res.statusCode).toBe(201);
+    }
+    expect(rows()).toHaveLength(15);
+    expect(rows()[0]).toMatchObject({ venue_id: '12', player_id: null, status: 'pending' });
+    expect(rows()[0].details).toMatchObject({ table_number: 3, source: 'table_tablet' });
+    expect(harness.db.rpcCalls.filter((c) => c.fn === 'fn_rate_limit_hit')).toHaveLength(0);
+  });
+
+  it('allowed: a paired tablet need not repeat its room and table in the body', async () => {
+    const res = await post({ request_type: 'drink', source: 'table_tablet' }, paired());
+    expect(res.statusCode).toBe(201);
+    expect(rows()[0].details.table_number).toBe(3);
+  });
+
+  it('allowed: an unpaired tablet still calls the floor (every type the tablet pages send)', async () => {
+    for (const type of ['food', 'drink', 'chips', 'table_change', 'floor']) {
+      expect((await post(tabletBody({ request_type: type }))).statusCode).toBe(201);
+    }
+    expect(rows()).toHaveLength(5);
+  });
+
+  it('unchanged: a table that does not exist in the room is refused', async () => {
+    expect((await post(tabletBody({ table_number: 44 }))).statusCode).toBe(404);
+  });
+
+  it('unchanged: no session, no credential and no tablet source is 401', async () => {
+    expect((await post({ venue_id: 12, table_number: 3, request_type: 'floor' })).statusCode).toBe(401);
+  });
+
+  it('unchanged: the dealer tablet (staff session) sends any type, cash-out included', async () => {
+    const res = await post({ venue_id: 12, table_number: 3, request_type: 'cashout', details: { notes: 'Seat 2 Cashing Out', amount: 400 } }, await staffHeader(DEALER));
+    expect(res.statusCode).toBe(201);
+    expect(rows()[0].details).toMatchObject({ amount: 400, source: 'dealer_tablet' });
+  });
+
+  it('unchanged: a signed-in player sends a request from their own app', async () => {
+    const res = await post({ venue_id: 12, request_type: 'cashout', table_number: 3 }, { authorization: 'Bearer token-player' });
+    expect(res.statusCode).toBe(201);
+    expect(rows()[0].player_id).toBe('user-player');
+  });
+});
