@@ -22,11 +22,11 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../../src/lib/commander/apiShape';
-import { businessDateKey, toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
+import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import dynamic from 'next/dynamic';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
-import { tournamentStartLabel } from '../../../src/lib/commander/tournamentSchedule';
+import { nextVenueLocalStart, parseVenueLocalStart, tournamentStartLabel } from '../../../src/lib/commander/tournamentSchedule';
 const TournamentReadiness = dynamic(() => import('../../../src/components/commander/tournaments/TournamentReadiness'), { ssr: false });
 const TournamentScheduleDialog = dynamic(() => import('../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 
@@ -331,9 +331,7 @@ export default function CommanderTournamentsPage() {
 
   /* ─── Clone handlers ─── */
   const openCloneModal = (t) => {
-    const base = t?.scheduled_start ? new Date(t.scheduled_start) : new Date();
-    const next = new Date((Number.isNaN(base.getTime()) ? new Date() : base).getTime() + 7 * 24 * 60 * 60 * 1000);
-    setCloneStart(toDateTimeLocalValue(next));
+    setCloneStart(nextVenueLocalStart(t?.scheduled_start, venueTz));
     setCloneName('');
     setCloneFlight('');
     setCloneCount(1);
@@ -343,9 +341,9 @@ export default function CommanderTournamentsPage() {
 
   const submitClone = async () => {
     if (!cloneModal || !cloneStart || cloning) return;
-    const start = new Date(cloneStart);
-    if (Number.isNaN(start.getTime())) {
-      setToast({ type: 'error', text: 'Enter A Valid Start Date And Time.' });
+    const start = parseVenueLocalStart(cloneStart, venueTz);
+    if (!start) {
+      setToast({ type: 'error', text: 'Enter A Valid Start Date And Time At The Venue.' });
       return;
     }
     setCloning(true);
@@ -885,8 +883,9 @@ export default function CommanderTournamentsPage() {
               Copies The Full Setup Of {cloneModal.name || 'This Tournament'}
             </p>
 
-            <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>New Start Date And Time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</label>
+            <label htmlFor="manager-clone-start" style={{ ...S.label, display: 'block', marginBottom: 6 }}>New Start Date And Time ({venueTz})</label>
             <input
+              id="manager-clone-start"
               type="datetime-local"
               value={cloneStart}
               onChange={e => setCloneStart(e.target.value)}

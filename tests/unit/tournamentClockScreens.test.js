@@ -11,6 +11,7 @@ const { default: config } = await import('../../pages/api/displays/[deviceId]/co
 const { default: heartbeat } = await import('../../pages/api/displays/heartbeat');
 const { default: status } = await import('../../pages/api/displays/status');
 const { default: clock } = await import('../../pages/api/tournaments/[id]/clock');
+const { default: floorView } = await import('../../pages/api/tournaments/[id]/floor-view');
 const floor = staffRow('floor', 12, 'floor');
 const local = '00000000-0000-4000-8000-000000000001';
 const foreign = '00000000-0000-4000-8000-000000000002';
@@ -54,7 +55,43 @@ it('publishes only rendering fields for the assigned room preset on the public c
   expect(res.statusCode).toBe(200);
   expect(res.body.data.preset).toEqual({id:'saved',theme:{text:'#FFFFFF'},display_options:{show_next_round:true}});
   harness.db.tables.commander_clock_presets[0].venue_id = 34;
-  expect((await read()).body.data.preset).toBeUndefined();
+  expect((await read()).body.data.preset).toBeNull();
+});
+
+it('returns fresh assigned presets from the staff endpoint and preserves opt-in and venue scope', async () => {
+  const session = await headers();
+  const read = (include, id = local) => call(floorView, { headers: session, query: { id, include } });
+  expect((await read('clock')).body.data).not.toHaveProperty('preset');
+  expect((await read('clock,preset', foreign)).statusCode).toBe(403);
+  expect((await read('clock,preset')).body.data.preset.theme.text).toBe('#FFFFFF');
+  harness.db.tables.commander_clock_presets[0].theme = { text: '#86DAFF' };
+  expect((await read('clock,preset')).body.data.preset.theme.text).toBe('#86DAFF');
+  harness.db.tables.commander_clock_presets[0].venue_id = 34;
+  expect((await read('clock,preset')).body.data.preset).toBeNull();
+});
+
+it('distinguishes a cleared assignment from a missing preset read on both clock feeds', async () => {
+  const session = await headers();
+  const reads = () => Promise.all([
+    call(clock, { query: { id: local, include: 'preset' } }),
+    call(floorView, { headers: session, query: { id: local, include: 'clock,preset' } }),
+  ]);
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    harness.db.failTables.commander_clock_presets = true;
+    for (const res of await reads()) {
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data.clock).toBeTruthy();
+      expect(res.body.data.preset).toBeUndefined();
+    }
+  } finally {
+    warnings.mockRestore();
+  }
+  harness.db.tables.commander_tournaments[0].settings = {};
+  for (const res of await reads()) {
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.preset).toBeNull();
+  }
 });
 
 it('uses the selected event’s stored levels and reports a missing scheduled break', () => {

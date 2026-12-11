@@ -53,10 +53,27 @@ function formatChips(n) {
   return n.toLocaleString();
 }
 
-// Entries per request. Anything up to a 1000 player field is one request, the
-// same single round trip this screen has always made. Beyond that the list
-// arrives in pages so the first one can render while the rest is still coming.
+// Only publish the roster after all pages have been verified.
 const ENTRY_PAGE_SIZE = 1000;
+const MAX_ENTRY_PAGES = 21;
+
+function appendRosterPage(data, offset, total, entries, seen) {
+  const rows = data.entries;
+  const page = data.entries_page;
+  if (!Array.isArray(rows) || !page || !Number.isSafeInteger(page.total) ||
+      page.total < 0 || (total != null && page.total !== total) ||
+      page.offset !== offset || page.returned !== rows.length || rows.length > ENTRY_PAGE_SIZE ||
+      offset + rows.length > page.total) return false;
+  const next = offset + rows.length;
+  const more = next < page.total;
+  if (page.has_more !== more || (more && (next <= offset || page.next_offset !== next))) return false;
+  for (const row of rows) {
+    if (typeof row?.entry_id !== 'string' || !row.entry_id || seen.has(row.entry_id)) return false;
+    seen.add(row.entry_id);
+    entries.push(row);
+  }
+  return true;
+}
 
 export default function TDPlayers() {
   const club = useConfirmationClub();
@@ -120,20 +137,22 @@ export default function TDPlayers() {
         return;
       }
       const firstData = apiData(json);
-      if (!confirmFloor(firstData)) {
-        setLoadError('Could Not Verify Tournament Seating');
+      const entries = [];
+      const seen = new Set();
+      const incomplete = () => {
+        setLoadError('Tournament Roster Is Incomplete');
         return false;
-      }
-      setLoadError(null);
-      setFloor(firstData);
-
-      // Drain the remaining pages. Bounded so a bad has_more can never spin.
-      let page = firstData.entries_page;
-      let guard = 0;
-      while (page?.has_more && page.next_offset != null && guard < 20) {
-        guard += 1;
+      };
+      if (!appendRosterPage(firstData, 0, null, entries, seen)) return incomplete();
+      const total = firstData.entries_page.total;
+      let requests = 1;
+      // Do not replace a prior confirmed roster or confirm seating while any
+      // continuation is pending. Shifted, duplicate or failed pages force a retry.
+      while (entries.length < total) {
+        if (++requests > MAX_ENTRY_PAGES) return incomplete();
+        const offset = entries.length;
         const nextRes = await commanderFetch(
-          `${base}?include=entries&entries_limit=${ENTRY_PAGE_SIZE}&entries_offset=${page.next_offset}`,
+          `${base}?include=entries&entries_limit=${ENTRY_PAGE_SIZE}&entries_offset=${offset}`,
           opts
         );
         const nextJson = await readJson(nextRes);
@@ -143,21 +162,15 @@ export default function TDPlayers() {
           setLoadError('Could Not Verify The Remaining Tournament Entries');
           return false;
         }
-        const nextData = apiData(nextJson);
-        const rows = asArray(nextData.entries);
-        if (rows.length === 0) {
-          setLoadError('Tournament Roster Is Incomplete');
-          return false;
-        }
-        setFloor(prev => {
-          if (!prev) return nextData;
-          const seen = new Set((prev.entries || []).map(e => e.entry_id));
-          const fresh = rows.filter(r => !seen.has(r.entry_id));
-          if (fresh.length === 0) return prev;
-          return { ...prev, entries: [...(prev.entries || []), ...fresh] };
-        });
-        page = nextData.entries_page;
+        if (!appendRosterPage(apiData(nextJson), offset, total, entries, seen)) return incomplete();
       }
+      const completeFloor = { ...firstData, entries };
+      if (!confirmFloor(completeFloor)) {
+        setLoadError('Could Not Verify Tournament Seating');
+        return false;
+      }
+      setFloor(completeFloor);
+      setLoadError(null);
       return true;
     } catch (err) {
       if (current() && err?.name !== 'AbortError') {
