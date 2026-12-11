@@ -273,7 +273,7 @@ export default function ManagerGuidePage() {
         noindex={true}
       />
 
-      <div className="cmd-page min-h-screen font-['Inter']">
+      <div className="cmd-page min-h-screen font-sans">
         <div className="max-w-6xl mx-auto px-4 py-6">
           {/* Top Search & Print Toolbar (no duplicate sticky header) */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6 print:hidden">

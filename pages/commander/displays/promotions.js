@@ -294,7 +294,7 @@ export default function PromotionsDisplay() {
 
       <div
         onClick={goFullscreen}
-        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} relative bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col`}
+        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} relative bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
       >
         {/* CLUB BRANDING HEADER */}
         <div style={{

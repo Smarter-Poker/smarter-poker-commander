@@ -1018,7 +1018,7 @@ export default function CloseDay() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Close Day"
           summary="Complete End-Of-Day Readiness Checks, Reconcile Cage Z-Report Cash Variance, And Lock The Business Day With A Manager PIN."

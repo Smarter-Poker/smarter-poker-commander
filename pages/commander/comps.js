@@ -1137,7 +1137,7 @@ export default function CompSystem() {
           description="Club Commander Poker Room Management Tool."
           noindex={true}
         />
-        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
 
           {successOverlay && (
             <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80">
@@ -1284,6 +1284,30 @@ export default function CompSystem() {
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="comp-rate-weekday-multiplier" className="text-xs text-[#BDD0E2] block mb-1">Weekday Multiplier</label>
+                      <input
+                        id="comp-rate-weekday-multiplier"
+                        type="number"
+                        step="0.1"
+                        min="0.5"
+                        value={rateForm.weekday_multiplier}
+                        onChange={e => setRateForm(f => ({ ...f, weekday_multiplier: e.target.value }))}
+                        className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="comp-rate-happy-hour-multiplier" className="text-xs text-[#BDD0E2] block mb-1">Happy Hour Multiplier</label>
+                      <input
+                        id="comp-rate-happy-hour-multiplier"
+                        type="number"
+                        step="0.1"
+                        min="0.5"
+                        value={rateForm.happy_hour_multiplier}
+                        onChange={e => setRateForm(f => ({ ...f, happy_hour_multiplier: e.target.value }))}
+                        className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm font-mono"
+                      />
+                    </div>
                     <div>
                       <label className="text-xs text-[#BDD0E2] block mb-1">Weekend Multiplier</label>
                       <input

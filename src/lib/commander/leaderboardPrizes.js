@@ -62,5 +62,20 @@ export function serializePrizes(prizeRows) {
     });
 }
 
-const leaderboardPrizes = { prizeTextOf, prizesToFormRows, serializePrizes };
+/**
+ * The place line a TV prints for one prize row. A stored row names its place
+ * ("1st Place"), and the TV used to print "Place #" in front of it, so the
+ * ladder read "Place #1st Place". A place that is only a number reads
+ * "Place #2"; a place that is already words is printed once, as typed.
+ */
+export function prizePlaceTitle(place, fallbackPosition) {
+  const raw = place === undefined || place === null ? '' : String(place).trim();
+  const bare = raw.replace(/^#\s*/, '');
+  if (bare && /^[0-9]+$/.test(bare)) return `Place #${bare}`;
+  if (bare) return bare;
+  const n = Number(fallbackPosition);
+  return Number.isFinite(n) && n > 0 ? `Place #${n}` : 'Prize';
+}
+
+const leaderboardPrizes = { prizeTextOf, prizesToFormRows, serializePrizes, prizePlaceTitle };
 export default leaderboardPrizes;

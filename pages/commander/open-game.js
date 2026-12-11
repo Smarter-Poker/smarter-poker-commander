@@ -7,6 +7,7 @@
  * 3. Confirm, optional Must-Move Auto-Link when opening 2nd+ table of same game,
  *    and One-Tap "Open Game & Call Top Players" workflow.
  */
+import { tableUnavailableReason } from '../../src/lib/commander/floorLabels';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -272,12 +273,7 @@ export default function OpenGame() {
     const gamesAt = new Set(activeGames.map(game => game.table_id));
     const reasons = new Map();
     for (const t of allTables) {
-      let reason;
-      if (t.mode === 'tournament' || t.table_purpose === 'tournament' || t.tournament_id) reason = 'Assigned To A Tournament';
-      else if (t.status === 'maintenance') reason = 'Under Maintenance';
-      else if (t.status === 'reserved') reason = 'Reserved';
-      else if (t.current_game_id || gamesAt.has(t.id) || t.status === 'in_use') reason = 'Already In Use';
-      else if (t.status && t.status !== 'available') reason = t.status;
+      const reason = tableUnavailableReason(t, gamesAt);
       if (reason) reasons.set(t.id, reason);
     }
     return reasons;
@@ -496,7 +492,7 @@ export default function OpenGame() {
         description="Open A New Cash Game From Your Venue Catalog And Call Waiting Players."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Open Cash Game"
           summary="Launch A New Cash Table From Your Venue Game Catalog, Link As Must-Move When Opening A Second Table, And Call Top Interest-List Players In One Tap."
@@ -727,11 +723,15 @@ export default function OpenGame() {
                 </div>
               )}
 
-              {unavailableReasons.size > 0 && <details>
-                <summary className="cursor-pointer py-3">Unavailable Tables ({unavailableReasons.size})</summary>
-                <ul>{allTables.filter(t => unavailableReasons.has(t.id)).map(t =>
-                  <li key={t.id} className="py-1">Table {t.table_number || t.number} · {unavailableReasons.get(t.id)}</li>)}</ul>
-              </details>}
+              {unavailableReasons.size > 0 && <section aria-labelledby="open-game-unavailable-heading" className="space-y-2">
+                <h3 id="open-game-unavailable-heading" className="pt-2 text-sm font-semibold text-[#BDD0E2]">Unavailable Tables ({unavailableReasons.size})</h3>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">{allTables.filter(t => unavailableReasons.has(t.id))
+                  .sort((a, b) => (a.table_number || a.number || 0) - (b.table_number || b.number || 0)).map(t =>
+                  <li key={t.id} data-unavailable-table="" className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-[#2A4560] bg-[#0A1829]/60 px-4 py-3">
+                    <span className="shrink-0 text-base font-bold text-[#BDD0E2]">Table {t.table_number || t.number}</span>
+                    <span className="min-w-0 text-right text-xs font-semibold text-[#9FB3C8]">{unavailableReasons.get(t.id)}</span>
+                  </li>)}</ul>
+              </section>}
               {!selectedTable && availableTables.length > 0 && <p className="text-sm">Select A Table To Review The Game.</p>}
               <div className="flex gap-3 pt-2">
                 <button
