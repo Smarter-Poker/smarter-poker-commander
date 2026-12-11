@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { recordTournamentCorrection } from '../../../../../../src/lib/commander/tournamentCorrectionAudit';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
@@ -45,16 +44,12 @@ export default async function handler(req, res) {
     // the printed ticket correction separate and record its actor atomically.
     const correction = { id: randomUUID(), from: original, to: name, at: new Date().toISOString(), by: staff.id };
     const write = db.from('commander_tournament_entries').update({ metadata: {
-      ...entry.metadata, ticket_name: name, last_ticket_correction: correction
+      ...entry.metadata, ticket_name: name, last_ticket_correction: correction,
+      correction_audit: { action: 'ticket_correction', id: correction.id, staff_id: staff.id, staff_name: staff.display_name || staff.name || null }
     } }).eq('id', entryId).eq('tournament_id', id).is('player_id', null);
     const { data: saved, error: saveError } = await matchEntrySnapshot(write, entry).select('id').maybeSingle();
     if (saveError) throw saveError;
     if (!saved) return rejectChangedEntry(res);
-    await recordTournamentCorrection(db, {
-      staff, req, tournamentId: id, entryId, action: 'ticket_correction',
-      changes: { ticket_name: { old: original, new: name } },
-      metadata: { player_name: name, correction_id: correction.id }
-    });
     return res.json({ success: true, data: correction });
   } catch (err) {
     reportApiError(err, req);
