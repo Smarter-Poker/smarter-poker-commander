@@ -24,8 +24,9 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => { throw new Error(
 vi.mock('@supabase/auth-helpers-nextjs', () => ({ createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }) }));
 
 import { staffSecondFactorVerdict, staffSecondFactorStatus, _resetStaffSecondFactorPolicyCacheForTests } from '../../src/lib/commander/auth';
-import { commanderFetch, commanderFetchJSON, _setSecondFactorAskForTests } from '../../src/lib/commander/commanderFetch';
-import { startTotpEnrolment, verifyTotpCode, retryAfterSecondFactor, qrImageSrc } from '../../src/lib/commander/secondFactor';
+import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { _setSecondFactorAskForTests, retryAfterSecondFactor } from '../../src/lib/commander/secondFactorRetry';
+import { startTotpEnrolment, verifyTotpCode, qrImageSrc } from '../../src/lib/commander/secondFactor';
 
 const CASHIER_USER = '33333333-3333-4333-8333-333333333333';
 const jwt = (claims) => {
@@ -145,6 +146,15 @@ describe('a cage write refused for the second factor', () => {
     const refused = new Response(JSON.stringify({ success: false, error: { code: 'SECOND_FACTOR_REQUIRED' }, requiresMfa: true, requiresEnrollment: true }), { status: 403 });
     await retryAfterSecondFactor('/x', {}, refused, { ask, send: vi.fn() });
     expect(ask).toHaveBeenCalledWith(expect.objectContaining({ requiresEnrollment: true }));
+  });
+});
+
+describe('first load', () => {
+  it('commanderFetch loads the retry only on a 403 (no static import of the second-factor modules)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../../src/lib/commander/commanderFetch.js', import.meta.url), 'utf8');
+    expect(src).not.toMatch(/^import[^;]*secondFactor/m);
+    expect(src).toMatch(/await import\('\.\/secondFactorRetry'\)/);
   });
 });
 
