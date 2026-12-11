@@ -11,7 +11,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
-import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
+import { parseBlindStructure, displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 // Shared pool math so the floor console quotes the same prize pool as the
 // payouts screen, the public live page and every bust.
@@ -268,7 +268,8 @@ export default async function handler(req, res) {
       ]);
 
       const { data: tournament, error: tErr } = tournamentRes;
-      if (tErr || !tournament) return res.status(404).json({ success: false, error: 'Tournament Not Found' });
+      if (tErr) return res.status(503).json({ success: false, error: 'Tournament Read Unavailable' });
+      if (!tournament) return res.status(404).json({ success: false, error: 'Tournament Not Found' });
 
       // Venue scope: this payload is the whole floor - every player name,
       // chip count, seat and the alternate queue.
@@ -299,6 +300,7 @@ export default async function handler(req, res) {
         _entriesHaveBountyColumns = true;
       }
 
+      if (entriesResult.error) return res.status(503).json({ success: false, error: 'Tournament Roster Unavailable' });
       const entries = entriesResult.data || [];
       // TWO different questions, two different lists. Conflating them is what
       // made a bagged player vanish from the field.
@@ -345,6 +347,7 @@ export default async function handler(req, res) {
           : Promise.resolve({ data: null })
       ]);
 
+      if (dbTablesRes.error) return res.status(503).json({ success: false, error: 'Table Configuration Unavailable' });
       // Batch fetch profile avatars for linked players
       const avatarMap = {};
       if (profilesRes.data) {
@@ -437,15 +440,9 @@ export default async function handler(req, res) {
         Math.max(collectedPool, tournament.guaranteed_pool || 0);
       const overlayAmount = Math.max(0, (tournament.guaranteed_pool || 0) - collectedPool);
 
-      // Check late registration.
-      // 2026-08-20 fix: this used current_level <= late_registration_levels
-      // while register.js and entries.js close registration when
-      // (current_level + 1) > late_registration_levels. The two disagreed by a
-      // full level, so the console advertised late reg as OPEN for a level in
-      // which the registration endpoints were already rejecting players, and
-      // the cashier only found out when the buy-in bounced.
+      // Use the same playing level as registration, including during breaks.
       const lateRegLevels = tournament.late_registration_levels || 0;
-      const currentLevelNumber = (tournament.current_level || 0) + 1;
+      const currentLevelNumber = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
       const lateRegOpen = tournament.status === 'running' &&
         currentLevelNumber <= lateRegLevels;
 

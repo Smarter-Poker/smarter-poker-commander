@@ -817,10 +817,10 @@ export default function PokerRoomFunctions() {
 
 function StatCard({ value, label, icon: Icon, color }) {
   return (
-    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-2.5 text-center">
+    <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-2.5 text-center">
       <Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />
       <p className="text-lg font-bold text-white">{value}</p>
-      <p className="text-[11px] text-[#BDD0E2] uppercase">{label}</p>
+      <p className="text-lg text-[#BDD0E2] uppercase">{label}</p>
     </div>
   );
 }

@@ -477,9 +477,9 @@ export default function EnterpriseGroupDashboardPanel({
 
 function KpiCard({ label, value, icon: Icon, accent }) {
   return (
-    <div className="rounded-xl bg-[#0A1829] border border-[#445E77] p-3.5">
-      <div className="flex items-center justify-between gap-2 mb-1.5">
-        <span className="text-xs font-semibold text-[#BDD0E2] truncate">{label}</span>
+    <div className="cmd-metric-card rounded-xl bg-[#0A1829] border border-[#445E77] p-3.5">
+      <div className="flex items-center justify-center gap-2 mb-1.5">
+        <span className="text-xl font-semibold text-[#BDD0E2]">{label}</span>
         <Icon className="w-4 h-4 shrink-0" style={{ color: accent }} />
       </div>
       <p className="text-xl font-bold text-[#F2F7FF] truncate">{value}</p>

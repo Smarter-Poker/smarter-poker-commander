@@ -80,7 +80,7 @@ beforeEach(() => {
     commander_notifications: [],
     commander_print_jobs: [],
   });
-  db.rpcHandlers.commander_clock_write = () => ({ data: db.tables.commander_tournaments[0], error: null });
+  db.rpcHandlers.commander_record_clock_correction = () => ({ data: db.tables.commander_tournaments[0], error: null });
 });
 
 const T = { id: 't-1' };

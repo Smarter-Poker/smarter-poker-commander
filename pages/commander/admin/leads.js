@@ -342,29 +342,29 @@ export default function LeadManagementPage() {
 
           {/* Global Unfiltered Stats Overview */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-6">
-            <div className="cmd-panel p-4">
+            <div className="cmd-panel cmd-metric-card p-4">
               <div className="text-2xl font-bold text-white">{totalLeads}</div>
-              <div className="text-sm text-[#BDD0E2]">Total Leads</div>
+              <div className="text-2xl text-[#BDD0E2]">Total Leads</div>
             </div>
-            <div className="cmd-panel p-4">
+            <div className="cmd-panel cmd-metric-card p-4">
               <div className="text-2xl font-bold text-blue-400">{stats.new || 0}</div>
-              <div className="text-sm text-[#BDD0E2]">New</div>
+              <div className="text-2xl text-[#BDD0E2]">New</div>
             </div>
-            <div className="cmd-panel p-4">
+            <div className="cmd-panel cmd-metric-card p-4">
               <div className="text-2xl font-bold text-cyan-400">{stats.demo_scheduled || 0}</div>
-              <div className="text-sm text-[#BDD0E2]">Demos Scheduled</div>
+              <div className="text-2xl text-[#BDD0E2]">Demos Scheduled</div>
             </div>
-            <div className="cmd-panel p-4">
+            <div className="cmd-panel cmd-metric-card p-4">
               <div className="text-2xl font-bold text-cyan-300">{stats.signed || 0}</div>
-              <div className="text-sm text-[#BDD0E2]">Signed</div>
+              <div className="text-2xl text-[#BDD0E2]">Signed</div>
             </div>
-            <div className="cmd-panel p-4">
+            <div className="cmd-panel cmd-metric-card p-4">
               <div className="text-2xl font-bold text-emerald-400">{stats.live || 0}</div>
-              <div className="text-sm text-[#BDD0E2]">Live</div>
+              <div className="text-2xl text-[#BDD0E2]">Live</div>
             </div>
-            <div className="cmd-panel p-4">
+            <div className="cmd-panel cmd-metric-card p-4">
               <div className="text-2xl font-bold text-[#86DAFF]">{conversionRate.toFixed(1)}%</div>
-              <div className="text-sm text-[#BDD0E2]">Conversion</div>
+              <div className="text-2xl text-[#BDD0E2]">Conversion</div>
             </div>
           </div>
 

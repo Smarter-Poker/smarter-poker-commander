@@ -1,3 +1,4 @@
+import { readWaitlistPages } from '../../../src/lib/commander/readWaitlistPages';
 /**
  * Waitlist Metrics Report API
  * GET /api/commander/reports/waitlist-metrics?venue_id=X&range=today|week|month|quarter|custom&start=&end=
@@ -73,26 +74,22 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Waitlist Metrics')) return;
 
+    if (range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd) || customStart > customEnd)) {
+      return res.status(400).json({ success: false, error: 'Enter A Valid Start And End Date' });
+    }
+
     const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
     const { start, end } = getDateRange(range, customStart, customEnd, timeZone);
 
-    // Real columns on commander_waitlist: player_phone, last_called_at, seated_at, signup_method, pass_count
+    const withinRange = (table, columns) => readWaitlistPages(() => getSupabase()
+      .from(table)
+      .select(columns)
+      .eq('venue_id', venueId)
+      .gte('created_at', start)
+      .lt('created_at', end), 500);
     const [entriesRes, historyRes] = await Promise.all([
-      getSupabase()
-        .from('commander_waitlist')
-        .select('id, player_name, game_type, stakes, status, position, created_at, last_called_at, seated_at, player_phone, signup_method, pass_count')
-        .eq('venue_id', venueId)
-        .gte('created_at', start)
-        .lte('created_at', end)
-        .order('created_at', { ascending: false })
-        .limit(5000),
-      getSupabase()
-        .from('commander_waitlist_history')
-        .select('id, game_type, stakes, wait_time_minutes, was_seated, signup_method, created_at')
-        .eq('venue_id', venueId)
-        .gte('created_at', start)
-        .lte('created_at', end)
-        .limit(5000),
+      withinRange('commander_waitlist', 'id, game_type, stakes, status, created_at, last_called_at, seated_at, player_phone, signup_method, pass_count'),
+      withinRange('commander_waitlist_history', 'id, was_seated'),
     ]);
 
     if (entriesRes.error) {
@@ -135,8 +132,9 @@ export default async function handler(req, res) {
     const avgWaitMinutes = sortedWaits.length > 0
       ? Math.round(sortedWaits.reduce((a, b) => a + b, 0) / sortedWaits.length)
       : 0;
+    const medianIndex = (sortedWaits.length - 1) / 2;
     const medianWait = sortedWaits.length > 0
-      ? Math.round(sortedWaits[Math.floor(sortedWaits.length / 2)])
+      ? Math.round((sortedWaits[Math.floor(medianIndex)] + sortedWaits[Math.ceil(medianIndex)]) / 2)
       : 0;
     const maxWait = sortedWaits.length > 0 ? Math.round(safeMax(sortedWaits)) : 0;
 

@@ -14,6 +14,7 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../src/lib/commander/clubC
  * - Print New Member Card (strictly encodes qr_code || member_number, never UUID)
  * - Atomic PIN-gated Void / Refund via ConfirmDialog
  */
+import { cashierSnapshotKey } from '../../src/lib/commander/cashierMirror';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -32,11 +33,9 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { supabase } from '../../src/lib/supabase';
 import useDebounce from '../../src/hooks/useDebounce';
-import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { resilientWrite, createIdempotencyKey } from '../../src/lib/commander/resilientWrite';
-import { browserTimeZone, businessDateKey } from '../../src/lib/commander/businessDate';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 
 const loadCashierUtils = () => import('../../src/components/commander/cashier/cashierUtils');
@@ -131,7 +130,6 @@ function buildStaffOverrideHeaders(staff) {
 export default function Cashier() {
   const club = useConfirmationClub();
   const router = useRouter();
-  const venueTimeZone = useVenueTimeZone();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-cashier'); }, []);
@@ -253,19 +251,21 @@ export default function Cashier() {
   }, [venueId]);
 
   const emitCustomerDisplay = useCallback((snapshot) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !venueId) return;
+    const venueKey = String(venueId);
     const payload = snapshot?.clear
-      ? { clear: true, status: 'idle' }
-      : { venueName, ...snapshot };
+      ? { clear: true, status: 'idle', venueId: venueKey }
+      : { venueName, ...snapshot, venueId: venueKey };
     try {
-      if (payload.clear) window.localStorage.removeItem('commander_cashier_customer_snapshot');
-      else window.localStorage.setItem('commander_cashier_customer_snapshot', JSON.stringify(payload));
+      const storageKey = cashierSnapshotKey(venueKey);
+      if (payload.clear) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, JSON.stringify(payload));
     } catch { /* ignore storage errors */ }
     try { mirrorBcRef.current?.postMessage(payload); } catch { /* ignore */ }
     try {
       mirrorRtRef.current?.send({ type: 'broadcast', event: 'cashier_snapshot', payload });
     } catch { /* ignore */ }
-  }, [venueName]);
+  }, [venueName, venueId]);
 
   useEffect(() => {
     if (!showBuyIn) return;
@@ -366,10 +366,8 @@ export default function Cashier() {
     if (!venueId) return;
     setRefreshing(true);
     try {
-      const today = businessDateKey(new Date(), venueTimeZone || browserTimeZone());
-      setBusinessDate(today);
       const txRes = await commanderFetch(
-        `/api/commander/cashier?venue_id=${venueId}&date=${today}&limit=200`,
+        `/api/commander/cashier?venue_id=${venueId}&date=today&limit=200`,
         {}
       );
       const txJson = await readJson(txRes);
@@ -378,6 +376,8 @@ export default function Cashier() {
         return;
       }
 
+      const today = txJson.business_date;
+      setBusinessDate(today || '');
       setLoadError(null);
       setTransactions(asArray(txJson?.data));
       setSummary(asObject(txJson?.summary));
@@ -434,7 +434,7 @@ export default function Cashier() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [venueId, venueTimeZone]);
+  }, [venueId]);
 
   // Independent pricing loader with retry (C-P0-4: never silently default time rate to $0 / Free)
   const loadPricing = useCallback(async () => {

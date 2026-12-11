@@ -510,8 +510,8 @@ function QuickStat({ label, value, sub, delta, icon: Icon }) {
   const isUp = delta > 0;
   const isDown = delta < 0;
   return (
-    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3.5">
-      <div className="flex items-center justify-between mb-1.5">
+    <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-3.5">
+      <div className="flex items-center justify-center gap-2 mb-1.5">
         <Icon className="w-4 h-4 text-[#86DAFF]" />
         <span
           className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-semibold ${
@@ -528,7 +528,7 @@ function QuickStat({ label, value, sub, delta, icon: Icon }) {
         </span>
       </div>
       <p className="text-xl font-bold text-white truncate">{value}</p>
-      <p className="text-xs text-[#BDD0E2] font-medium mt-0.5">{label}</p>
+      <p className="text-xl text-[#BDD0E2] font-medium mt-0.5">{label}</p>
       {sub && <p className="text-xs text-[#93A9C0] truncate mt-0.5">{sub}</p>}
     </div>
   );

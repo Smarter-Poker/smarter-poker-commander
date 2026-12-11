@@ -330,6 +330,9 @@ export default function TournamentSettings() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [activeTab, setActiveTab] = useState('structure');
+  useEffect(() => {
+    if (router.isReady) setActiveTab(['config', 'payouts'].includes(router.query.tab) ? router.query.tab : 'structure');
+  }, [id, router.isReady, router.query.tab]);
 
   // Config
   const [name, setName] = useState('');
@@ -1484,8 +1487,8 @@ export default function TournamentSettings() {
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
                 </div>
                 <div>
-                  <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Late Reg (Levels)</label>
-                  <input type="number" min="0" value={lateRegLevels} onChange={e => setLateRegLevels(parseInt(e.target.value, 10) || 0)}
+                  <label htmlFor="registration-cutoff" className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Registration Cutoff (Levels)</label>
+                  <input id="registration-cutoff" type="number" min="0" value={lateRegLevels} onChange={e => setLateRegLevels(parseInt(e.target.value, 10) || 0)}
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
                 </div>
               </div>

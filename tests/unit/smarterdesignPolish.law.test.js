@@ -107,3 +107,22 @@ describe('dense pages have readable text', () => {
     expect(read('pages/commander/incidents.js')).toMatch(/fontSize: 14, color: '#F2F7FF', lineHeight: 1\.5, whiteSpace: 'pre-wrap' \}\}>\{incident\.description\}/);
   });
 });
+
+describe('Commander summary tiles', () => {
+  it('matches each Leads caption to its number’s font size', () => {
+    const cards = read('pages/commander/admin/leads.js').split('className="cmd-panel cmd-metric-card p-4">').slice(1);
+    expect(cards).toHaveLength(6);
+    for (const card of cards) {
+      const sizes = [...card.matchAll(/<div className="(text-[^ ]+)/g)].slice(0, 2);
+      expect(sizes.map(match => match[1])).toEqual(['text-2xl', 'text-2xl']);
+    }
+  });
+
+  it('centers the value and caption together on both axes in all six Leads cards', () => {
+    const rule = read('styles/commander-smarterdesign.css').match(/\.cmd-sd \.cmd-metric-card\s*\{([^}]+)\}/)?.[1];
+    for (const declaration of ['display: flex', 'flex-direction: column', 'justify-content: center', 'text-align: center']) {
+      expect(rule).toContain(declaration);
+    }
+    expect(read('pages/commander/admin/leads.js').match(/className="[^"]*cmd-metric-card[^"]*"/g)).toHaveLength(6);
+  });
+});

@@ -269,6 +269,18 @@ async function handleGet(req, res, staff) {
 
     const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 100, 1), 500);
 
+    let dayKey = null;
+    let day = null;
+    if (date !== undefined) {
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const dateValue = typeof date === 'string' ? date.trim() : '';
+      if (dateValue === 'today') dayKey = businessDateKey(new Date(), timeZone, rolloverHour);
+      else if (isDateKey(dateValue)) dayKey = dateValue;
+      else if (dateValue) dayKey = businessDateKey(new Date(dateValue), timeZone, rolloverHour);
+      day = dayKey ? businessDayRange(dayKey, timeZone, rolloverHour) : null;
+      if (!day) return res.status(400).json({ success: false, error: 'Invalid Business Date' });
+    }
+
     // Fetch full matching window (up to 5000 rows) BEFORE applying page limit so
     // daily drawer reconciliation summary and chip_fill/table_credit type filters are never truncated.
     let query = getSupabase()
@@ -284,13 +296,7 @@ async function handleGet(req, res, staff) {
       query = query.eq('type', type);
     }
     if (player_name) query = query.eq('player_name', player_name);
-    if (date) {
-      // `date` is a venue business day: the room’s configured rollover to its next rollover.
-      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
-      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone, rolloverHour);
-      const day = dayKey ? businessDayRange(dayKey, timeZone, rolloverHour) : null;
-      if (day) query = query.gte('created_at', day.start).lt('created_at', day.end);
-    }
+    if (day) query = query.gte('created_at', day.start).lt('created_at', day.end);
 
     const { data, error } = await query;
     if (error) throw error;
@@ -305,9 +311,7 @@ async function handleGet(req, res, staff) {
 
     // The opening bank recorded at Open Day for the day being reconciled, so the
     // drawer bar starts from it instead of $0 (QA 2026-12-07).
-    if (date) {
-      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
-      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone, rolloverHour);
+    if (dayKey) {
       const { data: settingsRow, error: settingsErr } = await getSupabase()
         .from('commander_venue_settings')
         .select('desk_customization')
@@ -323,6 +327,7 @@ async function handleGet(req, res, staff) {
       success: true,
       data: transactions,
       total_count: allTransactions.length,
+      business_date: dayKey,
       summary,
     });
   } catch (err) {

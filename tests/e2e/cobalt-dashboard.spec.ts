@@ -1487,3 +1487,43 @@ test('cashier full-screen forms carry the satin surface on phone and desktop', a
     await expect(sheet).toHaveCSS('box-shadow', /inset/);
   }
 });
+
+test('cashier uses the venue business date returned by the ledger for compliance', async ({ page, dashboard }) => {
+  const day = '2026-12-01';
+  const ledgerDates: (string | null)[] = [];
+  const complianceDates: (string | null)[] = [];
+  await page.route(/\/api\/commander\/cashier\?/, route => {
+    ledgerDates.push(new URL(route.request().url()).searchParams.get('date'));
+    return route.fulfill({ json: { success: true, business_date: day, summary: {}, data: [] } });
+  });
+  await page.route(/\/api\/commander\/cashier\/title31\?/, route => {
+    complianceDates.push(new URL(route.request().url()).searchParams.get('date'));
+    return route.fulfill({ json: { success: true, data: { ctr_count: 0, mtl_count: 0 } } });
+  });
+  await dashboard.open();
+  ledgerDates.length = 0;
+  await page.goto('/commander/cashier');
+  await expect.poll(() => ledgerDates).toContain('today');
+  await expect.poll(() => complianceDates).toContain(day);
+});
+
+test('cashier customer display ignores snapshots and clears from other clubs', async ({ page, dashboard }) => {
+  await dashboard.open();
+  await page.goto('/commander/displays/cashier-customer?venue_id=990001');
+  await expect(page.getByText('Welcome To The Poker Cage')).toBeVisible();
+  async function broadcast(snapshot: object) {
+    await page.evaluate(payload => {
+      const channel = new BroadcastChannel('commander_cashier_customer_display');
+      channel.postMessage(payload);
+      channel.close();
+    }, snapshot);
+  }
+  await broadcast({ venueId: '990001', title: 'This Club Cage Receipt' });
+  await expect(page.getByText('This Club Cage Receipt')).toBeVisible();
+  await broadcast({ venueId: '990002', title: 'Other Club Cage Receipt' });
+  await broadcast({ venueId: '990002', clear: true });
+  await expect(page.getByText('This Club Cage Receipt')).toBeVisible();
+  await expect(page.getByText('Other Club Cage Receipt')).toHaveCount(0);
+  await broadcast({ venueId: '990001', clear: true });
+  await expect(page.getByText('Welcome To The Poker Cage')).toBeVisible();
+});

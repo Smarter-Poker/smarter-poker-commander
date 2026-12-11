@@ -1,3 +1,4 @@
+import { liveWaitlistPosition } from '../../../src/lib/commander/activeDeskWaitlist';
 import { venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { deadlineElapsed } from '../../../src/lib/commander/waitlistDeadline';
@@ -19,10 +20,6 @@ function getSupabase() {
         _supabase = createClient(url, key);
     }
     return _supabase;
-}
-
-function normalizeStakes(stakes) {
-  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
 }
 
 export default async function handler(req, res) {
@@ -100,21 +97,7 @@ export default async function handler(req, res) {
       const activeEntries = (entries || []).filter(entry => !deadlineElapsed(entry));
       await Promise.all(activeEntries.filter(entry => entry.status === 'waiting').map(async (entry) => {
         try {
-          const { data: aheadRows, error: posErr } = await getSupabase()
-            .from('commander_waitlist')
-            .select('id, stakes, status, position, created_at, hold_expires_at')
-            .eq('venue_id', entry.venue_id)
-            .ilike('game_type', entry.game_type || '')
-            .eq('status', 'waiting')
-            .order('position', { ascending: true }).order('created_at', { ascending: true });
-          if (posErr) {
-            console.warn('[App] Waitlist live position warning:', posErr?.message || posErr);
-            return;
-          }
-          const targetStakes = normalizeStakes(entry.stakes);
-          const queue = (aheadRows || []).filter(r => !deadlineElapsed(r) && normalizeStakes(r.stakes) === targetStakes);
-          const index = queue.findIndex(r => r.id === entry.id);
-          if (index >= 0) livePositions[entry.id] = index + 1;
+          livePositions[entry.id] = await liveWaitlistPosition(getSupabase(), entry);
         } catch (posErr) { console.warn('[App] Handled exception:', posErr?.message || posErr); }
       }));
 

@@ -28,6 +28,7 @@ import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiSha
 import { playSoundPack } from '../../../../src/lib/commander/soundEngine';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import { loadDisplayPrefs, saveDisplayPrefs, buildDisplayContainerStyle } from '../../../../src/lib/commander/displayPrefs';
+import { confirmedClock } from '../../../../src/lib/commander/clockScreenStatus';
 import { announceBlindLevelChange } from '../../../../src/lib/commander/offlineBlindAudio';
 import DisplayAccessibilityBar from '../../../../src/components/commander/displays/DisplayAccessibilityBar';
 
@@ -251,6 +252,15 @@ export default function ClockDisplay() {
   const presetQueryParam = typeof router.query.preset === 'string' ? router.query.preset : null;
 
   const [data, setData] = useState(null);
+  const [confirmed, setConfirmed] = useState(null);
+  const lastConfirmed = confirmed?.eventId === id ? confirmed : null;
+  const rememberClock = useCallback((payload, receivedAt) => {
+    const saved = confirmedClock(payload, id, receivedAt);
+    if (!saved || previewParam) return;
+    setConfirmed(saved);
+    try { sessionStorage.setItem('commander_last_confirmed_clock', JSON.stringify(saved)); }
+    catch { /* The in-memory snapshot still works with storage disabled. */ }
+  }, [id, previewParam]);
   const [loadError, setLoadError] = useState(null);
   const [seconds, setSeconds] = useState(null);
   const [showControls, setShowControls] = useState(false);
@@ -584,7 +594,7 @@ export default function ClockDisplay() {
 
       if (signal?.aborted || readNumber < appliedRead.current) return;
       appliedRead.current = readNumber;
-      if (!payload) {
+      if (!payload || payload.tournament?.id !== id || !payload.clock?.clock_state) {
         const errMsg = typeof json?.error === 'string'
           ? json.error
           : (json?.error?.message || `Unable To Load Tournament Clock (${res.status})`);
@@ -592,6 +602,7 @@ export default function ClockDisplay() {
         return;
       }
 
+      rememberClock(payload, reqEndMs);
       setData(payload);
       setLoadError(null);
 
@@ -719,25 +730,35 @@ export default function ClockDisplay() {
       }
     } catch (err) {
       if (!signal?.aborted && readNumber >= appliedRead.current && err.name !== 'AbortError') {
+        appliedRead.current = readNumber;
         console.warn(err);
         setLoadError('Connection Error Loading Tournament Clock.');
       }
     }
-  }, [id, rehearsalScene, presetQueryParam, fetchPreset, playAlert]);
+  }, [id, rehearsalScene, presetQueryParam, fetchPreset, playAlert, rememberClock]);
 
   // Initial fetch
   useEffect(() => {
     if (!router.isReady || !id) return;
     const controller = new AbortController();
+    if (!previewParam) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem('commander_last_confirmed_clock'));
+        if (saved?.eventId === id && Number.isFinite(saved.confirmedAt) && Number.isFinite(saved.seconds)) setConfirmed(saved);
+      } catch { /* No usable saved clock. */ }
+    }
     fetchData(controller.signal);
-    const disconnected = () => setLoadError('Clock Connection Lost.');
+    const disconnected = () => {
+      appliedRead.current = ++nextRead.current;
+      setLoadError('Clock Connection Lost.');
+    };
     window.addEventListener('offline', disconnected);
     return () => {
       controller.abort();
       appliedRead.current = ++nextRead.current;
       window.removeEventListener('offline', disconnected);
     };
-  }, [router.isReady, id, fetchData]);
+  }, [router.isReady, id, previewParam, fetchData]);
 
   // Instant Real-Time Synchronization + adaptive fallback poll
   useCommanderSync(rehearsalScene ? null : venueId, () => { if (!rehearsalScene) fetchData(); }, {
@@ -750,7 +771,7 @@ export default function ClockDisplay() {
     if (timerRef.current) clearInterval(timerRef.current);
     const status = data?.clock?.clock_state?.status;
     isRunningRef.current = status === 'running';
-    if (status === 'running') {
+    if (!loadError && status === 'running') {
       timerRef.current = setInterval(() => {
         if (!isRunningRef.current) return;
         const anchor = clockAnchorRef.current;
@@ -763,7 +784,7 @@ export default function ClockDisplay() {
       }, 250);
     }
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, [data?.clock?.clock_state?.status]);
+  }, [data?.clock?.clock_state?.status, loadError]);
 
   // Auto-advance level when timer hits 0 (suppressed in ?preview=1 iframe mode or public read-only TV mode)
   useEffect(() => {
@@ -847,6 +868,7 @@ export default function ClockDisplay() {
         const refreshEndMs = Date.now();
         if (json2?.success) {
           const payload2 = apiData(json2);
+          rememberClock(payload2, refreshEndMs);
           setData(payload2);
           const clock2 = asObject(payload2.clock);
           const cs = asObject(clock2.clock_state);
@@ -903,7 +925,7 @@ export default function ClockDisplay() {
     if (!previewParam) document.documentElement.requestFullscreen?.();
   };
 
-  if (!data && loadError) {
+  if (loadError && (!data || data.tournament?.id !== id)) {
     return (
       <>
         <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
@@ -911,9 +933,16 @@ export default function ClockDisplay() {
           <div style={{ textAlign: 'center', maxWidth: 480, padding: 32, background: '#0A1829', border: '2px solid #445E77', borderRadius: 16 }}>
             <p style={{ color: '#EF4444', fontSize: 22, fontWeight: 700, marginBottom: 12 }}>Clock Display Unavailable</p>
             <p style={{ color: '#BDD0E2', fontSize: 16, marginBottom: 24 }}>{loadError}</p>
+            {lastConfirmed && !previewParam && (
+              <div role="status">
+                <p>{lastConfirmed.name} · Last Confirmed {new Date(lastConfirmed.confirmedAt).toLocaleString()}</p>
+                <p role="timer" aria-label="Last Confirmed Countdown">{formatClock(lastConfirmed.seconds)}</p>
+                {lastConfirmed.status && <p>{lastConfirmed.status}</p>}
+              </div>
+            )}
             <button
               type="button"
-              onClick={() => { setLoadError(null); fetchData(); }}
+              onClick={() => fetchData()}
               style={{
                 padding: '12px 28px',
                 borderRadius: 10,
@@ -933,7 +962,7 @@ export default function ClockDisplay() {
     );
   }
 
-  if (!data) {
+  if (!data || data.tournament?.id !== id) {
     return (
       <>
         <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
@@ -1018,7 +1047,8 @@ export default function ClockDisplay() {
   const manualBreakSeconds = Number.isFinite(manualBreakEndsMs) && effectiveNowMs
     ? Math.max(0, Math.floor((manualBreakEndsMs - effectiveNowMs) / 1000))
     : null;
-  const displaySeconds = manualBreakSeconds ?? seconds ?? clockState.remaining_seconds ?? 0;
+  const liveSeconds = manualBreakSeconds ?? seconds ?? clockState.remaining_seconds ?? 0;
+  const displaySeconds = loadError && lastConfirmed ? lastConfirmed.seconds : liveSeconds;
   const isH4H = Boolean(alerts.hand_for_hand) || t.status === 'hand_for_hand';
   const blindStructure = parseBlinds(t.blind_structure);
   const currentLevelIdx = clock.current_level || 0;
@@ -1127,7 +1157,7 @@ export default function ClockDisplay() {
         }}
         onClick={goFullscreen}
       >
-        {loadError && <div role="status" style={{ position: 'absolute', top: 8, right: 8, zIndex: 5, background: '#071220', padding: 8, color: '#fff' }}>Connection Interrupted · Last Known Clock</div>}
+        {loadError && <div role="status" style={{ position: 'absolute', top: 8, right: 8, zIndex: 5, background: '#071220', padding: 8, color: '#fff' }}>Connection Interrupted{lastConfirmed && <> · Last Confirmed {new Date(lastConfirmed.confirmedAt).toLocaleString()}</>}</div>}
         {/* ===== CLOCK ACTION ERROR NOTICE ===== */}
         {actionError && (
           <div

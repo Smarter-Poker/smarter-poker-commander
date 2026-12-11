@@ -216,6 +216,7 @@ export default function TDControlCenter() {
   const router = useRouter();
   const { tournamentId } = router.query;
   const [floor, setFloor] = useState(null);
+  const [floorConfirmedAt, setFloorConfirmedAt] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [messageModal, setMessageModal] = useState(false);
@@ -299,6 +300,7 @@ export default function TDControlCenter() {
 
       if (next) {
         setFloor(next);
+        setFloorConfirmedAt(Date.now());
         setError(null);
         const cs = next.clock?.clock_state;
         const cData = clockJson?.success ? apiData(clockJson) : null;
@@ -973,6 +975,29 @@ export default function TDControlCenter() {
             </div>
           </div>
         </div>
+
+        <details className="mx-4 mt-3 rounded-xl border border-[#445E77] bg-[#0A1829]">
+          <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold">Shift Handoff</summary>
+          <div className="space-y-3 px-4 pb-4">
+            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+              <div><dt className="text-[#BDD0E2]">Event</dt><dd className="break-words">{tournament.name}</dd></div>
+              <div><dt className="text-[#BDD0E2]">Day And Flight</dt><dd>Day {tournament.current_day || 1}{tournament.flight_label ? ` · ${tournament.flight_label}` : ''}</dd></div>
+              <div><dt className="text-[#BDD0E2]">Level</dt><dd>{clock?.clock_state?.status === 'not_started' ? 'Awaiting Start' : (currentBlindRow?.is_break || alerts.on_break ? 'Break' : `Level ${displayLevel}`)}</dd></div>
+              <div><dt className="text-[#BDD0E2]">Registration</dt><dd>{stats.late_reg_open ? `Open · ${stats.levels_until_late_reg_closes ?? 0} Levels Remaining` : ['registration', 'registering'].includes(tournament.status) ? 'Open' : 'Closed'}</dd></div>
+            </dl>
+            <div>
+              <p className="text-sm font-semibold">Floor Issues</p>
+              <ul className="mt-1 space-y-1 text-sm text-[#BDD0E2]">
+                {alerts.seat_conflicts.length > 0 && <li><button className="min-h-11 underline" onClick={() => navigateTo('tables')}>{alerts.seat_conflicts.length} Seat {alerts.seat_conflicts.length === 1 ? 'conflict' : 'conflicts'}</button></li>}
+                {alerts.imbalanced && <li>Tables Are Imbalanced</li>}
+                {stats.players_alternate > 0 && <li>{stats.players_alternate} Waiting In Alternates</li>}
+                {h4hActive && !h4hAllComplete && <li>Hand-For-Hand Is Waiting For {Math.max(0, h4hTotalTables - h4hCompletedCount)} Tables</li>}
+                {!alerts.seat_conflicts.length && !alerts.imbalanced && !stats.players_alternate && (!h4hActive || h4hAllComplete) && <li>No Active Floor Alerts</li>}
+              </ul>
+            </div>
+            {floorConfirmedAt && <p className="text-xs text-[#BDD0E2]">Last Confirmed <time dateTime={new Date(floorConfirmedAt).toISOString()}>{new Date(floorConfirmedAt).toLocaleTimeString()}</time></p>}
+          </div>
+        </details>
 
         {/* ===== ACTIVE FLOOR-WIDE ANNOUNCEMENT BANNER ===== */}
         {clock?.clock_state?.current_message?.text && (
@@ -2030,10 +2055,10 @@ export default function TDControlCenter() {
 
 function StatCard({ icon: Icon, label, value, color }) {
   return (
-    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 flex flex-col items-center">
+    <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-3 flex flex-col items-center">
       <Icon className="w-4 h-4 mb-1" style={{ color }} />
       <span className="text-lg font-bold text-white">{value}</span>
-      <span className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">{label}</span>
+      <span className="text-lg text-[#BDD0E2] uppercase tracking-wider">{label}</span>
     </div>
   );
 }

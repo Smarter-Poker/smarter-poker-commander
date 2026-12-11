@@ -179,6 +179,15 @@ body.cmd-sd {
   background-color: var(--sd-surface);
   background-image: var(--sd-navy);
 }
+/* Keep the value and caption together in the middle of a summary tile. */
+.cmd-sd .cmd-metric-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* A surface inside a surface: hairline only (one frame per surface). */
 .cmd-sd :is(.bg-\[\#0A1829\], .cmd-card) :is(.bg-\[\#0A1829\], .cmd-card):is(.border, .border-2, [class*="rounded"]) {
   border-image: none;

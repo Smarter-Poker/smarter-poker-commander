@@ -62,3 +62,27 @@ it('uses the selected event’s stored levels and reports a missing scheduled br
   expect(clockRehearsal(event,'level',42).clock.clock_state.remaining_seconds).toBe(600);
   expect(clockRehearsal(event,'break',42)).toBeNull();
 });
+
+it('separates offline TVs, stale or missing reports, and a fresh report for the wrong screen', async () => {
+  const { clockScreenStatus } = await import('../../src/lib/commander/clockScreenStatus');
+  const now = Date.parse('2026-12-10T21:30:00Z');
+  const stamp = new Date(now).toISOString();
+  const device = { is_online: true, last_heartbeat: stamp, clock_tournament_id: local, reported_tournament_id: local, reported_screen: 'clock', reported_at: stamp };
+  const read = patch => clockScreenStatus({ ...device, ...patch }, now);
+  expect(read({})).toBe('Showing Assigned Event');
+  expect(read({ last_heartbeat: new Date(now-120000).toISOString() })).toBe('Screen Offline');
+  expect(read({ reported_at: new Date(now-120000).toISOString() })).toBe('Screen Report Is Stale');
+  expect(read({ reported_at: null })).toBe('Awaiting First Screen Report');
+  expect(read({ reported_screen: 'waitlist' })).toBe('TV Is Showing Another Screen');
+  expect(read({ reported_tournament_id: foreign })).toBe('TV Is Showing A Different Event');
+  expect(read({ reported_tournament_id: null })).toBe('TV Has Not Confirmed Its Event');
+});
+
+it('preserves the confirmed time of a manual break and excludes private clock payload fields', async () => {
+  const { confirmedClock } = await import('../../src/lib/commander/clockScreenStatus');
+  const serverNow = Date.parse('2026-12-10T21:30:00Z');
+  const payload = { tournament:{ id:local,name:'Final',settings:{} },clock:{clock_state:{remaining_seconds:28,status:'paused'}},
+    server_now_ms:serverNow,alerts:{on_break:true,break_ends_at:new Date(serverNow + 58000).toISOString()},stats:{players:['Private']} };
+  expect(confirmedClock(payload, local, serverNow+800)).toEqual({eventId:local,name:'Final',confirmedAt:serverNow,seconds:58,status:'Break'});
+  expect(confirmedClock(payload, foreign, serverNow)).toBeNull();
+});

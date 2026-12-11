@@ -84,6 +84,7 @@ for (const viewport of [{width:393,height:430},{width:768,height:620}]) {
     await expect(page.getByText('Table 1, Seat 4 → Table 2, Seat 3')).toBeVisible();
     await page.getByRole('button',{name:'Confirm Move'}).click();
     await expect.poll(()=>[entry.table_number,entry.seat_number]).toEqual([2,3]);
+    await expect(page.getByText(/Sam Floor: Table 1, Seat 4 → Table 2, Seat 3/)).toBeVisible();
     await page.reload();
     await page.getByRole('button',{name:/Sam Floor/}).click();
     await expect(page.getByText(/Table 2 Seat 3/).last()).toBeVisible();
@@ -146,4 +147,76 @@ test('a lost registration response reuses the ticket after reload', async ({page
   await expect(page.getByText(/Review The Player Roster And Cage Payment/)).toBeVisible();
   expect(state.submissions).toHaveLength(2);
   expect(new Set(state.submissions).size).toBe(1);
+});
+
+test('an interrupted move is reconciled without replay and stale seating survives reload', async ({page,context,baseURL}) => {
+  const state = await room(context,baseURL);
+  await page.setViewportSize({width:768,height:620});
+  await page.goto(`${base}/players`);
+  const player = page.getByRole('button',{name:/Sam Flooor/});
+  await player.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog',{name:'Player Actions'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(player).toBeFocused();
+  await player.click();
+  await page.getByRole('button',{name:'Move Player'}).click();
+  await page.getByRole('button',{name:/T2 \(/}).click();
+  await page.getByRole('button',{name:'3 Open'}).click();
+  let writes = 0;
+  await page.route('**/move-player', async route => {
+    writes++;
+    state.entry.table_number = 2;
+    state.entry.seat_number = 3;
+    await route.abort('connectionreset');
+  });
+  await page.getByRole('button',{name:'Confirm Move'}).click();
+  await expect(page.getByRole('status').filter({hasText:'move-player · Ticket AABBEE11'})).toBeVisible();
+  await page.route('**/floor-view?**', route => route.fulfill({status:503,json:{error:'Offline'}}));
+  await page.reload();
+  await expect(page.getByText('Seat 4 · Sam Flooor', {exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Confirm Move'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Refresh Seating'}).click();
+  await expect(page.getByRole('button',{name:'I Reviewed The Current Record'})).toHaveCount(0);
+  await page.unroute('**/floor-view?**');
+  await page.getByRole('button',{name:'Refresh Seating'}).click();
+  await expect(page.getByText('Seat 3 · Sam Flooor', {exact:false})).toBeVisible();
+  await page.getByRole('button',{name:'I Reviewed The Current Record'}).click();
+  await expect(player).toBeVisible();
+  expect(writes).toBe(1);
+});
+
+test('a failed map refresh shows read-only seating and clears it when venue access is denied', async ({page,context,baseURL}) => {
+  await room(context,baseURL);
+  await page.goto(`${base}/tables`);
+  const refresh = page.getByRole('button',{name:'Refresh',exact:true});
+  await expect(refresh).toBeVisible();
+  let status = 503;
+  await page.route('**/floor-view?**', route => route.fulfill({status,json:{success:false,error:'Unavailable'}}));
+  await refresh.click();
+  await expect(page.getByText('Seat 4 · Sam Flooor',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Flights & Satellites'})).toHaveCount(0);
+  status = 403;
+  await page.getByRole('button',{name:'Refresh Seating'}).click();
+  await expect(page.getByText('Seat 4 · Sam Flooor',{exact:false})).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem('commander_director_seating'))).toBeNull();
+});
+
+test('roster continuation reads only entries and retains the full floor detail', async ({page,context,baseURL}) => {
+  const {entry} = await room(context,baseURL);
+  const includes: string[] = [];
+  await page.route('**/floor-view?**', async route => {
+    const query = new URL(route.request().url()).searchParams;
+    includes.push(query.get('include')!);
+    const continuation = query.has('entries_offset');
+    const data = continuation
+      ? {entries:[{...entry,entry_id:'second-entry',player_name:'Second Player'}], entries_page:{has_more:false}}
+      : {tournament:event, stats:{}, tables:[], entries:[entry], entries_page:{has_more:true,next_offset:1}};
+    await route.fulfill({json:{success:true,data}});
+  });
+  await page.goto(`${base}/players`);
+  await page.getByRole('button',{name:/Second Player/}).click();
+  await expect(page.getByText(/Floor Rehearsal · Ticket/)).toBeVisible();
+  expect(includes).toContain('entries');
+  expect(includes[0]).toBe('tournament,stats,tables,entries,eliminated');
 });

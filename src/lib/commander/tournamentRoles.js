@@ -1,3 +1,4 @@
+import { canRoleAccessRoute } from './roleAccess';
 /**
  * Who may run a tournament (2026-12-07 QA sweep, tester B).
  *
@@ -19,5 +20,12 @@ export function denyNonDirector(res, staff) {
     success: false,
     error: { code: 'FORBIDDEN', message: 'Only Owners, Managers, Dual Rate And Floor Staff Can Direct Tournaments' }
   });
+  return true;
+}
+
+// The dealer and floor tablets share move and chip-count handlers with Director.
+export function denyTableStaff(res, staff) {
+  if (staff?.role && canRoleAccessRoute(staff.role, '/commander/table-tablets')) return false;
+  res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Table Staff Access Required' } });
   return true;
 }

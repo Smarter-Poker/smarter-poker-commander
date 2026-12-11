@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 /**
  * Move Player API
  * POST /api/commander/tournaments/[id]/move-player
  * Moves a tournament player to a different table and seat
  * Used by TD Tablet for table balancing and manual moves
  */
+import { denyTableStaff } from '../../../../src/lib/commander/tournamentRoles';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -25,14 +27,6 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: any active staff session for THIS venue (guardStaff + denyCrossVenue).
-// NOT role-gated. This header used to claim "requires manager or owner
-// role"; neither guardStaff nor guardWriteStaff performs any role check,
-// so every role in commander_staff - including dealer and brush - passes.
-// Stated accurately rather than aspirationally: a comment that overstates
-// the guard is worse than none, because the next reader trusts it.
-// Whether the cash-taking routes SHOULD be manager-only is a product
-// decision, not a bug fix - see .agent/audits/.
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
@@ -47,7 +41,7 @@ export default async function handler(req, res) {
     // reordered. Two routes already read _g.id to attribute money
     // (rebuy/addon p_processed_by), which would silently become undefined.
     // guardStaff always returns the staff row or ends the request.
-    const _g = await guardStaff(req, res); if (!_g) return;
+    const _g = await guardStaff(req, res); if (!_g || denyTableStaff(res, _g)) return;
 
     if (req.method !== 'POST') {
       res.setHeader('Allow', ['POST']);
@@ -163,6 +157,7 @@ export default async function handler(req, res) {
         : entry.status;
 
       // Execute move
+      const moveId = randomUUID();
       const write = getSupabase()
         .from('commander_tournament_entries')
         .update({
@@ -172,6 +167,7 @@ export default async function handler(req, res) {
           metadata: {
             ...entry.metadata,
             last_moved_at: new Date().toISOString(),
+            correction_audit: { action: 'seat_correction', id: moveId, staff_id: _g.id, staff_name: _g.display_name || _g.name || null },
             last_moved_from: { table: fromTable, seat: fromSeat }
           }
         })
@@ -193,6 +189,7 @@ export default async function handler(req, res) {
       }
 
       if (!updated) return rejectChangedEntry(res);
+
 
       return res.status(200).json({
         success: true,

@@ -1252,8 +1252,8 @@ function ChecklistRow({ ok, label, actionLabel, onAction }) {
 
 function SummaryCard({ label, value, color }) {
     return (
-        <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
-            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">{label}</p>
+        <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
+            <p className="text-lg text-[#BDD0E2] uppercase tracking-wider">{label}</p>
             <p className="text-lg font-bold" style={{ color: color || '#F2F7FF' }}>{value}</p>
         </div>
     );
