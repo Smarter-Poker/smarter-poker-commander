@@ -52,21 +52,23 @@ Share of frames over 50 ms (long frames), 5x CPU, 768x1024, range over 2 to 4 ru
 
 ## 4. First-load weight
 
-| Route | Before (kB) | After (kB) | Limit after | Headroom |
-| --- | --- | --- | --- | --- |
-| /commander/waitlist/desk | 202.4 | 199.1 | 202.1 (budget 193.2 -> 192.5) | 3.0 |
-| /commander/cashier | 213.5 | 210.3 | 213.4 (budget 205.5 -> 203.2) | 3.1 |
-| /commander/waitlist/status/[id] | 189.3 | 182.6 | 185.6 (budget 181.5 -> 176.8) | 3.0 |
-| /commander/dashboard | 204.8 | 204.2 | 207.3 (budget 197.5 -> 197.4) | 3.1 |
-| /commander/login | 173.5 | 173.5 | 176.5 | 3.0 |
-| /commander/system-info | 211.5 | 211.6 | 220.0 | 8.4 |
-| /commander/tablet/[tableNumber] | 202.0 | 202.2 | 209.7 | 7.5 |
-| /commander/tables | 208.4 | 208.4 | 209.5 | 1.1 (not reached, see below) |
+Measured with `scripts/check-first-load-budget.mjs` after `next build --webpack`. "Before" and "saved" are on main `bd43913` (where the change was written); "after" is this change merged with main `8322a6d`, which itself added about 0.2 kB to every route.
+
+| Route | Before (kB) | Saved | After, merged (kB) | Limit after | Headroom |
+| --- | --- | --- | --- | --- | --- |
+| /commander/waitlist/desk | 202.4 | 3.3 | 199.3 | 202.3 (budget 193.2 -> 192.7) | 3.0 |
+| /commander/cashier | 213.5 | 3.2 | 210.4 | 213.5 (budget 205.5 -> 203.3) | 3.1 |
+| /commander/waitlist/status/[id] | 189.3 | 6.7 | 182.7 | 185.7 (budget 181.5 -> 176.9) | 3.0 |
+| /commander/dashboard | 204.8 | 0.6 | 204.4 | 207.4 (budget 197.5, unchanged) | 3.0 |
+| /commander/system-info | 211.5 | 0 | 211.7 | 220.0 | 8.3 |
+| /commander/tablet/[tableNumber] | 202.0 | 0 | 202.4 | 209.7 | 7.3 |
+| /commander/login | 173.5 | 0 | 173.7 | 176.5 | 2.8 (main's own growth; not touched here) |
+| /commander/tables | 208.4 | 0 | 208.6 | 209.5 | 0.9 (not reached, see below) |
 
 - `resilientWrite` no longer imports the IndexedDB offline queue (3.4 kB gzip) statically. It reads the staff identity from the new `offlineContext.js` and imports the queue through the narrow `offlineEnqueue.js` when a write has to be queued; the import is warmed when the page goes idle, so the queue is in memory before a connection drops. If it still cannot be loaded, the write reports that it could not be queued, never a fake success. The narrow entry module matters: importing `offlineQueue.js` itself dynamically kept all its exports in every chunk and added 1.1 kB to Table Tablet and System Info.
 - The player's waitlist status page took `getMemberCardQrPayload` from the cashier helpers and loaded all of them (2.9 kB plus their imports). The function now lives in `src/lib/commander/memberCardQr.js`; `cashierUtils.js` re-exports it.
 - The dashboard's TV wall card draws its screens after first paint; until then the card shows the same wall photo at the same size.
-- Budgets were lowered by what was saved beyond 3 kB of headroom. No budget was raised.
+- Budgets were lowered by what was saved beyond 3 kB of headroom on the merged build. No budget was raised.
 
 **Tables is not at 3 kB.** Everything left on its first load that is not the page itself is shared with every staff page and lives in the vendored `CommanderLayout`, `ConfirmModal`, `EventBus` and the Supabase client (the hamburger menu alone carries 22 lucide icons that only render when the menu opens). Splitting those is a `vendor/commander-shared` change that has to land upstream first (CLAUDE.md 3.5), and the Tables page itself is being edited by #387 (which moves the table writes out, 0.5 kB) and two other open lanes. Recorded here rather than forced.
 
