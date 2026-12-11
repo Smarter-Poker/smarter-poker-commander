@@ -19,9 +19,11 @@
  * drew their error state without the layout (no header, no way back but one
  * button).
  *
- * Usage (CI runs it in the required build job, after `next start`):
+ * Usage (CI runs it in the browser shard jobs the required `build` check
+ *   waits on, after `next start`):
  *   COMMANDER_ORIGIN=http://127.0.0.1:3199 node scripts/check-api-resilience.mjs
  * Options: RESILIENCE_ROUTES=<regex>, RESILIENCE_MODES=empty-object,http-500,
+ *   RESILIENCE_SHARD=<i>/<N> (this shard's share of the routes; see SHARDS),
  *   CHROME_PATH=/usr/bin/google-chrome (default: the system Chrome when present,
  *   else Playwright's own Chromium).
  */
@@ -52,9 +54,23 @@ if (parsedRoutes.length < 80 && !ONLY) throw new Error(`registry parsed ${parsed
 // Optional fail-fast ordering: test changed/priority routes first so PR CI fails
 // in <60s instead of waiting for all 85+ pages when a modified page crashes.
 const PRIORITY_RE = process.env.RESILIENCE_PRIORITY_ROUTES ? new RegExp(process.env.RESILIENCE_PRIORITY_ROUTES) : null;
+// SHARDS (2026-12-11). CI opens the routes in parallel jobs: RESILIENCE_SHARD=2/4
+// takes every 4th route starting at the 2nd, in registry order, so the shards
+// together cover every route exactly once and a route added to the registry
+// lands in a shard by itself. Every answer mode runs in every shard.
+export function shardRoutes(list, spec) {
+  if (!spec) return list;
+  const m = /^(\d+)\/(\d+)$/.exec(spec);
+  if (!m || Number(m[2]) < 1 || Number(m[1]) < 1 || Number(m[1]) > Number(m[2])) throw new Error(`RESILIENCE_SHARD must be i/N with 1 <= i <= N, got ${spec}`);
+  const index = Number(m[1]) - 1;
+  const total = Number(m[2]);
+  return list.filter((_, k) => k % total === index);
+}
+const SHARD = process.env.RESILIENCE_SHARD || '';
+const shardedRoutes = shardRoutes(parsedRoutes, SHARD);
 const routes = PRIORITY_RE
-  ? [...parsedRoutes.filter((r) => PRIORITY_RE.test(r)), ...parsedRoutes.filter((r) => !PRIORITY_RE.test(r))]
-  : parsedRoutes;
+  ? [...shardedRoutes.filter((r) => PRIORITY_RE.test(r)), ...shardedRoutes.filter((r) => !PRIORITY_RE.test(r))]
+  : shardedRoutes;
 const FAIL_FAST = process.env.RESILIENCE_FAIL_FAST === '1';
 
 const concrete = (route) => route.replace('[tournamentId]', 't1').replace('[id]', 'probe-id');
@@ -180,8 +196,10 @@ async function main() {
       failures.push({ baseline: true });
     }
   }
-  console.log(`[api-resilience] ${runs} page loads, ${failures.length} failed (${routes.length} routes x ${modes.length} answers)`);
+  console.log(`[api-resilience] ${runs} page loads, ${failures.length} failed (${routes.length} routes x ${modes.length} answers${SHARD ? `, shard ${SHARD} of ${parsedRoutes.length} routes` : ''})`);
   process.exit(failures.length ? 1 : 0);
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch((e) => { console.error(e); process.exit(1); });
+}
