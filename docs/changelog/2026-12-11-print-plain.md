@@ -1,0 +1,11 @@
+# Print is plain black on white
+
+Print Station tickets, receipts and reports, and any staff page printed with the browser's Print, now come out black on white with no satin textures, bezels, shadows, text glows or dark faces.
+
+- `styles/commander-print.css` (new, imported last in `pages/_app.js`): inside `@layer commander-print { @media print { ... } }`, every element and pseudo-element under `.cmd-sd` gets a transparent background, no background image, no border image, no box or text shadow, no filter, black text (including gradient text via `-webkit-text-fill-color`), no transitions, and economy colour printing; hairlines become grey. The page, body and `.cmd-sd` root are white. The image masthead, global header, phone navigation, Power Host toolbar and help key/panel are hidden. The cascade layer is the point: the satin skin has `!important` rules with selectors no print rule could outrank by specificity, and an `!important` in a layer beats every unlayered `!important`.
+- The staff-relief sheet was already `@media screen` only; the law keeps it so. The device-material sheet is mostly screen-only, and its few unconditional rules are reset by the print layer.
+- The separate print documents already used white pages; the law now scans them (print-station thermal tickets, receiptTemplates, reportExport, the cashier thermal receipt) for shadows, gradients and dark fills. Member club cards printed on card stock (`buildMemberCardHtml`, `MemberCard.jsx`) are branded card artwork, not tickets, receipts or reports, and are left as designed.
+
+Verification on the production build (`next start`) in Chromium with `emulateMedia('print')`, auditing every rendered element and its ::before/::after for background images, shadows, border images, filters, dark fills and non-black text: `/commander/print-station` 16 problems on screen, 0 in print; `/commander/kiosk` 8 and 0; a harness page with the built CSS and the satin components (masthead, panel, inline-coloured key that the skin overrides with `!important`, satin table, chips, device band, dialog sheet, metric) 30 and 0, with the chrome hidden.
+
+`tests/unit/printPlain.law.test.js` pins the layer, the resets, the hidden chrome, the import order, the layer allowlist, the screen-only relief sheet, and the print documents.

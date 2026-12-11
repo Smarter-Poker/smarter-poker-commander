@@ -28,7 +28,11 @@ function getSupabase() {
   return _supabase;
 }
 
-const FEDERAL_WITHHOLDING_RATE = 0.24;
+import { BACKUP_WITHHOLDING_RATE, backupWithholdingAmount } from '../../../src/lib/commander/w2gRules';
+
+// 24% backup withholding (no TIN furnished): on the full winnings for a poker
+// tournament, net of any wager otherwise (src/lib/commander/w2gRules.js).
+const FEDERAL_WITHHOLDING_RATE = BACKUP_WITHHOLDING_RATE;
 const YEAR_EVENT_CAP = 5000;
 const ALLOWED_EVENT_TYPES = [
   'tournament_win',
@@ -332,7 +336,7 @@ async function createManualTaxEvent(req, res, staff) {
     : businessDateKey(new Date(), timeZone);
   const net = roundMoney(Math.max(0, gross - wager));
   const withhold = Boolean(withholding_required);
-  const withholdAmt = withhold ? roundMoney(net * FEDERAL_WITHHOLDING_RATE) : 0;
+  const withholdAmt = withhold ? backupWithholdingAmount(safeType, gross, net) : 0;
 
   const trimmedNotes = String(notes || '').trim();
   const taggedNotes = !player_id && player_name
@@ -464,7 +468,7 @@ async function generateW2G(req, res, staff) {
       ? (parseFloat(event.withholding_rate) || FEDERAL_WITHHOLDING_RATE)
       : 0;
     const withholdingAmount = withholdingRequired
-      ? roundMoney(netWinnings * withholdingRate)
+      ? roundMoney((event.event_type === 'tournament_win' || !event.event_type ? grossAmount : netWinnings) * withholdingRate)
       : 0;
 
     const wagerLabel = wagerTypeLabel(event.event_type);
@@ -533,7 +537,7 @@ async function updateTaxEvent(req, res, staff) {
   try {
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_tax_events')
-      .select('id, venue_id, player_id, gross_amount, buy_in, net_amount, notes')
+      .select('id, venue_id, player_id, event_type, gross_amount, buy_in, net_amount, notes')
       .eq('id', tax_event_id)
       .maybeSingle();
 
@@ -563,7 +567,9 @@ async function updateTaxEvent(req, res, staff) {
         : roundMoney((parseFloat(existing.gross_amount) || 0) - (parseFloat(existing.buy_in) || 0));
       updates.withholding_required = withhold;
       updates.withholding_rate = withhold ? FEDERAL_WITHHOLDING_RATE : null;
-      updates.withholding_amount = withhold ? roundMoney(net * FEDERAL_WITHHOLDING_RATE) : 0;
+      updates.withholding_amount = withhold
+        ? backupWithholdingAmount(existing.event_type, parseFloat(existing.gross_amount) || 0, net)
+        : 0;
     }
 
     const { data: event, error } = await getSupabase()

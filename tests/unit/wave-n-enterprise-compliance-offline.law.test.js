@@ -548,8 +548,11 @@ describe('Wave N.2 — Tamper-Evident Audit Hash Chain, Dual-Approval Thresholds
     expect(packApi).toContain('applyRateLimit');
     expect(packApi).toContain('reportApiError');
     expect(packApi).toMatch(/setHeader\(\s*['"]Cache-Control['"]\s*,\s*['"]private,\s*no-store['"]\s*\)/);
-    expect(packApi).toContain('buildAuditHashChain');
-    expect(packApi).toContain('verifyAuditHashChain');
+    // 2026-12-11: the chain is stored when each row is written and the
+    // database verifies it; the pack no longer builds one at export time.
+    expect(packApi).toContain("rpc('commander_verify_audit_chain'");
+    expect(packApi).not.toContain('buildAuditHashChain(');
+    expect(packApi).toContain('chain_break');
     expect(packApi).toContain('pack_checksum_sha256');
     expect(packApi).toContain('X-Audit-Pack-SHA256');
     expect(packApi).toContain('X-Audit-Chain-Head');
@@ -563,7 +566,7 @@ describe('Wave N.2 — Tamper-Evident Audit Hash Chain, Dual-Approval Thresholds
     expect(anomalyApi).toContain('reportApiError');
     expect(anomalyApi).toMatch(/setHeader\(\s*['"]Cache-Control['"]\s*,\s*['"]private,\s*no-store['"]\s*\)/);
     expect(anomalyApi).toContain('reportRangeStartISO');
-    expect(anomalyApi).toContain('fetchVenueTimeZone');
+    expect(anomalyApi).toMatch(/fetchVenueTimeZone|fetchVenueBusinessContext/); // 2026-12-11: zone and rollover hour
     expect(anomalyApi).not.toMatch(rawErrorLeakRe);
 
     const settingsApi = read('pages/api/settings.js');

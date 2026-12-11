@@ -55,6 +55,14 @@ it when green. Its title distinguishes an observed login failure, a registrar
 failure, and an approaching renewal. A renewal-risk issue does not claim that
 login is currently broken.
 
+The browser job (`e2e`: the bridge spec and the signed-in staff header census)
+writes its own section into the same issue when it fails, with the failing
+legs and every census `FAILURES` line, or opens the issue if none is open
+(`scripts/ci/login-bridge-incident.mjs`, since 2026-12-11). The probe job keeps
+that section when it rewrites the body and does not close the issue while the
+section is there; the browser job clears the section when it passes again and
+closes the issue when the probe was green in the same run.
+
 ## First: can the custom domain connect?
 
 An `ERR_CONNECTION_CLOSED`, DNS error, or TLS handshake failure happens before

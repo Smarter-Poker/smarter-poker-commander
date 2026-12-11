@@ -16,7 +16,9 @@ import { businessDateKey, yearOfKey, zonedDayStart } from '../../../src/lib/comm
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
-export const W2G_NET_WIN_THRESHOLD = 5000;
+import { POKER_TOURNAMENT_NET_THRESHOLD, isReportable, minimumReportingAmount } from '../../../src/lib/commander/w2gRules';
+
+export const W2G_NET_WIN_THRESHOLD = POKER_TOURNAMENT_NET_THRESHOLD;
 
 let _supabase = null;
 function getSupabase() {
@@ -112,7 +114,10 @@ export function buildTaxPacketSummary({ taxEvents = [], entries = [], year } = {
     const withholding = evt.withholding_required || Number(evt.withholding_amount) > 0
       ? roundMoney(Math.max(0, Number(evt.withholding_amount) || 0))
       : 0;
-    const isW2g = computedNet >= W2G_NET_WIN_THRESHOLD || Boolean(evt.w2g_generated);
+    // Tournaments at the $5,000 net threshold; room promotions at the general
+    // minimum for the year paid ($2,000 for 2026). src/lib/commander/w2gRules.js
+    const isW2g = isReportable(evt.event_type || 'tournament_win', computedNet, evt.event_date || evt.created_at)
+      || Boolean(evt.w2g_generated);
 
     return {
       id: evt.id || null,
@@ -275,6 +280,7 @@ export function buildTaxPacketSummary({ taxEvents = [], entries = [], year } = {
   return {
     year: year ? Number(year) : null,
     w2g_threshold: W2G_NET_WIN_THRESHOLD,
+    promotion_threshold: minimumReportingAmount(year ? Number(year) : undefined),
     total_buyins: totalBuyins,
     total_payouts: totalPayouts,
     net_win_loss: netWinLoss,
@@ -297,7 +303,8 @@ function buildTaxPacketCsv({ venue, year, tournamentName, summary }) {
     ['Payer Address', venue.address || ''],
     ['Tax Year', year || 'All'],
     ...(tournamentName ? [['Tournament Scope', tournamentName]] : []),
-    ['W-2G Threshold (IRC 3402(q))', `$${W2G_NET_WIN_THRESHOLD.toFixed(2)} Net Win`],
+    ['W-2G Threshold, Poker Tournaments', `$${W2G_NET_WIN_THRESHOLD.toFixed(2)} Net Win Or More`],
+    ['W-2G Threshold, Room Promotions', `$${summary.promotion_threshold.amount.toFixed(2)}${summary.promotion_threshold.confirmed ? '' : ' (Confirm The Inflation-Adjusted Figure)'}`],
     [],
     ['Annual Win/Loss Statement Summary'],
     ['Metric', 'Amount'],

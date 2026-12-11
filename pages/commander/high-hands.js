@@ -25,6 +25,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { computeIntervalCountdown } from '../../src/lib/commander/highHandCountdown';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
+import { minimumReportingAmount } from '../../src/lib/commander/w2gRules';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
@@ -309,7 +310,11 @@ function formatRankBadge(handRank) {
   return entry ? displayHandRank(entry[0]) : '';
 }
 
-const W2G_THRESHOLD = 600;
+// The general W-2G minimum for the year the prize is paid: $600 through 2025,
+// $2,000 for 2026 (src/lib/commander/w2gRules.js). Was a fixed $600.
+function w2gThresholdFor(when) {
+  return minimumReportingAmount(when || new Date()).amount;
+}
 
 // The same roles the API routes answer (pages/api/high-hands, promotions/[id]):
 // recording a verified hand or a prize, and verifying, is the floor's call;
@@ -712,7 +717,7 @@ export default function HighHands() {
     const payoutAmt = Number(hand.prize_amount || activePrizePool || 0);
     const ok = await requestConfirm({
       title: 'Mark High Hand Paid',
-      message: `Mark ${hand.player_name || 'Winner'} As Paid${payoutAmt > 0 ? ` ($${payoutAmt.toLocaleString()})` : ''}?${payoutAmt >= W2G_THRESHOLD ? ' W-2G Tax Form Required ($600+).' : ''}`,
+      message: `Mark ${hand.player_name || 'Winner'} As Paid${payoutAmt > 0 ? ` ($${payoutAmt.toLocaleString()})` : ''}?${payoutAmt >= w2gThresholdFor() ? ` W-2G Tax Form Required ($${w2gThresholdFor().toLocaleString()}+).` : ''}`,
       confirmLabel: 'Mark Paid',
     });
     if (!ok) return;
@@ -984,7 +989,7 @@ export default function HighHands() {
         h.prize_amount || 0,
         h.verified_at ? 'Yes' : 'No',
         h.is_paid ? 'Yes' : 'No',
-        Number(h.prize_amount || 0) >= W2G_THRESHOLD ? 'Required' : 'No',
+        Number(h.prize_amount || 0) >= w2gThresholdFor(h.paid_at || h.created_at) ? 'Required' : 'No',
       ]),
     });
   };
@@ -993,7 +998,7 @@ export default function HighHands() {
     const hole = normalizeCardsList(h.hand_cards || h.cards);
     const board = normalizeCardsList(h.board_cards);
     const prize = Number(h.prize_amount || 0);
-    const needsW2G = prize >= W2G_THRESHOLD;
+    const needsW2G = prize >= w2gThresholdFor(h.paid_at || h.created_at);
     const isBusy = busyId === h.id;
     const isVoided = String(h.status || '') === 'rejected';
 
@@ -1274,10 +1279,10 @@ export default function HighHands() {
                       {currentBoard.map(c => <CardPill key={`cb-${c}`} code={c} fourColor={fourColorDeck} />)}
                     </div>
                   )}
-                  {Number(currentHigh.prize_amount || 0) >= W2G_THRESHOLD && (
+                  {Number(currentHigh.prize_amount || 0) >= w2gThresholdFor() && (
                     <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-bold">
                       <AlertTriangle className="w-3.5 h-3.5" />
-                      W-2G Tax Reporting Required ($600+)
+                      W-2G Tax Reporting Required (${w2gThresholdFor().toLocaleString()}+)
                     </div>
                   )}
                   <div className="mt-3 flex justify-center">
