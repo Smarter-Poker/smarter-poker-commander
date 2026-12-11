@@ -500,7 +500,8 @@ describe('Wave H.6 — Cross-Device Cashier Customer Display Mirror', () => {
   it('pages/commander/displays/cashier-customer.js preserves BroadcastChannel + localStorage and subscribes/cleans up Supabase Realtime', () => {
     const src = read('pages/commander/displays/cashier-customer.js');
     expect(src).toContain('commander_cashier_customer_display');
-    expect(src).toContain('commander_cashier_customer_snapshot');
+    expect(src).toContain('cashierSnapshotKey(resolvedVenueId)');
+    expect(read('src/lib/commander/cashierMirror.js')).toContain('commander_cashier_customer_snapshot:');
     expect(src).toContain('commander-cashier-mirror-');
     expect(src).toContain("CASHIER_MIRROR_EVENT = 'cashier_snapshot'");
     expect(src).toContain(".on('broadcast', { event: CASHIER_MIRROR_EVENT }");

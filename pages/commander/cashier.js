@@ -14,6 +14,7 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../src/lib/commander/clubC
  * - Print New Member Card (strictly encodes qr_code || member_number, never UUID)
  * - Atomic PIN-gated Void / Refund via ConfirmDialog
  */
+import { cashierSnapshotKey } from '../../src/lib/commander/cashierMirror';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -250,19 +251,21 @@ export default function Cashier() {
   }, [venueId]);
 
   const emitCustomerDisplay = useCallback((snapshot) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !venueId) return;
+    const venueKey = String(venueId);
     const payload = snapshot?.clear
-      ? { clear: true, status: 'idle' }
-      : { venueName, ...snapshot };
+      ? { clear: true, status: 'idle', venueId: venueKey }
+      : { venueName, ...snapshot, venueId: venueKey };
     try {
-      if (payload.clear) window.localStorage.removeItem('commander_cashier_customer_snapshot');
-      else window.localStorage.setItem('commander_cashier_customer_snapshot', JSON.stringify(payload));
+      const storageKey = cashierSnapshotKey(venueKey);
+      if (payload.clear) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, JSON.stringify(payload));
     } catch { /* ignore storage errors */ }
     try { mirrorBcRef.current?.postMessage(payload); } catch { /* ignore */ }
     try {
       mirrorRtRef.current?.send({ type: 'broadcast', event: 'cashier_snapshot', payload });
     } catch { /* ignore */ }
-  }, [venueName]);
+  }, [venueName, venueId]);
 
   useEffect(() => {
     if (!showBuyIn) return;
