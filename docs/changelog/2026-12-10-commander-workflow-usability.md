@@ -13,3 +13,5 @@ Browser coverage includes short phone forms, large text and values, profile retu
 Table Assignments uses a dimensional felt table, a numbered rail, and a segmented occupancy display. Seat-level identities remain in Manage Seats. Shared satin panels, rows, and toolbars now use material textures sampled from the approved reference.
 
 The staff masthead reuses destination artwork where it clarifies the page. Standalone kiosk, floor, tournament, and customer display surfaces share satin lighting while keeping QR codes, broadcast transparency, and thermal print layouts functional.
+
+Cash games, positive balances, success states, and active memberships use light blue or ice. The clock editor maps legacy green settings to the blue palette. Streaming uses pure blue (#0000FF) for chroma backgrounds. Existing OBS or vMix setups using that option need their key color set to blue.

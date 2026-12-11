@@ -1130,7 +1130,7 @@ export default function StreamingPage() {
                         : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                     }`}
                   >
-                    Blue Chroma Key
+                    Blue Chroma Key (#0000FF)
                   </button>
                 </div>
               </div>
