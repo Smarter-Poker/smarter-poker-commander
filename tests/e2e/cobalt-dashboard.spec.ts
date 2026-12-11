@@ -2180,7 +2180,8 @@ test.describe('Earned Rewards For Home Game Operators', () => {
       expect(route.request().postDataJSON()).toMatchObject({ venue_id: 990001, pin_code: '5148' });
       await route.fulfill({ json: { success: true, data: { valid: true, staff: { id: 'local-fixture-owner', role: 'owner', venue_id: 990001 } } } });
     });
-    await page.goto('/commander/settings');
+    await page.goto('/commander/settings#billing');
+    // Settings is tabbed since the Reports & Systems pass; the rewards rules sit under Time Billing & Comps.
     await page.getByPlaceholder('• • • •').fill('5148');
     await page.getByRole('button', { name: 'Unlock' }).click();
     const rewards = page.getByRole('region', { name: 'Earned Venue Rewards' });
