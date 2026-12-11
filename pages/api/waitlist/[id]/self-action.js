@@ -8,7 +8,7 @@ import { deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../..
  * persist self-service actions directly in `commander_waitlist`:
  *  - `on_my_way`: uses the same one-time extension as the check-in endpoint.
  *  - `pass`: enforces a max of 2 player self-passes, reverts `'called'` to
- *    `'waiting'`, increments `call_count`, and appends `[Player Self-Pass]` to `notes`.
+ *    `'waiting'`, and appends `[Player Self-Pass]` to `notes`.
  *
  * Auth: PUBLIC (public player self-action scoped strictly by unguessable
  * waitlist UUID `id` + matching `venue_id`).
@@ -24,7 +24,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_SELF_PASSES = 2;
 
 const SELF_PASS_MARKER = '[Player Self-Pass]';
-const TERMINAL_STATUSES = new Set(['seated', 'cancelled', 'removed', 'no_show']);
 
 let _supabase = null;
 function getSupabase() {
@@ -97,7 +96,7 @@ export default async function handler(req, res) {
 
     const { data: entry, error: fetchError } = await supabase
       .from('commander_waitlist')
-      .select('id, venue_id, status, checked_in_at, call_count, notes, call_expires_at, hold_expires_at, last_called_at')
+      .select('id, venue_id, status, checked_in_at, call_count, notes, call_expires_at, hold_expires_at, last_called_at, last_called')
       .eq('id', entryId)
       .maybeSingle();
 
@@ -125,11 +124,9 @@ export default async function handler(req, res) {
 
     if (deadlineElapsed(entry)) return waitlistChanged(res);
     const currentStatus = String(entry.status || '').trim().toLowerCase();
-    if (TERMINAL_STATUSES.has(currentStatus) || (currentStatus && currentStatus !== 'waiting' && currentStatus !== 'called')) {
-      return res.status(409).json({
-        success: false,
-        error: { code: 'INVALID_STATUS', message: 'Waitlist Entry Is No Longer Active' },
-      });
+    if (currentStatus !== 'called' ||
+        (Object.hasOwn(body, 'last_called_at') && (body.last_called_at ?? null) !== (entry.last_called_at || entry.last_called || null))) {
+      return waitlistChanged(res);
     }
 
     const existingNotes = typeof entry.notes === 'string' ? entry.notes.trim() : '';
@@ -137,9 +134,8 @@ export default async function handler(req, res) {
     // action === 'pass'
     const passMarkerMatches = existingNotes.match(/\[Player Self-Pass\]/g);
     const selfPassCount = passMarkerMatches ? passMarkerMatches.length : 0;
-    const currentCallCount = Number.isFinite(Number(entry.call_count)) ? Number(entry.call_count) : 0;
 
-    if (selfPassCount >= MAX_SELF_PASSES || currentCallCount >= MAX_SELF_PASSES) {
+    if (selfPassCount >= MAX_SELF_PASSES) {
       return res.status(409).json({
         success: false,
         error: {
@@ -149,20 +145,17 @@ export default async function handler(req, res) {
       });
     }
 
-    const nextCallCount = currentCallCount + 1;
-    const nextStatus = currentStatus === 'called' ? 'waiting' : (currentStatus || 'waiting');
     const nextNotes = existingNotes ? `${existingNotes} ${SELF_PASS_MARKER}` : SELF_PASS_MARKER;
 
     const { data: updated, error: updateError } = await matchWaitlistVersion(supabase
       .from('commander_waitlist')
       .update({
-        status: nextStatus,
-        call_count: nextCallCount,
+        status: 'waiting',
         notes: nextNotes,
       })
       .eq('id', entryId)
       .eq('venue_id', venueId), entry)
-      .select('id, venue_id, status, checked_in_at, call_count, notes, call_expires_at, hold_expires_at, last_called_at')
+      .select('id, venue_id, status, checked_in_at, call_count, notes, call_expires_at, hold_expires_at, last_called_at, last_called')
       .maybeSingle();
 
     if (updateError?.message === 'WAITLIST_DEADLINE_ELAPSED' || (!updateError && !updated)) return waitlistChanged(res);
@@ -180,7 +173,7 @@ export default async function handler(req, res) {
         id: updated.id,
         action: 'pass',
         status: updated.status || 'waiting',
-        call_count: updated.call_count ?? nextCallCount,
+        call_count: updated.call_count,
       },
     });
   } catch (err) {

@@ -23,7 +23,7 @@ import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import { busEmit } from '../../../src/engine/EventBus';
-import { getVenueId, getStaffData } from '../../../src/lib/commander/clientAuth';
+import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import { titleCase } from '../../../src/lib/commander/formatters';
 import { lighten, darken } from '../../../src/lib/commander/colorUtils';
@@ -90,6 +90,23 @@ const DEFAULT_CUSTOM = {
 export default function WaitlistDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-waitlist'); }, []);
   const router = useRouter();
+  const [session, setSession] = useState(null);
+  useEffect(() => {
+    const refresh = () => setSession(getStaffData());
+    const onStorage = event => { if (!event.key || event.key === 'commander_staff') refresh(); };
+    refresh();
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  const venueId = router.query.venue_id || router.query.venue || session?.venue_id;
+  if (!router.isReady || !session) return null;
+  const room = venueId ? String(venueId) : '';
+  const staffRoomName = String(session.venue_id) === room ? session.venue_name : '';
+  return <VenueWaitlistDisplay key={JSON.stringify([room, session.venue_id ?? null])} venueId={room} staffRoomName={staffRoomName} />;
+}
+
+function VenueWaitlistDisplay({ venueId, staffRoomName }) {
+  const router = useRouter();
   const isPreview = router.query.preview === '1';
   const isLargeScale = router.query.scale === 'large';
 
@@ -99,11 +116,9 @@ export default function WaitlistDisplay() {
   const [badBeatJackpot, setBadBeatJackpot] = useState(null);
   const [announcements, setAnnouncements] = useState([]);
   const [promotions, setPromotions] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(venueId));
   const latestBoardRequest = useRef(0);
-  const [fetchError, setFetchError] = useState('');
-  const [venueName, setVenueName] = useState('');
-  const [venueId, setVenueId] = useState(null);
+  const [fetchError, setFetchError] = useState(venueId ? '' : 'Open The Waitlist Display From Your Venue');
   const [publicProfile, setPublicProfile] = useState(null);
   const [lastSuccessAt, setLastSuccessAt] = useState(null);
   const latestSettingsRequest = useRef(0);
@@ -113,29 +128,6 @@ export default function WaitlistDisplay() {
   const [now] = useClientNow({ intervalMs: 30000 });
   useWakeLock();
   useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
-
-  // Resolve venueId & venueName on mount / router ready
-  useEffect(() => {
-    if (!router.isReady) return;
-    try {
-      const staff = getStaffData();
-      const qVid = router.query.venue_id || router.query.venue;
-      const resolvedVid = qVid || staff?.venue_id || getVenueId() || null;
-      setVenueId(resolvedVid);
-      if (!resolvedVid) {
-        setFetchError('Open The Waitlist Display From Your Venue');
-        setLoading(false);
-      }
-      if (staff?.venue_name) setVenueName(staff.venue_name);
-    } catch {
-      const qVid = router.query.venue_id || router.query.venue;
-      setVenueId(qVid || null);
-      if (!qVid) {
-        setFetchError('Open The Waitlist Display From Your Venue');
-        setLoading(false);
-      }
-    }
-  }, [router.isReady, router.query.venue_id, router.query.venue]);
 
   // Subtle 2px OLED/LED burn-in prevention shift every 5 minutes
   useEffect(() => {
@@ -164,15 +156,14 @@ export default function WaitlistDisplay() {
       const opts = signal ? { signal } : {};
       const json = await commanderFetchJSON('/api/commander/settings', opts);
       if (signal?.aborted || request !== latestSettingsRequest.current) return;
-      const profile = apiData(json).venue_profile;
-      setPublicProfile(json?.success ? profile : null);
-      setShowNames(Boolean(json?.success && String(profile?.id) === String(venueId)
-        && apiData(json).show_player_names_on_display !== false));
-      if (json?.success && apiData(json).desk_customization) {
-        setCustom(prev => ({ ...prev, ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS) }));
-      }
-      if (json?.success) {
-        setRefreshMs(displayRefreshMs(apiData(json).auto_refresh_interval));
+      const settings = apiData(json);
+      const profile = settings.venue_profile;
+      const matches = json?.success && profile?.id != null && String(profile.id) === venueId;
+      setPublicProfile(matches ? profile : null);
+      setShowNames(Boolean(matches && settings.show_player_names_on_display === true));
+      if (matches) {
+        setCustom({ ...DEFAULT_CUSTOM, ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS) });
+        setRefreshMs(displayRefreshMs(settings.auto_refresh_interval));
       }
     } catch {
       if (!signal?.aborted && request === latestSettingsRequest.current) {
@@ -191,7 +182,7 @@ export default function WaitlistDisplay() {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchSettings(controller.signal);
     }, 30000);
-    return () => { controller.abort(); clearInterval(settingsInterval); };
+    return () => { latestSettingsRequest.current++; controller.abort(); clearInterval(settingsInterval); };
   }, [fetchSettings]);
 
   const fetchData = useCallback(async (signal) => {
@@ -312,7 +303,13 @@ export default function WaitlistDisplay() {
     return () => { latestBoardRequest.current++; controller.abort(); clearInterval(interval); };
   }, [venueId, fetchData, refreshMs]);
 
-  useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games', 'settings', 'announcements', 'promotions', 'high_hands'] });
+  useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games', 'announcements', 'promotions', 'high_hands'] });
+  // Settings invalidation has its own throttle so queue changes cannot supersede a privacy update.
+  useCommanderSync(venueId, () => {
+    setShowNames(false);
+    setPublicProfile(null);
+    fetchSettings();
+  }, { entities: ['settings'] });
 
   // Group & Sort Waitlist
   const waitlistByGame = useMemo(() => {
@@ -443,11 +440,10 @@ export default function WaitlistDisplay() {
   ];
   const slides = [...new Set(messages.map(value => String(value || '').trim()).filter(Boolean))].flatMap(messageSlides);
   const slideIndex = useSlideIndex(slides.length);
-  const requestedVenue = router.query.venue_id || router.query.venue || venueId;
-  const publicMode = usePublicWaitlistAccess(requestedVenue, publicProfile);
+  const publicMode = usePublicWaitlistAccess(venueId, publicProfile);
   const joinQrTarget = publicMode === 'join'
-    ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(requestedVenue)}`
-    : publicMode === 'view' ? `https://smarter.poker/hub/venues/${encodeURIComponent(requestedVenue)}` : '';
+    ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(venueId)}`
+    : publicMode === 'view' ? `https://smarter.poker/hub/venues/${encodeURIComponent(venueId)}` : '';
 
   if (loading) {
     return (
@@ -475,7 +471,7 @@ export default function WaitlistDisplay() {
           <div className={styles.identity}>
             {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
             {c.logoUrl && <img src={c.logoUrl} alt="" className={styles.logo} />}
-            <span>{venueName || 'Poker Room'}</span>
+            <span>{publicProfile?.name || staffRoomName || 'Poker Room'}</span>
           </div>
           <h1>Poker Waiting List</h1>
           <div className={styles.promos}>
