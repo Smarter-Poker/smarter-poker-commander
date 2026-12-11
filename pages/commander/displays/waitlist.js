@@ -509,7 +509,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
               <div className={styles.cardHeader}><h2>{label}</h2><span>{waiting.length} Waiting</span></div>
               <div className={styles.tableLine}>
                 <span>{tableNums.length ? tableNums.map(n => 'T' + n).join(' · ') : 'Interest List'}</span>
-                {estWaitMin > 0 && <span>~{estWaitMin} min</span>}
+                {estWaitMin > 0 && <span>~{estWaitMin} Min</span>}
               </div>
               <ol className={styles.players}>
                 {visible.map((entry, rowIndex) => {

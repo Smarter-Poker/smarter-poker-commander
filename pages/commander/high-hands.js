@@ -53,6 +53,12 @@ function toDbHandRank(rankName) {
   return rankName || '';
 }
 
+function displayHandRank(rankName) {
+  if (rankName === 'Four of a Kind') return 'Four Of A Kind';
+  if (rankName === 'Three of a Kind') return 'Three Of A Kind';
+  return rankName || '';
+}
+
 const CARD_RANKS = [
   { code: 'A', val: 14, name: 'Ace', plural: 'Aces' },
   { code: 'K', val: 13, name: 'King', plural: 'Kings' },
@@ -367,7 +373,7 @@ function formatRankBadge(handRank) {
   if (!Number.isFinite(n) || n <= 0) return '';
   const cat = n > 10 ? Math.floor(n / 1000000) : n;
   const entry = Object.entries(RANK_SCORES).find(([, score]) => score === cat);
-  return entry ? entry[0] : '';
+  return entry ? displayHandRank(entry[0]) : '';
 }
 
 const W2G_THRESHOLD = 600;
@@ -1551,7 +1557,7 @@ export default function HighHands() {
                           Auto-Evaluated Hand
                         </p>
                         <p className="text-sm font-bold text-white">
-                          {evaluatedHand.rankName} - {evaluatedHand.description}
+                          {displayHandRank(evaluatedHand.rankName)} - {evaluatedHand.description}
                         </p>
                       </div>
                       <span className="text-xs font-mono text-[#86DAFF] font-bold">
@@ -1611,7 +1617,7 @@ export default function HighHands() {
                             : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
                         }`}
                       >
-                        {rank}
+                        {displayHandRank(rank)}
                       </button>
                     ))}
                   </div>

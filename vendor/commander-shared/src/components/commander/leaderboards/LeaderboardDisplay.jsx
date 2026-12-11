@@ -111,7 +111,7 @@ function LeaderboardDisplay({
                 </span>
                 <span className="flex items-center gap-1">
                   <Users size={14} />
-                  {entries.length} players
+                  {entries.length} Players
                 </span>
               </div>
             </div>
@@ -145,7 +145,7 @@ function LeaderboardDisplay({
                 </span>
               ))}
               {leaderboard.prizes.length > 3 && (
-                <span className="text-xs text-[#8FA6BE]">+{leaderboard.prizes.length - 3} more</span>
+                <span className="text-xs text-[#8FA6BE]">+{leaderboard.prizes.length - 3} More</span>
               )}
             </div>
           </div>

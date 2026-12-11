@@ -949,7 +949,7 @@ ${raceOrder.map(r => `<tr>
               </div>
               <div>
                 <p className="text-base font-bold text-[#5AA9FF]">
-                  {tdaCalc.raceChipsAwarded.toLocaleString()} x {calcReplaceDenom.toLocaleString()}
+                  {tdaCalc.raceChipsAwarded.toLocaleString()} × {calcReplaceDenom.toLocaleString()}
                 </p>
                 <p className="text-xs text-[#9FB3C8]">Race-Up Awarded</p>
               </div>

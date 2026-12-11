@@ -300,7 +300,7 @@ function AnalyticsDashboard({
                   <th className="px-4 py-3 font-medium text-right">Sessions</th>
                   <th className="px-4 py-3 font-medium text-right">Players</th>
                   <th className="px-4 py-3 font-medium text-right">Hours</th>
-                  <th className="px-4 py-3 font-medium text-right">Buy-ins</th>
+                  <th className="px-4 py-3 font-medium text-right">Buy-Ins</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#445E77]">

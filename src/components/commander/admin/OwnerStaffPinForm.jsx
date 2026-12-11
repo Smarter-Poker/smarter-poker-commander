@@ -72,7 +72,7 @@ export default function OwnerStaffPinForm() {
         {error && <p role="alert">{error}</p>}
         {club?.canEnroll && (
           <form className="space-y-4" onSubmit={submit}>
-            <p>This PIN unlocks staff tools at this club. Your Commander Admin PIN stays the same.</p>
+            <p>This PIN Unlocks Staff Tools At This Club. Your Commander Admin PIN Stays The Same.</p>
             <label className="block">
               New Staff PIN
               <input className="mt-2 block w-full rounded-lg border border-[#445E77] bg-[#132A42] p-3 text-white" type="password" inputMode="numeric" autoComplete="new-password" maxLength={4} required

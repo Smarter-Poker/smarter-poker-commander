@@ -133,8 +133,8 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
         </div>
 
         <p className="text-xs text-[#BDD0E2] mt-3 mb-3">
-          Tag any table with Bomb Pots, Double Board, Straddles, Stand-Up, or custom house rules.
-          Tags appear live on the Desk, Wall TVs, and Smarter.Poker.
+          Tag Any Table With Bomb Pots, Double Board, Straddles, Stand-Up, Or Custom House Rules.
+          Tags Appear Live On The Desk, Wall TVs, And Smarter.Poker.
         </p>
 
         {loading ? (

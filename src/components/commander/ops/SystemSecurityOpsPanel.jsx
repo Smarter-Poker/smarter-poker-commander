@@ -255,7 +255,7 @@ export default function SystemSecurityOpsPanel() {
           <div>
             <h2 className="font-semibold text-white">Floor-Device Registry &amp; Remote Kill Switch</h2>
             <p className="text-xs text-[#BDD0E2]">
-              Register floor iPads/kiosks and remotely revoke a lost device without rotating room PINs
+              Register Floor iPads/Kiosks And Remotely Revoke A Lost Device Without Rotating Room PINs
             </p>
           </div>
         </div>
