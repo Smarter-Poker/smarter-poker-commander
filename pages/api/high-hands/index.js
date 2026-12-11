@@ -42,6 +42,32 @@ function enrichHighHandRow(row) {
   };
 }
 
+export async function memberNamesFor(supabase, rows) {
+  const ids = [...new Set((rows || [])
+    .filter((r) => r && r.player_id && !String(r.player_name || '').trim())
+    .map((r) => r.player_id))];
+  if (ids.length === 0) return new Map();
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, display_name, username')
+      .in('id', ids)
+      .limit(500);
+    if (error) throw error;
+    return new Map((data || []).map((p) => [p.id, String(p.display_name || p.username || '').trim()]));
+  } catch (err) {
+    // The board still loads; those rows fall back to the page's own label.
+    console.warn('[high-hands] member name lookup failed:', err?.message || err);
+    return new Map();
+  }
+}
+
+export function withMemberName(row, names) {
+  if (!row || String(row.player_name || '').trim() || !row.player_id) return row;
+  const name = names && names.get(row.player_id);
+  return name ? { ...row, player_name: name } : row;
+}
+
 // Auth: STAFF - works for PIN staff and venue owners
 export default async function handler(req, res) {
   try {
@@ -161,8 +187,13 @@ async function listHighHands(req, res, staff) {
         return best;
       }, null);
 
-    const enrichedList = (data || []).map(enrichHighHandRow);
-    const enrichedCurrent = enrichHighHandRow(currentHigh);
+    // A hand recorded against a member account carries player_id and may
+    // have no typed name; without this the board, the TVs and the export
+    // all print "Unknown" for a known member.
+    const names = await memberNamesFor(getSupabase(), [...(data || []), currentHigh, paidWinner]);
+    const named = (row) => withMemberName(enrichHighHandRow(row), names);
+    const enrichedList = (data || []).map(named);
+    const enrichedCurrent = named(currentHigh);
 
     return res.status(200).json({
       success: true,
@@ -170,7 +201,7 @@ async function listHighHands(req, res, staff) {
       current_high: enrichedCurrent,
       interval_start: intervalStart,
       period_awarded: Boolean(paidWinner),
-      period_winner: enrichHighHandRow(paidWinner),
+      period_winner: named(paidWinner),
       total: count ?? enrichedList.length,
       limit,
       offset,
@@ -179,7 +210,7 @@ async function listHighHands(req, res, staff) {
         current_high: enrichedCurrent,
         interval_start: intervalStart,
         period_awarded: Boolean(paidWinner),
-        period_winner: enrichHighHandRow(paidWinner),
+        period_winner: named(paidWinner),
         total: count ?? enrichedList.length,
       },
     });

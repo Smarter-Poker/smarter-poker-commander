@@ -89,7 +89,11 @@ async function listJackpots(req, res, staff) {
       throw error;
     }
 
-    const jackpots = data || [];
+    // A closed pool stays in the table for the audit trail but is not a live
+    // pool: the staff page and the room TVs (which read this list) must not
+    // offer it for drops, payouts or display. ?include_closed=1 returns all.
+    const includeClosed = String(req.query.include_closed || '') === '1';
+    const jackpots = (data || []).filter((j) => includeClosed || isLiveJackpot(j));
     return res.status(200).json({
       success: true,
       jackpots,
@@ -99,6 +103,14 @@ async function listJackpots(req, res, staff) {
     console.warn('List jackpots error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
+}
+
+const JACKPOT_STATUSES = ['active', 'closed'];
+
+// Rows written before the status column was populated have a null status and
+// are live pools.
+export function isLiveJackpot(jackpot) {
+  return Boolean(jackpot) && String(jackpot.status || 'active').trim().toLowerCase() === 'active';
 }
 
 async function handleJackpotMutation(req, res, staff) {
@@ -121,6 +133,26 @@ async function handleJackpotMutation(req, res, staff) {
       const name = String(body.name || 'Bad Beat Jackpot').trim();
       const seedAmount = Math.max(0, Number(body.seed_amount || 0));
       const currentAmount = Math.max(0, Number(body.current_amount ?? seedAmount));
+      if (!name || name.length > 80) {
+        return res.status(400).json({ success: false, error: 'Jackpot Name Is Required (80 Characters Or Fewer)' });
+      }
+      // Two live pools with one name are indistinguishable on the staff page
+      // and on the TVs, and a drop or payout can land on the wrong one.
+      const { data: sameVenue, error: dupErr } = await getSupabase()
+        .from('commander_progressive_jackpots')
+        .select('id, name, status')
+        .eq('venue_id', resolvedVenueId)
+        .limit(200);
+      if (dupErr) throw dupErr;
+      const wanted = name.toLowerCase();
+      const clash = (sameVenue || []).find((j) => isLiveJackpot(j) && String(j.name || '').trim().toLowerCase() === wanted);
+      if (clash) {
+        return res.status(409).json({
+          success: false,
+          code: 'JACKPOT_NAME_IN_USE',
+          error: 'A Live Jackpot Pool With This Name Already Exists',
+        });
+      }
       const { data: jackpot, error } = await getSupabase()
         .from('commander_progressive_jackpots')
         .insert({
@@ -205,7 +237,13 @@ async function handleJackpotMutation(req, res, staff) {
       if (body.name !== undefined) updates.name = String(body.name).trim();
       if (body.current_amount !== undefined) updates.current_amount = Math.max(0, Number(body.current_amount) || 0);
       if (body.seed_amount !== undefined) updates.seed_amount = Math.max(0, Number(body.seed_amount) || 0);
-      if (body.status !== undefined) updates.status = body.status;
+      if (body.status !== undefined) {
+        const nextStatus = String(body.status).trim().toLowerCase();
+        if (!JACKPOT_STATUSES.includes(nextStatus)) {
+          return res.status(400).json({ success: false, error: 'Jackpot Status Must Be Active Or Closed' });
+        }
+        updates.status = nextStatus;
+      }
       if (Object.keys(updates).length === 0) {
         return res.status(400).json({ success: false, error: 'No Updates Provided' });
       }

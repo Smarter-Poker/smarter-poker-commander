@@ -1026,6 +1026,42 @@ export default function PromotionsPage() {
     }
   }
 
+  async function handleCloseJackpot(jp) {
+    const ok = await requestConfirm({
+      title: 'Close Jackpot Pool',
+      message: `Close "${jp.name}"? It Comes Off This Page And The Room TVs. Its Record Is Kept.`,
+      confirmLabel: 'Close Pool',
+      destructive: true,
+    });
+    if (!ok) return;
+    setJackpotBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/promotions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          resource: 'jackpot',
+          action: 'update_jackpot',
+          venue_id: venueId,
+          jackpot_id: jp.id,
+          status: 'closed',
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        setToast({ type: 'error', text: extractError(json, `Close Pool Failed (${res.status})`) });
+        return;
+      }
+      setToast({ type: 'success', text: 'Jackpot Pool Closed' });
+      fetchJackpots();
+      broadcastChange('settings');
+    } catch (err) {
+      setToast({ type: 'error', text: err?.message || 'Close Pool Failed' });
+    } finally {
+      setJackpotBusy(false);
+    }
+  }
+
   async function handleConfirmJackpotPayout() {
     if (!payoutJackpot) return;
     setJackpotBusy(true);
@@ -1719,6 +1755,18 @@ export default function PromotionsPage() {
                             Pay Out BBJ
                           </button>
                         </div>
+                        <button
+                          type="button"
+                          disabled={jackpotBusy}
+                          onClick={() => handleCloseJackpot(jp)}
+                          style={{
+                            marginTop: 10, padding: 0, background: 'none', border: 'none',
+                            color: '#9FB3C8', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                            textDecoration: 'underline',
+                          }}
+                        >
+                          Close This Pool
+                        </button>
                       </div>
                     ))}
                   </div>
