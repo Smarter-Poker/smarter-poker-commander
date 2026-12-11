@@ -61,12 +61,12 @@ export const FEDERAL_BACKUP_WITHHOLDING_RATE = BACKUP_WITHHOLDING_RATE;
  * magic false so the day a TIN field is added there is exactly one place to
  * flip, and every screen picks the change up.
  */
-export const TIN_ON_FILE_SUPPORTED = false;
+export const TIN_ON_FILE_SUPPORTED = true; // 2026-12-11: commander_tax_events.tin_status
 
 export const NO_TIN_NOTE =
-  'Net Of Buy-In Under IRS W-2G Rules. No Taxpayer Identification Number Is Stored By This System, ' +
-  'So Backup Withholding Was Not Applied Automatically. Collect The Player TIN At The Window And ' +
-  'Apply 24% Backup Withholding Manually If It Is Refused.';
+  'Net Of Buy-In Under IRS W-2G Rules. Record At The Window Whether The Winner Furnished A Taxpayer ID. ' +
+  'If It Is Refused, 24% Backup Withholding Applies To The Full Winnings. The W-2G Cannot Be Generated ' +
+  'Until This Is Recorded.';
 
 function toNumber(value, fallback = 0) {
   const n = Number(value);
@@ -152,14 +152,46 @@ export function assessW2G({ grossPayout, totalInvested, hasTin = null }) {
 }
 
 /** Assess an entry row directly. Convenience for the TD screens and reports. */
-export function assessEntryW2G(tournament, entry, grossPayoutOverride) {
+export function assessEntryW2G(tournament, entry, grossPayoutOverride, hasTin = null) {
   const gross = grossPayoutOverride !== undefined && grossPayoutOverride !== null
     ? grossPayoutOverride
     : entry?.payout_amount;
   return assessW2G({
     grossPayout: gross,
-    totalInvested: entryTotalInvested(tournament, entry)
+    totalInvested: entryTotalInvested(tournament, entry),
+    hasTin
   });
+}
+
+/** tin_status ('on_file' | 'refused' | null) as assessW2G's hasTin (true | false | null). */
+export function tinStatusToHasTin(tinStatus) {
+  if (tinStatus === 'on_file') return true;
+  if (tinStatus === 'refused') return false;
+  return null;
+}
+
+/**
+ * The last recorded TIN status for this player at this venue, or null. A
+ * payer may rely on a TIN the winner already furnished; a refusal stands until
+ * the cage records otherwise. Walk-ins (no player id) start unrecorded.
+ */
+export async function lastTinStatus(supabase, venueId, playerId) {
+  if (!playerId || venueId === null || venueId === undefined) return null;
+  try {
+    const { data, error } = await supabase
+      .from('commander_tax_events')
+      .select('tin_status, tin_status_at')
+      .eq('venue_id', venueId)
+      .eq('player_id', playerId)
+      .in('tin_status', ['on_file', 'refused'])
+      .order('tin_status_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) return null;
+    return data?.tin_status === 'on_file' || data?.tin_status === 'refused' ? data.tin_status : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -214,14 +246,15 @@ function isMissingColumnError(error) {
 export async function recordTournamentTaxEvent(supabase, {
   tournament, tournamentId, entry, grossPayout, playerId, venueId, timeZone
 }) {
-  const assessment = assessEntryW2G(tournament, entry, grossPayout);
+  const resolvedVenueId = venueId ?? tournament?.venue_id ?? null;
+  const resolvedPlayerId = playerId ?? entry?.player_id ?? null;
+  const tinStatus = await lastTinStatus(supabase, resolvedVenueId, resolvedPlayerId);
+  const assessment = assessEntryW2G(tournament, entry, grossPayout, tinStatusToHasTin(tinStatus));
 
   if (!assessment.reportable) {
     return { recorded: false, reason: 'below_threshold', assessment, event: null };
   }
 
-  const resolvedVenueId = venueId ?? tournament?.venue_id ?? null;
-  const resolvedPlayerId = playerId ?? entry?.player_id ?? null;
   const resolvedTournamentId = tournamentId ?? tournament?.id ?? null;
   const eventTimeZone = timeZone || await fetchVenueTimeZone(supabase, resolvedVenueId);
   const eventDate = taxEventDate(tournament, eventTimeZone);
@@ -238,7 +271,10 @@ export async function recordTournamentTaxEvent(supabase, {
     withholding_required: assessment.withholding_required,
     withholding_rate: assessment.withholding_rate || null,
     withholding_amount: assessment.withholding_amount || null,
-    notes: assessment.note
+    notes: assessment.note,
+    // Carried from the player's last recorded answer at this venue, if any.
+    tin_status: tinStatus,
+    tin_status_at: tinStatus ? new Date().toISOString() : null
   };
 
   const linked = {
