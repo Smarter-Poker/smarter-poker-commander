@@ -152,3 +152,39 @@ for (const width of [320, 390, 1440]) {
     await photograph(page, info, 'pilot-detail-' + width);
   });
 }
+
+for (const width of [390, 1440]) {
+  test(`dashboard and tournament controls center metrics and clear search icons at ${width}`, async ({ page, baseURL }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await adminFixture(page, baseURL);
+    await page.goto('/commander/admin/leads');
+    const search = page.getByPlaceholder('Search Leads...');
+    await expect(search).toBeVisible();
+    expect(await search.evaluate(el => {
+      const icon = el.parentElement!.querySelector('svg')!.getBoundingClientRect();
+      return el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft) - icon.right;
+    })).toBeGreaterThan(4);
+
+    await page.goto('/commander/dashboard');
+    const pulse = page.getByRole('button', { name: /^Open Tables:/ }).first();
+    await expect(pulse).toBeVisible();
+    await expect(pulse).toHaveCSS('text-align', 'center');
+    const sizes = await pulse.locator('span').evaluateAll(spans => spans.map(span => getComputedStyle(span).fontSize));
+    expect(sizes).toHaveLength(2);
+    expect(sizes[0]).toBe(sizes[1]);
+    await photograph(page, info, 'dashboard-centered-pulse');
+
+    await page.goto('/commander/tournaments');
+    const metric = page.locator('button.cmd-metric-card').filter({ hasText: 'Upcoming' });
+    await expect(metric).toBeVisible();
+    const size = await metric.locator('.cmd-metric-value').evaluate(el => getComputedStyle(el).fontSize);
+    await expect(metric.locator('.cmd-metric-label')).toHaveCSS('font-size', size);
+    await expect(metric).not.toHaveCSS('box-shadow', 'none');
+    const director = page.getByRole('button', { name: /Tournament Director.*Open Director/ });
+    await expect(director).not.toHaveCSS('background-image', 'none');
+    await expect(director.locator('img')).toHaveAttribute('src', /poker-tools\/tournament-controls\.webp$/);
+    await metric.click();
+    await expect(metric).toHaveAttribute('aria-pressed', 'true');
+    await photograph(page, info, 'tournament-director-and-metrics');
+  });
+}

@@ -1687,6 +1687,18 @@ test('cashier customer display ignores snapshots and clears from other clubs', a
   await dashboard.open();
   await page.goto('/commander/displays/cashier-customer?venue_id=990001');
   await expect(page.getByText('Welcome To The Poker Cage')).toBeVisible();
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+    const title = await page.getByRole('heading', { level: 1 }).boundingBox();
+    const status = await page.getByText(/^(Local Mirror|Cross-Device Live)$/).boundingBox();
+    const fullscreen = await page.getByRole('button', { name: 'Toggle Fullscreen' }).boundingBox();
+    expect(title?.width).toBeGreaterThan(80);
+    expect(fullscreen!.x + fullscreen!.width).toBeLessThanOrEqual(width);
+    expect(fullscreen!.width).toBeGreaterThanOrEqual(44);
+    if (width < 640) expect(status!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
+    await expect(page.locator('[data-public-commander-header]')).toHaveCount(1);
+    await expect(page.getByText('Please Verify Your Receipt Before Leaving The Cage')).toBeInViewport();
+  }
   async function broadcast(snapshot: object) {
     await page.evaluate(payload => {
       const channel = new BroadcastChannel('commander_cashier_customer_display');
