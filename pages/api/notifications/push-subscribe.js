@@ -105,6 +105,7 @@ export default async function handler(req, res) {
     let authorizedVenueId = null;
     let actorRole = 'player';
     let waitlistEntryId = null;
+    let staffId = null;
 
     if (scope === 'floor_staff') {
       const verified = await verifyStaffSession(req);
@@ -117,6 +118,9 @@ export default async function handler(req, res) {
       }
       authorizedVenueId = Number(verified.staff.venue_id);
       actorRole = String(verified.staff.role || 'staff');
+      // Urgent floor call phone alerts (2026-12-11) go to the staff member on
+      // shift, so a floor registration names who it belongs to.
+      staffId = verified.staff.id ? String(verified.staff.id) : null;
     } else if (scope === 'waitlist') {
       const entryId = typeof body.waitlist_entry_id === 'string' ? body.waitlist_entry_id.trim() : '';
       if (!UUID_RE.test(entryId) || !Number.isInteger(rawVenueId) || rawVenueId <= 0) {
@@ -213,6 +217,7 @@ export default async function handler(req, res) {
         keys,
         scope,
         actor_role: actorRole,
+        staff_id: staffId,
         waitlist_entry_id: waitlistEntryId,
         registered_at: new Date().toISOString(),
       };
