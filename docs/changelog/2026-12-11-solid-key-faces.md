@@ -27,3 +27,11 @@ tokens, so the whole application changes together.
   fake owner session and compared with the owner's example image.
 - `tests/unit/keyFaces.law.test.js` pins lit lips, a deep face and the Add
   Table blue.
+
+## Admin dashboard load race (found by CI on this PR)
+`/commander/admin` could show "Failed To Load Venues (200)" over a good
+load. When a load was superseded and aborted, reading its body threw, the
+`.catch(() => ({}))` swallowed the abort, and the stale load reported the
+empty body as a failure. The loader now returns when its signal is aborted
+after each body read. `commander-metrics.spec.ts` "clear search icons" went
+from 2 failures in 6 local runs to 6 of 6 passing.
