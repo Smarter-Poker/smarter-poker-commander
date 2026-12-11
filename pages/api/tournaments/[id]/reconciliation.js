@@ -480,6 +480,19 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       { count: w2gCandidates.length });
   }
 
+  const standings = includeStandings ? closeoutStandings(live) : null;
+  if (standings) {
+    const unrankedPayouts = standings.filter(entry => entry.payout_amount > 0 && entry.finish_position == null);
+    if (unrankedPayouts.length) {
+      add('PAYOUT_WITHOUT_FINISH', 'warning',
+        'One Or More Recorded Payouts Have No Finishing Position.',
+        { entry_ids: unrankedPayouts.map(entry => entry.entry_id) });
+    }
+    if (tournament.status === 'completed' && live.length && !standings.some(entry => entry.finish_position === 1)) {
+      add('FIRST_PLACE_UNRECORDED', 'warning', 'No First-Place Finisher Is Recorded For This Completed Event.');
+    }
+  }
+
   const balanced = Math.abs(overShort) <= VARIANCE_EPSILON &&
     Math.abs(cashInVariance) <= VARIANCE_EPSILON &&
     Math.abs(cashOutVariance) <= VARIANCE_EPSILON;
@@ -552,7 +565,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       },
       balanced,
       ...(includeStandings && {
-        standings: closeoutStandings(live),
+        standings,
         eliminations: live.filter(entry => entry.status === 'eliminated' || entry.eliminated_at).length
       }),
       discrepancies,

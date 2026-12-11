@@ -16,14 +16,14 @@ test('staff can review handoff and closeout and handle a superseded correction o
     localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: 990001, tier: 'enterprise', status: 'active' }));
     localStorage.setItem('commander_venue', JSON.stringify({ id: 990001, name: 'Rehearsal Room', timezone: 'America/Chicago' }));
   });
-  const field = Array.from({ length: 360 }, (_, index) => ({
-    entry_id: index === 355 ? ticketId : `busy-player-${index}`,
-    player_name: index === 355 ? 'Last Page Player' : `Rehearsal Player ${index}`,
+  const field = Array.from({ length: 1080 }, (_, index) => ({
+    entry_id: index === 1075 ? ticketId : `busy-player-${index}`,
+    player_name: index === 1075 ? 'Last Page Player' : `Rehearsal Player ${index}`,
     status: index === 17 ? 'alternate' : 'active', current_chips: 20_000,
     table_number: index === 17 ? null : Math.floor(index / 9) + 1,
     seat_number: index === 17 ? null : (index % 9) + 1
   }));
-  const currentTables = () => Array.from({ length: 40 }, (_, index) => {
+  const currentTables = () => Array.from({ length: 120 }, (_, index) => {
     const players = field.filter(row => row.table_number === index + 1);
     return { table_number: index + 1, max_seats: 9, available_seats: 9 - players.length, players };
   });
@@ -31,6 +31,7 @@ test('staff can review handoff and closeout and handle a superseded correction o
   let clockWrites = 0;
   let seatWrites = 0;
   let liveClock = 83;
+  let clockFloorReads = 0;
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.route('**/*', async route => {
     const request = route.request();
@@ -43,6 +44,7 @@ test('staff can review handoff and closeout and handle a superseded correction o
       const offset = Number(url.searchParams.get('entries_offset')) || 0;
       const requested = url.searchParams.get('include');
       if (offset) continuationIncludes.push(requested || '');
+      if (requested === 'tournament,clock,stats,alerts') clockFloorReads++;
       const entries = field.slice(offset, offset + limit);
       const entries_page = { has_more: offset + limit < field.length, next_offset: offset + limit };
       data = requested === 'entries' ? { entries, entries_page } : {
@@ -58,7 +60,7 @@ test('staff can review handoff and closeout and handle a superseded correction o
         clockWrites++;
         liveClock += 60;
       }
-      data = { tournament: { ...event, status: 'paused' }, clock: { timeRemaining: liveClock, isPaused: true }, server_now_ms: Date.now() };
+      data = { tournament: { ...event, status: 'paused' }, clock: { timeRemaining: liveClock, isPaused: true, isRunning: false }, remaining_seconds: liveClock, server_now_ms: Date.now() };
     } else if (url.pathname.endsWith('/move-player')) {
       seatWrites++;
       const body = request.postDataJSON();
@@ -124,7 +126,7 @@ test('staff can review handoff and closeout and handle a superseded correction o
   const searchStarted = Date.now();
   await search.fill('B1C2D3E4');
   await expect(page.getByRole('button', { name: /Last Page Player/ })).toBeVisible();
-  test.info().annotations.push({ type: 'busy-room', description: `360-entry ticket search: ${Date.now() - searchStarted} ms in local Chromium` });
+  test.info().annotations.push({ type: 'busy-room', description: `1080-entry ticket search: ${Date.now() - searchStarted} ms in local Chromium` });
   expect(continuationIncludes.length).toBeGreaterThan(0);
   expect(continuationIncludes.every(include => include === 'entries')).toBe(true);
   const player = page.getByRole('button', { name: /Last Page Player/ });
@@ -135,16 +137,18 @@ test('staff can review handoff and closeout and handle a superseded correction o
   const moveStarted = Date.now();
   await page.getByRole('button', { name: 'Confirm Move' }).click();
   await expect.poll(() => seatWrites).toBe(1);
-  test.info().annotations.push({ type: 'busy-room', description: `40-table seat move: ${Date.now() - moveStarted} ms to local fixture acknowledgment` });
+  test.info().annotations.push({ type: 'busy-room', description: `120-table seat move: ${Date.now() - moveStarted} ms to local fixture acknowledgment` });
 
   await page.goto(`${endpoint}/clock`);
   const addMinute = page.getByRole('button', { name: 'Add One Minute', exact: true });
   await expect(addMinute).toBeEnabled();
+  const readsBeforeAdjustment = clockFloorReads;
   const clockStarted = Date.now();
   await addMinute.click();
   await expect.poll(() => clockWrites).toBe(1);
   await expect(addMinute).toBeEnabled();
   test.info().annotations.push({ type: 'busy-room', description: `Clock update: ${Date.now() - clockStarted} ms to controls re-enabled in local Chromium` });
   expect(liveClock).toBe(143);
+  expect(clockFloorReads).toBe(readsBeforeAdjustment);
 });
 

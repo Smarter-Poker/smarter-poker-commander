@@ -253,6 +253,9 @@ export default function TDClock() {
   const serverOffsetRef = useRef(0);
   const targetEndServerMsRef = useRef(null);
   const prevClockSecsRef = useRef(null);
+  const floorReadRevision = useRef(0);
+  const activeTournament = useRef(tournamentId);
+  activeTournament.current = tournamentId;
   const warnedLevelRef = useRef(null);
   const lastAnnouncedLevelRef = useRef(null);
   const lastManualBreakRef = useRef(null);
@@ -283,6 +286,8 @@ export default function TDClock() {
   const fetchFloor = useCallback(async (signal) => {
     if (!router.isReady) return null;
     if (!tournamentId) return;
+    const revision = ++floorReadRevision.current;
+    const isCurrent = () => floorReadRevision.current === revision && activeTournament.current === tournamentId;
     const isAbortSignal = signal && typeof signal === 'object' && 'aborted' in signal;
     const fetchOpts = isAbortSignal ? { signal } : {};
     try {
@@ -301,6 +306,7 @@ export default function TDClock() {
       if (!res.ok) throw new Error(`Request Failed (${res.status})`);
       const json = await readJson(res);
       const clockJson = clockRes && clockRes.ok ? await readJson(clockRes) : null;
+      if (!isCurrent()) return;
 
       if (clockJson?.success) {
         const cData = apiData(clockJson);
@@ -340,12 +346,13 @@ export default function TDClock() {
         setLoadError(extractErrorMessage(json?.error, 'Could Not Load Tournament Clock.'));
       }
     } catch (err) {
-      if (err.name !== 'AbortError') {
+      if (isCurrent() && err.name !== 'AbortError') {
         console.warn(err);
         setLoadError(extractErrorMessage(err, 'Could Not Load Tournament Clock.'));
       }
+    } finally {
+      if (isCurrent()) setLoading(false);
     }
-    finally { setLoading(false); }
   }, [router.isReady, tournamentId]);
 
   const fetchHandForHand = useCallback(async (signal) => {
@@ -527,6 +534,7 @@ export default function TDClock() {
       }
       const json = await readJson(res);
       if (res.ok && json?.success) {
+        if (activeTournament.current !== tournamentId) return false;
         const d = apiData(json);
         if (d.server_now_ms) {
           serverOffsetRef.current = d.server_now_ms - Date.now();
@@ -542,7 +550,20 @@ export default function TDClock() {
         if (d.auto_break?.executed) {
           printAutoBreakReceipts(d.auto_break);
         }
-        await fetchFloor();
+        // Time-only mutations return an authoritative countdown. A full floor
+        // refresh is needed for level/status changes or an older API response.
+        const timeOnly = ['adjust_time', 'set_time', 'add_time', 'subtract_time'].includes(action);
+        if (timeOnly && Number.isFinite(d.remaining_seconds) && Number.isFinite(d.server_now_ms) &&
+            typeof d.clock?.isRunning === 'boolean') {
+          floorReadRevision.current += 1;
+          const seconds = Math.max(0, d.remaining_seconds);
+          setClockSeconds(seconds);
+          prevClockSecsRef.current = seconds;
+          targetEndServerMsRef.current = d.clock.isRunning ? d.server_now_ms + seconds * 1000 : null;
+          setLoadError(null);
+        } else {
+          await fetchFloor();
+        }
         broadcastChange('tournaments');
         return true;
       }

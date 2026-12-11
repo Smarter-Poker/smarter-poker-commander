@@ -1457,6 +1457,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
       data: {
         server_now: new Date(postNowMs).toISOString(),
         server_now_ms: postNowMs,
+        remaining_seconds: postRemainingSeconds,
         is_bba: isBigBlindAnte(postCurrentBlind),
         next_color_up: findNextColorUp(postBlindStructure, postCurrentLevel, postRemainingSeconds),
         tournament: updated,
