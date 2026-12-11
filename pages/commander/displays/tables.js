@@ -1268,7 +1268,7 @@ export default function TablesDisplay() {
           {/* Player Action Menu */}
           {showPlayerMenu && (
             <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 90, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setShowPlayerMenu(null)}>
-              <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>
+              <div className="cmd-device-sheet cmd-device-form-sheet" onClick={e => e.stopPropagation()} style={{ borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, border: '2px solid #2A4560' }}>
                 <div style={{ textAlign: 'center', marginBottom: 20 }}>
                   <div style={{ width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px', background: 'linear-gradient(135deg, #1981EC, #0C55C0)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 900, color: '#fff' }}>
                     {(showPlayerMenu.player?.player_name || 'P').charAt(0).toUpperCase()}
@@ -1373,7 +1373,7 @@ export default function TablesDisplay() {
           {/* PIN Modal */}
           {showPinModal && (
             <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setShowPinModal(false)}>
-              <div onClick={(e) => e.stopPropagation()} style={{ background: '#0A1829', borderRadius: 20, padding: '32px 28px', width: '90%', maxWidth: 360, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>
+              <div onClick={(e) => e.stopPropagation()} style={{ background: '#0A1829', borderRadius: 20, padding: '32px 28px', width: '90%', maxWidth: 360, border: '2px solid #2A4560' }}>
                 <div style={{ textAlign: 'center', marginBottom: 20 }}>
                   <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><Lock size={40} color="#F2F7FF" aria-hidden="true" /></div>
                   <h3 style={{ fontSize: 18, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>Manager Unlock</h3>

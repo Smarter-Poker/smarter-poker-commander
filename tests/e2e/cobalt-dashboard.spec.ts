@@ -2152,3 +2152,35 @@ test('cashier totals and game and leaderboard actions fit the phone and desktop'
     }
   }
 });
+
+for (const width of [390, 1440]) {
+  test('room dashboard uses the Members masthead and raised category surfaces at ' + width, async ({ page, dashboard }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await dashboard.open();
+    const masthead = page.locator('[data-cobalt-page-header]');
+    await expect(masthead.getByRole('heading', { level: 1 })).toHaveText('Cobalt Verified Room');
+    await expect(masthead).toHaveCSS('background-image', /satin-face/);
+    expect(await masthead.evaluate(el => getComputedStyle(el, '::after').borderImageSource)).toContain('satin-bezel');
+    await expect.poll(() => masthead.locator('img').evaluateAll(images => images.every(image =>
+      (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    const help = masthead.getByRole('button', { name: 'Help For Dashboard' });
+    await expect(help).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Seated Players: 7' })).toHaveCSS('box-shadow', /inset/);
+    if (width === 1440) {
+      const previewTool = page.locator('[data-room-card="tournaments"]').getByRole('button', { name: 'Tournament Manager', exact: true });
+      await expect(previewTool).toBeVisible();
+      await expect(previewTool).toHaveCSS('box-shadow', /inset.*rgb[a]?\([^)]+\) 0px 2px 3px/);
+    }
+    await page.screenshot({ path: info.outputPath('dashboard-' + width + '.jpg') });
+    await help.click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('dashboard-help-' + width + '.jpg') });
+    await page.keyboard.press('Escape');
+    await roomTrigger(page, 'Tournaments & Events').click();
+    const dialog = roomDialog(page, 'Tournaments & Events');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[data-cobalt-tool-card]').first()).toHaveCSS('box-shadow', /inset/);
+    await expect(dialog.getByRole('button', { name: 'Close Tools' })).toHaveCSS('box-shadow', /inset/);
+    await page.screenshot({ path: info.outputPath('dashboard-category-' + width + '.jpg') });
+  });
+}
