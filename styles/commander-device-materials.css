@@ -33,3 +33,19 @@
     box-shadow: none;
   }
 }
+
+/* Only artwork with green source lighting receives the blue photographic grade.
+   Felt, page controls, and the shared global header use their native materials. */
+@media screen {
+  .cmd-sd :is(
+    [data-header-art="sports"], [data-header-art="jarvis"], [data-header-art="reports"],
+    [data-header-art="training-goals"], [data-header-art="training-custom-solve"]
+  ) .cmd-sd-header__scene,
+  .cmd-sd img:is(
+    [src$="/poker-tools/activity.webp"], [src$="/headers/pnm-venues-seal.webp"],
+    [src*="/entry/glass-bridge-scene-"], [src*="/cobalt-edge/operations-"],
+    [src*="/cobalt-edge/floor-"], [src$="/icons/tn-director.webp"]
+  ) {
+    filter: grayscale(1) sepia(.8) saturate(2.4) hue-rotate(165deg);
+  }
+}

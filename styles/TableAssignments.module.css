@@ -13,7 +13,7 @@
 }
 .metric { display: grid; place-content: center; gap: .15em; min-height: 4.4rem; padding: .6rem; border-radius: .7rem; text-align: center; font: 600 clamp(1rem, 1.5vw, 1.25rem)/1.12 var(--sd-type); overflow-wrap: anywhere; }
 .metric strong { font-weight: 800; color: #c1eaff; }
-.metric[data-mode="cash"] strong { color: #72e4ac; }
+.metric[data-mode="cash"] strong { color: #86DAFF; }
 .metric[data-mode="tournament"] strong { color: #79dcff; }
 .search { position: relative; margin: 1rem; color: #97bdd8; }
 .search svg { position: absolute; left: .9rem; top: 50%; transform: translateY(-50%); pointer-events: none; }
@@ -25,7 +25,7 @@
 .stageTop, .seats { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem; }
 .stageTop { color: #caedff; }
 .mode { display: inline-flex; gap: .4rem; align-items: center; font-size: .875rem; font-weight: 650; color: #c0ccda; text-shadow: 0 1px 3px #000; }
-.card[data-mode="cash"] .mode { color: #81ecc0; }
+.card[data-mode="cash"] .mode { color: #86DAFF; }
 .card[data-mode="tournament"] .mode { color: #8bdeff; }
 .table { position: relative; width: min(90%, 13rem); margin: .1rem auto 0; }
 .table img { display: block; width: 100%; height: auto; filter: drop-shadow(0 5px 4px #010814c9); }
