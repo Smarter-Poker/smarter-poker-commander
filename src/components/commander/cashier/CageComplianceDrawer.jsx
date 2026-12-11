@@ -3,7 +3,7 @@
  * Lazy-loaded via next/dynamic({ ssr: false }) in pages/commander/cashier.js.
  *
  * Tabs:
- *   1. Title 31 Compliance (Live CTR >= $10,000, MTL >= $3,000, Watch >= $2,000 + CSV Export)
+ *   1. Title 31 Compliance (Live CTR Over $10,000 Cash In Or Out, MTL >= $3,000, Watch >= $2,000 + CSV Export)
  *   2. Denomination Counter (Chips $1-$5,000 + Cash Bills + Expected Bank Variance + Reset)
  *   3. Player Chip Vault (Safety Box Deposit, Withdraw, Close & Custody Receipt Print)
  */
@@ -101,22 +101,15 @@ export function evaluateBlindCageCount({
 
 /**
  * Pure helper: classify FinCEN Title 31 compliance tier from cash-in & cash-out totals.
- * Returns 'ctr' (>= $10,000), 'mtl' (>= $3,000), 'watch' (>= $2,000), or 'none'.
+ * Each side is judged on its own (31 CFR 1021.313); in and out are never added.
+ * Returns 'ctr' (a side > $10,000), 'mtl' (a side >= $3,000), 'watch' (a side >= $2,000), or 'none'.
  */
 export function classifyTitle31Tier(cashIn, cashOut) {
-  const inAmt = Number.isFinite(Number(cashIn)) ? Math.max(0, Number(cashIn)) : 0;
-  const outAmt = Number.isFinite(Number(cashOut)) ? Math.max(0, Number(cashOut)) : 0;
-  const combined = Math.round((inAmt + outAmt + Number.EPSILON) * 100) / 100;
-
-  if (inAmt >= CTR_THRESHOLD || outAmt >= CTR_THRESHOLD || combined >= CTR_THRESHOLD) {
-    return 'ctr';
-  }
-  if (inAmt >= MTL_THRESHOLD || outAmt >= MTL_THRESHOLD || combined >= MTL_THRESHOLD) {
-    return 'mtl';
-  }
-  if (inAmt >= WATCH_THRESHOLD || outAmt >= WATCH_THRESHOLD || combined >= WATCH_THRESHOLD) {
-    return 'watch';
-  }
+  const inAmt = Number.isFinite(Number(cashIn)) ? Math.max(0, Math.round((Number(cashIn) + Number.EPSILON) * 100) / 100) : 0;
+  const outAmt = Number.isFinite(Number(cashOut)) ? Math.max(0, Math.round((Number(cashOut) + Number.EPSILON) * 100) / 100) : 0;
+  if (inAmt > CTR_THRESHOLD || outAmt > CTR_THRESHOLD) return 'ctr';
+  if (inAmt >= MTL_THRESHOLD || outAmt >= MTL_THRESHOLD) return 'mtl';
+  if (inAmt >= WATCH_THRESHOLD || outAmt >= WATCH_THRESHOLD) return 'watch';
   return 'none';
 }
 
@@ -690,7 +683,7 @@ export default function CageComplianceDrawer({
             <div className="space-y-4">
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="p-3 rounded-xl bg-[#0A1829] border border-[#EF4444]/45">
-                  <p className="text-xs font-semibold text-[#BDD0E2]">CTR Alerts (&ge; $10,000)</p>
+                  <p className="text-xs font-semibold text-[#BDD0E2]">CTR Alerts (Over $10,000)</p>
                   <p className="text-2xl font-black text-[#EF4444] mt-1">{t31Counts.ctr}</p>
                 </div>
                 <div className="p-3 rounded-xl bg-[#0A1829] border border-[#22D3EE]/45">
@@ -747,7 +740,7 @@ export default function CageComplianceDrawer({
                 <div className="p-6 rounded-xl bg-[#0A1829] border border-[#2A4560] text-center">
                   <p className="text-sm font-semibold text-[#F2F7FF]">No Title 31 Thresholds Triggered Today</p>
                   <p className="text-xs text-[#9FB3C8] mt-1">
-                    Players Crossing $2,000 Watch, $3,000 MTL, Or $10,000 CTR Appear Here Automatically.
+                    Players Reaching $2,000 Watch Or $3,000 MTL, Or Over $10,000 CTR (Cash In Or Cash Out), Appear Here Automatically.
                   </p>
                 </div>
               ) : (

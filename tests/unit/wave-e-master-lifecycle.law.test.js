@@ -101,7 +101,9 @@ describe('Wave E — End-to-End Poker Room Lifecycle Integration', () => {
     const tray = calculateDenominationTotal({ 1: 50, 5: 100, 25: 40, 100: 20, 500: 2 });
     expect(tray).toBe(50 + 500 + 1000 + 2000 + 1000);
     expect(classifyTitle31Tier(3500, 0)).toBe('mtl');
-    expect(classifyTitle31Tier(6000, 5000)).toBe('ctr');
+    // Cash in and cash out are judged separately (31 CFR 1021.313).
+    expect(classifyTitle31Tier(6000, 5000)).toBe('mtl');
+    expect(classifyTitle31Tier(11000, 0)).toBe('ctr');
 
     // 5. Promotional drop & BBJ ledger updates pools immutably
     const startPools = { primary_bbj: 25000, backup_bbj: 5000, high_hand_pool: 2000, splash_pot_pool: 500 };
