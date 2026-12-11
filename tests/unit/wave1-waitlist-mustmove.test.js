@@ -59,6 +59,7 @@ function makeQueryBuilder(tableName) {
       return builder;
     },
     eq(col, val) { ctx.filters.push(['eq', col, val]); return builder; },
+    neq(col, val) { ctx.filters.push(['neq', col, val]); return builder; },
     ilike(col, val) { ctx.filters.push(['ilike', col, val]); return builder; },
     in(col, val) { ctx.filters.push(['in', col, val]); return builder; },
     is(col, val) { ctx.filters.push(['is', col, val]); return builder; },
@@ -267,8 +268,8 @@ describe('P0-26 & P0-27: Must-Move Status API (upsert instead of insert + GET ne
       ],
       error: null,
     });
-    mockState.tables.commander_seats = () => ({ data: [], error: null });
-    mockState.tables.commander_table_seats = () => ({ data: [], error: null });
+    mockState.tables.commander_seats = () => ({ data: [{ game_id: 'g-main', status: 'reserved', seat_number: 2 }], error: null });
+    mockState.tables.commander_table_seats = () => ({ data: [{ table_number: 1, status: 'away', seat_number: 3 }], error: null });
     mockState.tables.commander_waitlist = () => ({ data: [], error: null });
 
     const req = { method: 'GET', query: { venue_id: '100' }, headers: {} };
@@ -291,88 +292,24 @@ describe('P0-26 & P0-27: Must-Move Status API (upsert instead of insert + GET ne
     expect(group.unlinked).toHaveLength(1);
     expect(group.unlinked[0].id).toBe('g-unlinked');
     expect(group.unlinked[0].is_must_move).toBe(false);
-    expect(group.main.open_seats).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(group.main.open_seats).toEqual([1, 4, 5, 6, 7, 8, 9]);
+    expect(group.main.seats).toEqual([]);
+    expect(group.main.player_count).toBe(1);
   });
 
-  it('POST /api/games/must-move-status uses upsert on commander_seats, vacates old seat to empty, syncs table_seats & sessions', async () => {
-    const { default: mmHandler } = await import('../../pages/api/games/must-move-status.js');
-
-    mockState.tables.commander_games = (ctx) => {
-      if (ctx.op === 'select') {
-        return {
-          data: [
-            { id: 'g-feeder', venue_id: 100, table_id: 't4', status: 'running', current_players: 4, max_players: 9 },
-            { id: 'g-main', venue_id: 100, table_id: 't1', status: 'running', current_players: 8, max_players: 9 },
-          ],
-          error: null,
-        };
-      }
-      return { data: null, error: null };
-    };
-    mockState.tables.commander_tables = (ctx) => {
-      const id = filterVal(ctx, 'id');
-      if (id === 't1') return { data: { id: 't1', table_number: 1, max_seats: 9 }, error: null };
-      if (id === 't4') return { data: { id: 't4', table_number: 4, max_seats: 9 }, error: null };
-      return { data: null, error: null };
-    };
-    mockState.tables.commander_seats = (ctx) => {
-      if (ctx.op === 'select' && ctx.selectOpts?.head) {
-        const gid = filterVal(ctx, 'game_id');
-        return { data: null, count: gid === 'g-feeder' ? 3 : 9, error: null };
-      }
-      if (ctx.op === 'select') {
-        const gid = filterVal(ctx, 'game_id');
-        if (gid === 'g-feeder') {
-          return {
-            data: [{ id: 'seat-old', game_id: 'g-feeder', seat_number: 2, player_id: 'p-1', player_name: 'Sam Spade', seated_at: '2026-12-01T10:05:00Z' }],
-            error: null,
-          };
-        }
-        return { data: [{ seat_number: 1 }, { seat_number: 2 }, { seat_number: 3 }], error: null };
-      }
-      return { data: ctx.payload, error: null };
-    };
-    mockState.tables.commander_table_seats = (ctx) => {
-      if (ctx.op === 'select') return { data: [], error: null };
-      return { data: ctx.payload, error: null };
-    };
-    mockState.tables.commander_table_sessions = () => ({ data: [], error: null });
-
-    const req = {
-      method: 'POST',
-      body: { must_move_game_id: 'g-feeder', target_game_id: 'g-main', target_seat_number: 6 },
-      headers: {},
-    };
+  it('sends the reviewed player and destination to the atomic move with a stable request ID', async () => {
+    const { default: handler } = await import('../../pages/api/games/must-move-status.js');
+    const key = '10000000-0000-4000-8000-000000000001';
+    mockSupabaseClient.rpc.mockResolvedValueOnce({ data: { to_seat: 6 }, error: null });
     const res = mockRes();
-    await mmHandler(req, res);
-
+    await handler({ method: 'POST', headers: {}, body: { must_move_game_id: 'g-feeder', target_game_id: 'g-main',
+      seat_id: 'selected', target_seat_number: 6, request_id: key, expected: { player_name: 'Sam Spade' } } }, res);
     expect(res.statusCode).toBe(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.data.to_table).toBe(1);
     expect(res.body.data.to_seat).toBe(6);
-
-    // P0-26: Must use .upsert() on commander_seats, NEVER .insert()!
-    expect(mockState.ops.some(o => o.table === 'commander_seats' && o.op === 'insert')).toBe(false);
-    const seatUpsert = mockState.ops.find(o => o.table === 'commander_seats' && o.op === 'upsert');
-    expect(seatUpsert).toBeTruthy();
-    expect(seatUpsert.payload.seat_number).toBe(6);
-    expect(seatUpsert.options).toEqual({ onConflict: 'game_id,seat_number' });
-
-    // Source seat vacated to status: 'empty' (not deleted)
-    const seatVacate = mockState.ops.find(o => o.table === 'commander_seats' && o.op === 'update');
-    expect(seatVacate?.payload.status).toBe('empty');
-
-    // commander_table_seats vacated at T4 S2 and occupied at T1 S6
-    const tsVacate = mockState.ops.find(o => o.table === 'commander_table_seats' && o.op === 'update');
-    expect(tsVacate?.payload.status).toBe('empty');
-    const tsUpsert = mockState.ops.find(o => o.table === 'commander_table_seats' && o.op === 'upsert');
-    expect(tsUpsert?.payload.table_number).toBe(1);
-    expect(tsUpsert?.payload.seat_number).toBe(6);
-
-    // Active commander_table_sessions migrated from T4 S2 -> T1 S6
-    const sessMigrate = mockState.ops.find(o => o.table === 'commander_table_sessions' && o.op === 'update');
-    expect(sessMigrate?.payload.table_number).toBe(1);
-    expect(sessMigrate?.payload.seat_number).toBe(6);
+    expect(mockSupabaseClient.rpc).toHaveBeenCalledWith('commander_floor_move', {
+      p_venue: 100, p_key: key, p_move: expect.objectContaining({ source: 'g-feeder', target: 'g-main', seat_id: 'selected',
+        expected: { player_name: 'Sam Spade' }, target_seat_number: 6 }),
+    });
   });
 });
 

@@ -22,7 +22,7 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { resilientWrite } from '../../src/lib/commander/resilientWrite';
+import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
 
@@ -88,6 +88,7 @@ export default function OpenGame() {
   const [selectedWaitlistIds, setSelectedWaitlistIds] = useState([]);
   const [showAnyStakes, setShowAnyStakes] = useState(false);
 
+  const openingRef = useRef(false);
   const [opening, setOpening] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -292,17 +293,35 @@ export default function OpenGame() {
 
   const stakes = (selectedStakes || customStakes || '').trim();
 
-  // Available non-tournament tables, sorted without mutating state
-  const availableTables = useMemo(() => {
-    return [...allTables]
-      .filter(t =>
-        (t.status === 'available' || !t.status) &&
-        t.mode !== 'tournament' &&
-        t.table_purpose !== 'tournament' &&
-        !t.tournament_id
-      )
-      .sort((a, b) => (a.table_number || a.number || 0) - (b.table_number || b.number || 0));
-  }, [allTables]);
+  const unavailableReasons = useMemo(() => {
+    const gamesAt = new Set(activeGames.map(game => game.table_id));
+    const reasons = new Map();
+    for (const t of allTables) {
+      let reason;
+      if (t.mode === 'tournament' || t.table_purpose === 'tournament' || t.tournament_id) reason = 'Assigned To A Tournament';
+      else if (t.status === 'maintenance') reason = 'Under Maintenance';
+      else if (t.status === 'reserved') reason = 'Reserved';
+      else if (t.current_game_id || gamesAt.has(t.id) || t.status === 'in_use') reason = 'Already In Use';
+      else if (t.status && t.status !== 'available') reason = t.status;
+      if (reason) reasons.set(t.id, reason);
+    }
+    return reasons;
+  }, [allTables, activeGames]);
+
+  const availableTables = useMemo(() => allTables.filter(t => !unavailableReasons.has(t.id))
+    .sort((a, b) => (a.table_number || a.number || 0) - (b.table_number || b.number || 0)), [allTables, unavailableReasons]);
+
+  const requestedTableId = typeof router.query?.tableId === 'string' ? router.query.tableId : null;
+  const loadedTableLink = useRef(null);
+  useEffect(() => {
+    if (!requestedTableId || loading || loadError || !venueId) return;
+    const key = venueId + '/' + requestedTableId;
+    if (loadedTableLink.current === key) return;
+    loadedTableLink.current = key;
+    const table = availableTables.find(t => String(t.id) === requestedTableId);
+    setSelectedTable(table || null);
+    if (!table) setToast({ type: 'error', text: 'This Table Is Unavailable. Choose Another Available Table.' });
+  }, [requestedTableId, loading, loadError, venueId, availableTables]);
 
   // Existing running/waiting games of the same type + stakes (for Must-Move Auto-Link)
   const matchingActiveGames = useMemo(() => {
@@ -320,6 +339,11 @@ export default function OpenGame() {
       };
     });
   }, [activeGames, allTables, selectedGame, stakes]);
+
+  const matchedCatalogEntry = selectedGame && catalog.find(c =>
+    normalizeCode(c.short_code) === normalizeCode(selectedGame.type) && normalizeStakesKey(c.stakes) === normalizeStakesKey(stakes));
+  const gameSeatLimit = Math.min(10, selectedTable?.max_seats || selectedTable?.seats || 9,
+    matchedCatalogEntry?.max_players || selectedGame?.max_players || 10);
 
   // Default Must-Move parent when entering Step 3 with an existing running table
   useEffect(() => {
@@ -351,9 +375,8 @@ export default function OpenGame() {
   // Auto-select top N players when entering Step 3
   useEffect(() => {
     if (step !== 3) return;
-    const cap = selectedTable?.max_seats || selectedTable?.seats || selectedGame?.max_players || 9;
-    setSelectedWaitlistIds(matchingWaitlist.slice(0, cap).map(p => p.id).filter(Boolean));
-  }, [step, matchingWaitlist, selectedTable, selectedGame]);
+    setSelectedWaitlistIds(matchingWaitlist.slice(0, gameSeatLimit).map(p => p.id).filter(Boolean));
+  }, [step, matchingWaitlist, gameSeatLimit]);
 
   const toggleWaitlistPlayer = (id) => {
     setSelectedWaitlistIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
@@ -375,64 +398,50 @@ export default function OpenGame() {
   };
 
   const openTable = async ({ callSelectedPlayers = false } = {}) => {
-    if (!selectedGame || !stakes || !selectedTable || !venueId) return;
+    if (openingRef.current || !selectedGame || !stakes || !selectedTable || !venueId) return;
+    openingRef.current = true;
     setOpening(true);
     try {
       const headers = { 'Content-Type': 'application/json' };
       const gameTypeLower = String(selectedGame.type).trim().toLowerCase();
-      const matchedCatalogEntry = catalog.find(
-        c => normalizeCode(c.short_code) === normalizeCode(selectedGame.type) &&
-          normalizeStakesKey(c.stakes) === normalizeStakesKey(stakes)
-      );
-      const maxPlayers = selectedTable.max_seats || selectedTable.seats || matchedCatalogEntry?.max_players || 9;
-
-      // Fast atomic path: Interest List -> One-Tap Launch Table & Bulk-Notify
-      if (callSelectedPlayers && !linkMustMove && !showAnyStakes && selectedWaitlistIds.length > 0) {
-        const launchRes = await resilientWrite(
-          '/api/commander/games/launch-interest',
-          {
-            method: 'POST',
-            body: {
-              table_id: selectedTable.id,
-              game_type: gameTypeLower,
-              stakes,
-              max_players: maxPlayers,
-              min_buyin: matchedCatalogEntry?.min_buyin || selectedGame.min_buyin || 100,
-              max_buyin: matchedCatalogEntry?.max_buyin || selectedGame.max_buyin || 1000,
-            },
-          },
-          { actionType: 'launch_interest', label: `Launch ${selectedGame.type} ${stakes}`, allowOfflineQueue: false }
-        );
-        if (launchRes.ok && launchRes.data?.success) {
-          const d = apiData(launchRes.data);
-          broadcastChange('games');
-          broadcastChange('tables');
-          broadcastChange('waitlist');
-          setToast({
-            type: 'success',
-            text: `Opened Table ${d.table_number || selectedTable.table_number} & Called ${d.called_count || 0} Waiting Players!`,
-          });
-          setStep(1);
-          setSelectedTable(null);
-          return;
-        }
-      }
-
-      // 1. Create the game record FIRST — abort immediately on error so table is NEVER orphaned in_use!
-      const gameRes = await commanderFetch('/api/commander/games', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
+      const gameIntent = {
           venue_id: venueId,
           table_id: selectedTable.id,
           game_type: gameTypeLower,
           stakes,
           min_buyin: matchedCatalogEntry?.min_buyin || selectedGame.min_buyin || null,
           max_buyin: matchedCatalogEntry?.max_buyin || selectedGame.max_buyin || null,
-          max_players: maxPlayers,
+          max_players: gameSeatLimit,
           is_must_move: Boolean(linkMustMove && parentGameId),
           parent_game_id: linkMustMove && parentGameId ? parentGameId : null,
-        }),
+        };
+      const requestId = floorOperationKey(venueId, 'open', gameIntent);
+      if (callSelectedPlayers && !linkMustMove && !showAnyStakes && selectedWaitlistIds.length) {
+        const launchIntent = { ...gameIntent, waitlist_ids: [...selectedWaitlistIds].sort() };
+        const launchKey = floorOperationKey(venueId, 'launch-interest', launchIntent);
+        const response = await commanderFetch('/api/commander/games/launch-interest', {
+          method: 'POST', headers: { ...headers, 'X-Idempotency-Key': launchKey }, body: JSON.stringify(launchIntent),
+        });
+        const reply = await response.json().catch(() => ({}));
+        if (!response.ok || !reply.success) {
+          setToast({ type: 'error', text: extractError(reply, 'Could Not Confirm The Game. Refresh Or Retry This Selection.') });
+          return;
+        }
+        const result = apiData(reply);
+        finishFloorOperation(venueId, 'launch-interest');
+        finishFloorOperation(venueId, 'open');
+        broadcastChange('games'); broadcastChange('tables'); broadcastChange('waitlist');
+        const deliveryNote = result.replayed ? 'Check Notification Delivery On The Waitlist.' :
+          `${result.players_notified || 0} with a confirmed notification.`;
+        setToast({ type: 'success', text: `Table ${result.table_number} Opened. ${result.called_count} Of ${selectedWaitlistIds.length} Marked Called. ${deliveryNote}` });
+        setStep(1);
+        setSelectedTable(null);
+        await fetchRoomState();
+        return;
+      }
+      const gameRes = await commanderFetch('/api/commander/games', {
+        method: 'POST', headers,
+        body: JSON.stringify({ ...gameIntent, request_id: requestId }),
       });
       const gameJson = await gameRes.json().catch(() => ({ success: false }));
 
@@ -442,23 +451,6 @@ export default function OpenGame() {
           text: extractError(gameJson, `Failed To Create Game (${gameRes.status})`),
         });
         return;
-      }
-
-      // 2. Ensure table metadata (mode: 'cash', table_purpose: 'cash_game') is synced
-      const patchRes = await commanderFetch(`/api/commander/tables/${selectedTable.id}`, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({
-          status: 'in_use',
-          mode: 'cash',
-          table_purpose: 'cash_game',
-          game_type: gameTypeLower,
-          stakes,
-        }),
-      });
-      if (!patchRes.ok) {
-        const patchJson = await patchRes.json().catch(() => ({}));
-        console.warn('Table metadata sync warning:', extractError(patchJson, `Status ${patchRes.status}`));
       }
 
       // 3. Optional one-tap Call Top Players from Interest List / Waitlist
@@ -472,6 +464,7 @@ export default function OpenGame() {
               headers,
               body: JSON.stringify({
                 table_number: targetTableNumber,
+                expected_status: 'waiting',
               }),
             })
               .then(async r => {
@@ -492,12 +485,21 @@ export default function OpenGame() {
         setToast({ type: 'success', text: `Table Opened And ${calledCount} Player${calledCount !== 1 ? 's' : ''} Called` });
       }
 
+      finishFloorOperation(venueId, 'open');
+      if (callSelectedPlayers && calledCount < selectedWaitlistIds.length) {
+        setStep(1);
+        setSelectedTable(null);
+        setToast({ type: 'error', text: `Table Opened. ${calledCount} Of ${selectedWaitlistIds.length} Calls Were Confirmed. Check The Waitlist Before Calling Again.` });
+        await fetchRoomState();
+        return;
+      }
       const tNum = selectedTable.table_number || selectedTable.number;
       router.push(`/commander/dealer/${tNum}`);
     } catch (err) {
       console.warn(err);
       setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
     } finally {
+      openingRef.current = false;
       setOpening(false);
     }
   };
@@ -707,7 +709,7 @@ export default function OpenGame() {
                   <AlertTriangle className="w-8 h-8 text-[#22D3EE] mx-auto" />
                   <p className="text-[#22D3EE] font-semibold">No Available Cash Tables</p>
                   <p className="text-xs text-[#BDD0E2]">
-                    All Non-Tournament Tables Are Currently In Use. Close Or Add A Table First.
+                    {allTables.length ? 'Check The Table Statuses Below.' : 'Add A Table In Tables To Open A Game.'}
                   </p>
                 </div>
               ) : (
@@ -740,6 +742,12 @@ export default function OpenGame() {
                 </div>
               )}
 
+              {unavailableReasons.size > 0 && <details>
+                <summary className="cursor-pointer py-3">Unavailable Tables ({unavailableReasons.size})</summary>
+                <ul>{allTables.filter(t => unavailableReasons.has(t.id)).map(t =>
+                  <li key={t.id} className="py-1">Table {t.table_number || t.number} · {unavailableReasons.get(t.id)}</li>)}</ul>
+              </details>}
+              {!selectedTable && availableTables.length > 0 && <p className="text-sm">Select A Table To Review The Game.</p>}
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"
@@ -781,7 +789,7 @@ export default function OpenGame() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-[#BDD0E2]">Max Seats</span>
-                  <span className="text-base font-bold text-white">{selectedTable?.max_seats || selectedTable?.seats || 9}</span>
+                  <span className="text-base font-bold text-white">{gameSeatLimit}</span>
                 </div>
               </div>
 
@@ -853,9 +861,8 @@ export default function OpenGame() {
                       <button
                         type="button"
                         onClick={() => {
-                          const cap = selectedTable?.max_seats || selectedTable?.seats || 9;
                           setSelectedWaitlistIds(prev =>
-                            prev.length > 0 ? [] : matchingWaitlist.slice(0, cap).map(p => p.id).filter(Boolean)
+                            prev.length > 0 ? [] : matchingWaitlist.slice(0, gameSeatLimit).map(p => p.id).filter(Boolean)
                           );
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-xs font-semibold text-[#BDD0E2]"

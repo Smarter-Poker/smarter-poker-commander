@@ -46,6 +46,8 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
           : asArray(payload);
         setRequests(list.filter((r) => !['completed', 'cancelled'].includes(String(r.status || '').toLowerCase())));
         setError('');
+      } else {
+        setError(json?.error?.message || 'Unable To Load Table Service Queue');
       }
     } catch {
       setError('Unable To Load Table Service Queue');
@@ -73,9 +75,13 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: nextStatus }),
       });
-      if (res.ok) {
-        await load();
+      await load();
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        setError(json?.error?.message || 'Could Not Update Service Request');
       }
+    } catch {
+      setError('Connection Lost. Refresh To Check The Request.');
     } finally {
       setBusyId(null);
     }
@@ -93,7 +99,7 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
             Table Service Requests
           </h2>
           <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#22D3EE]/20 text-[#22D3EE]">
-            {requests.length} Open
+            {loading ? 'Loading' : error ? 'Check Queue' : `${requests.length} Open`}
           </span>
         </div>
         <button
@@ -112,7 +118,7 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
 
       {loading ? (
         <p className="text-xs text-[#BDD0E2]">Loading Table Service Queue...</p>
-      ) : requests.length === 0 ? (
+      ) : error && requests.length === 0 ? null : requests.length === 0 ? (
         <p className="text-xs text-[#BDD0E2]">
           No Open Chip-Runner, Food, Drink, Or Deck-Change Requests From Table Tablets.
         </p>
@@ -159,8 +165,8 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
                   </span>
                 </div>
 
-                {req.notes && (
-                  <p className="text-xs text-[#BDD0E2] line-clamp-2">{req.notes}</p>
+                {(req.notes || req.details?.notes) && (
+                  <p className="text-xs text-[#BDD0E2] line-clamp-2">{req.notes || req.details?.notes}</p>
                 )}
 
                 <div className="flex items-center gap-2 pt-1">

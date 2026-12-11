@@ -13,7 +13,7 @@ import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { ArrowRight, ChevronRight, CircleHelp, Lock, StopCircle, Activity, Award, BadgeCheck, BarChart3, Bell, BellRing, Building2, CalendarClock, CalendarDays, ClipboardList, Clock, DollarSign, Download, FileBarChart, FileText, Gauge, Gavel, Gift, HardDriveDownload, HeartHandshake, Hourglass, Info, Landmark, LayoutDashboard, LayoutGrid, LayoutTemplate, LineChart, ListOrdered, Map, Medal, Megaphone, Monitor, Moon, MoveRight, PieChart, PlusCircle, Receipt, Repeat, RotateCw, Rss, Settings, ShieldAlert, Shuffle, SlidersHorizontal, Spade, Sparkles, Star, Store, Tablet, Tag, Ticket, Timer, TrendingDown, Trophy, Tv, Upload, UserCheck, UserCog, UserSquare, Users, Video, Wrench } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleHelp, Lock, StopCircle, Activity, Award, BadgeCheck, BarChart3, Bell, BellRing, Building2, CalendarClock, CalendarDays, ClipboardList, Clock, DollarSign, Download, FileBarChart, FileText, Gauge, Gavel, Gift, HardDriveDownload, HeartHandshake, Hourglass, Info, Landmark, LayoutDashboard, LayoutGrid, LayoutTemplate, LineChart, ListOrdered, Map, Medal, Megaphone, Monitor, Moon, PieChart, PlusCircle, Receipt, Repeat, RotateCw, Rss, Settings, ShieldAlert, Shuffle, SlidersHorizontal, Spade, Sparkles, Star, Store, Tablet, Tag, Ticket, Timer, TrendingDown, Trophy, Tv, Upload, UserCheck, UserCog, UserSquare, Users, Video, Wrench } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { supabase } from '../../src/lib/supabase';
@@ -194,7 +194,6 @@ export const CARDS = [
       { label: 'Table Assignments', href: '/commander/table-assignments', Icon: Shuffle },
       { label: 'Floor Map', href: '/commander/floor', Icon: Map },
       { label: 'Open Cash Game', href: '/commander/open-game', Icon: PlusCircle },
-      { label: 'Must-Move Games', href: '/commander/must-move', Icon: MoveRight },
       { label: 'Floor Calls', href: '/commander/floor-calls', Icon: BellRing },
       { label: 'Dealer Rotation', href: '/commander/dealer-rotation', Icon: RotateCw },
       { label: 'Table Tablets', href: '/commander/table-tablets', Icon: Tablet },
@@ -339,23 +338,32 @@ export default function CommanderDashboard() {
   // Auth guard - validate localStorage AND Supabase session
   useEffect(() => {
     const controller = new AbortController();
+    if (!router.isReady) return;
+    const login = (expired = false) => {
+      if (controller.signal.aborted) return;
+      if (activeCard) {
+        try { sessionStorage.setItem('commander_return_url', '/commander/dashboard?card=' + encodeURIComponent(activeCard)); } catch { /* Storage can be unavailable. */ }
+      }
+      router.replace(expired ? '/commander/login?expired=1' : '/commander/login')
+        .catch(error => console.warn('[Dashboard] Login navigation failed:', error));
+    };
     async function validateSession() {
       const stored = getStaffSession();
       if (!stored) {
-        if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+        login();
         return;
       }
       let parsedStaff = null;
       try {
         const data = JSON.parse(stored);
         if (!data || (!data.id && !data.user_id)) {
-          if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+          login();
           return;
         }
         parsedStaff = data;
         setStaff(data);
       } catch {
-        if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+        login();
         return;
       }
 
@@ -366,15 +374,15 @@ export default function CommanderDashboard() {
           const { data: { session } } = await supabase.auth.getSession();
           if (!session) {
             const { data: { session: refreshed } } = await supabase.auth.refreshSession();
-            if (!refreshed) {
+            if (!refreshed && !controller.signal.aborted) {
               localStorage.removeItem('commander_venue');
               localStorage.removeItem('commander_subscription');
               const remembered = localStorage.getItem('commander_remember');
               if (!remembered) {
                 localStorage.removeItem('commander_staff');
-                if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+                login();
               } else {
-                if (router.asPath !== '/commander/login') router.push('/commander/login?expired=1').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+                login(true);
               }
             }
           }
@@ -388,7 +396,7 @@ export default function CommanderDashboard() {
     }
     validateSession();
     return () => controller.abort();
-  }, [router]);
+  }, [router, activeCard]);
 
   // A cached display name is useful only for this session's actual venue.
   useEffect(() => {
@@ -411,6 +419,7 @@ export default function CommanderDashboard() {
             try { subscription = JSON.parse(localStorage.getItem('commander_subscription') || '{}') || {}; } catch { /* unavailable subscription cache */ }
             setCurrentTier(venueKey(subscription.venue_id) === venueKey(current.venue_id) ? subscription.tier || 'home_game' : 'home_game');
           }
+          if (venueKey(current.venue_id) !== activeVenueKey) setTileBadges({});
           setStaff(current);
         }
         else setVenueIdentity({ id: '', name: '' });
@@ -542,6 +551,7 @@ export default function CommanderDashboard() {
           </div>
           {!staff.venue_id && <div className={styles.onboarding} role="status"><Info size={17} aria-hidden="true" /><span>No Venue Assigned Yet. Complete Venue Setup To Unlock Live Floor Tools.</span><button type="button" onClick={() => router.push('/commander/onboarding')}>Set Up Venue</button></div>}
           <DashboardPulseBar
+            key={activeVenueKey}
             venueId={staff.venue_id || null}
             staffRole={staffRole}
             searchQuery={searchQuery}
@@ -575,7 +585,7 @@ export default function CommanderDashboard() {
               })}
             </div>
           )}
-          {selectedCard && !showUpgradeModal && <DashboardToolsDialog card={selectedCard} onClose={closeTools} onSelect={handleFeatureClick} isLocked={featureIsLocked} badges={tileBadges} />}
+          {selectedCard && !showUpgradeModal && <DashboardToolsDialog card={selectedCard} staff={staff} tier={currentTier} onClose={closeTools} onSelect={handleFeatureClick} isLocked={featureIsLocked} badges={tileBadges} />}
           {showUpgradeModal && <DashboardUpgradeModal modalInfo={showUpgradeModal} onClose={() => setShowUpgradeModal(null)} onViewPlans={() => { setShowUpgradeModal(null); router.push('/commander/settings?tab=subscription'); }} />}
           {showOpenRoomWizard && <OpenRoomWizardModal venueId={staff.venue_id || null} onClose={() => setShowOpenRoomWizard(false)} onOpened={() => fetchHardStop()} />}
         </div>

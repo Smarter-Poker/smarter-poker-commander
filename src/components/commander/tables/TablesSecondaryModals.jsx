@@ -1,11 +1,13 @@
 /**
- * Lazy-Loaded Secondary Table Action Panels & Start-Game Form for /commander/tables
+ * Lazy-Loaded Secondary Table Action Panels for /commander/tables
  *
  * Extracted via next/dynamic({ ssr: false }) to keep /commander/tables
  * comfortably below its First-Load JS performance budget while preserving
  * all Table Captain actions, floor navigation, and #SMARTERDESIGN contracts.
  */
 import { Trash2, Users, Play, Square, X, ExternalLink } from 'lucide-react';
+
+import TableToolLinks from './TableToolLinks';
 
 function formatDuration(startTime, nowMs) {
   const start = new Date(startTime).getTime();
@@ -66,6 +68,8 @@ export function ActiveTableActionPanel({
         </button>
       </div>
 
+      <TableToolLinks table={table} />
+
       {/* Quick Navigation & Valid Active-Table Actions */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
         <button
@@ -115,16 +119,6 @@ export function ActiveTableActionPanel({
 
 export function IdleTableActionPanel({
   selectedTable,
-  showStartGame,
-  setShowStartGame,
-  newGameType,
-  setNewGameType,
-  newStakes,
-  setNewStakes,
-  newMaxPlayers,
-  setNewMaxPlayers,
-  gameTypeOptions,
-  stakesOptions,
   purposeColors,
   statusColors,
   actionLoading,
@@ -154,86 +148,21 @@ export function IdleTableActionPanel({
         </button>
       </div>
 
+      <TableToolLinks table={selectedTable} />
       {/* Start Game */}
-      {selectedTable.status !== 'in_use' && (
-        <>
-          {!showStartGame ? (
-            <button
-              type="button"
-              onClick={() => setShowStartGame(true)}
-              style={{
-                width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-                minHeight: 44, padding: '12px', background: 'rgba(49,162,76,0.15)', color: '#31A24C',
-                fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: '1px solid #31A24C40',
-                cursor: 'pointer', marginBottom: '16px',
-              }}
-            >
-              <Play size={16} /> Start Game On Table {selectedTable.table_number}
-            </button>
-          ) : (
-            <div style={{
-              background: '#040D18', borderRadius: '10px', padding: '16px',
-              marginBottom: '16px', border: '1px solid #2A4560',
-            }}>
-              <h4 style={{ color: '#fff', fontWeight: 600, fontSize: '15px', marginBottom: '12px' }}>Start New Game</h4>
-
-              <div style={{ marginBottom: '12px' }}>
-                <label style={{ display: 'block', color: '#BDD0E2', fontSize: '12px', fontWeight: 600, marginBottom: '6px', textTransform: 'uppercase' }}>Game Type</label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {gameTypeOptions.map((gt) => (
-                    <button key={gt} type="button" onClick={() => setNewGameType(gt)}
-                      style={{
-                        minHeight: 38, padding: '6px 14px', fontSize: '13px', fontWeight: 600, borderRadius: '6px', border: 'none', cursor: 'pointer',
-                        background: newGameType === gt ? '#1981EC' : '#132A42', color: newGameType === gt ? '#fff' : '#BDD0E2',
-                      }}
-                    >{gt}</button>
-                  ))}
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '12px' }}>
-                <label style={{ display: 'block', color: '#BDD0E2', fontSize: '12px', fontWeight: 600, marginBottom: '6px', textTransform: 'uppercase' }}>Stakes</label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {stakesOptions.map((s) => (
-                    <button key={s} type="button" onClick={() => setNewStakes(s)}
-                      style={{
-                        minHeight: 38, padding: '6px 14px', fontSize: '13px', fontWeight: 600, borderRadius: '6px', border: 'none', cursor: 'pointer',
-                        background: newStakes === s ? '#1981EC' : '#132A42', color: newStakes === s ? '#fff' : '#BDD0E2',
-                      }}
-                    >{s}</button>
-                  ))}
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '16px' }}>
-                <label style={{ display: 'block', color: '#BDD0E2', fontSize: '12px', fontWeight: 600, marginBottom: '6px', textTransform: 'uppercase' }}>Max Players</label>
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  {[6, 8, 9, 10].map((n) => (
-                    <button key={n} type="button" onClick={() => setNewMaxPlayers(n)}
-                      style={{
-                        minHeight: 38, padding: '6px 16px', fontSize: '13px', fontWeight: 600, borderRadius: '6px', border: 'none', cursor: 'pointer',
-                        background: newMaxPlayers === n ? '#1981EC' : '#132A42', color: newMaxPlayers === n ? '#fff' : '#BDD0E2',
-                      }}
-                    >{n}</button>
-                  ))}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <button type="button" onClick={() => setShowStartGame(false)}
-                  style={{ flex: 1, minHeight: 44, padding: '10px', background: '#132A42', color: '#BDD0E2', fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: '1px solid #2A4560', cursor: 'pointer' }}
-                >Cancel</button>
-                <button type="button" onClick={onStartGame} disabled={actionLoading}
-                  style={{
-                    flex: 2, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
-                    padding: '10px', background: '#31A24C', color: '#fff', fontWeight: 700, fontSize: '14px', borderRadius: '8px', border: 'none', cursor: 'pointer',
-                    opacity: actionLoading ? 0.5 : 1,
-                  }}
-                ><Play size={16} /> Start {newGameType} {newStakes}</button>
-              </div>
-            </div>
-          )}
-        </>
+      {selectedTable.status === 'available' && (
+        <button
+          type="button"
+          onClick={onStartGame}
+          style={{
+            width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+            minHeight: 44, padding: '12px', background: 'rgba(49,162,76,0.15)', color: '#31A24C',
+            fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: '1px solid #31A24C40',
+            cursor: 'pointer', marginBottom: '16px',
+          }}
+        >
+          <Play size={16} /> Start Game On Table {selectedTable.table_number}
+        </button>
       )}
 
       {/* Table Purpose Toggle */}
@@ -318,16 +247,6 @@ export default function TablesSecondaryModals(props) {
     return (
       <IdleTableActionPanel
         selectedTable={props.selectedTable}
-        showStartGame={props.showStartGame}
-        setShowStartGame={props.setShowStartGame}
-        newGameType={props.newGameType}
-        setNewGameType={props.setNewGameType}
-        newStakes={props.newStakes}
-        setNewStakes={props.setNewStakes}
-        newMaxPlayers={props.newMaxPlayers}
-        setNewMaxPlayers={props.setNewMaxPlayers}
-        gameTypeOptions={props.gameTypeOptions}
-        stakesOptions={props.stakesOptions}
         purposeColors={props.purposeColors}
         statusColors={props.statusColors}
         actionLoading={props.actionLoading}

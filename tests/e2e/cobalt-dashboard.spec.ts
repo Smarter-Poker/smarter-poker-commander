@@ -7,7 +7,7 @@
  * has the client shape only; its signature is deliberately invalid on a server.
  * No real account, credential, venue, or financial operation is used.
  *
- * The independent inventory below preserves all 64 pre-redesign destinations.
+ * The inventory checks the 63 launcher destinations. Tables owns the contextual Must-Move entry.
  * Destination tests exercise real rendered controls up to Next's push boundary;
  * category/query/history tests use the real local router. This proves dashboard
  * wiring and role presentation, not destination-page or backend authorization.
@@ -46,7 +46,6 @@ const EXPECTED_CARDS: readonly Card[] = [
       ['Table Assignments', '/commander/table-assignments'],
       ['Floor Map', '/commander/floor'],
       ['Open Cash Game', '/commander/open-game'],
-      ['Must-Move Games', '/commander/must-move'],
       ['Floor Calls', '/commander/floor-calls'],
       ['Dealer Rotation', '/commander/dealer-rotation'],
       ['Table Tablets', '/commander/table-tablets'],
@@ -124,7 +123,9 @@ const API_FIXTURES: Record<string, unknown> = {
     { id: 'fixture-table-3', status: 'available', seated_count: 0, seats: [] },
   ] },
   '/waitlist': { entries: [{ id: 'fixture-wait-1' }, { id: 'fixture-wait-2' }, { id: 'fixture-wait-3' }] },
-  '/floor-calls': { calls: [] },
+  '/floor-calls': [],
+  '/dealers/push-string': { string_slots: [] },
+  '/games/must-move-status': { move_alerts: [] },
   '/tournaments': { tournaments: [
     { id: 'fixture-event-1', status: 'running' },
     { id: 'fixture-event-2', status: 'running' },
@@ -161,7 +162,7 @@ const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
     const localUrl = new URL(origin);
     let venueProfile: unknown = { id: 990001, name: 'Cobalt Verified Room' };
     const uncaught: string[] = [];
-    page.on('pageerror', error => uncaught.push(error.message));
+    page.on('pageerror', error => uncaught.push(`${page.url()}: ${error.stack || error.message}`));
 
     // Local Next dev HMR is the only socket allowed to leave this context.
     await context.routeWebSocket('**/*', socket => {
@@ -222,6 +223,7 @@ const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
     await page.clock.setFixedTime(new Date('2026-12-09T18:00:00Z'));
     await context.addInitScript(({ role, fixtureOrigin }) => {
       if (window.location.origin !== fixtureOrigin) return;
+      if (sessionStorage.getItem('isolated-signed-out-entry')) return;
       const now = Date.now();
       localStorage.setItem('commander_staff', JSON.stringify({
         id: `local-fixture-${role}`, venue_id: 990001, role,
@@ -455,11 +457,11 @@ for (const viewport of [
   });
 }
 
-test('every one of the 64 preserved tools is reachable through its category dialog', async ({ page, dashboard }) => {
+test('all 63 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await dashboard.open();
   await recordNavigation(page);
-  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(64);
+  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(63);
   for (const card of EXPECTED_CARDS) {
     await test.step(`${card.title}: all ${card.features.length} destinations`, async () => {
       await roomTrigger(page, card.title).click();
@@ -990,7 +992,388 @@ test('floor staff can open table details, edit the map, filter calls and inspect
   await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
   await page.goto('/commander/table-tablets');
   await page.getByRole('button', { name: 'Tablet Assignment' }).click();
-  await expect(page.getByRole('link', { name: 'Preview In New Tab' }).first()).toHaveAttribute('href', /tablet\/7\?venue=990001$/);
+  await expect(page.getByRole('link', { name: 'Preview In New Tab' }).first()).toHaveAttribute('href', /tablet\/7\?venue=990001&preview=1$/);
+});
+
+for (const width of [390, 768, 1440]) {
+  test(`populated floor navigation and room fit at ${width}px`, async ({ dashboard, page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await dashboard.open();
+    const tables = Array.from({ length: 48 }, (_, index) => ({
+      id: `peak-table-${index + 1}`, table_number: index + 1, table_name: `Table ${index + 1}`,
+      max_seats: 9, status: 'in_use', seated_count: 8,
+      features: { held_seats: { 9: true } },
+      commander_games: [{ id: `game-${index}`, game_type: 'NLH', stakes: '$1/$2', status: 'running' }],
+    }));
+    const games = tables.map(t => ({ ...t.commander_games[0], table_id: t.id, current_players: 8, max_players: 9 }));
+    await page.route('**/api/commander/tables?**', route =>
+      route.fulfill({ json: { success: true, data: { tables } } }));
+    await page.route('**/api/commander/games/venue/**', route =>
+      route.fulfill({ json: { success: true, data: { games } } }));
+    const start = Date.now();
+    await page.goto('/commander/floor?tableId=peak-table-48');
+    const room = page.getByRole('region', { name: 'Room layout' });
+    const table = room.getByRole('button', { name: 'Table 48 Details' });
+    await expect(table).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByText('Held seats: 9')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Table Assignment' })).toHaveAttribute('href', '/commander/table-assignments?tableId=peak-table-48');
+    await expect(page.getByRole('link', { name: 'Table Tablet' })).toHaveAttribute('href', '/commander/table-tablets?tableId=peak-table-48');
+    info.annotations.push({ type: 'fixture elapsed ms to selected table', description: String(Date.now() - start) });
+    await expect.poll(() => room.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Close Table Actions' }).click();
+    await page.getByRole('button', { name: 'Fit Room' }).click();
+    await expect.poll(() => room.evaluate(el => Math.max(el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight))).toBeLessThanOrEqual(1);
+    await expect(room.getByRole('button', { name: /Table \d+ Details/ })).toHaveCount(48);
+    if (width === 768 && info.project.name === 'chromium') {
+      const network = await page.context().newCDPSession(page);
+      await network.send('Network.enable');
+      await network.send('Network.emulateNetworkConditions', {
+        offline: false, latency: 80, downloadThroughput: 750_000, uploadThroughput: 187_500,
+      });
+      let requests = 0;
+      const cacheHits = new Set<string>();
+      network.on('Network.requestWillBeSent', () => { requests += 1; });
+      network.on('Network.requestServedFromCache', e => cacheHits.add(e.requestId));
+      network.on('Network.responseReceived', e => {
+        if (e.response.fromDiskCache || e.response.fromPrefetchCache) cacheHits.add(e.requestId);
+      });
+      const samples: number[] = [];
+      for (const n of [5, 21, 37, 46, 48]) {
+        const before = performance.now();
+        await page.getByRole('combobox', { name: 'Find Table' }).selectOption(`peak-table-${n}`);
+        await expect(page.getByRole('navigation', { name: `Tools for table ${n}` })).toBeVisible();
+        samples.push(Math.round(performance.now() - before));
+        await page.getByRole('button', { name: 'Close Table Actions' }).click();
+      }
+      const report = { width, tables: tables.length, latencyMs: 80, downMbps: 6, upMbps: 1.5,
+        warmSelectionMs: samples, observedNetworkRequests: requests, observedHttpCacheHits: cacheHits.size };
+      console.info('Local tablet fixture measurements', JSON.stringify(report));
+      await info.attach('tablet-network-profile', { body: JSON.stringify(report), contentType: 'application/json' });
+      await network.detach();
+    }
+    await page.goto('/commander/tables');
+    await expect(page.getByRole('link', { name: 'Manage Must-Move' })).toHaveAttribute('href', '/commander/must-move');
+    await page.getByRole('textbox', { name: 'Search Table, Game, Or Player' }).fill('48');
+    // A headcount alone cannot identify which chairs are occupied or safe to assign.
+    await expect(page.getByRole('button', { name: 'Table 48 Seat 1 Unconfirmed' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Table 48 Seat 9 Held' })).toBeVisible();
+    await page.getByRole('button', { name: 'Tools for Table 48' }).click();
+    await page.getByRole('link', { name: 'Locate On Floor Map' }).click();
+    await expect(room.getByRole('button', { name: 'Table 48 Details' })).toHaveAttribute('aria-expanded', 'true');
+  });
+}
+
+
+test('floor bookmark opens actionable alerts and distinguishes an unavailable feed', async ({ page, dashboard }) => {
+  await page.route('**/api/commander/floor-calls?**', route => route.fulfill({ json: {
+    success: true, data: [{ id: 'call-12', table_number: 12, priority: 'urgent', reason: 'dealer_relief', status: 'pending' }],
+  } }));
+  await page.route('**/api/commander/dealers/push-string?**', route => route.fulfill({ status: 503, json: { success: false } }));
+  await dashboard.open('/commander/dashboard?card=floor');
+  const alerts = page.getByRole('region', { name: 'Needs Attention' });
+  await expect(alerts.getByRole('link', { name: /Table 12/ })).toHaveAttribute('href', '/commander/floor-calls?callId=call-12');
+  await expect(alerts.getByText(/Dealer Coverage Unavailable/)).toBeVisible();
+  await expect(alerts.getByText('No outstanding alerts.')).toHaveCount(0);
+});
+
+test('room counts distinguish delayed, failed and empty reads', async ({ page, dashboard }) => {
+  await dashboard.open();
+  let release!: () => void;
+  const pending = new Promise<void>(done => { release = done; });
+  let failed = true;
+  await page.route('**/api/commander/tables?**', async route => {
+    await pending;
+    await route.fulfill(failed
+      ? { status: 503, json: { success: false, error: 'Table feed unavailable' } }
+      : { json: { success: true, data: { tables: [] } } });
+  });
+  await page.goto('/commander/floor');
+  try {
+    await expect(page.getByText('Loading Floor Map…')).toBeVisible();
+    await expect(page.getByText('0 Tables', { exact: false })).toHaveCount(0);
+  } finally { release(); }
+  await expect(page.getByText('Table feed unavailable')).toBeVisible();
+  await expect(page.getByText('No Tables In This Room Yet.')).toHaveCount(0);
+  failed = false;
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByText('No Tables In This Room Yet.')).toBeVisible();
+});
+
+test('saved and discarded floor layouts across two staff contexts', async ({ page, browser, context, dashboard, baseURL }) => {
+  await dashboard.open();
+  const origin = localOrigin(baseURL);
+  const second = await browser.newContext({ baseURL: origin, storageState: await context.storageState() });
+  try {
+    await second.addInitScript(() => {
+      const staff = JSON.parse(localStorage.getItem('commander_staff') || '{}');
+      if (staff.id) localStorage.setItem('commander_staff', JSON.stringify({ ...staff, id: 'local-second-floor', role: 'floor' }));
+    });
+    // This second staff profile has its own storage and browser events.
+    await second.routeWebSocket('**/*', socket => socket.close());
+    await second.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/rest/v1/') || url.pathname.startsWith('/auth/')) {
+        return route.fulfill({ json: { success: true, data: {} } });
+      }
+      if (url.origin !== origin) return route.abort();
+      return route.continue();
+    });
+    const observer = await second.newPage();
+    await observer.clock.install();
+    const row = { id: 'layout-table-7', table_number: 7, status: 'available', max_seats: 9, position_x: 200, position_y: 160, rotation: 0 };
+    let writes = 0;
+    for (const client of [page, observer]) {
+      await client.route(/\/api\/commander\/tables(?:\?.*)?$/, async route => {
+        const req = route.request();
+        if (req.method() === 'PATCH') {
+          const body = req.postDataJSON();
+          expect(body.venue_id).toBe(990001);
+          expect(body.updates).toHaveLength(1);
+          expect(body.updates[0].id).toBe(row.id);
+          Object.assign(row, body.updates[0]);
+          writes += 1;
+          return route.fulfill({ json: { success: true, data: { updated: 1, failed: 0, failedIds: [] } } });
+        }
+        return route.fulfill({ json: { success: true, data: { tables: [row] } } });
+      });
+      await client.goto('/commander/floor');
+      await expect(client.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '200px');
+    }
+    await page.getByRole('button', { name: 'Unlock To Edit' }).click();
+    await page.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
+    await expect(page.locator('#floor-table-layout-table-7')).toHaveCSS('left', '40px');
+    await page.getByRole('button', { name: 'Discard Edits' }).click();
+    await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '200px');
+    expect(writes).toBe(0);
+    await page.getByRole('button', { name: 'Unlock To Edit' }).click();
+    await page.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
+    await page.getByRole('button', { name: 'Save Layout' }).click();
+    await expect(page.getByText('Saved Layout (1 Table)')).toBeVisible();
+    expect(writes).toBe(1);
+    await observer.clock.fastForward(30_001);
+    await expect(observer.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '40px');
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '40px');
+    expect(writes).toBe(1);
+  } finally {
+    await second.close();
+  }
+});
+
+test('tablet preview stays unpaired and a paired tablet receives a resolved floor call', async ({ page, dashboard, browser, context, baseURL }) => {
+  await dashboard.open();
+  const table = { id: 'fixture-7', table_number: 7, venue_id: 990001, max_seats: 9, status: 'in_use' };
+  let pairCount = 0;
+  let floorStatus = '';
+  let submittedKey = '';
+  await page.route('**/api/commander/dealer/device-token', async route => {
+    pairCount++;
+    await route.fulfill({ json: { success: true, data: { token: 'test-device', venue_id: 990001, table_number: 7 } } });
+  });
+  await page.route('**/api/commander/dealer/tablet-data?**', route => {
+    const paired = route.request().headers()['x-device-credential'] === 'test-device';
+    return route.fulfill({ json: { success: true, data: {
+      table, access: paired ? 'device' : 'staff', players: [], recent_service_requests: [],
+      floor_call: floorStatus ? { id: 'call-7', status: floorStatus } : null,
+    } } });
+  });
+  await page.route('**/api/commander/floor-call', route => {
+    expect(route.request().headers()['x-device-credential']).toBe('test-device');
+    expect(route.request().postDataJSON()).toMatchObject({ venue_id: '990001', table_number: 7 });
+    submittedKey = route.request().headers()['x-idempotency-key'];
+    floorStatus = 'pending';
+    return route.fulfill({ json: { success: true, data: { id: 'call-7' } } });
+  });
+  const serviceKeys: string[] = [];
+  await page.route('**/api/commander/services/request', async route => {
+    expect(route.request().headers()['x-device-credential']).toBe('test-device');
+    serviceKeys.push(route.request().headers()['x-idempotency-key']);
+    if (serviceKeys.length === 1) return route.abort('connectionreset');
+    return route.fulfill({ json: { success: true, data: { request: { id: 'food-7' } } } });
+  });
+  await page.goto('/commander/tablet/7?venue=990001&preview=1');
+  await page.getByRole('button', { name: 'Service', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Send Request' })).toBeDisabled();
+  expect(pairCount).toBe(0);
+  await page.goto('/commander/tablet/7?venue=990001');
+  await expect.poll(() => pairCount).toBe(1);
+  await page.getByRole('button', { name: 'Service', exact: true }).click();
+  await page.getByRole('button', { name: 'Call Floor', exact: true }).click();
+  await page.getByRole('button', { name: 'Send Request' }).click();
+  await expect.poll(() => submittedKey).toMatch(/^[a-f0-9-]{36}$/);
+  const origin = localOrigin(baseURL);
+  const dispatchContext = await browser.newContext({ baseURL: origin, storageState: await context.storageState() });
+  try {
+    await dispatchContext.addInitScript(() => {
+      const staff = JSON.parse(localStorage.getItem('commander_staff') || '{}');
+      localStorage.setItem('commander_staff', JSON.stringify({ ...staff, id: 'separate-floor-operator', role: 'floor' }));
+    });
+    await dispatchContext.routeWebSocket('**/*', socket => socket.close());
+    await dispatchContext.route('**/*', async route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.pathname.endsWith('/api/commander/floor-calls')) {
+        const record = () => ({
+          id: 'call-7', table_number: 7, status: floorStatus, priority: 'normal',
+          reason: 'floor_request', called_by: 'Tablet', created_at: new Date().toISOString(),
+        });
+        if (req.method() === 'PUT') {
+          const mutation = req.postDataJSON();
+          expect(mutation.id).toBe('call-7');
+          floorStatus = mutation.status;
+          return route.fulfill({ json: { success: true, data: record() } });
+        }
+        const statuses = (url.searchParams.get('status') || '').split(',');
+        return route.fulfill({ json: { success: true, data: statuses.includes(floorStatus) ? [record()] : [] } });
+      }
+      if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/rest/v1/') || url.pathname.startsWith('/auth/')) {
+        return route.fulfill({ json: { success: true, data: {} } });
+      }
+      if (url.origin !== origin) return route.abort();
+      return route.continue();
+    });
+    const dispatcher = await dispatchContext.newPage();
+    await dispatcher.goto('/commander/floor-calls?callId=call-7');
+    await dispatcher.getByRole('button', { name: 'Claim', exact: true }).click();
+    await dispatcher.getByRole('button', { name: 'On My Way', exact: true }).click();
+    await dispatcher.getByRole('button', { name: 'Mark Resolved', exact: true }).click();
+    await dispatcher.getByRole('button', { name: 'Issue Resolved', exact: true }).click();
+    await dispatcher.getByRole('dialog').getByRole('button', { name: 'Resolve', exact: true }).click();
+    await expect.poll(() => floorStatus).toBe('resolved');
+  } finally {
+    await dispatchContext.close();
+  }
+  await page.reload();
+  await page.getByRole('button', { name: 'Service', exact: true }).click();
+  await expect(page.getByText('Last Floor Call · resolved')).toBeVisible();
+  await page.getByRole('button', { name: 'Food', exact: true }).click();
+  await page.getByRole('button', { name: 'Send Request' }).click();
+  await expect(page.getByText(/Queued For Auto-Sync/)).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(() => serviceKeys.length).toBe(2);
+  expect(serviceKeys[0]).toMatch(/^[a-f0-9-]{36}$/);
+  expect(serviceKeys[1]).toBe(serviceKeys[0]);
+  expect(pairCount).toBe(1);
+});
+
+test('signed-out floor bookmark returns to the launcher after staff PIN login', async ({ page, dashboard }) => {
+  await dashboard.open();
+  await page.evaluate(() => {
+    sessionStorage.setItem('isolated-signed-out-entry', 'true');
+    sessionStorage.setItem('commander_auto_bridge_ts', String(Date.now()));
+    localStorage.removeItem('commander_staff');
+  });
+  await page.route('**/api/commander/staff/verify-pin', route => route.fulfill({ json: {
+    success: true, data: { valid: true, tier: 'club', staff: { id: 'demo', role: 'floor', venue_id: 990001, sig: 'local-only', session_ts: Date.parse('2026-12-09T18:00:00Z') } },
+  } }));
+  await page.goto('/commander/dashboard?card=floor');
+  await expect(page).toHaveURL(/commander\/login/);
+  await page.getByRole('button', { name: 'Staff Quick-PIN Login' }).click();
+  await page.locator('#cmd-pin-venue').fill('990001');
+  await page.locator('#cmd-pin-code').fill('1234');
+  await page.getByRole('button', { name: 'Unlock Terminal' }).click();
+  await expect(page).toHaveURL(/commander\/dashboard\?card=floor$/);
+  await expect(roomDialog(page, 'Tables & Floor')).toBeVisible();
+});
+
+test('floor staff review scoped cash, bulk, rotation and move requests before committing', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const tables = [1, 2].map(n => ({
+    id: 't' + n, table_number: n, max_seats: 9, status: 'available', mode: 'inactive',
+    assignment_snapshot: { status: 'available', mode: 'inactive', game: null, tournament: null, game_type: null, stakes: null },
+  }));
+  const seat = { id: 'seat-9', seat_number: 9, player_name: 'Casey', player_id: 'player-1', seated_at: '2026-12-09T16:00:00Z' };
+  const writes: Record<string, any>[] = [];
+  const serve = async (matcher: string | RegExp, data: unknown, result: unknown) => {
+    await page.route(matcher, route => {
+      const writing = route.request().method() !== 'GET';
+      if (writing) writes.push(route.request().postDataJSON());
+      return route.fulfill({ json: { success: true, data: writing ? result : data } });
+    });
+  };
+  await serve('**/api/commander/tables?**', { tables }, {});
+  await serve('**/api/commander/games', {}, { game: { id: 'opened' } });
+  await page.goto('/commander/open-game');
+  await page.getByRole('button', { name: /No Limit Hold.em/ }).click();
+  await page.getByRole('button', { name: '$1/$2', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose Table' }).click();
+  await page.getByRole('button', { name: /Table 1.*9 Seats/ }).click();
+  await page.getByRole('button', { name: 'Review & Confirm' }).click();
+  expect(writes).toHaveLength(0);
+  await page.getByRole('button', { name: 'Open Table', exact: true }).click();
+  await expect.poll(() => writes[0]).toMatchObject({ table_id: 't1', request_id: expect.any(String) });
+  await expect(page).toHaveURL(/\/commander\/dealer\/1$/);
+
+  await serve('**/api/commander/table-assignments', { tables, tournaments: [{ id: 'event', name: 'Thursday Event' }] }, { updated: tables, conflicts: [] });
+  await page.goto('/commander/table-assignments');
+  await page.getByRole('button', { name: 'Bulk Assign' }).click();
+  await page.getByRole('button', { name: 'Select All Idle' }).click();
+  await page.getByRole('button', { name: /Assign To Tournament \(2\)/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('Table 2');
+  expect(writes).toHaveLength(1);
+  await page.getByRole('button', { name: 'Apply assignments' }).click();
+  await expect.poll(() => writes[1]).toMatchObject({ table_ids: ['t1', 't2'], tournament_id: 'event', request_id: expect.any(String) });
+
+  const slots = ['Ash', 'Sam'].map((name, i) => ({ table_id: 't' + (i + 1), table_number: i + 1, dealer_id: 'd' + i, rotation_id: 'r' + i, dealer_name: name }));
+  await serve('**/api/commander/dealers/push-string*', { string_slots: slots, on_deck: [{ id: 'incoming', name: 'Jo' }], on_break: [] }, { rotated_count: 2 });
+  await page.goto('/commander/dealer-rotation');
+  await page.getByRole('button', { name: 'Advance Entire String', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('Ash Goes To Table 2');
+  await expect(page.getByRole('dialog')).toContainText('Sam Goes To Break');
+  expect(writes).toHaveLength(2);
+  await page.getByRole('dialog').getByRole('button', { name: 'Advance Entire String' }).click();
+  await expect.poll(() => writes[2]).toMatchObject({ incoming_dealer_id: 'incoming', slots: expect.any(Array), request_id: expect.any(String) });
+
+  await serve('**/api/commander/games/must-move-status*', { total_active: 2, move_alerts: [{
+    must_move_game_id: 'feeder', target_game_id: 'main', player_name: 'Casey', seat, from_seat: 9, suggested_seat: 2, from_table: 2, to_table: 1,
+  }], must_move_groups: [] }, { message: 'Move recorded' });
+  await page.goto('/commander/must-move');
+  await page.getByRole('button', { name: 'Move Now' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Casey From Seat 9 To Table 1, Seat 2');
+  expect(writes).toHaveLength(3);
+  await page.getByRole('dialog').getByRole('button', { name: 'Move player' }).click();
+  await expect.poll(() => writes[3]).toMatchObject({ target_game_id: 'main', target_seat_number: 2, seat_id: 'seat-9', request_id: expect.any(String) });
+});
+
+test('table context reaches the assignment, paired tablet and cash preview and explains a blocked push', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const table = { id: 'fixture-context-9', table_number: 9, table_name: 'Feature', venue_id: 990001, max_seats: 9, status: 'available', mode: 'inactive' };
+  await page.route('**/api/commander/tables?**', route => route.fulfill({ json: { success: true, data: { tables: [table] } } }));
+  await page.route('**/api/commander/table-assignments', route => route.fulfill({
+    json: { success: true, data: { tables: [table], tournaments: [{ id: 'morning', name: 'Morning Tournament' }] } },
+  }));
+  await page.route('**/api/commander/game-types', route => route.fulfill({ json: {
+    success: true, data: [{ id: 'holdem', short_code: 'NLH', name: 'No Limit Holdem', stakes: '$1/$2' }],
+  } }));
+  await page.route('**/api/commander/displays/status?**', route => route.fulfill({ json: { success: true, data: [{
+    device_id: 'paired-990001-table-9-v1-1796860000000', is_online: false, last_heartbeat: '2026-12-09T15:00:00Z',
+  }] } }));
+  const openMap = async () => {
+    await page.goto('/commander/floor?tableId=fixture-context-9');
+    await expect(page.getByRole('button', { name: 'Table 9 Details' })).toHaveAttribute('aria-expanded', 'true');
+  };
+  await openMap();
+  await page.getByRole('link', { name: 'Table Assignment' }).click();
+  await expect(page.getByRole('heading', { name: 'Assign Table 9' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close Modal' }).click();
+  await page.getByRole('button', { name: 'Bulk Assign' }).click();
+  await expect(page.getByRole('button', { name: 'Assign To Tournament (0)' })).toBeDisabled();
+  await openMap();
+  await page.getByRole('link', { name: 'Table Tablet' }).click();
+  await page.getByRole('button', { name: 'Close Fullscreen' }).click();
+  await page.getByRole('button', { name: 'Tablet Assignment' }).click();
+  await expect(page.getByText(/Paired · Offline · Last Seen/)).toBeVisible();
+  await openMap();
+  await page.getByRole('button', { name: 'Open Game', exact: true }).click();
+  await page.getByRole('button', { name: /No Limit Holdem NLH/i }).click();
+  await page.getByRole('button', { name: 'Choose Table' }).click();
+  await page.getByRole('button', { name: 'Review & Confirm' }).click();
+  await expect(page.getByRole('heading', { name: 'Confirm & Open Table' })).toBeVisible();
+  await expect(page.getByText('Table 9', { exact: true })).toBeVisible();
+
+  await page.goto('/commander/dealer-rotation');
+  await expect(page.getByRole('button', { name: 'Advance Entire String' })).toBeDisabled();
+  await expect(page.getByText('Open a game to add its table to the rotation.')).toBeVisible();
 });
 
 test('Free Rolls roster searches by name and preserves registration and check-in after reopening', async ({ page, dashboard }) => {
