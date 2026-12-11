@@ -36,7 +36,13 @@ const ENTRIES = {
 beforeEach(() => {
   db = makeDb();
   db.on('commander_staff', staffRows([BRUSH_A, BRUSH_B]));
-  db.on('commander_waitlist', (calls, op) => (op === 'select' ? { data: ENTRIES[filterValue(calls, 'eq', 'id')] || null, error: null } : { data: null, error: null }));
+  db.on('commander_waitlist', (calls, op) => {
+    const entry = ENTRIES[filterValue(calls, 'eq', 'id')];
+    if (op === 'select') return { data: entry || null, error: null };
+    if (op === 'update' && entry && filterValue(calls, 'eq', 'status') === entry.status
+        && filterValue(calls, 'eq', 'venue_id') === entry.venue_id) return { data: { id: entry.id }, error: null };
+    return { data: null, error: null };
+  });
 });
 const del = ({ id, body, headers = {} }) => {
   const res = makeRes();

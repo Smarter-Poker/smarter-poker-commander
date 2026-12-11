@@ -92,6 +92,36 @@ describe('POST /api/services/request from a table tablet', () => {
     expect(harness.db.tables.commander_floor_calls[0]).toMatchObject({ status: 'resolved', responded_by: winner.id });
   });
 
+  it('only reopens a resolved call for its responder with a current matching Undo receipt', async () => {
+    const { default: floorCalls } = await import('../../pages/api/floor-calls');
+    const owner = staffRow('operator-a', 12, 'floor');
+    const other = staffRow('operator-b', 12, 'manager');
+    harness.db.tables.commander_staff.push(owner, other);
+    const initial = { id: 'call-to-undo', venue_id: 12, status: 'en_route', responded_by: owner.id, responded_at: '2026-12-01T00:00:00Z' };
+    harness.db.tables.commander_floor_calls = [initial, { ...initial, id: 'another-call' }];
+    const change = async (staff, id, status, token) => call(floorCalls, { method: 'PUT', headers: await staffHeader(staff),
+      body: { id, status, resolution: 'Issue resolved', undo_token: token } });
+    const resolved = await change(owner, initial.id, 'resolved');
+    const receipt = resolved.body.undo_token;
+    expect(receipt).toMatch(/^\d{13}\.[a-f0-9]{64}$/);
+    await change(owner, 'another-call', 'resolved');
+    expect((await change(owner, 'another-call', 'pending', receipt)).statusCode).toBe(409);
+    expect((await change(other, initial.id, 'pending', receipt)).statusCode).toBe(409);
+    expect((await change(owner, initial.id, 'pending')).statusCode).toBe(409);
+    const reopened = await change(owner, initial.id, 'pending', receipt);
+    expect(reopened.body.data).toMatchObject({ status: 'pending', responded_by: null, responded_at: null, resolution: null });
+    expect((await change(owner, initial.id, 'pending', receipt)).statusCode).toBe(409);
+    expect((await change(owner, initial.id, 'acknowledged')).statusCode).toBe(200);
+    expect((await change(owner, initial.id, 'pending', receipt)).statusCode).toBe(409);
+    expect(harness.db.tables.commander_floor_calls[0]).toMatchObject({ status: 'acknowledged', responded_by: owner.id });
+    const next = await change(owner, initial.id, 'resolved');
+    expect((await change(owner, initial.id, 'pending', receipt)).statusCode).toBe(409);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Number(next.body.undo_token.split('.')[0]) + 1);
+    try {
+      expect((await change(owner, initial.id, 'pending', next.body.undo_token)).statusCode).toBe(409);
+    } finally { clock.mockRestore(); }
+  });
+
   it('restricted: a forged device credential is refused, not treated as an unpaired tablet', async () => {
     const res = await post(tabletBody(), { 'x-device-credential': 'eyJ2IjoxfQ.not-a-signature' });
     expect(res.statusCode).toBe(401);

@@ -27,7 +27,7 @@ import {
   estimateConciergeEtaMinutes,
 } from '../../../src/lib/commander/tableConcierge';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
-import { deviceCredentialHeaders, deviceCredentialFetch, getDeviceCredential, clearDeviceCredential, isDeviceCredentialRefusal, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
+import { deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -169,12 +169,8 @@ export default function PlayerTableDisplay() {
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       // A paired tablet proves its room and table with its device credential;
       // an unpaired one gets the minimized view.
-      const res = await fetch(`/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`, { ...fetchOpts, headers: deviceCredentialHeaders(vid, tableNumber) });
+      const res = await deviceCredentialFetch(vid, tableNumber)(`/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`, fetchOpts);
       const json = await res.json().catch(() => ({}));
-      if (isDeviceCredentialRefusal(res.status, json) && getDeviceCredential(vid, tableNumber)) {
-        clearDeviceCredential(vid, tableNumber);
-        return fetchData(signal);
-      }
       if (!res.ok || !json.success) {
         setFetchError(extractErr(json, 'Connection Issue - Retrying...'));
         setLoading(false);

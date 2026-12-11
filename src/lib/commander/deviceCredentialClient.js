@@ -65,7 +65,7 @@ export function isDeviceCredentialRefusal(status, json) {
 }
 
 /**
- * A fetch for a table tablet's own writes (service requests): sends the
+ * A fetch for a table tablet's reads and writes: sends the
  * device credential when this tablet is paired. When the room has unpaired
  * the tablet since, the stored credential is dropped and the request is sent
  * once more without it, as an unpaired tablet (2026-12-10).
@@ -79,8 +79,12 @@ export function deviceCredentialFetch(venueId, tableNumber, fetchImpl) {
     if (res.status !== 401) return res;
     const json = await res.clone().json().catch(() => null);
     if (!isDeviceCredentialRefusal(res.status, json)) return res;
-    clearDeviceCredential(venueId, tableNumber);
-    return send(url, init);
+    // Pairing can finish while an older poll or service request is in flight.
+    // Only discard the credential actually refused, then pick up any replacement.
+    if (getDeviceCredential(venueId, tableNumber) === credential[DEVICE_CREDENTIAL_HEADER]) {
+      clearDeviceCredential(venueId, tableNumber);
+    }
+    return send(url, { ...init, headers: { ...(init.headers || {}), ...deviceCredentialHeaders(venueId, tableNumber) } });
   };
 }
 /**

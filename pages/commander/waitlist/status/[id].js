@@ -16,6 +16,8 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
+import { getMemberCardQrPayload } from '../../../../src/components/commander/cashier/cashierUtils';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import { supabase } from '../../../../src/lib/supabase';
 import {
@@ -30,6 +32,9 @@ import { subscribeToCommanderPush } from '../../../../src/lib/commander/webPushC
 
 import { deadlineElapsed } from '../../../../src/lib/commander/waitlistDeadline';
 import useClientNow from '../../../../src/hooks/useClientNow';
+
+// The QR encoder is only needed when the player opens a real membership pass.
+const WaitlistQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
 
 function formatGameHeader(gameType, stakes) {
   const g = String(gameType || 'Cash Game').toUpperCase();
@@ -76,54 +81,28 @@ function formatTierLabel(tier) {
   return 'Club Member';
 }
 
-function buildPassCode(entry, fallbackId) {
-  const explicit = entry?.member_number || entry?.check_in_code || '';
-  if (typeof explicit === 'string' && explicit.trim()) {
-    return explicit.trim().toUpperCase();
-  }
-  const clean = String(entry?.id || fallbackId || 'PASS0000')
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .slice(0, 8)
-    .toUpperCase();
-  return `CMD-${clean || 'PASS0000'}`;
-}
-
-function buildBarcodeSegments(code) {
-  const safe = String(code || 'CMD-PASS');
-  const bars = [];
-  let x = 8;
-  for (let i = 0; i < safe.length; i++) {
-    const charCode = safe.charCodeAt(i);
-    const w1 = (charCode % 3) + 2;
-    const g1 = ((charCode >> 2) % 2) + 2;
-    const w2 = ((charCode >> 3) % 2) + 1;
-    const g2 = 2;
-    bars.push({ x, w: w1 });
-    x += w1 + g1;
-    bars.push({ x, w: w2 });
-    x += w2 + g2;
-  }
-  return { bars, width: Math.max(160, x + 8) };
-}
-
 function resolveLiveStack(entry) {
   const candidates = [
     entry?.current_stack,
     entry?.chip_stack,
     entry?.tournament_stack,
     entry?.stack_size,
-    entry?.buyin_amount,
   ];
   for (const val of candidates) {
+    if (val == null || val === '') continue;
     const n = Number(val);
-    if (Number.isFinite(n) && n > 0) return n;
+    if (Number.isFinite(n) && n >= 0) return n;
   }
   return null;
 }
 
 export default function WaitlistStatus() {
   const router = useRouter();
-  const { id } = router.query;
+  const { id, k } = router.query;
+  return <PersonalStatus key={JSON.stringify([id, k])} router={router} id={id} />;
+}
+
+function PersonalStatus({ router, id }) {
   // Capability from the holder's own link; required by the self-service actions.
   const selfKey = typeof router.query.k === 'string' ? router.query.k : '';
   const [entry, setEntry] = useState(null);
@@ -134,7 +113,12 @@ export default function WaitlistStatus() {
   const [notice, setNotice] = useState(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
-  const [passRequested, setPassRequested] = useState(false);
+  const pendingAction = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [passOpen, setPassOpen] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [reliability, setReliability] = useState(null);
@@ -151,9 +135,9 @@ export default function WaitlistStatus() {
   };
 
   const fetchStatus = useCallback(async (signal) => {
-    if (!router.isReady || !id) return;
+    if (!mounted.current || !router.isReady || !id) return;
     const request = ++statusRead.current;
-    const isCurrent = () => request === statusRead.current && !signal?.aborted;
+    const isCurrent = () => mounted.current && request === statusRead.current && !signal?.aborted;
     try {
       // Public player page: use plain fetch with optional player Bearer token (never commanderFetch)
       const headers = {};
@@ -274,7 +258,9 @@ export default function WaitlistStatus() {
       venueId: entry?.venue_id,
       scope: 'waitlist',
       waitlistEntryId: id,
+      waitlistCapability: selfKey,
     });
+    if (!mounted.current) return;
     if (result.ok) {
       setAlertsEnabled(true);
       setNotice({
@@ -288,179 +274,100 @@ export default function WaitlistStatus() {
     }
   };
 
-  const handleOnMyWay = async () => {
-    if (!entry?.venue_id || !id) return;
-    setActionBusy('on_my_way');
+  const runAction = async (name, perform) => {
+    if (!entry?.venue_id || !id || pendingAction.current) return;
+    pendingAction.current = true;
+    setActionBusy(name);
     setNotice(null);
-
     try {
-      const headers = { 'Content-Type': 'application/json' };
-      const token = getToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
+      await perform();
+    } catch {
+      if (mounted.current) setNotice({ type: 'error', text: 'Connection Error. Check Your Status Before Trying Again.' });
+    } finally {
+      pendingAction.current = false;
+      if (mounted.current) setActionBusy('');
+    }
+  };
 
-      const res = await fetch('/api/commander/waitlist/checkin', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          venue_id: entry.venue_id,
-          waitlist_id: id,
-          action: 'extend',
-          k: selfKey,
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      const resultData = apiData(json);
-      if (resultData?.reliability) setReliability(resultData.reliability);
-      if (res.ok && json?.success) {
-        setNotice({ type: 'success', text: 'Arrival Extension Recorded By The Desk.' });
-        await fetchStatus();
-        return;
-      }
+  const postAction = async (url, body, method = 'POST') => {
+    const headers = { 'Content-Type': 'application/json' };
+    const token = getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(url, { method, headers, body: JSON.stringify({ ...body, k: selfKey }) });
+    const json = await res.json().catch(() => ({}));
+    if (!mounted.current) return null;
+    if (!res.ok || json.success !== true) {
+      setNotice({ type: 'error', text: extractErr(json, 'Could Not Confirm This Action. Please Check With The Desk.') });
       if (res.status === 409) await fetchStatus();
-      setNotice({
-        type: 'error',
-        text: extractErr(json, 'Could Not Confirm Arrival Hold. Please Notify The Front Desk.'),
-      });
-    } catch {
-      setNotice({
-        type: 'error',
-        text: 'Connection Error. Could Not Confirm Arrival Hold. Please Try Again.',
-      });
-    } finally {
-      setActionBusy('');
+      return null;
     }
+    return apiData(json);
   };
 
-  const handlePassStayOnList = async () => {
-    if (!entry?.venue_id || !id) return;
-    setActionBusy('pass');
-    setNotice(null);
-    try {
-      const headers = { 'Content-Type': 'application/json' };
-      const token = getToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
-
-      const res = await fetch(`/api/commander/waitlist/${id}/self-action`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          venue_id: entry.venue_id,
-          action: 'pass',
-          k: selfKey,
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && json?.success) {
-        setPassRequested(true);
-        setNotice({
-          type: 'success',
-          text: 'Seat Passed - You Remain Active On The Waitlist For The Next Opening.',
-        });
-        await fetchStatus();
-        return;
-      }
-      setNotice({
-        type: 'error',
-        text: extractErr(json, 'Could Not Record Pass Request. Please Notify The Front Desk.'),
-      });
-    } catch {
-      setNotice({ type: 'error', text: 'Connection Error. Please Try Again.' });
-    } finally {
-      setActionBusy('');
+  const handleOnMyWay = () => runAction('on_my_way', async () => {
+    const result = await postAction('/api/commander/waitlist/checkin', {
+      venue_id: entry.venue_id, waitlist_id: id, action: 'extend',
+    });
+    if (!result) return;
+    if (result.reliability) setReliability(result.reliability);
+    if (result.arrival_extension_used === true || result.call_expires_at || result.hold_expires_at) {
+      setNotice({ type: 'success', text: 'Arrival Extension Recorded By The Desk.' });
+    } else {
+      setNotice({ type: 'error', text: 'Extension Could Not Be Confirmed. Please Check With The Desk.' });
     }
-  };
+    await fetchStatus();
+  });
 
-  const handleImHere = async () => {
-    if (!entry?.venue_id) return;
-    setActionBusy('arrive');
-    setNotice(null);
-    try {
-      const headers = { 'Content-Type': 'application/json' };
-      const token = getToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
+  const handlePassStayOnList = () => runAction('pass', async () => {
+    const result = await postAction(`/api/commander/waitlist/${id}/self-action`, {
+      venue_id: entry.venue_id, action: 'pass', last_called_at: entry.last_called_at || entry.last_called || null,
+    });
+    if (!result) return;
+    if (result.status === 'waiting') {
+      setNotice({ type: 'success', text: 'Seat Passed - You Remain Active On The Waitlist For The Next Opening.' });
+    } else {
+      setNotice({ type: 'error', text: 'Pass Could Not Be Confirmed. Please Check With The Desk.' });
+    }
+    await fetchStatus();
+  });
 
-      let coords = null;
-      if (typeof navigator !== 'undefined' && navigator.geolocation?.getCurrentPosition) {
-        coords = await new Promise((resolve) => {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
-            () => resolve(null),
-            { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
-          );
-        });
-      }
+  const handleImHere = () => runAction('arrive', async () => {
+    const coords = navigator.geolocation ? await new Promise(resolve => {
+      navigator.geolocation.getCurrentPosition(
+        pos => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 },
+      );
+    }) : null;
+    if (!mounted.current) return;
+    if (!coords) {
+      setNotice({ type: 'error', text: 'Allow Location Access Or Check In With The Front Desk.' });
+      return;
+    }
+    const result = await postAction('/api/commander/waitlist/checkin', {
+      venue_id: entry.venue_id, waitlist_id: id, action: 'checkin', ...coords,
+    });
+    if (!result) return;
+    if (result.reliability) setReliability(result.reliability);
+    setNotice(result.checked_in === true
+      ? { type: 'success', text: 'Checked In! The Floor Knows You Have Arrived.' }
+      : { type: 'error', text: 'Check-In Could Not Be Confirmed. Please Check With The Desk.' });
+    await fetchStatus();
+  });
 
-      const payload = {
-        venue_id: entry.venue_id,
-        waitlist_id: entry.id,
-        action: 'checkin',
-        k: selfKey,
-        ...(coords || { qr_token: `SMARTER-CHECKIN-${entry.venue_id}` }),
-      };
-
-      const res = await fetch('/api/commander/waitlist/checkin', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-      });
-      const json = await res.json().catch(() => ({}));
-      const resultData = apiData(json);
-      if (resultData?.reliability) setReliability(resultData.reliability);
-      if (!res.ok || !json.success) {
-        setNotice({ type: 'error', text: extractErr(json, 'Could Not Check In') });
-        return;
-      }
-      if (token) {
-        fetch('/api/commander/waitlist/arrive', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ venue_id: entry.venue_id, waitlist_id: entry.id }),
-        }).catch(() => {});
-      }
-      setNotice({
-        type: 'success',
-        text: resultData?.method === 'gps'
-          ? 'GPS Check-In Verified! The Floor Knows You Have Arrived.'
-          : 'Checked In! The Floor Knows You Have Arrived.',
-      });
+  const handleLeaveWaitlist = () => runAction('leave', async () => {
+    const result = await postAction(`/api/commander/waitlist/${id}`, { self_leave: true }, 'DELETE');
+    setConfirmLeave(false);
+    if (!result) return;
+    if (result.removed !== true) {
+      setNotice({ type: 'error', text: 'Removal Could Not Be Confirmed. Please Check With The Desk.' });
       await fetchStatus();
-    } catch {
-      setNotice({ type: 'error', text: 'Connection Error. Please Try Again.' });
-    } finally {
-      setActionBusy('');
+      return;
     }
-  };
-
-  const handleLeaveWaitlist = async () => {
-    if (!id) return;
-    setActionBusy('leave');
-    setNotice(null);
-    try {
-      const headers = { 'Content-Type': 'application/json' };
-      const token = getToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
-
-      const res = await fetch(`/api/commander/waitlist/${id}`, {
-        method: 'DELETE',
-        headers,
-        body: JSON.stringify({ self_leave: true, k: selfKey })
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        setNotice({ type: 'error', text: extractErr(json, 'Please Ask The Front Desk To Remove You.') });
-        setConfirmLeave(false);
-        return;
-      }
-      setConfirmLeave(false);
-      statusRead.current++;
-      setEntry(prev => prev ? { ...prev, status: 'removed' } : prev);
-      setNotice({ type: 'success', text: 'You Have Been Removed From The Waitlist.' });
-    } catch {
-      setNotice({ type: 'error', text: 'Connection Error. Please Try Again.' });
-    } finally {
-      setActionBusy('');
-    }
-  };
+    statusRead.current++;
+    setEntry(prev => prev ? { ...prev, status: 'removed' } : prev);
+    setNotice({ type: 'success', text: 'You Have Been Removed From The Waitlist.' });
+  });
 
   if (loading) return (
     <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
@@ -497,17 +404,16 @@ export default function WaitlistStatus() {
     ? Math.max(0, Math.ceil((deadline - nowMs) / 1000)) : null;
   const callRemainingSec = remainingSeconds(callDeadline);
   const holdRemainingSec = remainingSeconds(holdDeadline);
-  const canExtend = !entry?.arrival_extension_used && (isCalled ? callRemainingSec > 0 : !entry?.checked_in_at && holdRemainingSec > 0);
+  const canExtend = !entry?.checked_in_at && !entry?.arrival_extension_used && (isCalled ? callRemainingSec > 0 : holdRemainingSec > 0);
   const estWait = typeof entry?.estimated_wait_minutes === 'number' && entry.estimated_wait_minutes > 0
     ? entry.estimated_wait_minutes
     : null;
   const gameHeader = formatGameHeader(entry?.game_type, entry?.stakes);
   const liveStack = resolveLiveStack(entry);
   const isTournamentSeat = Boolean(entry?.tournament_id || entry?.tournament_name);
-  const passCode = buildPassCode(entry, id);
+  const passCode = getMemberCardQrPayload(entry);
   const tierLabel = formatTierLabel(entry?.membership_tier);
-  const barcode = buildBarcodeSegments(passCode);
-  const hasActiveHold = holdRemainingSec !== null && holdRemainingSec > 0;
+  const hasActiveHold = isWaiting && !entry?.checked_in_at && holdRemainingSec !== null && holdRemainingSec > 0;
 
   return (
     <>
@@ -570,7 +476,7 @@ export default function WaitlistStatus() {
           </div>
 
           {notice && (
-            <div className={`rounded-xl p-3.5 text-sm font-medium text-center border ${
+            <div role={notice.type === 'error' ? 'alert' : 'status'} className={`rounded-xl p-3.5 text-sm font-medium text-center border ${
               notice.type === 'success'
                 ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
                 : notice.type === 'error'
@@ -671,7 +577,7 @@ export default function WaitlistStatus() {
           {/* Self-Service Player Companion Actions (While Waiting Or Called) */}
           {(isWaiting || isCalled) && (
             <div className="space-y-2.5">
-              <div className="grid grid-cols-2 gap-2.5">
+              {selfKey && <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={handleOnMyWay}
@@ -690,26 +596,22 @@ export default function WaitlistStatus() {
                   <span>{entry.arrival_extension_used ? 'Extension Used' : 'On My Way (+15m)'}</span>
                 </button>
 
-                <button
+                {isCalled && <button
                   type="button"
                   onClick={handlePassStayOnList}
                   disabled={actionBusy !== ''}
-                  className={`py-3 px-3 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 border transition-colors disabled:opacity-50 ${
-                    passRequested
-                      ? 'bg-[#132A42] border-[#86DAFF] text-[#86DAFF]'
-                      : 'bg-[#0A1829] hover:bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
-                  }`}
+                  className="py-3 px-3 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 border disabled:opacity-50 bg-[#0A1829] hover:bg-[#132A42] border-[#445E77] text-[#F2F7FF]"
                 >
                   {actionBusy === 'pass' ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <SkipForward className="w-4 h-4 text-[#86DAFF]" />
                   )}
-                  <span>{passRequested ? 'Pass Noted · On List' : 'Pass / Stay On List'}</span>
-                </button>
-              </div>
+                  <span>Pass / Stay On List</span>
+                </button>}
+              </div>}
 
-              {!entry?.checked_in_at && (
+              {selfKey && !entry?.checked_in_at && (
                 <button
                   type="button"
                   onClick={handleImHere}
@@ -721,7 +623,7 @@ export default function WaitlistStatus() {
                 </button>
               )}
 
-              {!confirmLeave ? (
+              {(entry?.player_id || (selfKey && entry?.can_self_leave !== false)) && (!confirmLeave ? (
                 <button
                   type="button"
                   onClick={() => setConfirmLeave(true)}
@@ -737,6 +639,7 @@ export default function WaitlistStatus() {
                     <button
                       type="button"
                       onClick={() => setConfirmLeave(false)}
+                      disabled={actionBusy !== ''}
                       className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold active:bg-[#07377E]"
                     >
                       {t(lang, 'keepMySpot', 'Keep My Spot')}
@@ -752,7 +655,7 @@ export default function WaitlistStatus() {
                     </button>
                   </div>
                 </div>
-              )}
+              ))}
             </div>
           )}
 
@@ -815,7 +718,7 @@ export default function WaitlistStatus() {
           </section>
 
           {/* Digital Membership Pass (Collapsible, Zero Sensitive PII) */}
-          <section className="bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden">
+          {passCode && <section className="bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden">
             <button
               type="button"
               onClick={() => setPassOpen((prev) => !prev)}
@@ -846,23 +749,7 @@ export default function WaitlistStatus() {
             {passOpen && (
               <div className="px-4 pb-4 pt-2 border-t border-[#445E77]/60 space-y-3">
                 <div className="rounded-xl bg-[#F2F7FF] p-3 flex flex-col items-center justify-center">
-                  <svg
-                    role="img"
-                    aria-label={`Scannable Member Code ${passCode}`}
-                    viewBox={`0 0 ${barcode.width} 44`}
-                    className="w-full max-w-[240px] h-12"
-                  >
-                    {barcode.bars.map((bar, idx) => (
-                      <rect
-                        key={`${bar.x}-${idx}`}
-                        x={bar.x}
-                        y="2"
-                        width={bar.w}
-                        height="40"
-                        fill="#040D18"
-                      />
-                    ))}
-                  </svg>
+                  <WaitlistQr target={passCode} />
                   <p className="font-mono text-sm font-bold tracking-widest text-[#040D18] mt-1.5">
                     {passCode}
                   </p>
@@ -880,7 +767,7 @@ export default function WaitlistStatus() {
                 </p>
               </div>
             )}
-          </section>
+          </section>}
 
           {/* PASSED / REMOVED */}
           {isPassed && (
