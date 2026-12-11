@@ -919,7 +919,7 @@ export default function TaxCompliance() {
                   )}
                   {auditPackReceipt.truncated && (
                     <span className="text-[#FCA5A5] font-semibold">
-                      Incomplete: A Source Reached 5,000 Rows. Export A Shorter Window.
+                      Incomplete: A Source Passed 250,000 Rows. Export A Shorter Window.
                     </span>
                   )}
                   <span className="text-[#BDD0E2]">
