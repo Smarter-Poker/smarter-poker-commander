@@ -5,7 +5,7 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander
  * Searchable player list with filter tabs (All/Active/Eliminated/Registered)
  * Tap player -> action sheet: Move, Eliminate, Rebuy, Add-on, Update Chips, Seat Change
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useRef, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -17,6 +17,9 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { buildActionReceiptsHtml, printHtml, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import { pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
+import { useDirectorFloorSafety } from '../../../../src/hooks/useDirectorFloorSafety';
+import DirectorActionSheet from '../../../../src/components/commander/tournaments/DirectorActionSheet';
+import DirectorSeatingRecovery from '../../../../src/components/commander/tournaments/DirectorSeatingRecovery';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, readJson } from '../../../../src/lib/commander/apiShape';
 
@@ -61,6 +64,8 @@ export default function TDPlayers() {
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-players'); }, []);
   const router = useRouter();
   const { tournamentId, move: moveEntryId, tab: tabParam } = router.query;
+  const safety = useDirectorFloorSafety(tournamentId);
+  const { confirmFloor, forgetFloor } = safety;
   const [floor, setFloor] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -97,20 +102,29 @@ export default function TDPlayers() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const floorRead = useRef(0);
   const fetchFloor = useCallback(async (signal) => {
+    const sequence = ++floorRead.current;
+    const current = () => sequence === floorRead.current && !signal?.aborted;
     if (!router.isReady) return null;
     if (!tournamentId) return;
     try {
-      const base = `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,stats,tables,entries,eliminated`;
+      const base = `/api/commander/tournaments/${tournamentId}/floor-view`;
       const opts = { ...(signal ? { signal } : {}) };
-      const res = await commanderFetch(`${base}&entries_limit=${ENTRY_PAGE_SIZE}`, opts);
+      const res = await commanderFetch(`${base}?include=tournament,stats,tables,entries,eliminated&entries_limit=${ENTRY_PAGE_SIZE}`, opts);
       const json = await readJson(res);
+      if (!current()) return false;
       if (!res.ok || !json?.success) {
+        if ([401, 403, 404].includes(res.status)) { forgetFloor(); setFloor(null); }
         setLoadError(apiError(res, json, 'Tournament Players'));
         return;
       }
-      setLoadError(null);
       const firstData = apiData(json);
+      if (!confirmFloor(firstData)) {
+        setLoadError('Could Not Verify Tournament Seating');
+        return false;
+      }
+      setLoadError(null);
       setFloor(firstData);
 
       // Drain the remaining pages. Bounded so a bad has_more can never spin.
@@ -119,15 +133,22 @@ export default function TDPlayers() {
       while (page?.has_more && page.next_offset != null && guard < 20) {
         guard += 1;
         const nextRes = await commanderFetch(
-          `${base}&entries_limit=${ENTRY_PAGE_SIZE}&entries_offset=${page.next_offset}`,
+          `${base}?include=entries&entries_limit=${ENTRY_PAGE_SIZE}&entries_offset=${page.next_offset}`,
           opts
         );
-        if (!nextRes.ok) break;
         const nextJson = await readJson(nextRes);
-        if (!nextJson?.success) break;
+        if (!current()) return false;
+        if (!nextRes.ok || !nextJson?.success) {
+          if ([401, 403, 404].includes(nextRes.status)) { forgetFloor(); setFloor(null); }
+          setLoadError('Could Not Verify The Remaining Tournament Entries');
+          return false;
+        }
         const nextData = apiData(nextJson);
         const rows = asArray(nextData.entries);
-        if (rows.length === 0) break;
+        if (rows.length === 0) {
+          setLoadError('Tournament Roster Is Incomplete');
+          return false;
+        }
         setFloor(prev => {
           if (!prev) return nextData;
           const seen = new Set((prev.entries || []).map(e => e.entry_id));
@@ -137,14 +158,15 @@ export default function TDPlayers() {
         });
         page = nextData.entries_page;
       }
+      return true;
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (current() && err?.name !== 'AbortError') {
         console.warn(err);
         setLoadError('Could Not Load Tournament Players');
       }
     }
-    finally { setLoading(false); }
-  }, [router.isReady, tournamentId]);
+    finally { if (current()) setLoading(false); }
+  }, [router.isReady, tournamentId, confirmFloor, forgetFloor]);
 
   // Realtime first: the 30s fallback poll is unchanged while the channel is
   // unproven, and stretches to 5 minutes once it has proved itself.
@@ -224,7 +246,7 @@ export default function TDPlayers() {
   const apiCall = async (url, body) => {
     // 2026-07-25 audit fix: bare fetch omitted auth headers (x-staff-session),
     // so every action 401'd; use commanderFetch which injects them.
-    const res = await commanderFetch(url, {
+    const res = await safety.write(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
@@ -296,7 +318,7 @@ export default function TDPlayers() {
     if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     setActionLoading('promote');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/promote`, {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/promote`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
@@ -333,7 +355,7 @@ export default function TDPlayers() {
       const body = isCashWaitlist
         ? { waitlist_ids: [candidate.id] }
         : {};
-      const res = await commanderFetch(url, {
+      const res = await safety.write(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
@@ -373,7 +395,7 @@ export default function TDPlayers() {
   const performNotifyAlternates = async () => {
     setActionLoading('notify-alternates');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/notify-alternates`, {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/notify-alternates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
@@ -393,7 +415,7 @@ export default function TDPlayers() {
   const performRestore = async (player, force = false) => {
     setActionLoading('restore');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/restore`, {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/restore`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(force ? { force: true } : {})
@@ -440,7 +462,7 @@ export default function TDPlayers() {
     setActionLoading('reentry');
     try {
       const attempt = await registrationAttempt(tournamentId, player.user_id || player.player_name.trim().toLowerCase(), player.entry_id);
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/register`, {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -491,7 +513,7 @@ export default function TDPlayers() {
         chips: player.current_chips ?? null,
         timestamp: new Date().toISOString()
       }];
-      const res = await commanderFetch('/api/commander/print-jobs', {
+      const res = await safety.write('/api/commander/print-jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -644,7 +666,7 @@ export default function TDPlayers() {
     }
     setActionLoading('chips');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${chipModal.entry_id}/chips`, {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/entries/${chipModal.entry_id}/chips`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chips: parsedChips, expected_chips: chipModal.current_chips ?? null })
@@ -704,7 +726,7 @@ export default function TDPlayers() {
     if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     setActionLoading('ticket');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${selectedPlayer.entry_id}/ticket`, {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/entries/${selectedPlayer.entry_id}/ticket`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ expected_name: selectedPlayer.player_name, ticket_name: ticketName.trim() })
       });
@@ -734,7 +756,7 @@ export default function TDPlayers() {
     const body = assign ? { table_number: table, seat_number: seat } :
       { entry_id: moveModal.entry_id, to_table: table, to_seat: seat };
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/${path}`, {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/${path}`, {
         method: assign ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...body, expected_seat: expected })
       });
@@ -755,6 +777,15 @@ export default function TDPlayers() {
 
   const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
 
+  if (safety.offline || safety.uncertain || (loadError && safety.snapshot)) {
+    return (
+      <CommanderLayout title="Commander - Seating Review" backHref={`/commander/td/${tournamentId}`}>
+        <DirectorSeatingRecovery snapshot={safety.snapshot} uncertain={safety.uncertain}
+          offline={safety.offline || Boolean(loadError)} refresh={fetchFloor}
+          acknowledge={() => { safety.acknowledge(); router.reload(); }} />
+      </CommanderLayout>
+    );
+  }
   if (loading) {
     return (
       <CommanderLayout title="Commander - Players" backHref={`/commander/td/${tournamentId}`}>
@@ -1003,8 +1034,7 @@ export default function TDPlayers() {
 
         {/* ===== PLAYER ACTION SHEET ===== */}
         {selectedPlayer && !chipModal && !moveModal && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center" onClick={() => setSelectedPlayer(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 max-h-[90dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <DirectorActionSheet label="Player Actions" onClose={() => setSelectedPlayer(null)} busy={Boolean(actionLoading)}>
               <div className="flex items-center gap-3 mb-4">
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center ${['alternate', 'bagged'].includes(selectedPlayer.status) ? 'bg-[#22D3EE]/20' : 'bg-[#0C55C0]/20'}`}>
                   {selectedPlayer.status === 'bagged'
@@ -1124,14 +1154,12 @@ export default function TDPlayers() {
                 className="w-full mt-3 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-base font-medium active:bg-[#1B3753]">
                 Cancel
               </button>
-            </div>
-          </div>
+          </DirectorActionSheet>
         )}
 
         {/* ===== CHIP UPDATE MODAL ===== */}
         {chipModal && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center" onClick={() => setChipModal(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 max-h-[90dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <DirectorActionSheet label="Update Chip Count" onClose={() => setChipModal(null)} busy={Boolean(actionLoading)}>
               <h3 className="text-lg font-bold text-white mb-1">Update Chip Count</h3>
               <p className="text-sm text-[#BDD0E2] mb-4">{chipModal.player_name} · {floor?.tournament?.name} · Ticket {ticketNumber(chipModal.entry_id)}<br />
                 {Number(chipModal.current_chips || 0).toLocaleString()} → {(Number(chipValue) || 0).toLocaleString()} Chips
@@ -1161,14 +1189,12 @@ export default function TDPlayers() {
                   {actionLoading === 'chips' ? 'Saving...' : 'Save'}
                 </button>
               </div>
-            </div>
-          </div>
+          </DirectorActionSheet>
         )}
 
         {/* ===== MOVE PLAYER MODAL ===== */}
         {moveModal && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center" onClick={closeMoveModal}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 max-h-[90dvh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <DirectorActionSheet label="Seat Assignment" onClose={closeMoveModal} busy={Boolean(actionLoading)}>
               <h3 className="text-lg font-bold text-white mb-1">
                 {moveMode === 'assign' ? 'Assign Seat' : 'Move Player'}
               </h3>
@@ -1271,14 +1297,12 @@ export default function TDPlayers() {
                     : (moveMode === 'assign' ? 'Confirm Assignment' : 'Confirm Move')}
                 </button>
               </div>
-            </div>
-          </div>
+          </DirectorActionSheet>
         )}
 
         {/* ===== CONFIRMATION MODAL ===== */}
         {confirmAction && (
-          <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center px-4" onClick={() => setConfirmAction(null)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 border border-[#445E77]" onClick={e => e.stopPropagation()}>
+          <DirectorActionSheet label="Confirm Player Action" onClose={() => setConfirmAction(null)} busy={Boolean(actionLoading)}>
               <div className="text-center mb-4">
                 <div className="w-14 h-14 rounded-full mx-auto mb-3 flex items-center justify-center" style={{ backgroundColor: `${confirmAction.color}20` }}>
                   {confirmAction.type === 'eliminate'
@@ -1335,8 +1359,7 @@ export default function TDPlayers() {
                   Confirm
                 </button>
               </div>
-            </div>
-          </div>
+          </DirectorActionSheet>
         )}
 
         {/* Bottom Nav */}

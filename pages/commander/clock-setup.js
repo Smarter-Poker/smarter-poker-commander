@@ -207,7 +207,7 @@ export default function ClockSetup() {
                 if (!controller.signal.aborted) {
                     setPreviewEventError('');
                     setPreviewEvents(events);
-                    setPreviewTournamentId(events[0]?.id || '');
+                    setPreviewTournamentId(current => events.some(event => event.id === current) ? current : events[0]?.id || '');
                 }
             } catch (err) {
                 if (!controller.signal.aborted) setPreviewEventError('Events For Preview Are Unavailable.');
@@ -215,7 +215,7 @@ export default function ClockSetup() {
         }
         loadPreviewEvents();
         return () => controller.abort();
-    }, [staff, fetchPresets]);
+    }, [staff?.venue_id, fetchPresets]);
 
     useCommanderSync(staff?.venue_id || '', () => { fetchPresets(); }, { entities: ['tournaments'] });
 

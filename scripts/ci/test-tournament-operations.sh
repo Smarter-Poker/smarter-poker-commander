@@ -38,3 +38,20 @@ stamp="$("${psql[@]}" -c 'select checked_in_at from commander_freeroll_attendanc
 "${psql[@]}" -c "insert into commander_tournaments values ('00000000-0000-4000-8000-000000000003'); insert into commander_table_displays(id,clock_tournament_id,reported_tournament_id) select id,id,id from commander_tournaments; delete from commander_tournaments;"
 [[ "$("${psql[@]}" -c 'select clock_tournament_id is null and reported_tournament_id is null from commander_table_displays')" = t ]]
 echo 'Passed concurrent free roll registration, attendance retries, venue isolation, grants, eligibility, and display assignment references.'
+# The fixture starts without the historical version targeted by the audit
+# migration's drift check. Install its reviewed function body verbatim.
+sed -n '/^CREATE OR REPLACE FUNCTION public.log_audit_event(/,$p' supabase/migrations/20261207_commander_audit_actor_is_never_a_lost_row.sql | "${psql[@]}"
+"${psql[@]}" -f tests/fixtures/tournament-correction-history.sql
+echo 'Passed transactional seat and ticket history, stale seat revision invalidation, rollback and role checks.'
+
+# A separate database keeps the earlier attendance and entry fixture independent.
+"${psql[@]}" -c 'CREATE DATABASE tournament_clock_test'
+clock_psql=("${psql[@]}" -d tournament_clock_test)
+# The audit function is loaded again because it is database-local.
+sed -n '/^CREATE OR REPLACE FUNCTION public.log_audit_event(/,$p' supabase/migrations/20261207_commander_audit_actor_is_never_a_lost_row.sql | "${clock_psql[@]}"
+"${clock_psql[@]}" -f tests/fixtures/tournament-clock-correction.sql
+echo 'Passed atomic clock history, stale snapshot prevention, rollback and role checks.'
+
+"${psql[@]}" -c 'CREATE DATABASE tournament_day2_test'
+"${psql[@]}" -d tournament_day2_test -f tests/fixtures/tournament-day2-stacks.sql
+echo 'Passed Day 2 stack receipts, venue isolation, replay prevention and chair preservation.'
