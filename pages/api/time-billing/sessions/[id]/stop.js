@@ -13,6 +13,7 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
+import { seatRateComps, awardSessionRateComp } from '../../../../../src/lib/commander/compRateEarning';
 
 let _supabase = null;
 function getSupabase() {
@@ -148,6 +149,7 @@ export default async function handler(req, res) {
       // profiles, so writing a member id there failed its foreign key and the
       // award was silently dropped for every member session.
       let autoCompAwarded = 0;
+      let sessionCompAwarded = 0;
       const billableMinutes = durationMinutes;
 
       if ((session.member_id || session.player_id) && billableMinutes > 0) {
@@ -160,11 +162,27 @@ export default async function handler(req, res) {
           if (compSettingsErr) console.error('[time-billing/stop] compSettings lookup failed:', compSettingsErr.message || compSettingsErr);
 
           const autoCompRate = Number(compSettings?.auto_comp_rate);
-          const compAward = Number.isFinite(autoCompRate) && autoCompRate > 0
-            ? Math.round((billableMinutes / 60) * autoCompRate * 100) / 100
-            : 0;
+          // 2026-12-11 (comp-rates-applied): the room's Comp Rates decide the
+          // award when one matches the session (src/lib/commander/
+          // compRateRules.js). With no matching hourly rate the Auto
+          // Rake-Back Rate pays exactly as before. Both go under the one key
+          // below, so a session is never paid twice.
+          const rateComps = await seatRateComps(getSupabase(), session, billableMinutes);
+          if (rateComps.error) console.error('[time-billing/stop] comp rates lookup failed:', rateComps.error.message || rateComps.error);
+          const hourlyRate = rateComps.error ? null : rateComps.hourly;
+          let compAward;
+          if (rateComps.error) compAward = 0;
+          else if (hourlyRate) compAward = hourlyRate.amount;
+          else {
+            compAward = Number.isFinite(autoCompRate) && autoCompRate > 0
+              ? Math.round((billableMinutes / 60) * autoCompRate * 100) / 100
+              : 0;
+          }
+          const compReason = hourlyRate
+            ? hourlyRate.reason
+            : `Seat-Time Auto-Comp (${billableMinutes} Min @ $${autoCompRate}/Hr)`;
           const autoCompTag = `[AUTO-COMP:${session.id}]`;
-          const description = `Seat-Time Auto-Comp (${billableMinutes} Min @ $${autoCompRate}/Hr) ${autoCompTag}`;
+          const description = `${compReason} ${autoCompTag}`;
 
           if (compAward > 0 && session.member_id) {
             const { data: compResult, error: awardErr } = await getSupabase()
@@ -177,12 +195,12 @@ export default async function handler(req, res) {
                 p_earned_delta: compAward,
                 p_redeemed_delta: 0,
                 p_type: 'auto_hourly',
-                p_reason: `Seat-Time Auto-Comp (${billableMinutes} Min @ $${autoCompRate}/Hr)`,
+                p_reason: compReason,
                 p_authorized_by: 'Auto-Comp',
                 p_authorized_pin: false,
                 p_processed_by: (staff && staff !== true && staff.id) ? staff.id : null,
                 p_comp_category: 'auto_hourly',
-                p_notes: null,
+                p_notes: hourlyRate ? `rate:${hourlyRate.rate.id}` : null,
                 p_idempotency_key: `auto-comp:${session.id}`,
               });
             if (awardErr) {
@@ -258,6 +276,11 @@ export default async function handler(req, res) {
               }
             }
           }
+          if (!rateComps.error && rateComps.session && session.member_id) {
+            sessionCompAwarded = await awardSessionRateComp(getSupabase(), session, rateComps.session, {
+              processedBy: (staff && staff !== true && staff.id) ? staff.id : null,
+            });
+          }
         } catch (compErr) {
           console.warn('Auto-comp accrual warning:', compErr?.message || compErr);
           autoCompAwarded = 0;
@@ -269,6 +292,7 @@ export default async function handler(req, res) {
         data: {
           ...updated,
           auto_comp_awarded: autoCompAwarded,
+          session_comp_awarded: sessionCompAwarded,
         },
       });
     } catch (err) {
