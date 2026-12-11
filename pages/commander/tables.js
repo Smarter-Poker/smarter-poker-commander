@@ -313,36 +313,18 @@ export default function CommanderTablesPage() {
 
   // ── ACTIONS ──
   const handleCloseGame = async (gameId) => {
-    // Break the table first (QA wave 2 A22): seated players move to open seats
-    // in the same game or to the top of its list before the game closes.
-    const closeIt = async () => {
-      setActionLoading(true);
-      try {
-        const res1 = await commanderFetch(`/api/commander/games/${gameId}`, { method: 'DELETE' });
-        const json1 = await res1.json().catch(() => ({}));
-        if (!res1.ok || json1.success === false) {
-          setToast({ type: 'error', text: extractApiError(json1, 'Failed To Close Game') });
-          return;
-        }
-        setToast({ type: 'success', text: 'Game Closed Successfully' });
-        await fetchTables();
-        broadcastChange('games');
-        broadcastChange('tables');
-      } catch (err) {
-        console.warn('Close game error:', err);
-        setToast({ type: 'error', text: 'Action Failed: Close Game. Please Try Again.' });
-      } finally {
-        setActionLoading(false);
-      }
-    };
     try {
       const { breakTableThenClose } = await import('../../src/lib/commander/breakTable');
       await breakTableThenClose({
-        fetcher: commanderFetch,
-        gameId,
-        tableNumber: selectedTable?.table_number ?? '',
+        fetcher: commanderFetch, venueId, gameId, tableNumber: selectedTable?.table_number ?? '',
         confirm: requestConfirm,
-        close: closeIt,
+        onClosed: async () => {
+          setToast({ type: 'success', text: 'Game Closed Successfully' });
+          broadcastChange('games');
+          broadcastChange('tables');
+          broadcastChange('waitlist');
+          await fetchTables();
+        },
         onError: (text) => setToast({ type: 'error', text }),
         closeConfirmMessage: 'Close This Game?',
       });

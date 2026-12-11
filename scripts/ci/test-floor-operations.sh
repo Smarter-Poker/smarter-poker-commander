@@ -19,8 +19,16 @@ createdb "$PGDATABASE"
 psql -Xq -v ON_ERROR_STOP=1 \
   -f tests/fixtures/floor-operations-schema.sql \
   -f supabase/migrations/20261211000100_commander_floor_operations.sql \
-  -f tests/fixtures/floor-operations-proof.sql
-migration=supabase/migrations/20261211000100_commander_floor_operations.sql
-proof=$(sed -n '1s/^-- @live-proof: //p' "$migration")
-[[ -n "$proof" && $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $proof") == t ]]
+  -f supabase/migrations/20261211022000_commander_floor_staff_transitions.sql \
+  -f tests/fixtures/floor-operations-proof.sql \
+  -f tests/fixtures/floor-staff-transitions-proof.sql \
+  -f supabase/migrations/20261208170100_commander_closed_game_frees_its_table.sql \
+  -f supabase/migrations/20261211022100_commander_safe_cash_close.sql \
+  -f tests/fixtures/floor-close-proof.sql \
+  -f supabase/migrations/20261211033000_commander_atomic_table_break.sql \
+  -f tests/fixtures/floor-break-proof.sql
+for migration in supabase/migrations/{20261211000100_commander_floor_operations,20261211022000_commander_floor_staff_transitions,20261211022100_commander_safe_cash_close,20261211033000_commander_atomic_table_break}.sql; do
+  proof=$(sed -n '1s/^-- @live-proof: //p' "$migration")
+  [[ -n "$proof" && $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $proof") == t ]] || exit 1
+done
 node tests/fixtures/floor-operations-races.mjs

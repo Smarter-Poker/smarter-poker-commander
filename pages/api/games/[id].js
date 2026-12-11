@@ -22,28 +22,23 @@ function getSupabase() {
 
 const VALID_STATUSES = ['waiting', 'running', 'breaking', 'closed'];
 
-/**
- * Synchronously tear down all seat, table-seat, session, and table state when a cash game closes.
- * Eliminates 4-table split-brain (commander_seats / commander_table_seats / commander_table_sessions / commander_tables).
- */
-async function teardownClosedGame(game, closedAtIso) {
-  const { error: seatsErr } = await getSupabase()
-    .from('commander_seats')
-    .update({
-      status: 'empty',
-      player_id: null,
-      player_name: null,
-      buyin_amount: null,
-      seated_at: null,
-    })
-    .eq('game_id', game.id);
-  if (seatsErr) throw seatsErr;
-
-  if (!game.table_id) return;
-  const { error } = await getSupabase().rpc('commander_clear_owned_cash_table', {
-    p_venue_id: game.venue_id, p_table_id: game.table_id, p_game_id: game.id, p_closed_at: closedAtIso
+async function closeCashGame(res, game, options = {}) {
+  const { data, error } = await getSupabase().rpc('commander_floor_close_cash', {
+    p_venue: game.venue_id,
+    p_game: game.id,
+    p_settings: options,
   });
-  if (error) throw error;
+  if (error || !data) {
+    const status = error?.code === 'P0409' ? 409 : error?.code === 'P0404' ? 404 : 500;
+    return res.status(status).json({
+      success: false,
+      error: {
+        code: status === 409 ? 'CLOSE_CONFLICT' : status === 404 ? 'NOT_FOUND' : 'DATABASE_ERROR',
+        message: status < 500 ? error.message : 'Failed To Close Game',
+      },
+    });
+  }
+  return res.status(200).json({ success: true, data: { game: data, message: 'Game Closed Successfully' } });
 }
 
 export default async function handler(req, res) {
@@ -166,6 +161,10 @@ async function handlePatch(req, res, gameId) {
 
     if (denyCrossVenue(res, authResult.staff, existingGame, 'Game')) return;
 
+    if (status === 'closed') {
+      return await closeCashGame(res, existingGame, settings === undefined ? {} : { settings });
+    }
+
     if (existingGame.status === 'closed') {
       return res.status(400).json({
         success: false,
@@ -174,7 +173,7 @@ async function handlePatch(req, res, gameId) {
     }
 
     const updates = {};
-    const closedAtIso = new Date().toISOString();
+    const updatedAtIso = new Date().toISOString();
 
     if (status !== undefined) {
       if (!VALID_STATUSES.includes(status)) {
@@ -189,16 +188,11 @@ async function handlePatch(req, res, gameId) {
       updates.status = status;
 
       if (status === 'running' && existingGame.status === 'waiting') {
-        updates.started_at = closedAtIso;
-      }
-
-      if (status === 'closed') {
-        updates.closed_at = closedAtIso;
-        updates.current_players = 0;
+        updates.started_at = updatedAtIso;
       }
     }
 
-    if (current_players !== undefined && status !== 'closed') {
+    if (current_players !== undefined) {
       updates.current_players = current_players;
     }
 
@@ -230,12 +224,11 @@ async function handlePatch(req, res, gameId) {
       });
     }
 
-    if (!game) return res.status(409).json({
-      success: false, error: { code: 'GAME_CHANGED', message: 'Game Changed. Refresh And Try Again.' },
-    });
-
-    if (status === 'closed') {
-      await teardownClosedGame(existingGame, closedAtIso);
+    if (!game) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'GAME_CHANGED', message: 'Game Changed. Refresh And Try Again.' },
+      });
     }
 
     return res.status(200).json({
@@ -264,7 +257,7 @@ async function handleDelete(req, res, gameId) {
 
     const { data: game, error: fetchError } = await getSupabase()
       .from('commander_games')
-      .select('id, venue_id, status, table_id, closed_at')
+      .select('id, venue_id, status, table_id')
       .eq('id', gameId)
       .maybeSingle();
 
@@ -277,38 +270,7 @@ async function handleDelete(req, res, gameId) {
 
     if (denyCrossVenue(res, authResult.staff, game, 'Game')) return;
 
-    let closedAtIso = game.status === 'closed' ? game.closed_at : null;
-    if (!closedAtIso) {
-      const now = new Date().toISOString();
-      let close = getSupabase().from('commander_games')
-        .update({ status: 'closed', closed_at: now, current_players: 0 })
-        .eq('id', gameId)
-        .eq('venue_id', game.venue_id);
-      close = game.status === 'closed' ? close.is('closed_at', null) : close.neq('status', 'closed');
-      const { data: closed, error: updateError } = await close.select('closed_at').maybeSingle();
-
-      if (updateError) {
-        console.warn('Commander game DELETE error:', updateError);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Close Game' },
-        });
-      }
-      closedAtIso = closed?.closed_at;
-      if (!closedAtIso) {
-        const { data: winner, error: winnerError } = await getSupabase().from('commander_games')
-          .select('closed_at').eq('id', gameId).eq('venue_id', game.venue_id).eq('status', 'closed').maybeSingle();
-        if (winnerError || !winner?.closed_at) throw winnerError || new Error('Could Not Confirm Game Close');
-        closedAtIso = winner.closed_at;
-      }
-    }
-
-    await teardownClosedGame(game, closedAtIso);
-
-    return res.status(200).json({
-      success: true,
-      data: { message: 'Game Closed Successfully' },
-    });
+    return await closeCashGame(res, game);
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Commander game DELETE error:', error);

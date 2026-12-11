@@ -118,11 +118,12 @@ async function handleGet(req, res, staff) {
     if (gameIds.length > 0) {
       const { data: seats, error: seatsErr } = await getSupabase()
         .from('commander_seats')
-        .select('id, game_id, seat_number, player_id, player_name, status, seated_at, buyin_amount, created_at')
+        .select('id, game_id, seat_number, player_id, player_name, status, seated_at, buyin_amount, created_at, session_id')
         .in('game_id', gameIds)
         .in('status', ['occupied', 'away', 'reserved'])
         .order('seated_at', { ascending: true, nullsFirst: false })
-        .order('created_at', { ascending: true });
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true });
       if (seatsErr) throw seatsErr;
 
       (seats || []).forEach(s => {
@@ -133,14 +134,22 @@ async function handleGet(req, res, staff) {
 
     // Also inspect commander_table_seats so open-seat detection reflects physical table occupancy too
     const tableSeatsByNum = {};
-    if (tableIds.length) {
-      const { data: tblSeats, error: tblSeatsErr } = await getSupabase()
-        .from('commander_table_seats')
-        .select('table_number, seat_number, player_name, seated_at, status')
-        .eq('venue_id', venue_id)
-        .in('table_number', Object.values(tablesMap).map(table => table.table_number))
-        .neq('status', 'empty');
-      if (tblSeatsErr) throw tblSeatsErr;
+    const sessionsByNum = {};
+    const tableNumbers = Object.values(tablesMap).map(table => table.table_number);
+    if (tableNumbers.length) {
+      const [physical, sessions] = await Promise.all([
+        getSupabase().from('commander_table_seats')
+          .select('table_number, seat_number, member_id, player_name, seated_at, status')
+          .eq('venue_id', venue_id).in('table_number', tableNumbers).neq('status', 'empty'),
+        getSupabase().from('commander_table_sessions')
+          .select('id, table_number, seat_number, member_id, player_name')
+          .eq('venue_id', venue_id).in('table_number', tableNumbers).in('status', ['active', 'paused', 'meal_break']),
+      ]);
+      if (physical.error || sessions.error) throw physical.error || sessions.error;
+      for (const session of sessions.data || []) {
+        if (session.seat_number != null) (sessionsByNum[session.table_number] ||= []).push(session);
+      }
+      const tblSeats = physical.data;
       (tblSeats || []).forEach(ts => {
         if (!tableSeatsByNum[ts.table_number]) tableSeatsByNum[ts.table_number] = [];
         tableSeatsByNum[ts.table_number].push(ts);
@@ -173,12 +182,27 @@ async function handleGet(req, res, staff) {
       const gameSeats = seatsMap[g.id] || [];
       const physSeats = tableNum !== null ? (tableSeatsByNum[tableNum] || []) : [];
 
-      const occupiedNums = new Set();
+      const sessions = sessionsByNum[tableNum] || [];
+      const normalizeName = name => name == null ? null : name.trim().toLowerCase();
+      const movableSeats = tableInfo ? gameSeats.filter(seat => {
+        if (seat.status !== 'occupied') return false;
+        const physical = physSeats.find(row => row.seat_number === seat.seat_number);
+        if (physical && (physical.status !== 'occupied' || (physical.player_name != null &&
+            normalizeName(physical.player_name) !== normalizeName(seat.player_name)))) return false;
+        const atSeat = sessions.filter(row => row.seat_number === seat.seat_number);
+        const session = atSeat[0];
+        if (atSeat.length > 1 || (seat.session_id && seat.session_id !== session?.id)) return false;
+        if (!session) return true;
+        if (physical?.member_id && session.member_id && physical.member_id !== session.member_id) return false;
+        if (session.player_name != null) return normalizeName(session.player_name) === normalizeName(seat.player_name);
+        return Boolean(seat.session_id || (physical?.member_id && physical.member_id === session.member_id));
+      }) : [];
+      const occupiedNums = new Set(sessions.map(row => Number(row.seat_number)));
       gameSeats.forEach(s => occupiedNums.add(Number(s.seat_number)));
       physSeats.forEach(s => occupiedNums.add(Number(s.seat_number)));
 
       const openSeats = [];
-      for (let i = 1; i <= maxSeats; i++) {
+      for (let i = 1; tableInfo && i <= maxSeats; i++) {
         if (!occupiedNums.has(i)) openSeats.push(i);
       }
 
@@ -192,8 +216,8 @@ async function handleGet(req, res, staff) {
         table_number: tableNum,
         table_name: tableInfo?.table_name || null,
         max_seats: maxSeats,
-        player_count: new Set([...gameSeats, ...physSeats].filter(s => s.status === 'occupied' || s.status === 'away').map(s => Number(s.seat_number))).size,
-        seats: gameSeats.filter(s => s.status === 'occupied'),
+        player_count: new Set([...gameSeats, ...physSeats].filter(s => s.status === 'occupied' || s.status === 'away').concat(sessions).map(s => Number(s.seat_number))).size,
+        seats: movableSeats,
         open_seats: openSeats
       };
     });
@@ -348,82 +372,9 @@ async function handlePost(req, res, staff) {
         });
       }
 
-      const { data: scopedGames, error: scopeErr } = await getSupabase()
-        .from('commander_games')
-        .select('id, venue_id')
-        .eq('venue_id', staff.venue_id)
-        .in('id', [new_main_game_id, old_main_game_id]);
-
-      if (scopeErr) {
-        console.warn('Must-move promote_main lookup error:', scopeErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Games' }
-        });
-      }
-
-      if ((scopedGames || []).length !== 2) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-        });
-      }
-
-      // 1. Unlink new main
-      const { error: newMainErr } = await getSupabase()
-        .from('commander_games')
-        .update({ is_must_move: false, parent_game_id: null })
-        .eq('id', new_main_game_id)
-        .eq('venue_id', staff.venue_id);
-
-      if (newMainErr) {
-        console.warn('Must-move promote_main newMain update error:', newMainErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Promote New Main Table' }
-        });
-      }
-
-      // 2. Link old main -> new main
-      const { error: oldMainErr } = await getSupabase()
-        .from('commander_games')
-        .update({ is_must_move: true, parent_game_id: new_main_game_id })
-        .eq('id', old_main_game_id)
-        .eq('venue_id', staff.venue_id);
-
-      if (oldMainErr) {
-        console.warn('Must-move promote_main oldMain update error:', oldMainErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Link Previous Main Table As Feeder' }
-        });
-      }
-
-      // 3. Re-point all sibling feeders that previously fed old_main_game_id -> new_main_game_id
-      const { error: repointErr } = await getSupabase()
-        .from('commander_games')
-        .update({ parent_game_id: new_main_game_id })
-        .eq('venue_id', staff.venue_id)
-        .eq('parent_game_id', old_main_game_id)
-        .neq('id', new_main_game_id)
-        .in('status', ['waiting', 'running']);
-
-      if (repointErr) {
-        console.warn('Must-move promote_main feeder repoint error:', repointErr);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Re-Point Feeder Tables To New Main' }
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          new_main_game_id,
-          old_main_game_id,
-          message: 'Main Table Promoted Successfully'
-        }
-      });
+      return await floorTransaction(res, body.request_id, p_key => getSupabase().rpc('commander_floor_promote', {
+        p_key, p_venue: staff.venue_id, p_change: { new_main_game_id, old_main_game_id },
+      }));
     }
 
     // Standard Move Player action
