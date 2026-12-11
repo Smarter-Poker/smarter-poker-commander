@@ -16,7 +16,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35  # 2026-12-11: the build job reached 20 min; parallel browser shards are in progress (codex/r3-ci-speed)
     outputs:
       driftlog: ${{ steps.drift.outputs.log }}
     steps:
