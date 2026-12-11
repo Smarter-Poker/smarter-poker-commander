@@ -35,7 +35,8 @@
 --
 -- Nothing existing is updated or deleted. Both new tables are append-only
 -- with the shared guard (fn_ca_audit_append_only), closed to anon and
--- authenticated, and readable by the service role only.
+-- authenticated, and only readable (never writable) by the service role:
+-- the SECURITY DEFINER functions are the only writers.
 BEGIN;
 set local lock_timeout = '5s';
 
@@ -61,9 +62,9 @@ create table if not exists public.commander_audit_chain_anchors (
 
 alter table public.commander_audit_chain_checkpoints enable row level security;
 alter table public.commander_audit_chain_anchors enable row level security;
-revoke all on public.commander_audit_chain_checkpoints from public, anon, authenticated;
-revoke all on public.commander_audit_chain_anchors from public, anon, authenticated;
-revoke all on sequence public.commander_audit_chain_anchors_id_seq from public, anon, authenticated;
+revoke all on public.commander_audit_chain_checkpoints from public, anon, authenticated, service_role;
+revoke all on public.commander_audit_chain_anchors from public, anon, authenticated, service_role;
+revoke all on sequence public.commander_audit_chain_anchors_id_seq from public, anon, authenticated, service_role;
 grant select on public.commander_audit_chain_checkpoints to service_role;
 grant select on public.commander_audit_chain_anchors to service_role;
 
