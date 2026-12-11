@@ -1122,6 +1122,9 @@ test('saved and discarded floor layouts across two staff contexts', async ({ pag
     await observer.clock.install();
     const row = { id: 'layout-table-7', table_number: 7, status: 'available', max_seats: 9, position_x: 200, position_y: 160, rotation: 0 };
     let writes = 0;
+    let pauseNextRead = false;
+    let releaseOldRead: (() => void) | undefined;
+    let releaseFreshRead: (() => void) | undefined;
     for (const client of [page, observer]) {
       await client.route(/\/api\/commander\/tables(?:\?.*)?$/, async route => {
         const req = route.request();
@@ -1130,11 +1133,26 @@ test('saved and discarded floor layouts across two staff contexts', async ({ pag
           expect(body.venue_id).toBe(990001);
           expect(body.updates).toHaveLength(1);
           expect(body.updates[0].id).toBe(row.id);
-          Object.assign(row, body.updates[0]);
+          const { expected, ...layout } = body.updates[0];
+          if (!['position_x', 'position_y', 'rotation'].every(key => expected[key] === row[key])) {
+            return route.fulfill({ status: 409, json: { success: false, data: {
+              updated: 0, failed: 1, failedIds: [row.id], conflictIds: [row.id],
+            } } });
+          }
+          Object.assign(row, layout);
           writes += 1;
           return route.fulfill({ json: { success: true, data: { updated: 1, failed: 0, failedIds: [] } } });
         }
-        return route.fulfill({ json: { success: true, data: { tables: [row] } } });
+        const snapshot = { ...row };
+        if (client === page && pauseNextRead) {
+          pauseNextRead = false;
+          await new Promise<void>(resolve => { releaseOldRead = resolve; });
+          return route.fulfill({ json: { success: true, data: { tables: [snapshot] } } });
+        }
+        if (client === page && releaseOldRead && !releaseFreshRead) {
+          await new Promise<void>(resolve => { releaseFreshRead = resolve; });
+        }
+        return route.fulfill({ json: { success: true, data: { tables: [snapshot] } } });
       });
       await client.goto('/commander/floor');
       await expect(client.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '200px');
@@ -1147,10 +1165,22 @@ test('saved and discarded floor layouts across two staff contexts', async ({ pag
     expect(writes).toBe(0);
     await page.getByRole('button', { name: 'Unlock To Edit' }).click();
     await page.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
+    await observer.getByRole('button', { name: 'Unlock To Edit' }).click();
+    await observer.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
+    pauseNextRead = true;
+    await page.getByRole('button', { name: 'Refresh Floor Map' }).click();
+    await expect.poll(() => Boolean(releaseOldRead)).toBe(true);
     await page.getByRole('button', { name: 'Save Layout' }).click();
     await expect(page.getByText('Saved Layout (1 Table)')).toBeVisible();
     expect(writes).toBe(1);
+    releaseOldRead?.();
+    await expect.poll(() => Boolean(releaseFreshRead)).toBe(true);
+    await expect(page.locator('#floor-table-layout-table-7')).toHaveCSS('left', '40px');
+    releaseFreshRead?.();
     await observer.clock.fastForward(30_001);
+    await observer.getByRole('button', { name: 'Save Layout' }).click();
+    await expect(observer.getByText('The Saved Layout Changed.', { exact: false })).toBeVisible();
+    await observer.getByRole('button', { name: 'Discard Edits' }).click();
     await expect(observer.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '40px');
     await page.reload();
     await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '40px');
@@ -1166,6 +1196,7 @@ test('tablet preview stays unpaired and a paired tablet receives a resolved floo
   let pairCount = 0;
   let floorStatus = '';
   let submittedKey = '';
+  let historyDown = true;
   await page.route('**/api/commander/dealer/device-token', async route => {
     pairCount++;
     await route.fulfill({ json: { success: true, data: { token: 'test-device', venue_id: 990001, table_number: 7 } } });
@@ -1192,6 +1223,9 @@ test('tablet preview stays unpaired and a paired tablet receives a resolved floo
     return route.fulfill({ json: { success: true, data: { request: { id: 'food-7' } } } });
   });
   await page.goto('/commander/tablet/7?venue=990001&preview=1');
+  await expect(page.getByRole('button', { name: 'Straddle', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Switch To Dealer Mode' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'QR Table Concierge', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Service', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Send Request' })).toBeDisabled();
   expect(pairCount).toBe(0);
@@ -1220,10 +1254,14 @@ test('tablet preview stays unpaired and a paired tablet receives a resolved floo
         if (req.method() === 'PUT') {
           const mutation = req.postDataJSON();
           expect(mutation.id).toBe('call-7');
+          if (floorStatus === 'resolved' && mutation.status === 'pending') expect(mutation.undo_token).toBe('receipt-for-call-7');
           floorStatus = mutation.status;
-          return route.fulfill({ json: { success: true, data: record() } });
+          return route.fulfill({ json: { success: true, data: record(), ...(floorStatus === 'resolved' ? { undo_token: 'receipt-for-call-7' } : {}) } });
         }
         const statuses = (url.searchParams.get('status') || '').split(',');
+        if (historyDown && statuses.length === 2 && statuses.includes('resolved')) {
+          return route.fulfill({ status: 503, json: { success: false, error: 'Fixture History Unavailable' } });
+        }
         return route.fulfill({ json: { success: true, data: statuses.includes(floorStatus) ? [record()] : [] } });
       }
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/rest/v1/') || url.pathname.startsWith('/auth/')) {
@@ -1234,12 +1272,24 @@ test('tablet preview stays unpaired and a paired tablet receives a resolved floo
     });
     const dispatcher = await dispatchContext.newPage();
     await dispatcher.goto('/commander/floor-calls?callId=call-7');
+    await dispatcher.getByRole('button', { name: 'History', exact: true }).click();
+    await expect(dispatcher.getByText(/Fixture History Unavailable/)).toBeVisible();
+    await dispatcher.getByRole('button', { name: /Live Queue/ }).click();
+    await dispatcher.getByRole('button', { name: 'Claim', exact: true }).click();
+    historyDown = false;
+    await dispatcher.getByRole('button', { name: 'On My Way', exact: true }).click();
+    const resolve = async () => {
+      await dispatcher.getByRole('button', { name: 'Mark Resolved', exact: true }).click();
+      await dispatcher.getByRole('button', { name: 'Issue Resolved', exact: true }).click();
+      await dispatcher.getByRole('dialog').getByRole('button', { name: 'Resolve', exact: true }).click();
+      await expect.poll(() => floorStatus).toBe('resolved');
+    };
+    await resolve();
+    await dispatcher.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(() => floorStatus).toBe('pending');
     await dispatcher.getByRole('button', { name: 'Claim', exact: true }).click();
     await dispatcher.getByRole('button', { name: 'On My Way', exact: true }).click();
-    await dispatcher.getByRole('button', { name: 'Mark Resolved', exact: true }).click();
-    await dispatcher.getByRole('button', { name: 'Issue Resolved', exact: true }).click();
-    await dispatcher.getByRole('dialog').getByRole('button', { name: 'Resolve', exact: true }).click();
-    await expect.poll(() => floorStatus).toBe('resolved');
+    await resolve();
   } finally {
     await dispatchContext.close();
   }
@@ -1308,6 +1358,8 @@ test('floor staff review scoped cash, bulk, rotation and move requests before co
   await page.goto('/commander/table-assignments');
   await page.getByRole('button', { name: 'Bulk Assign' }).click();
   await page.getByRole('button', { name: 'Select All Idle' }).click();
+  await expect(page.getByRole('button', { name: /Assign To Tournament \(2\)/ })).toBeDisabled();
+  await page.getByRole('combobox', { name: 'Select Tournament For Bulk Assignment' }).selectOption('event');
   await page.getByRole('button', { name: /Assign To Tournament \(2\)/ }).click();
   await expect(page.getByRole('dialog')).toContainText('Table 2');
   expect(writes).toHaveLength(1);
@@ -1360,6 +1412,15 @@ test('table context reaches the assignment, paired tablet and cash preview and e
   await expect(page.getByRole('button', { name: 'Assign To Tournament (0)' })).toBeDisabled();
   await openMap();
   await page.getByRole('link', { name: 'Table Tablet' }).click();
+  let callStatus = 'acknowledged';
+  await page.route('**/api/commander/floor-call', route => route.fulfill({ json: { success: true, data: { id: 'tablet-call-9', status: callStatus } } }));
+  await page.route('**/api/commander/floor-calls?id=tablet-call-9&**', route => route.fulfill({
+    json: { success: true, data: [{ id: 'tablet-call-9', status: callStatus }] },
+  }));
+  await page.getByRole('button', { name: 'Call Floor', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Floor Claimed', exact: true })).toBeDisabled();
+  callStatus = 'resolved';
+  await expect(page.getByRole('button', { name: 'Call Floor', exact: true })).toBeEnabled({ timeout: 20_000 });
   await page.getByRole('button', { name: 'Close Fullscreen' }).click();
   await page.getByRole('button', { name: 'Tablet Assignment' }).click();
   await expect(page.getByText(/Paired · Offline · Last Seen/)).toBeVisible();
@@ -1655,4 +1716,54 @@ test('daily summary uses the full business-day ledger and labels shift cash move
   await page.getByRole('button', { name: 'Day (6 AM - 2 PM)', exact: true }).click();
   await expect(page.getByText('Net Cash Movement', { exact: true })).toBeVisible();
   await expect(page.getByText('Expected Cash Drawer', { exact: true })).toHaveCount(0);
+});
+
+test('cash review preserves manual call choices on refresh and hides controls on a failed room read', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const players = ['Ada', 'Casey', 'Dee'].map(id => ({ id, player_name: id, status: 'waiting', game_type: 'nlh', stakes: '1/2' }));
+  let waitlistAvailable = true;
+  await page.route('**/api/commander/waitlist?**', route => route.fulfill(waitlistAvailable
+    ? { json: { success: true, data: players } } : { status: 503, json: { success: false, error: 'Offline' } }));
+  await page.route('**/api/commander/tables?**', route => route.fulfill({ json: { success: true,
+    data: [{ id: 'a', table_number: 1, status: 'available', max_seats: 2 }] } }));
+  await page.goto('/commander/open-game');
+  await page.getByRole('button', { name: /NLH 1\/2 3 Waiting/ }).click();
+  await page.getByRole('button', { name: /Table 1.*2 Seats/ }).click();
+  await page.getByRole('button', { name: 'Review & Confirm' }).click();
+  await expect(page.getByRole('button', { name: /Dee/ })).toBeDisabled();
+  await page.getByRole('button', { name: /Ada/ }).click();
+  await expect(page.getByRole('button', { name: /Open Game & Call Top 1 Player/ })).toBeVisible();
+  waitlistAvailable = false;
+  await page.getByRole('button', { name: 'Refresh Room Data' }).click();
+  await expect(page.getByText(/Could Not Load Waitlist/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open Game & Call/ })).toHaveCount(0);
+  waitlistAvailable = true;
+  await page.getByRole('button', { name: 'Try Again' }).click();
+  await expect(page.getByRole('button', { name: /Open Game & Call Top 1 Player/ })).toBeVisible();
+});
+
+test('an occupied cash table keeps the room open during closeout', async ({ page, dashboard }) => {
+  await dashboard.open();
+  let roomWrites = 0;
+  await page.route('**/api/commander/settings', route => {
+    if (route.request().method() !== 'GET') roomWrites++;
+    return route.fulfill({ json: { success: true, data: { room_open: true, venue_id: 990001 } } });
+  });
+  await page.route('**/api/commander/tables?**', route => route.fulfill({ json: { success: true,
+    data: [{ id: 'occupied', table_number: 7, status: 'in_use', mode: 'cash', current_players: 1 }] } }));
+  let releaseRequests = 0;
+  await page.route('**/api/commander/table-assignments', async route => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toMatchObject({ table_ids: ['occupied'], mode: 'inactive', expected: {
+      occupied: { mode: 'cash', game: null, status: 'in_use', game_type: null, stakes: null, tournament: null },
+    } });
+    releaseRequests++;
+    return route.fulfill({ status: 409, json: { success: false, error: { message: 'Check out the player first.' } } });
+  });
+  await page.goto('/commander/poker-room');
+  await page.getByRole('button', { name: /Room Open/ }).click();
+  await page.getByRole('button', { name: /Close All Cash Tables/ }).click();
+  await expect(page.getByText(/Room Remains Open/)).toBeVisible();
+  expect(roomWrites).toBe(0);
+  expect(releaseRequests).toBe(1);
 });

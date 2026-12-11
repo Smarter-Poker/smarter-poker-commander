@@ -89,6 +89,26 @@ try {
   assert.equal(await sql("select status from commander_table_seats where seat_number="+formerSeat),'empty');
   assert.equal(await sql("select buyin_amount from commander_seats where seat_number=6"),'240');
   assert.equal(await sql("select current_players from commander_games"),'1');
+  await file('supabase/migrations/20261211013928_commander_public_waitlist_admission.sql');
+  assert.equal(await sql("select has_function_privilege('authenticated','commander_guard_public_waitlist_admission()','EXECUTE')"),'f');
+  // Two real database clients cross the same public join admission boundary.
+  const web = (id, player, venue = 8, stakes = '1/2') =>
+    "insert into commander_waitlist(id,venue_id,player_id,game_type,stakes,signup_method,status) values("
+    + [uuid(id), venue, uuid(player), "'nlh'", "'" + stakes + "'", "'web'", "'waiting'"].join(',') + ')';
+  await sql("insert into commander_venue_settings(venue_id,room_open,max_waitlist_size) values(8,true,10),(9,true,1),(10,false,10)");
+  const duplicate = await Promise.allSettled([sql(web(30, 81)), sql(web(31, 81, 8, '$1 / $2'))]);
+  const scarce = await Promise.allSettled([sql(web(32, 82, 9)), sql(web(33, 83, 9))]);
+  assert.deepEqual(duplicate.map(r => r.status).sort(), ['fulfilled', 'rejected'], duplicate.filter(r => r.status === 'rejected').map(r => r.reason.message).join('\n'));
+  assert.deepEqual(scarce.map(r => r.status).sort(), ['fulfilled', 'rejected'], scarce.filter(r => r.status === 'rejected').map(r => r.reason.message).join('\n'));
+  assert.match(duplicate.find(r => r.status === 'rejected').reason.message, /ALREADY_ON_WAITLIST/);
+  assert.match(scarce.find(r => r.status === 'rejected').reason.message, /WAITLIST_FULL/);
+  assert.equal(await sql('select count(*) from commander_waitlist where venue_id in (8,9)'), '2');
+  await assert.rejects(sql(web(34, 84, 10)), /GAME_UNAVAILABLE/);
+  // The same player may join another game, and an expired hold allows rejoining.
+  await sql(web(35, 81, 8, '2/5'));
+  await sql("update commander_waitlist set hold_expires_at=clock_timestamp()-interval '1 minute' where venue_id=9");
+  await sql(web(36, 85, 9));
+  assert.equal(await sql('select count(*) from commander_waitlist where venue_id in (8,9)'), '4');
   console.log('Passed real waitlist deadline, stale recall, concurrent seating, buy-in, both mirrors, capacity, grants and rollback checks');
 } finally {
   if (started) execFileSync(join(bin,'pg_ctl'),['-D',pgdata,'-m','immediate','-w','stop'],{stdio:'pipe'});

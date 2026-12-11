@@ -2,8 +2,8 @@ CREATE ROLE anon;
 CREATE TABLE commander_notifications(id uuid PRIMARY KEY,venue_id integer,notification_type text,channel text,metadata jsonb);
 CREATE ROLE authenticated;
 CREATE ROLE service_role;
-CREATE TABLE commander_venue_settings(venue_id bigint PRIMARY KEY, call_timeout_minutes integer, desk_customization jsonb);
-CREATE TABLE commander_waitlist(id uuid PRIMARY KEY, venue_id bigint, player_id uuid, player_name text, player_phone text,
+CREATE TABLE commander_venue_settings(venue_id bigint PRIMARY KEY, call_timeout_minutes integer, desk_customization jsonb, room_open boolean DEFAULT true, max_waitlist_size integer);
+CREATE TABLE commander_waitlist(id uuid PRIMARY KEY, venue_id integer, player_id uuid, player_name text, player_phone text,
   status text, created_at timestamptz DEFAULT now(), last_called timestamptz, last_called_at timestamptz,
   call_count integer DEFAULT 0, checked_in_at timestamptz, notes text, signup_method text, seated_at timestamptz, game_type text, stakes text);
 CREATE TABLE commander_tables(id uuid PRIMARY KEY, venue_id bigint, table_number integer,max_seats integer);

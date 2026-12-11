@@ -5,6 +5,7 @@ import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { canAccessRoute } from '../../../lib/commander/tierConfig';
 import { apiFailed, readJson } from '../../../lib/commander/apiShape';
+import { createFloorRefresh } from '../../../lib/commander/floorRefresh';
 import { floorAttentionRows, floorFeeds } from '../../../lib/commander/floorAttention';
 
 export default function FloorAttention({ staff, tier, handoff = false }) {
@@ -12,14 +13,10 @@ export default function FloorAttention({ staff, tier, handoff = false }) {
   const role = staff?.role;
   const allowed = useMemo(() => floorFeeds.filter(feed => canRoleAccessRoute(role, feed.route) && canAccessRoute(tier, feed.route)), [role, tier]);
   const enabled = Boolean(venue && role && allowed.length);
-  const scope = JSON.stringify([venue, role, tier, handoff]);
+  const scope = JSON.stringify([venue, staff?.id, role, tier, handoff]);
   const [result, setResult] = useState(null);
   const request = useRef(null);
-  const refresh = useCallback(async () => {
-    if (!enabled) return;
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
+  const read = useCallback(async (signal) => {
     const items = await Promise.all(allowed.map(async feed => {
       try {
         const params = new URLSearchParams({ venue_id: venue });
@@ -29,19 +26,26 @@ export default function FloorAttention({ staff, tier, handoff = false }) {
           if (!handoff) params.set('priority', 'urgent');
           params.set('limit', '500');
         }
-        const response = await commanderFetch('/api/commander/' + feed.endpoint + '?' + params, { signal: controller.signal });
+        const response = await commanderFetch('/api/commander/' + feed.endpoint + '?' + params, { signal });
         const json = await readJson(response);
         if (apiFailed(response, json)) throw new Error('Feed Unavailable');
         return { rows: floorAttentionRows(feed, json.data, handoff, Date.now()) };
       } catch { return { unavailable: feed.label }; }
     }));
-    if (!controller.signal.aborted) setResult({ scope, items });
-  }, [scope, enabled, allowed, venue, handoff]);
+    if (!signal.aborted) setResult({ scope, items });
+  }, [scope, allowed, venue, handoff]);
+  const refresh = useCallback(() => request.current?.refresh(), []);
   useEffect(() => {
-    if (enabled) refresh();
-    return () => request.current?.abort();
-  }, [enabled, refresh]);
-  useCommanderSync(enabled ? venue : null, refresh, { entities: ['floor_calls', 'dealers', 'games', 'tables'] });
+    if (!enabled) return;
+    const reader = createFloorRefresh(read);
+    request.current = reader;
+    reader.refresh();
+    return () => {
+      request.current = null;
+      reader.stop();
+    };
+  }, [enabled, read]);
+  useCommanderSync(enabled ? venue : null, refresh, { entities: ['floor_calls', 'dealers', 'games', 'tables'], poll: true });
   if (!enabled) return null;
   const current = result?.scope === scope && result.items;
   const rows = current ? current.flatMap(item => item.rows || []).sort((a, b) => a.rank - b.rank || (a.since || 0) - (b.since || 0)) : [];

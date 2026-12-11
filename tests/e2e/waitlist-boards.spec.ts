@@ -777,6 +777,59 @@ test('TV waits for a complete current read and requests every active entry', asy
   await expect(header).toContainText(/3\s+Waiting/);
 });
 
+test('metrics only exports a successfully loaded report for the selected date range', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  let failMonth = true;
+  let releaseMonth!: () => void;
+  const pending = new Promise<void>(resolve => { releaseMonth = resolve; });
+  await page.route('**/api/commander/reports/waitlist-metrics?**', async route => {
+    const month = new URL(route.request().url()).searchParams.get('range') === 'month';
+    if (month && failMonth) {
+      await pending;
+      return route.abort('failed');
+    }
+    return route.fulfill({ json: { success: true, data: { summary: { total_entries: month ? 7 : 2 } } } });
+  });
+  await page.route('**/api/commander/staff/verify-pin', route => route.fulfill({
+    json: { success: true, data: { staff: { role: 'owner' } } },
+  }));
+  await page.goto('/commander/reports/waitlist-metrics');
+  await page.getByPlaceholder('• • • •').fill('1234');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  const csv = page.getByRole('button', { name: 'CSV', exact: true });
+  const print = page.getByRole('button', { name: 'Print', exact: true });
+  await expect(csv).toBeVisible();
+  const monthRead = page.waitForRequest(request => new URL(request.url()).searchParams.get('range') === 'month');
+  await page.getByRole('button', { name: '30 Days', exact: true }).click();
+  await monthRead;
+  try {
+    await expect.soft(csv).toHaveCount(0);
+    await expect.soft(print).toHaveCount(0);
+  } finally {
+    releaseMonth();
+  }
+  await expect(page.getByText('Could Not Load Waitlist Metrics')).toBeVisible();
+  await expect.soft(csv).toHaveCount(0);
+  await expect.soft(print).toHaveCount(0);
+  failMonth = false;
+  await page.getByRole('button', { name: 'Refresh Waitlist Metrics' }).click();
+  await expect(csv).toBeVisible();
+  await page.evaluate(() => {
+    document.addEventListener('click', event => {
+      if (!(event.target instanceof HTMLAnchorElement) || !event.target.download) return;
+      event.preventDefault();
+      const filename = event.target.download;
+      fetch(event.target.href).then(res => res.text()).then(csv => {
+        document.body.dataset.generatedReport = JSON.stringify({ filename, csv });
+      });
+    }, { capture: true });
+  });
+  await csv.click();
+  await expect(page.locator('body')).toHaveAttribute('data-generated-report', /waitlist-metrics-month-/);
+  const { csv: csvText } = JSON.parse((await page.locator('body').getAttribute('data-generated-report'))!);
+  expect(csvText).toMatch(/Total Entries,7(?:\n|$)/);
+});
+
 test('a blank or inverted metrics range clears earlier results', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
   let requests = 0;
@@ -837,4 +890,232 @@ test('the TV masks cached names after a settings failure and clears them on acce
   await page.clock.fastForward(30_000);
   await expect(page.getByRole('alert').filter({ hasText: 'Waitlist Access Unavailable' })).toBeVisible();
   await expect(page.getByText('Alex E.', { exact: true })).toHaveCount(0);
+});
+
+test('TV settings notifications mask a name while the replacement policy is pending', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL, [entry('private', 'River Baker', games[0], 1, 'called')]);
+  let hide = false;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/commander/settings', async route => {
+    if (hide) await pending;
+    await route.fulfill({ json: { success: true, data: {
+      venue_profile: { id: venueId }, show_player_names_on_display: !hide,
+    } } });
+  });
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const call = page.getByRole('status', { name: 'Seat Calls' });
+  await expect(call).toContainText('River Baker');
+  hide = true;
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel('commander-sync');
+    channel.postMessage({ type: 'data-changed', entity: 'settings', ts: Date.now(), tabId: 'other-tab' });
+    channel.close();
+  });
+  try {
+    await expect(call).toContainText('River B.', { timeout: 5000 });
+    await expect(page.getByText('River Baker', { exact: true })).toHaveCount(0);
+  } finally { release(); }
+  await expect(call).toContainText('River B.');
+});
+
+test('TV room navigation clears prior names, calls, and notices while the new room loads', async ({ page, context, baseURL }) => {
+  const nextRoom = venueId + 1;
+  await room(page, context, baseURL, [entry('old-call', 'Riley Baxter', games[0], 1, 'called')]);
+  let switched = false;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/commander/settings', async route => {
+    if (switched) await pending;
+    await route.fulfill({ json: { success: true, data: {
+      venue_profile: { id: switched ? nextRoom : venueId, name: switched ? 'Second Room' : 'First Room' },
+      show_player_names_on_display: !switched, desk_customization: switched ? {} : { tickerMessage: 'First Room Notice' },
+    } } });
+  });
+  await page.route('**/api/commander/waitlist?**', async route => {
+    if (new URL(route.request().url()).searchParams.get('venue_id') !== String(nextRoom)) return route.fallback();
+    await pending;
+    await route.fulfill({ json: { success: true, data: [entry('new-call', 'Jamie Orchard', games[0], 1, 'called')] } });
+  });
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  await expect(page.getByRole('status', { name: 'Seat Calls' })).toContainText('Riley Baxter');
+  await expect(page.getByText('First Room Notice')).toBeVisible();
+  switched = true;
+  await page.evaluate(async id => {
+    const router = (window as unknown as { next: { router: { push: (path: string, as?: string, opts?: object) => Promise<boolean> } } }).next.router;
+    await router.push('/commander/displays/waitlist?venue_id=' + id, undefined, { shallow: true });
+  }, nextRoom);
+  try {
+    await expect(page.getByText(/Riley (Baxter|B\.)/)).toHaveCount(0);
+    await expect(page.getByText('First Room Notice')).toHaveCount(0);
+  } finally { release(); }
+  await expect(page.getByRole('status', { name: 'Seat Calls' })).toContainText('Jamie O.');
+  await expect(page.getByText('Second Room', { exact: true })).toBeVisible();
+  await expect(page.getByText('First Room Notice')).toHaveCount(0);
+});
+
+test('personal actions use the current entry, confirm writes, and require location for GPS check-in', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
+      getCurrentPosition: (_success: unknown, denied: () => void) => denied(),
+    } });
+  });
+  let writes = 0;
+  let checkedIn = false;
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const rows: Record<string, { status: string; player_name: string; member_number?: string }> = {
+    'personal-first': { status: 'called', player_name: 'First Player', member_number: 'MEM-00124' },
+    'personal-next': { status: 'waiting', player_name: 'Next Player' },
+  };
+  await page.route('**/api/commander/waitlist/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    const id = path.split('/').pop()!;
+    if (route.request().method() === 'GET' && rows[id]) {
+      return route.fulfill({ json: { success: true, data: { id, venue_id: venueId, game_type: 'NLH', stakes: '2/5',
+        last_called_at: '2026-12-10T12:34:00Z', checked_in_at: checkedIn ? '2026-12-10T12:35:00Z' : null, ...rows[id] } } });
+    }
+    if (route.request().method() !== 'GET') {
+      writes++;
+      if (id === 'checkin') {
+        expect(route.request().postDataJSON()).toEqual({ venue_id: venueId, waitlist_id: 'personal-next',
+          action: 'checkin', latitude: 41.2, longitude: -87.2, k: 'fixture' });
+        checkedIn = true;
+        return route.fulfill({ json: { success: true, data: { checked_in: true, method: 'gps' } } });
+      }
+      if (id === 'self-action') {
+        expect(route.request().postDataJSON()).toMatchObject({ action: 'pass', k: 'fixture', last_called_at: '2026-12-10T12:34:00Z' });
+        await waiting;
+        return route.fulfill({ json: { success: true, data: { action: 'pass', status: 'waiting' } } });
+      }
+      return route.fulfill({ json: { success: true, data: {} } });
+    }
+    return route.fallback();
+  });
+  await page.goto('/commander/waitlist/status/personal-first?k=fixture');
+  const memberCard = page.getByRole('button', { name: /Digital Membership Pass/ });
+  await memberCard.click();
+  const qr = page.locator('section').filter({ has: memberCard }).locator('svg[shape-rendering="crispEdges"]');
+  const scans = await readBarcodes(await qr.screenshot(), { formats: ['QRCode'] });
+  expect(scans.map(result => result.text)).toEqual(['MEM-00124']);
+  const pass = page.getByRole('button', { name: 'Pass / Stay On List' });
+  await expect(pass).toBeVisible();
+  await pass.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
+  await expect.poll(() => writes).toBe(1);
+  await page.evaluate(async () => {
+    const router = (window as unknown as { next: { router: { push: (path: string) => Promise<boolean> } } }).next.router;
+    await router.push('/commander/waitlist/status/personal-next?k=fixture');
+  });
+  await expect(page.getByRole('heading', { name: 'Next Player' })).toBeVisible();
+  release();
+  await expect(pass).toHaveCount(0);
+  await expect(page.getByText('Digital Membership Pass')).toHaveCount(0);
+  await page.getByRole('button', { name: /I'm Here/ }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Allow Location Access Or Check In With The Front Desk.' })).toBeVisible();
+  expect(writes).toBe(1);
+  await page.getByRole('button', { name: 'Leave Waitlist' }).click();
+  await page.getByRole('button', { name: 'Confirm Leave' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Removal Could Not Be Confirmed. Please Check With The Desk.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Next Player' })).toBeVisible();
+  expect(writes).toBe(2);
+  await page.evaluate(() => {
+    localStorage.setItem('commander_token', 'fixture-only');
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
+      getCurrentPosition: (success: (pos: { coords: { latitude: number; longitude: number } }) => void) =>
+        success({ coords: { latitude: 41.2, longitude: -87.2 } }),
+    } });
+  });
+  await page.getByRole('button', { name: /I'm Here/ }).click();
+  await expect(page.getByText('Checked In At Room')).toBeVisible();
+  expect(writes).toBe(3);
+});
+
+test('desk history restores a removed player and keeps rejected restores visible', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  const removed = entry('history-row', 'Casey Stone', 'NLH 1/2', 1, 'removed');
+  const attempts: unknown[] = [];
+  await page.route(/\/waitlist(?:\?|\/history-row$)/, async route => {
+    const request = route.request();
+    if (new URL(request.url()).searchParams.get('history') === '1') {
+      return route.fulfill({ json: { success: true, data: [removed] } });
+    }
+    if (!request.url().endsWith('/history-row')) return route.fallback();
+    attempts.push(request.postDataJSON());
+    if (attempts.length === 1) return route.fulfill({ status: 409, json: { success: false, error: { message: 'Restore Rejected' } } });
+    return route.fulfill({ json: { success: true, data: { ...removed, status: 'waiting' } } });
+  });
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('button', { name: 'History', exact: true }).click();
+  const history = page.getByRole('dialog', { name: 'Waitlist History' });
+  await expect(history).toContainText('Casey Stone');
+  await history.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(history).toContainText('Restore Rejected');
+  await history.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(history).not.toContainText('Casey Stone');
+  expect(attempts).toEqual(Array(2).fill({ status: 'waiting', expected_status: 'removed' }));
+});
+
+test('desk settings keep rejected edits open and block a changed club', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  let writes = 0;
+  let checkedIn = false;
+  await page.route(/\/settings(?:\?|$)/, async route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    writes++;
+    return route.fulfill({ status: 409, json: { success: false, error: { message: 'Desk Settings Changed' } } });
+  });
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('button', { name: 'Desk Settings', exact: true }).click();
+  const save = page.getByRole('button', { name: 'Save Settings', exact: true });
+  await save.click();
+  await expect(page.getByText('Desk Settings Changed', { exact: true })).toBeVisible();
+  await expect(save).toBeVisible();
+  await page.evaluate(() => {
+    const staff = JSON.parse(localStorage.getItem('commander_staff') || '{}');
+    localStorage.setItem('commander_staff', JSON.stringify({ ...staff, venue_id: 'another-room' }));
+  });
+  await save.click();
+  await expect(page.getByText(/active club or staff account changed/i)).toBeVisible();
+  expect(writes).toBe(1);
+});
+
+test('desk add game reports partial table failure and retries only unfinished setup', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  let settings = 0;
+  let starts = 0;
+  await page.route(/\/(settings|games)(?:\?|$)/, async route => {
+    const request = route.request();
+    if (request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/settings')) {
+      settings++;
+      return route.fulfill({ json: { success: true, data: {} } });
+    }
+    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/games')) {
+      starts++;
+      if (starts === 1) return route.fulfill({ status: 409, json: { success: false, error: { message: 'Table Already In Use' } } });
+      return route.fulfill({ json: { success: true, data: { id: 'game-opened' } } });
+    }
+    return route.fallback();
+  });
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('button', { name: 'Add Game', exact: true }).click();
+  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Omaha');
+  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('3/6');
+  const table = page.getByPlaceholder('Table Number', { exact: true });
+  await table.fill('1.5');
+  const add = page.getByRole('button', { name: 'Add Game', exact: true });
+  await add.click();
+  await expect(page.getByText('Enter A Positive Whole Table Number')).toBeVisible();
+  expect(settings).toBe(0);
+  await table.fill('1');
+  await add.evaluate(button => { (button as HTMLElement).click(); (button as HTMLElement).click(); });
+  await expect(page.getByText('List Saved · Table Already In Use')).toBeVisible();
+  expect(starts).toBe(1);
+  await table.fill('2');
+  await add.click();
+  await expect(table).toHaveCount(0);
+  expect({ settings, starts }).toEqual({ settings: 1, starts: 2 });
 });

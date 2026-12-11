@@ -98,6 +98,20 @@ describe('GET /api/waitlist/venue/[venueId]', () => {
     expect(await info()).toMatchObject({ mobile_waitlist_reason: 'full' });
   });
 
+  it('offers a running cash game attested by a seat beyond an initial read window', async () => {
+    harness.db.tables.poker_venues[0].commander_enabled = true;
+    harness.db.tables.commander_waitlist = [];
+    harness.db.tables.commander_tables = [{ id: 'cash', venue_id: 12, table_number: 999, status: 'in_use', game_type: 'PLO', stakes: '2/5' }];
+    harness.db.tables.commander_table_sessions = Array.from({ length: 501 }, (_, i) => ({
+      id: `session-${String(i).padStart(3, '0')}`, venue_id: 12, table_number: i === 500 ? 999 : 1,
+      status: 'active', started_at: minutesAgo(5),
+    }));
+    const res = await call(venueList, { query: { venueId: '12', mobile_access: '1' } });
+    expect(res.body.data).toMatchObject({
+      mobile_waitlist_mode: 'join', mobile_games: [{ game_type: 'PLO', stakes: '2/5', kind: 'running' }],
+    });
+  });
+
   it.each([null, Infinity])('treats a missing or invalid capacity count as unavailable', async count => {
     const { mobileWaitlistAccess } = await import('../../src/lib/commander/publicWaitlistAccess');
     const client = harness.client();
@@ -115,6 +129,36 @@ describe('GET /api/waitlist/venue/[venueId]', () => {
     } };
     expect(await mobileWaitlistAccess(countedClient, room, 60, [{ game_type: 'nlh', stakes: '1/2' }]))
       .toMatchObject({ mobile_waitlist_mode: 'view', mobile_waitlist_reason: 'unavailable' });
+  });
+
+  it('reads every live public queue and offers the same games to the mobile join guard', async () => {
+    const { mobileWaitlistAccess } = await import('../../src/lib/commander/publicWaitlistAccess');
+    const venue = harness.db.tables.poker_venues[0];
+    venue.commander_enabled = true;
+    const createdAt = minutesAgo(10);
+    const typical = { ...row('walkin'), created_at: createdAt, stakes: '1/3' };
+    harness.db.tables.commander_waitlist = [
+      ...Array.from({ length: 200 }, (_, i) => ({
+        ...typical, id: `entry-${String(i).padStart(3, '0')}`, position: 201 - i,
+      })),
+      { ...typical, id: 'entry-tail', game_type: 'PLO', stakes: '2/5', position: 1 },
+      { ...typical, id: 'entry-front', position: 1, player_name: 'First InLine' },
+      { ...typical, id: 'expired-tail', game_type: 'Mixed', hold_expires_at: minutesAgo(1) },
+      { ...typical, id: 'other-room', venue_id: 34, game_type: 'Stud' },
+    ];
+    const res = await call(venueList, { query: { venueId: '12', mobile_access: '1' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.waitlists).toEqual(expect.arrayContaining([
+      expect.objectContaining({ game_type: 'NLH', count: 201, players: expect.arrayContaining([
+        expect.objectContaining({ alias: 'First I.', position: 1 }),
+      ]) }),
+      expect.objectContaining({ game_type: 'PLO', count: 1 }),
+    ]));
+    expect(res.body.data.mobile_games).toHaveLength(2);
+    const postAccess = await mobileWaitlistAccess(harness.client(), venue, 60);
+    expect(postAccess.mobile_games).toEqual(expect.arrayContaining(res.body.data.mobile_games));
+    expect(postAccess.mobile_games).toHaveLength(2);
+    expect(waitlistWrites()).toEqual([]);
   });
 
   it('restricted: an anonymous read writes nothing', async () => {

@@ -125,7 +125,7 @@ export default async function handler(req, res) {
       // Check for existing open call from same table (prevent spam).
       const { data: existing, error: existingErr } = await getSupabase()
         .from('commander_floor_calls')
-        .select('id, created_at')
+        .select('id, created_at, status')
         .eq('venue_id', effectiveVenueId)
         .eq('table_number', parsedTable)
         .eq('reason', 'floor_request')
@@ -140,7 +140,7 @@ export default async function handler(req, res) {
       if (existing && existing.length > 0) {
         return res.status(200).json({
           success: true,
-          data: { id: existing[0].id, already_active: true, message: 'Floor Call Already Active' },
+          data: { id: existing[0].id, status: existing[0].status, already_active: true, message: 'Floor Call Already Active' },
         });
       }
 

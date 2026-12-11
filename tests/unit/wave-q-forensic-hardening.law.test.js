@@ -16,7 +16,7 @@
  *      Behaviorally unit-tests `pages/api/waitlist/[id]/self-action.js` with mocked Supabase
  *      (`405` non-POST, `400` invalid UUID / missing `venue_id`, `403` venue mismatch, `404`
  *      missing entry, `409` terminal status, `on_my_way` DB persistence with `hold_minutes: 10`,
- *      `pass` DB persistence incrementing `call_count`, and `409 MAX_PASSES_REACHED` on 3rd pass),
+ *      `pass` DB persistence preserving staff `call_count`, and `409 MAX_PASSES_REACHED` on 3rd pass),
  *      plus static contract locks on `pages/commander/waitlist/status/[id].js`,
  *      `pages/commander/tablet/[tableNumber].js`, and `TableConciergeQueuePanel.jsx`.
  *  - LAW Q.4 — Zero Dead `/api/commander/offline/*` URLs & Verified Offline Route Map:
@@ -455,10 +455,10 @@ const SELF_KEY = signWaitlistSelfToken(VALID_UUID);
     expect(mockState.ops.filter(op => op.op === 'update')).toHaveLength(1);
   });
 
-  it('POST /api/waitlist/[id]/self-action `pass` updates status/call_count/[Player Self-Pass] and rejects a 3rd self-pass with 409 MAX_PASSES_REACHED', async () => {
+  it('POST /api/waitlist/[id]/self-action `pass` returns a called player to waiting without incrementing staff calls and rejects a 3rd self-pass with 409 MAX_PASSES_REACHED', async () => {
     const { default: handler } = await import('../../pages/api/waitlist/[id]/self-action.js');
 
-    // First pass: called -> waiting, call_count 0 -> 1
+    // First pass: called -> waiting, staff call_count stays 4
     mockState.tables.commander_waitlist = (ctx) => {
       if (ctx.op === 'select') {
         return {
@@ -467,7 +467,7 @@ const SELF_KEY = signWaitlistSelfToken(VALID_UUID);
             venue_id: 100,
             status: 'called',
             checked_in_at: null,
-            call_count: 0,
+            call_count: 4,
             notes: '',
           },
           error: null,
@@ -480,7 +480,7 @@ const SELF_KEY = signWaitlistSelfToken(VALID_UUID);
             venue_id: 100,
             status: ctx.payload.status,
             checked_in_at: null,
-            call_count: ctx.payload.call_count,
+            call_count: 4,
             notes: ctx.payload.notes,
           },
           error: null,
@@ -499,12 +499,12 @@ const SELF_KEY = signWaitlistSelfToken(VALID_UUID);
     expect(resPass1.body?.success).toBe(true);
     expect(resPass1.body?.data?.action).toBe('pass');
     expect(resPass1.body?.data?.status).toBe('waiting');
-    expect(resPass1.body?.data?.call_count).toBe(1);
+    expect(resPass1.body?.data?.call_count).toBe(4);
 
     const updateOps = mockState.ops.filter((op) => op.table === 'commander_waitlist' && op.op === 'update');
     expect(updateOps).toHaveLength(1);
     expect(updateOps[0].payload.status).toBe('waiting');
-    expect(updateOps[0].payload.call_count).toBe(1);
+    expect(updateOps[0].payload).not.toHaveProperty('call_count');
     expect(updateOps[0].payload.notes).toContain('[Player Self-Pass]');
 
     // 3rd self-pass attempt (already at 2 passes) -> 409 MAX_PASSES_REACHED
@@ -532,6 +532,16 @@ const SELF_KEY = signWaitlistSelfToken(VALID_UUID);
     expect(resPass3.body?.error?.code).toBe('MAX_PASSES_REACHED');
     expect(mockState.ops.filter((op) => op.op === 'update')).toHaveLength(0);
 
+    for (const row of [{ status: 'waiting' }, { status: 'called', last_called_at: '2026-12-10T21:30:00Z' }]) {
+      mockState.tables.commander_waitlist = () => ({ data: { id: VALID_UUID, venue_id: 100, notes: '', call_count: 1, ...row }, error: null });
+      const stale = mockRes();
+      await handler({ method: 'POST', query: { id: VALID_UUID }, body: {
+        venue_id: 100, action: 'pass', k: SELF_KEY, last_called_at: '2026-12-10T20:00:00Z',
+      } }, stale);
+      expect(stale.statusCode).toBe(409);
+      expect(mockState.ops.filter(op => op.op === 'update')).toHaveLength(0);
+    }
+
     // Confirm zero API hygiene findings on the new route
     expect(scanApiHygieneFile(read('pages/api/waitlist/[id]/self-action.js'))).toEqual({
       missing_no_store: 0,
@@ -548,7 +558,7 @@ const SELF_KEY = signWaitlistSelfToken(VALID_UUID);
     expect(src).toContain("action: 'pass'");
     expect(src).not.toContain('Hold Timer Started Locally');
     expect(src).not.toContain('Pass Request Noted');
-    expect(src).toMatch(/if\s*\(\s*res\.ok\s*&&\s*json\?\.success\s*\)/);
+    expect(src).toContain("if (!res.ok || json.success !== true)");
   });
 
   it('pages/commander/tablet/[tableNumber].js attaches dual auth via buildTabletAuthHeaders, checks res.ok, reverts optimistic house rules, and NEVER prints Enabled Locally', () => {
