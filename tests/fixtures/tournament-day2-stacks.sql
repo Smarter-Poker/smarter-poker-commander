@@ -1,7 +1,4 @@
--- Apply to a fresh local database. These rows are independent of club data.
-CREATE ROLE anon;
-CREATE ROLE authenticated;
-CREATE ROLE service_role;
+-- Apply to a fresh test database after creating the standard API roles.
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql AS $$ SELECT 'service_role'::text $$;
 CREATE TABLE public.commander_tournaments(id uuid PRIMARY KEY, venue_id integer, status text,

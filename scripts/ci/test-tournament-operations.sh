@@ -51,3 +51,7 @@ clock_psql=("${psql[@]}" -d tournament_clock_test)
 sed -n '/^CREATE OR REPLACE FUNCTION public.log_audit_event(/,$p' supabase/migrations/20261207_commander_audit_actor_is_never_a_lost_row.sql | "${clock_psql[@]}"
 "${clock_psql[@]}" -f tests/fixtures/tournament-clock-correction.sql
 echo 'Passed atomic clock history, stale snapshot prevention, rollback and role checks.'
+
+"${psql[@]}" -c 'CREATE DATABASE tournament_day2_test'
+"${psql[@]}" -d tournament_day2_test -f tests/fixtures/tournament-day2-stacks.sql
+echo 'Passed Day 2 stack receipts, venue isolation, replay prevention and chair preservation.'
