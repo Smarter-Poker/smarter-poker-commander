@@ -3,9 +3,17 @@
  * GET /api/commander/reports/regulatory-audit-pack?venue_id=X&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&format=json|csv
  *
  * Aggregates audit logs, tax compliance events, and cash cage transactions
- * over the venue-timezone date range, chains all audit records with a
- * tamper-evident SHA-256 hash chain, and signs the entire serialized package
- * with a top-level SHA-256 checksum.
+ * over the venue-timezone date range and signs the serialized package with a
+ * top-level SHA-256 checksum.
+ *
+ * 2026-12-11: the audit rows carry the venue's hash chain from the moment
+ * they are written (migration 20261211210000_commander_audit_hash_chain).
+ * The pack exports each row's stored chain_seq / prev_hash / entry_hash and
+ * reports the database's own walk of the venue's whole chain
+ * (commander_verify_audit_chain), naming the first link that does not hold.
+ * It used to build a chain at export time over whatever it read, which proved
+ * only that the export agreed with itself. If the chain cannot be verified the
+ * pack is refused rather than issued unverified.
  */
 import { createHash } from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -20,11 +28,7 @@ import {
   isDateKey,
 } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
-import {
-  buildAuditHashChain,
-  computeAuditEntryHash,
-  verifyAuditHashChain,
-} from '../../../src/lib/commander/auditChain';
+import { computeAuditEntryHash } from '../../../src/lib/commander/auditChain';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -64,11 +68,17 @@ export function escapeCsvCell(val) {
   return safe;
 }
 
-function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, venue, period, summary, auditChain, taxEvents }) {
+function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, chainBreak = null, windowChain = null, venue, period, summary, auditChain, taxEvents }) {
   const lines = [];
   lines.push(`# Regulatory Audit Pack Checksum (SHA-256): ${packChecksum}`);
   lines.push(`# Tamper-Evident Audit Chain Head Hash: ${chainHeadHash}`);
   lines.push(`# Audit Chain Integrity Verified: ${chainValid ? 'TRUE' : 'FALSE'}`);
+  if (chainBreak) {
+    lines.push(`# Audit Chain Break: Link ${chainBreak.sequence ?? '?'} (${chainBreak.audit_log_id || 'Unknown Row'}): ${chainBreak.reason}`);
+  }
+  if (windowChain && windowChain.first_sequence !== null) {
+    lines.push(`# Audit Chain Links In This Window: ${windowChain.first_sequence} To ${windowChain.last_sequence} (Anchor ${windowChain.anchor_hash})`);
+  }
   lines.push(`# Venue: ${String(venue?.name || 'Venue').replace(/[\r\n]+/g, ' ')}`);
   lines.push(`# Reporting Window: ${period.start_date} To ${period.end_date} (${period.timezone})`);
   if (summary.audit_logs_truncated || summary.tax_events_truncated || summary.cash_transactions_truncated) {
@@ -118,7 +128,7 @@ function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, venue, pe
   ].map(escapeCsvCell).join(','));
   auditChain.forEach((entry, idx) => {
     lines.push([
-      idx + 1,
+      entry.chain_seq ?? idx + 1,
       entry.created_at || '',
       entry.action_category || '',
       entry.action || '',
@@ -219,11 +229,11 @@ export default async function handler(req, res) {
         .maybeSingle(),
       supabase
         .from('commander_audit_logs')
-        .select('id, action, action_category, actor_name, actor_type, staff_id, user_id, target_type, target_id, target_name, status, changes, metadata, created_at')
+        .select('id, chain_seq, prev_hash, entry_hash, action, action_category, actor_name, actor_type, staff_id, user_id, target_type, target_id, target_name, status, changes, metadata, created_at')
         .eq('venue_id', venueId)
         .gte('created_at', startIso)
         .lt('created_at', endIso)
-        .order('created_at', { ascending: true })
+        .order('chain_seq', { ascending: true })
         .limit(5000),
       supabase
         .from('commander_tax_events')
@@ -264,8 +274,36 @@ export default async function handler(req, res) {
     const safeTaxEvents = Array.isArray(taxRows) ? taxRows : [];
     const safeCashTxns = Array.isArray(cashRows) ? cashRows : [];
 
-    const chainResult = buildAuditHashChain(safeAuditLogs);
-    const verification = verifyAuditHashChain(chainResult.entries);
+    // The database walks the venue's whole chain; a pack is never issued on a
+    // chain it could not check.
+    const { data: verifyRows, error: verifyErr } = await supabase
+      .rpc('commander_verify_audit_chain', { p_venue_id: venueId });
+    const verification = Array.isArray(verifyRows) ? verifyRows[0] : verifyRows;
+    if (verifyErr || !verification || typeof verification.valid !== 'boolean') {
+      console.error('[reports/regulatory-audit-pack] chain verification failed:', verifyErr?.message || verifyErr || 'no result');
+      return res.status(503).json({ success: false, error: 'Audit Chain Could Not Be Verified. Try Again Shortly.' });
+    }
+    const unchained = safeAuditLogs.find((row) => row.chain_seq === null || row.chain_seq === undefined || !row.entry_hash);
+    if (unchained) {
+      console.error('[reports/regulatory-audit-pack] audit row without a chain link:', unchained.id);
+      return res.status(503).json({ success: false, error: 'Audit Chain Could Not Be Verified. Try Again Shortly.' });
+    }
+    const auditChain = safeAuditLogs.map((row) => ({ ...row, previous_hash: row.prev_hash }));
+    const chainResult = {
+      entries: auditChain,
+      head_hash: verification.head_hash || 'GENESIS',
+      count: auditChain.length,
+    };
+    const chainBreak = verification.valid ? null : {
+      sequence: verification.broken_seq ?? null,
+      audit_log_id: verification.broken_id ?? null,
+      reason: verification.reason || 'Chain Did Not Verify',
+    };
+    const windowChain = {
+      first_sequence: auditChain.length ? auditChain[0].chain_seq : null,
+      last_sequence: auditChain.length ? auditChain[auditChain.length - 1].chain_seq : null,
+      anchor_hash: auditChain.length ? auditChain[0].prev_hash : null,
+    };
 
     const w2gFiledCount = safeTaxEvents.filter((e) => Boolean(e.w2g_generated)).length;
     const totalTaxGross = roundMoney(safeTaxEvents.reduce((s, e) => s + Math.max(0, Number(e.gross_amount) || 0), 0));
@@ -328,7 +366,11 @@ export default async function handler(req, res) {
       summary,
       chain_head_hash: chainResult.head_hash,
       chain_valid: verification.valid,
-      chain_checked_count: verification.checkedCount,
+      chain_checked_count: Number(verification.checked) || 0,
+      chain_head_sequence: verification.head_seq ?? null,
+      chain_break: chainBreak,
+      chain_window: windowChain,
+      chain_source: 'stored-at-write',
       audit_chain: chainResult.entries,
       tax_events: safeTaxEvents,
       cash_transactions: safeCashTxns,
@@ -342,6 +384,8 @@ export default async function handler(req, res) {
     res.setHeader('X-Audit-Pack-SHA256', packChecksum);
     res.setHeader('X-Audit-Chain-Head', chainResult.head_hash);
     res.setHeader('X-Audit-Chain-Valid', verification.valid ? 'true' : 'false');
+    if (chainBreak) res.setHeader('X-Audit-Chain-Break', `Link ${chainBreak.sequence ?? '?'}: ${chainBreak.reason}`);
+    res.setHeader('Access-Control-Expose-Headers', 'X-Audit-Pack-SHA256, X-Audit-Chain-Head, X-Audit-Chain-Valid, X-Audit-Chain-Break, X-Audit-Pack-Truncated');
     res.setHeader('X-Audit-Pack-Truncated', (summary.audit_logs_truncated || summary.tax_events_truncated || summary.cash_transactions_truncated) ? 'true' : 'false');
 
     if (format === 'csv') {
@@ -349,6 +393,8 @@ export default async function handler(req, res) {
         packChecksum,
         chainHeadHash: chainResult.head_hash,
         chainValid: verification.valid,
+        chainBreak,
+        windowChain,
         venue: venueInfo,
         period,
         summary,

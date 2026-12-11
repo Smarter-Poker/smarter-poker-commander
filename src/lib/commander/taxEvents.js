@@ -44,12 +44,17 @@
 
 import { DEFAULT_TIME_ZONE, businessDateKey } from './businessDate';
 import { fetchVenueTimeZone } from './venueTimeZone';
+import { POKER_TOURNAMENT_NET_THRESHOLD, BACKUP_WITHHOLDING_RATE, backupWithholdingAmount } from './w2gRules';
 
-/** Reportable when NET is strictly greater than this. */
-export const W2G_NET_THRESHOLD = 5000;
+/**
+ * Reportable when NET meets or exceeds this (src/lib/commander/w2gRules.js).
+ * 2026-12-11: the January 2026 IRS instructions say "meeting or exceeding";
+ * the 2025 text, quoted above, said "more than".
+ */
+export const W2G_NET_THRESHOLD = POKER_TOURNAMENT_NET_THRESHOLD;
 
 /** Backup withholding rate when no TIN is furnished. */
-export const FEDERAL_BACKUP_WITHHOLDING_RATE = 0.24;
+export const FEDERAL_BACKUP_WITHHOLDING_RATE = BACKUP_WITHHOLDING_RATE;
 
 /**
  * FALSE until a TIN column exists. Kept as an exported flag rather than a
@@ -119,7 +124,7 @@ export function assessW2G({ grossPayout, totalInvested, hasTin = null }) {
   const gross = money(Math.max(0, toNumber(grossPayout, 0)));
   const buyIn = money(Math.max(0, toNumber(totalInvested, 0)));
   const net = money(gross - buyIn);
-  const reportable = net > W2G_NET_THRESHOLD;
+  const reportable = net >= W2G_NET_THRESHOLD;
 
   const tinKnown = TIN_ON_FILE_SUPPORTED && (hasTin === true || hasTin === false);
   const tinStatus = tinKnown ? (hasTin ? 'on_file' : 'missing') : 'unknown';
@@ -129,7 +134,8 @@ export function assessW2G({ grossPayout, totalInvested, hasTin = null }) {
   // and collecting the TIN at the window.
   const withholdingRequired = reportable && tinStatus === 'missing';
   const withholdingRate = withholdingRequired ? FEDERAL_BACKUP_WITHHOLDING_RATE : 0;
-  const withholdingAmount = withholdingRequired ? money(net * FEDERAL_BACKUP_WITHHOLDING_RATE) : 0;
+  // Backup withholding is on the full tournament winnings, not the net (IRS 2026).
+  const withholdingAmount = withholdingRequired ? backupWithholdingAmount('tournament_win', gross, net) : 0;
 
   return {
     gross,
