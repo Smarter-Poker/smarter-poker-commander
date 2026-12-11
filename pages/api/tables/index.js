@@ -518,43 +518,74 @@ async function handlePatchBatch(req, res, staff) {
       });
     }
 
+    const parsedUpdates = [];
+    const seen = new Set();
+    const fields = ['position_x', 'position_y', 'rotation'];
+    for (const item of updates) {
+      const patch = {};
+      const validId = typeof item?.id === 'string' && Boolean(item.id.trim()) && !seen.has(item.id);
+      let validFields = true;
+      for (const field of fields) {
+        if (item?.[field] === undefined) continue;
+        const value = item[field];
+        if (!Number.isFinite(value) || Math.abs(Math.round(value)) > 2147483647) {
+          validFields = false;
+          break;
+        }
+        const rounded = Math.round(value);
+        patch[field] = field === 'rotation' ? ((rounded % 360) + 360) % 360 : rounded;
+      }
+      const expected = item?.expected;
+      const validExpected = expected === undefined || (expected != null &&
+        fields.every(field => expected[field] === null || Number.isFinite(expected[field])));
+      if (!validId || !validFields || !validExpected || Object.keys(patch).length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Each Table Must Have A Unique ID And Valid Numeric Layout Values' }
+        });
+      }
+      seen.add(item.id);
+      parsedUpdates.push({ id: item.id, patch, expected });
+    }
+
     let updatedCount = 0;
     const failedIds = [];
-
-    for (const item of updates) {
-      if (!item || !item.id) continue;
-      const patch = {};
-      if (Number.isFinite(Number(item.position_x))) patch.position_x = Math.round(Number(item.position_x));
-      if (Number.isFinite(Number(item.position_y))) patch.position_y = Math.round(Number(item.position_y));
-      if (Number.isFinite(Number(item.rotation))) patch.rotation = Math.round(Number(item.rotation)) % 360;
-      if (Object.keys(patch).length === 0) continue;
-
-      const { data: saved, error: uErr } = await getSupabase()
+    const conflictIds = [];
+    for (const { id, patch, expected } of parsedUpdates) {
+      let query = getSupabase()
         .from('commander_tables')
         .update(patch)
-        .eq('id', item.id)
-        .eq('venue_id', effectiveVenueId)
-        .select('id')
-        .maybeSingle();
+        .eq('id', id)
+        .eq('venue_id', effectiveVenueId);
+      // Scope the write to the layout the operator originally edited.
+      if (expected) {
+        for (const field of fields) {
+          query = expected[field] === null ? query.is(field, null) : query.eq(field, expected[field]);
+        }
+      }
+      const { data: saved, error: uErr } = await query.select('id').maybeSingle();
 
       if (uErr || !saved) {
-        failedIds.push(item.id);
+        failedIds.push(id);
+        if (!uErr && expected) conflictIds.push(id);
       } else {
         updatedCount += 1;
       }
     }
 
+    const data = { updated: updatedCount, failed: failedIds.length, failedIds };
+    if (conflictIds.length) data.conflictIds = conflictIds;
     if (failedIds.length > 0 && updatedCount === 0) {
-      return res.status(500).json({
+      return res.status(conflictIds.length ? 409 : 500).json({
         success: false,
-        error: { code: 'DATABASE_ERROR', message: 'Failed To Save Floor Layout' }
+        error: conflictIds.length
+          ? { code: 'LAYOUT_CONFLICT', message: 'The Saved Layout Changed' }
+          : { code: 'DATABASE_ERROR', message: 'Failed To Save Floor Layout' },
+        data
       });
     }
 
-    return res.status(200).json({
-      success: true,
-      data: { updated: updatedCount, failed: failedIds.length, failedIds }
-    });
+    return res.status(200).json({ success: true, data });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Commander tables batch PATCH error:', error);

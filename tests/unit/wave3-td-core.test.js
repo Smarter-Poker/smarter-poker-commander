@@ -24,6 +24,7 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 let mockStaff = { id: 'staff-1', venue_id: 101, role: 'manager' };
 let mockTournament = null;
 let mockEntries = [];
+let unavailableTable = null;
 let mockWaitlistRows = [];
 let mockRpcCalls = [];
 let mockInsertCalls = [];
@@ -81,6 +82,7 @@ function makeQuery(resolvedValue, tableName) {
 vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
     from: (tableName) => {
+      if (tableName === unavailableTable) return makeQuery({data:null,error:{code:'53300'}}, tableName);
       if (tableName === 'commander_tournaments') {
         return makeQuery({ data: mockTournament, error: null }, tableName);
       }
@@ -103,7 +105,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
     },
     rpc: vi.fn(async (name, params) => {
       mockRpcCalls.push({ name, params });
-      if (name === 'commander_clock_write') {
+      if (name === 'commander_record_clock_correction') {
         const updated = {
           ...mockTournament,
           ...(params.p_updates || {}),
@@ -167,6 +169,7 @@ const DEFAULT_BLINDS = [
 ];
 
 beforeEach(() => {
+  unavailableTable = null;
   mockStaff = { id: 'staff-1', venue_id: 101, role: 'manager' };
   mockRpcCalls = [];
   mockInsertCalls = [];
@@ -200,7 +203,7 @@ describe('P0-01: clock.js supports ALL clock actions during final_table and pres
     await clockHandler({ method: 'POST', query: { id: 'tourney-1' }, body: { action: 'pause' } }, res);
     expect(res.statusCode).toBe(200);
     expect(res.body.success).toBe(true);
-    const write = mockRpcCalls.find(c => c.name === 'commander_clock_write');
+    const write = mockRpcCalls.find(c => c.name === 'commander_record_clock_correction');
     expect(write.params.p_updates.status).toBe('paused');
     expect(write.params.p_clock_state.isRunning).toBe(false);
     expect(write.params.p_clock_state.pre_break_status).toBe('final_table');
@@ -218,7 +221,7 @@ describe('P0-01: clock.js supports ALL clock actions during final_table and pres
     const res = createMockRes();
     await clockHandler({ method: 'POST', query: { id: 'tourney-1' }, body: { action: 'resume' } }, res);
     expect(res.statusCode).toBe(200);
-    const write = mockRpcCalls.find(c => c.name === 'commander_clock_write');
+    const write = mockRpcCalls.find(c => c.name === 'commander_record_clock_correction');
     expect(write.params.p_updates.status).toBe('final_table');
     expect(write.params.p_clock_state.isRunning).toBe(true);
     expect(write.params.p_clock_state.pre_break_status).toBeNull();
@@ -285,6 +288,16 @@ describe('P0-01: clock.js supports ALL clock actions during final_table and pres
 });
 
 describe('P0-02 & P0-22: floor-view reports not_started for unstarted events and alerts.final_table', () => {
+  it.each(['commander_tournaments', 'commander_tournament_entries', 'commander_tables'])('reports a failed %s read as unavailable', async table => {
+    unavailableTable = table;
+    mockEntries = [{ id:'ticket', status:'active', table_number:1, seat_number:2 }];
+    const res = createMockRes();
+    await floorViewHandler({ method:'GET', query:{ id:'tourney-1', include:'tables,entries' } }, res);
+    expect(res.statusCode).toBe(503);
+    expect(res.body.success).toBe(false);
+    expect(res.body.data).toBeUndefined();
+  });
+
   it('emits clock_state.status = not_started for scheduled / registration tournaments without levelStartedAt', async () => {
     for (const status of ['scheduled', 'registration']) {
       mockTournament.status = status;

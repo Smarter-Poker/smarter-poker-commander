@@ -35,7 +35,7 @@ export function createMemoryDb(seed = {}) {
   const matches = (row, filters) => filters.every(([kind, col, val]) => {
     const cell = typeof col === 'string' && col.startsWith('metadata->>') ? row.metadata?.[col.slice(11)] : row[col];
     // PostgREST accepts a JSON-encoded filter for equality on a jsonb column.
-    if (kind === 'eq' && col === 'metadata' && cell && typeof cell === 'object' && typeof val === 'string') {
+    if (kind === 'eq' && ['metadata', 'settings'].includes(col) && cell && typeof cell === 'object' && typeof val === 'string') {
       try { return isDeepStrictEqual(cell, JSON.parse(val)); } catch { return false; }
     }
     if (kind === 'eq') return cell !== null && cell !== undefined && String(cell) === String(val);
@@ -61,15 +61,25 @@ export function createMemoryDb(seed = {}) {
   });
 
   function from(name) {
-    const ctx = { op: 'select', filters: [], payload: null, limit: null, returning: false };
+    const ctx = { op: 'select', filters: [], payload: null, order: [], limit: null, returning: false };
     const run = () => {
       if (db.failTables[name]) return { data: null, error: { message: `forced failure on ${name}` } };
       const rows = (db.tables[name] = db.tables[name] || []);
       if (ctx.op === 'select') {
         let out = rows.filter((r) => matches(r, ctx.filters)).map((r) => ({ ...r }));
+        out.sort((left, right) => {
+          for (const [column, { ascending = true, nullsFirst = false }] of ctx.order) {
+            const a = left[column], b = right[column];
+            if (a == null && b == null) continue;
+            if (a == null || b == null) return a == null ? (nullsFirst ? -1 : 1) : (nullsFirst ? 1 : -1);
+            if (a !== b) return (a < b ? -1 : 1) * (ascending ? 1 : -1);
+          }
+          return 0;
+        });
+        const total = out.length;
         if (ctx.range) out = out.slice(ctx.range[0], ctx.range[1] + 1);
         if (ctx.limit !== null) out = out.slice(0, ctx.limit);
-        return { data: out, error: null, count: out.length };
+        return { data: out, error: null, count: ctx.count === 'exact' ? total : out.length };
       }
       if (ctx.op === 'insert' || ctx.op === 'upsert') {
         const list = Array.isArray(ctx.payload) ? ctx.payload : [ctx.payload];
@@ -108,7 +118,7 @@ export function createMemoryDb(seed = {}) {
       return { data: list[0] || null, error: null };
     };
     const b = {
-      select() { ctx.returning = true; return b; },
+      select(_columns, options) { ctx.returning = true; ctx.count = options?.count; return b; },
       insert(p) { ctx.op = 'insert'; ctx.payload = p; ctx.unique = (db.uniqueKeys || {})[name] || null; return b; },
       upsert(p) { ctx.op = 'upsert'; ctx.payload = p; return b; },
       update(p) { ctx.op = 'update'; ctx.payload = p; return b; },
@@ -123,7 +133,7 @@ export function createMemoryDb(seed = {}) {
       gte(c, v) { ctx.filters.push(['gte', c, v]); return b; },
       lte(c, v) { ctx.filters.push(['lte', c, v]); return b; },
       lt(c, v) { ctx.filters.push(['lt', c, v]); return b; },
-      order() { return b; },
+      order(column, options = {}) { ctx.order.push([column, options]); return b; },
       range(from, to) { ctx.range = [from, to]; return b; },
       limit(n) { ctx.limit = n; return b; },
       maybeSingle() { return Promise.resolve(one()); },

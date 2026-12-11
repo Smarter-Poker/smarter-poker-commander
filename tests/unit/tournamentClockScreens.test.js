@@ -11,6 +11,7 @@ const { default: config } = await import('../../pages/api/displays/[deviceId]/co
 const { default: heartbeat } = await import('../../pages/api/displays/heartbeat');
 const { default: status } = await import('../../pages/api/displays/status');
 const { default: clock } = await import('../../pages/api/tournaments/[id]/clock');
+const { default: floorView } = await import('../../pages/api/tournaments/[id]/floor-view');
 const floor = staffRow('floor', 12, 'floor');
 const local = '00000000-0000-4000-8000-000000000001';
 const foreign = '00000000-0000-4000-8000-000000000002';
@@ -54,11 +55,71 @@ it('publishes only rendering fields for the assigned room preset on the public c
   expect(res.statusCode).toBe(200);
   expect(res.body.data.preset).toEqual({id:'saved',theme:{text:'#FFFFFF'},display_options:{show_next_round:true}});
   harness.db.tables.commander_clock_presets[0].venue_id = 34;
-  expect((await read()).body.data.preset).toBeUndefined();
+  expect((await read()).body.data.preset).toBeNull();
+});
+
+it('returns fresh assigned presets from the staff endpoint and preserves opt-in and venue scope', async () => {
+  const session = await headers();
+  const read = (include, id = local) => call(floorView, { headers: session, query: { id, include } });
+  expect((await read('clock')).body.data).not.toHaveProperty('preset');
+  expect((await read('clock,preset', foreign)).statusCode).toBe(403);
+  expect((await read('clock,preset')).body.data.preset.theme.text).toBe('#FFFFFF');
+  harness.db.tables.commander_clock_presets[0].theme = { text: '#86DAFF' };
+  expect((await read('clock,preset')).body.data.preset.theme.text).toBe('#86DAFF');
+  harness.db.tables.commander_clock_presets[0].venue_id = 34;
+  expect((await read('clock,preset')).body.data.preset).toBeNull();
+});
+
+it('distinguishes a cleared assignment from a missing preset read on both clock feeds', async () => {
+  const session = await headers();
+  const reads = () => Promise.all([
+    call(clock, { query: { id: local, include: 'preset' } }),
+    call(floorView, { headers: session, query: { id: local, include: 'clock,preset' } }),
+  ]);
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    harness.db.failTables.commander_clock_presets = true;
+    for (const res of await reads()) {
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data.clock).toBeTruthy();
+      expect(res.body.data.preset).toBeUndefined();
+    }
+  } finally {
+    warnings.mockRestore();
+  }
+  harness.db.tables.commander_tournaments[0].settings = {};
+  for (const res of await reads()) {
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.preset).toBeNull();
+  }
 });
 
 it('uses the selected event’s stored levels and reports a missing scheduled break', () => {
   const event = {blind_structure:JSON.stringify([{small_blind:25,big_blind:50,duration_minutes:10}])};
   expect(clockRehearsal(event,'level',42).clock.clock_state.remaining_seconds).toBe(600);
   expect(clockRehearsal(event,'break',42)).toBeNull();
+});
+
+it('separates offline TVs, stale or missing reports, and a fresh report for the wrong screen', async () => {
+  const { clockScreenStatus } = await import('../../src/lib/commander/clockScreenStatus');
+  const now = Date.parse('2026-12-10T21:30:00Z');
+  const stamp = new Date(now).toISOString();
+  const device = { is_online: true, last_heartbeat: stamp, clock_tournament_id: local, reported_tournament_id: local, reported_screen: 'clock', reported_at: stamp };
+  const read = patch => clockScreenStatus({ ...device, ...patch }, now);
+  expect(read({})).toBe('Showing Assigned Event');
+  expect(read({ last_heartbeat: new Date(now-120000).toISOString() })).toBe('Screen Offline');
+  expect(read({ reported_at: new Date(now-120000).toISOString() })).toBe('Screen Report Is Stale');
+  expect(read({ reported_at: null })).toBe('Awaiting First Screen Report');
+  expect(read({ reported_screen: 'waitlist' })).toBe('TV Is Showing Another Screen');
+  expect(read({ reported_tournament_id: foreign })).toBe('TV Is Showing A Different Event');
+  expect(read({ reported_tournament_id: null })).toBe('TV Has Not Confirmed Its Event');
+});
+
+it('preserves the confirmed time of a manual break and excludes private clock payload fields', async () => {
+  const { confirmedClock } = await import('../../src/lib/commander/clockScreenStatus');
+  const serverNow = Date.parse('2026-12-10T21:30:00Z');
+  const payload = { tournament:{ id:local,name:'Final',settings:{} },clock:{clock_state:{remaining_seconds:28,status:'paused'}},
+    server_now_ms:serverNow,alerts:{on_break:true,break_ends_at:new Date(serverNow + 58000).toISOString()},stats:{players:['Private']} };
+  expect(confirmedClock(payload, local, serverNow+800)).toEqual({eventId:local,name:'Final',confirmedAt:serverNow,seconds:58,status:'Break'});
+  expect(confirmedClock(payload, foreign, serverNow)).toBeNull();
 });

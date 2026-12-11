@@ -13,8 +13,10 @@ import { guardManager } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { collectedPrizePool } from './payout';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 
 let _supabase = null;
 function getSupabase() {
@@ -26,7 +28,7 @@ function getSupabase() {
   return _supabase;
 }
 
-const SURVIVOR_STATUSES = ['active', 'seated', 'bagged'];
+
 const VALID_MODES = ['best_stack', 'best_stack_forward', 'cumulative'];
 
 function normalizeOnlineMode(rawMode) {
@@ -174,18 +176,25 @@ function cryptoShuffle(items) {
   return arr;
 }
 
+function mergeEntryId(tournamentId, matchKey) {
+  const bytes = crypto.createHash('sha256').update(JSON.stringify(['day-2-entry', tournamentId, matchKey])).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x80; // RFC 9562 name-based UUIDv8
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-');
+}
+
 function playerMatchKey(entry) {
   const pid = entry?.player_id ? String(entry.player_id).trim() : '';
   if (pid) return `pid:${pid}`;
+  if (entry?.metadata?.member_id) return 'member:' + entry.metadata.member_id;
   const name = String(entry?.player_name || '').trim().toLowerCase();
   const phone = String(entry?.player_phone || '').replace(/\D+/g, '');
   return `name:${name}|phone:${phone}`;
 }
 
 function isSurvivingEntry(entry) {
-  if (!entry || typeof entry !== 'object') return false;
-  if (entry.status === 'cancelled' || entry.status === 'eliminated') return false;
-  return SURVIVOR_STATUSES.includes(entry.status) || Number(entry.current_chips) > 0;
+  return LIVE_ENTRY_STATUSES.includes(entry?.status) && Number(entry.current_chips) > 0;
 }
 
 export default async function handler(req, res) {
@@ -302,7 +311,7 @@ export default async function handler(req, res) {
     // 2. Load ALL source tournaments and verify EVERY source belongs to the same venue
     const { data: sourceTournaments, error: srcErr } = await supabase
       .from('commander_tournaments')
-      .select('id, venue_id, name, status, flight_label')
+      .select('id, venue_id, name, status, flight_label, is_multi_day, parent_tournament_id')
       .in('id', sourceIds);
 
     if (srcErr) {
@@ -330,6 +339,12 @@ export default async function handler(req, res) {
         });
       }
       if (denyCrossVenue(res, staff, src, 'Source Flight')) return;
+      if (!src.is_multi_day || (src.parent_tournament_id && String(src.parent_tournament_id) !== String(tournamentId))) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'WRONG_FLIGHT', message: 'Choose A Multi-Day Flight Linked To This Event Or An Unlinked Flight' },
+        });
+      }
       if (String(src.venue_id) !== String(targetTournament.venue_id)) {
         return res.status(403).json({
           success: false,
@@ -339,11 +354,12 @@ export default async function handler(req, res) {
     }
 
     // 3. Query surviving/bagged entries across all source flights
-    const { data: rawEntries, error: entriesErr } = await supabase
+    const { data: rawEntries, error: entriesErr } = await readTournamentRows(options => supabase
       .from('commander_tournament_entries')
-      .select('id, tournament_id, player_id, player_name, player_phone, status, current_chips, table_number, seat_number, metadata')
+      .select('id, tournament_id, player_id, player_name, player_phone, status, current_chips, table_number, seat_number, metadata', options)
       .in('tournament_id', sourceIds)
-      .limit(5000);
+      .in('status', LIVE_ENTRY_STATUSES)
+      .gt('current_chips', 0));
 
     if (entriesErr) {
       console.error('[merge-flights] source entries read failed', {
@@ -376,7 +392,6 @@ export default async function handler(req, res) {
       grouped.get(key).push(entry);
     }
 
-    let totalSurrenderedBags = 0;
     const mergedPlayers = [];
 
     for (const [key, bags] of grouped.entries()) {
@@ -386,7 +401,6 @@ export default async function handler(req, res) {
       const best = sortedBags[0];
       const bagCount = sortedBags.length;
       const surrenderedForPlayer = mode === 'best_stack' ? Math.max(0, bagCount - 1) : 0;
-      totalSurrenderedBags += surrenderedForPlayer;
 
       const mergedChips =
         mode === 'cumulative'
@@ -404,6 +418,7 @@ export default async function handler(req, res) {
       mergedPlayers.push({
         matchKey: key,
         player_id: best.player_id || sortedBags.find((b) => b.player_id)?.player_id || null,
+        member_id: best.metadata?.member_id || null,
         player_name: best.player_name || sortedBags.find((b) => b.player_name)?.player_name || 'Player',
         player_phone: best.player_phone || sortedBags.find((b) => b.player_phone)?.player_phone || null,
         current_chips: mergedChips,
@@ -415,12 +430,7 @@ export default async function handler(req, res) {
     }
 
     // 5. Idempotency: inspect existing entries in target tournament
-    const { data: existingTargetEntries, error: existingErr } = await supabase
-      .from('commander_tournament_entries')
-      .select('id, player_id, player_name, player_phone, status, table_number, seat_number')
-      .eq('tournament_id', tournamentId)
-      .neq('status', 'cancelled')
-      .limit(5000);
+    const { data: existingTargetEntries, error: existingErr } = await day2TargetEntries(supabase, tournamentId);
 
     if (existingErr) {
       console.error('[merge-flights] target entries read failed', {
@@ -435,101 +445,52 @@ export default async function handler(req, res) {
     }
 
     const existingRows = Array.isArray(existingTargetEntries) ? existingTargetEntries : [];
-    const existingKeys = new Set(existingRows.map(playerMatchKey));
-    const occupiedSeats = new Set();
-    const occupiedByTable = new Map();
-
-    for (const row of existingRows) {
-      if (row.table_number && row.seat_number && row.status !== 'eliminated') {
-        occupiedSeats.add(`${row.table_number}:${row.seat_number}`);
-        occupiedByTable.set(row.table_number, (occupiedByTable.get(row.table_number) || 0) + 1);
+    const existingByKey = new Map(existingRows.map(entry => [playerMatchKey(entry), entry]));
+    // Older redraws omitted the venue membership id. A name match without
+    // that identity needs review before we can create another chair.
+    const walkIns = new Set(existingRows.filter(row => !row.player_id && !row.metadata?.member_id).map(playerMatchKey));
+    if (mergedPlayers.some(player => player.member_id && !existingByKey.has(player.matchKey) &&
+      walkIns.has(playerMatchKey({ player_name: player.player_name, player_phone: player.player_phone })))) {
+      return res.status(409).json({ success: false, error: { code: 'REVIEW_IDENTITY', message: 'A Day 2 Ticket With The Same Name And Phone Has No Linked Member. Review The Player Roster Before Merging.' } });
+    }
+    const playersToSeat = mergedPlayers.filter(player => !existingByKey.has(player.matchKey));
+    const stackUpdates = [];
+    for (const player of mergedPlayers) {
+      const entry = existingByKey.get(player.matchKey);
+      const meta = entry?.metadata;
+      if (!Array.isArray(meta?.merged_from_flights)) continue;
+      const extra = grouped.get(player.matchKey).filter(bag => !meta.merged_from_flights.includes(bag.tournament_id));
+      if (!extra.length) continue;
+      // An in-play stack includes chips won or lost after the redraw. Only
+      // combine measured bags automatically before Day 2 starts.
+      if (!['registration', 'registering', 'scheduled'].includes(targetTournament.status) || entry.status !== 'seated' || meta.merge_mode !== mode) {
+        return res.status(409).json({ success: false, error: { code: 'REVIEW_STACK',
+          message: 'Review The Existing Day 2 Stack And Merge Rule In Tournament Director Before Adding Another Bag' } });
       }
+      const oldChips = Number(entry.current_chips);
+      const chips = extra.map(bag => Number(bag.current_chips));
+      const newChips = mode === 'cumulative' ? chips.reduce((sum, n) => sum + n, oldChips) : Math.max(oldChips, ...chips);
+      const flights = [...new Set([...meta.merged_from_flights, ...player.source_flight_ids])];
+      stackUpdates.push({ entry, chips: newChips, metadata: { ...meta, merged_from_flights: flights,
+        source_flight_names: [...new Set([...(meta.source_flight_names || []), ...player.source_flight_names])],
+        bags_count: Number(meta.bags_count || 1) + extra.length,
+        surrendered_bags: Number(meta.surrendered_bags || 0) + (mode === 'best_stack' ? extra.length : 0) } });
     }
-
-    const playersToSeat = mergedPlayers.filter((p) => !existingKeys.has(p.matchKey));
-    const skippedExisting = mergedPlayers.length - playersToSeat.length;
-
-    if (playersToSeat.length === 0) {
-      return res.status(200).json({
-        success: true,
-        data: {
-          merged_count: 0,
-          surrendered_bags: totalSurrenderedBags,
-          tables_used: [],
-          assignments: [],
-          skipped_existing: skippedExisting,
-        },
-      });
-    }
+    const totalSurrenderedBags = playersToSeat.reduce((sum, p) => sum + p.surrendered_bags, 0)
+      + stackUpdates.reduce((sum, u) => sum + u.metadata.surrendered_bags - Number(u.entry.metadata.surrendered_bags || 0), 0);
+    const skippedExisting = mergedPlayers.length - playersToSeat.length - stackUpdates.length;
 
     // 6. Fisher-Yates shuffle (crypto.randomInt) & balanced Day 2 table/seat assignment
-    const shuffledPlayers = cryptoShuffle(playersToSeat);
-    const tablePool = customTables.length > 0 ? [...customTables] : [];
-
-    // Ensure enough table capacity for all players being merged
-    const openSeatsCount = (tblNum) => {
-      let open = 0;
-      for (let s = 1; s <= seatsPerTable; s++) {
-        if (!occupiedSeats.has(`${tblNum}:${s}`)) open++;
-      }
-      return open;
-    };
-
-    let capacity = tablePool.reduce((sum, tn) => sum + openSeatsCount(tn), 0);
-    let nextAutoTable = tablePool.length > 0 ? Math.max(...tablePool) + 1 : 1;
-    while (capacity < shuffledPlayers.length) {
-      while (tablePool.includes(nextAutoTable)) nextAutoTable++;
-      tablePool.push(nextAutoTable);
-      capacity += openSeatsCount(nextAutoTable);
-      nextAutoTable++;
-    }
-
-    // Trim excess unused tables if custom table_numbers was larger than needed for balanced density
-    const minTablesNeeded = Math.max(1, Math.ceil(shuffledPlayers.length / seatsPerTable));
-    const activeTableNums = [];
-    let activeCap = 0;
-    for (const tn of tablePool) {
-      activeTableNums.push(tn);
-      activeCap += openSeatsCount(tn);
-      if (activeTableNums.length >= minTablesNeeded && activeCap >= shuffledPlayers.length) {
-        break;
-      }
-    }
-
-    // Build randomized open-seat queues per active table
-    const tableStates = activeTableNums.map((tn) => {
-      const openSeats = [];
-      for (let s = 1; s <= seatsPerTable; s++) {
-        if (!occupiedSeats.has(`${tn}:${s}`)) openSeats.push(s);
-      }
-      return {
-        table_number: tn,
-        count: occupiedByTable.get(tn) || 0,
-        openSeats: cryptoShuffle(openSeats),
-      };
-    });
-
+    const plannedAssignments = await drawRoomSeats(supabase, targetTournament, sourceIds, playersToSeat, existingRows, customTables, seatsPerTable, survivors);
+    if (!plannedAssignments) return res.status(409).json({ success: false, error: { code: 'TABLE_CAPACITY', message: 'Choose Available Room Tables With Enough Open Seats For This Draw' } });
+    const tablesUsed = [...new Set(plannedAssignments.map(row => row.table_number))].sort((a, b) => a - b);
     const nowIso = new Date().toISOString();
-    const plannedAssignments = [];
-
-    for (const player of shuffledPlayers) {
-      // Pick the table with the fewest seated players that still has an open seat
-      tableStates.sort((a, b) => a.count - b.count || a.table_number - b.table_number);
-      const chosenTable = tableStates.find((t) => t.openSeats.length > 0);
-      if (!chosenTable) break;
-
-      const seatNumber = chosenTable.openSeats.shift();
-      chosenTable.count += 1;
-
-      plannedAssignments.push({
-        player,
-        table_number: chosenTable.table_number,
-        seat_number: seatNumber,
-      });
-    }
 
     // 7. Insert merged Day 2 entries into commander_tournament_entries
     const insertRows = plannedAssignments.map(({ player, table_number, seat_number }) => ({
+      // The same verified identity in this Day 2 must get the same entry
+      // even if two managers redraw concurrently and choose different seats.
+      id: mergeEntryId(tournamentId, player.matchKey),
       tournament_id: tournamentId,
       player_id: player.player_id || null,
       player_name: player.player_name,
@@ -540,6 +501,7 @@ export default async function handler(req, res) {
       seat_number,
       current_chips: player.current_chips,
       metadata: {
+        ...(player.member_id ? { member_id: player.member_id } : {}),
         merged_from_flights: player.source_flight_ids,
         source_flight_names: player.source_flight_names,
         merge_mode: mode,
@@ -550,29 +512,13 @@ export default async function handler(req, res) {
       },
     }));
 
-    const { data: insertedRows, error: insertErr } = await supabase
-      .from('commander_tournament_entries')
-      .insert(insertRows)
-      .select('id, player_id, player_name, table_number, seat_number, current_chips');
+    const seating = await commitDay2Seating(supabase, targetTournament, sourceIds, survivors, insertRows, stackUpdates, staff);
+    if (seating.error) return returnSeatingError(res, seating.error);
 
-    if (insertErr) {
-      console.error('[merge-flights] target entries insert failed', {
-        tournamentId,
-        count: insertRows.length,
-        code: insertErr.code,
-        message: insertErr.message,
-      });
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Failed To Insert Merged Day 2 Entries' },
-      });
-    }
-
-    const insertedList = Array.isArray(insertedRows) ? insertedRows : [];
     const assignments = plannedAssignments.map((item, idx) => {
-      const inserted = insertedList[idx] || {};
+      const inserted = seating.entriesById.get(insertRows[idx].id);
       return {
-        entry_id: inserted.id || null,
+        entry_id: inserted.id,
         player_id: item.player.player_id || null,
         player_name: item.player.player_name,
         table_number: item.table_number,
@@ -587,7 +533,7 @@ export default async function handler(req, res) {
 
     assignments.sort((a, b) => a.table_number - b.table_number || a.seat_number - b.seat_number);
 
-    const tablesUsed = [...new Set(assignments.map((a) => a.table_number))].sort((a, b) => a - b);
+
 
     // 7b. 2026-12-07 QA sweep (money): the Day 2 prize pool was computed from
     // Day 2's own entry rows, i.e. (players who ADVANCED) x buy-in. Two
@@ -597,18 +543,14 @@ export default async function handler(req, res) {
     // anything registered directly into Day 2, and it is pinned on
     // actual_prizepool, which every payout path already reads first.
     let day2Pool = null;
+    const pinnedFlights = targetTournament.settings?.merged_flight_ids || [];
     try {
-      day2Pool = await pinDay2PrizePool(supabase, targetTournament, sourceIds);
+      if (assignments.length || stackUpdates.length || sourceIds.some(id => !pinnedFlights.includes(id))) {
+        day2Pool = await pinDay2PrizePool(supabase, targetTournament, sourceIds);
+      }
     } catch (poolErr) {
       console.error('[merge-flights] Day 2 prize pool update failed', poolErr?.message || poolErr);
-    }
-
-    // 7c. B-24: the tables the field now sits at belong to the Day 2.
-    let tableClaim = { claimed: [], blocked: [] };
-    try {
-      tableClaim = await claimDay2Tables(supabase, targetTournament, tablesUsed, sourceIds, staff);
-    } catch (claimErr) {
-      console.error('[merge-flights] Day 2 table claim failed', claimErr?.message || claimErr);
+      return res.status(503).json({ success: false, error: { code: 'POOL_PENDING', message: 'Entries Saved. Retry This Merge To Finish Updating The Prize Pool.' } });
     }
 
     // 8. Best-effort audit entry in commander_activity_log
@@ -643,13 +585,14 @@ export default async function handler(req, res) {
       success: true,
       data: {
         merged_count: assignments.length,
+        updated_stacks: stackUpdates.length,
         surrendered_bags: totalSurrenderedBags,
         tables_used: tablesUsed,
         assignments,
         skipped_existing: skippedExisting,
         prize_pool: day2Pool,
-        tables_claimed: tableClaim.claimed,
-        tables_not_claimed: tableClaim.blocked,
+        tables_claimed: seating.claimed,
+        tables_not_claimed: [],
       },
     });
   } catch (err) {
@@ -726,12 +669,7 @@ async function handleOnlineFlightImport({
   }
 
   // Load existing target entries for idempotency and occupied seats
-  const { data: existingTargetEntries, error: existingErr } = await supabase
-    .from('commander_tournament_entries')
-    .select('id, player_id, player_name, status, table_number, seat_number, metadata')
-    .eq('tournament_id', tournamentId)
-    .neq('status', 'cancelled')
-    .limit(5000);
+  const { data: existingTargetEntries, error: existingErr } = await day2TargetEntries(supabase, tournamentId);
 
   if (existingErr) {
     console.error('[merge-flights] online import target entries read failed', {
@@ -748,9 +686,6 @@ async function handleOnlineFlightImport({
   const existingRows = Array.isArray(existingTargetEntries) ? existingTargetEntries : [];
   const existingCaIds = new Set();
   const existingNames = new Set();
-  const occupiedSeats = new Set();
-  const occupiedByTable = new Map();
-
   for (const row of existingRows) {
     const caId = row.metadata?.club_arena_player_id
       ? String(row.metadata.club_arena_player_id).trim().toLowerCase()
@@ -758,10 +693,7 @@ async function handleOnlineFlightImport({
     if (caId) existingCaIds.add(caId);
     const pname = String(row.player_name || '').trim().toLowerCase();
     if (pname) existingNames.add(pname);
-    if (row.table_number && row.seat_number && row.status !== 'eliminated') {
-      occupiedSeats.add(`${row.table_number}:${row.seat_number}`);
-      occupiedByTable.set(row.table_number, (occupiedByTable.get(row.table_number) || 0) + 1);
-    }
+
   }
 
   const qualifiersToSeat = normalized.qualifiers.filter((q) => {
@@ -793,65 +725,14 @@ async function handleOnlineFlightImport({
   }
 
   // Balanced Day 2 seat draw using cryptoShuffle
-  const shuffled = cryptoShuffle(qualifiersToSeat);
-  const tablePool = customTables.length > 0 ? [...customTables] : [];
-  const openSeatsCount = (tblNum) => {
-    let open = 0;
-    for (let s = 1; s <= seatsPerTable; s += 1) {
-      if (!occupiedSeats.has(`${tblNum}:${s}`)) open += 1;
-    }
-    return open;
-  };
-
-  let capacity = tablePool.reduce((sum, tn) => sum + openSeatsCount(tn), 0);
-  let nextAutoTable = tablePool.length > 0 ? Math.max(...tablePool) + 1 : 1;
-  while (capacity < shuffled.length) {
-    while (tablePool.includes(nextAutoTable)) nextAutoTable += 1;
-    tablePool.push(nextAutoTable);
-    capacity += openSeatsCount(nextAutoTable);
-    nextAutoTable += 1;
-  }
-
-  const minTablesNeeded = Math.max(1, Math.ceil(shuffled.length / seatsPerTable));
-  const activeTableNums = [];
-  let activeCap = 0;
-  for (const tn of tablePool) {
-    activeTableNums.push(tn);
-    activeCap += openSeatsCount(tn);
-    if (activeTableNums.length >= minTablesNeeded && activeCap >= shuffled.length) {
-      break;
-    }
-  }
-
-  const tableStates = activeTableNums.map((tn) => {
-    const openSeats = [];
-    for (let s = 1; s <= seatsPerTable; s += 1) {
-      if (!occupiedSeats.has(`${tn}:${s}`)) openSeats.push(s);
-    }
-    return {
-      table_number: tn,
-      count: occupiedByTable.get(tn) || 0,
-      openSeats: cryptoShuffle(openSeats),
-    };
-  });
-
+  const drawn = await drawRoomSeats(supabase, targetTournament, [], qualifiersToSeat, existingRows, customTables, seatsPerTable);
+  if (!drawn) return res.status(409).json({ success: false, error: { code: 'TABLE_CAPACITY', message: 'Choose Available Room Tables With Enough Open Seats For This Draw' } });
+  const planned = drawn.map(({ player: qualifier, table_number, seat_number }) => ({ qualifier, table_number, seat_number }));
+  const tablesUsed = [...new Set(planned.map(row => row.table_number))].sort((a, b) => a - b);
   const nowIso = new Date().toISOString();
-  const planned = [];
-
-  for (const qualifier of shuffled) {
-    tableStates.sort((a, b) => a.count - b.count || a.table_number - b.table_number);
-    const chosenTable = tableStates.find((t) => t.openSeats.length > 0);
-    if (!chosenTable) break;
-    const seatNumber = chosenTable.openSeats.shift();
-    chosenTable.count += 1;
-    planned.push({
-      qualifier,
-      table_number: chosenTable.table_number,
-      seat_number: seatNumber,
-    });
-  }
 
   const insertRows = planned.map(({ qualifier, table_number, seat_number }) => ({
+    id: mergeEntryId(tournamentId, 'online:' + String(qualifier.club_arena_player_id || qualifier.player_name).trim().toLowerCase()),
     tournament_id: tournamentId,
     player_id: null,
     player_name: qualifier.player_name,
@@ -875,29 +756,13 @@ async function handleOnlineFlightImport({
     },
   }));
 
-  const { data: insertedRows, error: insertErr } = await supabase
-    .from('commander_tournament_entries')
-    .insert(insertRows)
-    .select('id, player_name, table_number, seat_number, current_chips');
+  const seating = await commitDay2Seating(supabase, targetTournament, [], [], insertRows, [], staff);
+  if (seating.error) return returnSeatingError(res, seating.error);
 
-  if (insertErr) {
-    console.error('[merge-flights] online qualifiers insert failed', {
-      tournamentId,
-      count: insertRows.length,
-      code: insertErr.code,
-      message: insertErr.message,
-    });
-    return res.status(500).json({
-      success: false,
-      error: { code: 'DB_ERROR', message: 'Failed To Import Online Qualifiers Into Day 2' },
-    });
-  }
-
-  const insertedList = Array.isArray(insertedRows) ? insertedRows : [];
   const assignments = planned.map((item, idx) => {
-    const inserted = insertedList[idx] || {};
+    const inserted = seating.entriesById.get(insertRows[idx].id);
     return {
-      entry_id: inserted.id || null,
+      entry_id: inserted.id,
       player_name: item.qualifier.player_name,
       club_arena_player_id: item.qualifier.club_arena_player_id,
       flight_label: item.qualifier.flight_label,
@@ -911,16 +776,8 @@ async function handleOnlineFlightImport({
   });
 
   assignments.sort((a, b) => a.table_number - b.table_number || a.seat_number - b.seat_number);
-  const tablesUsed = [...new Set(assignments.map((a) => a.table_number))].sort((a, b) => a - b);
-  const totalChipsImported = assignments.reduce((sum, a) => sum + (Number(a.current_chips) || 0), 0);
 
-  // B-24: online qualifiers sit at real tables too; claim them for the Day 2.
-  let tableClaim = { claimed: [], blocked: [] };
-  try {
-    tableClaim = await claimDay2Tables(supabase, targetTournament, tablesUsed, [], staff);
-  } catch (claimErr) {
-    console.error('[merge-flights] online import table claim failed', claimErr?.message || claimErr);
-  }
+  const totalChipsImported = assignments.reduce((sum, a) => sum + (Number(a.current_chips) || 0), 0);
 
   // Audit log entry in commander_audit_logs (live schema verified)
   try {
@@ -962,8 +819,8 @@ async function handleOnlineFlightImport({
       total_chips_imported: totalChipsImported,
       skipped_existing: skippedExisting,
       tables_used: tablesUsed,
-      tables_claimed: tableClaim.claimed,
-      tables_not_claimed: tableClaim.blocked,
+      tables_claimed: seating.claimed,
+      tables_not_claimed: [],
       assignments,
       mode: onlineMode,
     },
@@ -989,6 +846,7 @@ export function tablesToClaim(roomTables, tableNumbers, day2Id, sourceIds = [], 
   const blocked = [];
   for (const t of roomTables || []) {
     if (!wanted.has(Number(t.table_number))) continue;
+    if (['maintenance', 'reserved', 'closed'].includes(t.status) || t.current_game_id) { blocked.push(Number(t.table_number)); continue; }
     if (t.tournament_id && String(t.tournament_id) === String(day2Id)) continue;
     const heldBySource = t.tournament_id && sources.has(String(t.tournament_id));
     const free = !t.tournament_id && t.mode !== 'cash' && (!t.status || t.status === 'available');
@@ -999,16 +857,8 @@ export function tablesToClaim(roomTables, tableNumbers, day2Id, sourceIds = [], 
   return { claim, blocked };
 }
 
-async function claimDay2Tables(supabase, target, tableNumbers, sourceIds, staff) {
-  if (!tableNumbers || tableNumbers.length === 0) return { claimed: [], blocked: [] };
-  const { data: room, error } = await supabase
-    .from('commander_tables')
-    .select('id, table_number, mode, status, tournament_id')
-    .eq('venue_id', target.venue_id)
-    .in('table_number', tableNumbers)
-    .limit(300);
-  if (error) throw error;
-  const holders = [...new Set((room || []).map((t) => t.tournament_id).filter((id) => id && String(id) !== String(target.id)))];
+async function endedTableHolders(supabase, room, targetId) {
+  const holders = [...new Set((room || []).map((t) => t.tournament_id).filter((id) => id && String(id) !== String(targetId)))];
   let endedHolders = [];
   if (holders.length) {
     const { data: hs, error: hErr } = await supabase
@@ -1018,42 +868,106 @@ async function claimDay2Tables(supabase, target, tableNumbers, sourceIds, staff)
     if (hErr) throw hErr;
     endedHolders = (hs || []).filter((h) => ['completed', 'cancelled'].includes(h.status)).map((h) => h.id);
   }
-  const { claim, blocked } = tablesToClaim(room, tableNumbers, target.id, sourceIds, endedHolders);
-  const claimed = [];
-  const assignedAt = new Date().toISOString();
-  const assignedBy = /^[0-9a-f-]{36}$/i.test(String(staff?.id || '')) ? staff.id : null;
-  const guard = ['tournament_id.is.null', ...[...sourceIds, ...endedHolders].map((id) => `tournament_id.eq.${id}`)].join(',');
-  for (const t of claim) {
-    const { data, error: upErr } = await supabase
-      .from('commander_tables')
-      .update({
-        mode: 'tournament',
-        table_purpose: 'tournament',
-        tournament_id: target.id,
-        game_type: null,
-        stakes: null,
-        status: 'in_use',
-        assigned_at: assignedAt,
-        assigned_by: assignedBy,
-      })
-      .eq('id', t.id)
-      .eq('venue_id', target.venue_id)
-      .or(guard)
-      .select('table_number')
-      .maybeSingle();
-    if (upErr) {
-      console.error('[merge-flights] claiming table failed', { table: t.table_number, code: upErr.code, message: upErr.message });
-      blocked.push(Number(t.table_number));
-    } else if (data) {
-      claimed.push(Number(data.table_number));
-    } else {
-      blocked.push(Number(t.table_number));
+  return endedHolders;
+}
+
+// Draw only actual room chairs. Explicit table numbers must all be eligible.
+// Without a selection, reuse the Day 2 tables first and take only the extra
+// tables needed. Both online imports and physical flight redraws use this.
+async function drawRoomSeats(supabase, target, sourceIds, players, entries, requested, seatsPerTable, sourceEntries = []) {
+  if (!players.length) return [];
+  const { data: room, error } = await supabase.from('commander_tables')
+    .select('id, table_number, max_seats, mode, status, tournament_id, current_game_id').eq('venue_id', target.venue_id)
+    .order('table_number').limit(500);
+  if (error) throw error;
+  const ended = await endedTableHolders(supabase, room, target.id);
+  const numbers = requested.length ? requested : room.map(t => Number(t.table_number));
+  const occupiedSourceChairs = new Set(sourceEntries
+    .filter(entry => entry.table_number != null && entry.seat_number != null && entry.status !== 'bagged')
+    .map(entry => entry.tournament_id + ':' + entry.table_number));
+  const eligibleRoom = room.filter(table => ended.includes(table.tournament_id)
+    || !occupiedSourceChairs.has(table.tournament_id + ':' + table.table_number));
+  const {claim, blocked} = tablesToClaim(eligibleRoom, numbers, target.id, sourceIds, ended);
+  const own = room.filter(t => t.tournament_id === target.id && numbers.includes(Number(t.table_number))
+    && !blocked.includes(Number(t.table_number)));
+  const tables = [...own, ...claim];
+  if (requested.length && (blocked.length || tables.length !== requested.length)) return null;
+  const seated = entries.filter(e => ['registered','seated','active'].includes(e.status) && e.table_number && e.seat_number);
+  const used = new Set(seated.map(e => e.table_number + ':' + e.seat_number));
+  const open = [];
+  let capacity = 0;
+  for (const table of tables) {
+    const number = Number(table.table_number);
+    const seats = [];
+    for (let seat = 1; seat <= Math.min(seatsPerTable, Number(table.max_seats) || 9); seat++) {
+      if (!used.has(number + ':' + seat)) seats.push(seat);
     }
+    if (seats.length) open.push({number, seats:cryptoShuffle(seats), count:seated.filter(e => Number(e.table_number) === number).length});
+    capacity += seats.length;
+    if (capacity >= players.length) break;
   }
-  // Table numbers with no row in the room at all cannot be claimed either.
-  const known = new Set((room || []).map((t) => Number(t.table_number)));
-  for (const n of tableNumbers) if (!known.has(Number(n))) blocked.push(Number(n));
-  return { claimed: claimed.sort((a, b) => a - b), blocked: [...new Set(blocked)].sort((a, b) => a - b) };
+  if (capacity < players.length) return null;
+  return cryptoShuffle(players).map(player => {
+    open.sort((a,b) => a.count - b.count || a.number - b.number);
+    const table = open.find(t => t.seats.length);
+    table.count++;
+    return { player, table_number:table.number, seat_number:table.seats.pop() };
+  });
+}
+
+function day2TargetEntries(supabase, tournamentId) {
+  return readTournamentRows(options => supabase
+    .from('commander_tournament_entries')
+    .select('id, player_id, player_name, player_phone, status, table_number, seat_number, metadata, current_chips', options)
+    .eq('tournament_id', tournamentId)
+    .neq('status', 'cancelled'));
+}
+
+async function commitDay2Seating(supabase, target, sourceIds, sourceEntries, entries, updates, staff) {
+  if (!entries.length && !updates.length) return { entriesById: new Map(), claimed: [] };
+  const actorId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(staff?.id ?? '')) ? staff.id : null;
+  const { data, error } = await supabase.rpc('commander_commit_day2_seating', {
+    p_tournament_id: target.id,
+    p_venue_id: target.venue_id,
+    p_expected_status: target.status,
+    p_source_ids: sourceIds,
+    p_source_entries: sourceEntries.map(e => ({
+      id: e.id, tournament_id: e.tournament_id, status: e.status, current_chips: e.current_chips,
+      player_id: e.player_id ?? null, player_name: e.player_name ?? null, player_phone: e.player_phone ?? null,
+      member_id: e.metadata?.member_id == null ? null : String(e.metadata.member_id)
+    })),
+    p_entries: entries,
+    p_updates: updates.map(({ entry, chips, metadata }) => ({
+      id: entry.id, previous_chips: entry.current_chips, previous_metadata: entry.metadata, chips, metadata
+    })),
+    p_actor_id: actorId
+  });
+  if (error) return { error };
+  const entriesById = new Map((Array.isArray(data?.entries) ? data.entries : []).map(row => [row.id, row]));
+  if (entriesById.size !== entries.length || !entries.every(row => {
+    const saved = entriesById.get(row.id);
+    return saved?.table_number === row.table_number && saved?.seat_number === row.seat_number;
+  }) || data?.updated_stacks !== updates.length || !Array.isArray(data?.claimed)) {
+    return { error: { code: 'RECEIPT_UNAVAILABLE' } };
+  }
+  return { entriesById, claimed: data.claimed.sort((a, b) => a - b) };
+}
+
+function returnSeatingError(res, error) {
+  if (error.code === '23505' || error.code === '40P01' || error.code === '40001') {
+    if (error.message === 'TABLE_CHANGED') {
+      return res.status(409).json({ success: false, error: { code: 'TABLE_CHANGED', message: 'Table Assignment Changed. Refresh The Draw.' } });
+    }
+    if (error.message === 'FLIGHT_CHANGED') {
+      return res.status(409).json({ success: false, error: { code: 'FLIGHT_CHANGED', message: 'Source Flight Changed. Reload Before Merging.' } });
+    }
+    if (error.message === 'Day 2 stack changed') {
+      return res.status(409).json({ success: false, error: { code: 'STACK_CHANGED', message: 'Day 2 Stack Changed. Reload And Retry The Merge.' } });
+    }
+    return res.status(409).json({ success: false, error: { code: 'MERGE_CHANGED', message: 'Day 2 Event, Players Or Seats Changed. Reload And Retry.' } });
+  }
+  console.warn('[merge-flights] seating receipt unavailable:', error.code || error.message);
+  return res.status(503).json({ success: false, error: { code: 'SEATING_UNCONFIRMED', message: 'Could Not Verify The Seating Result. Review The Day 2 Roster Before Trying Again.' } });
 }
 
 /**
@@ -1068,12 +982,11 @@ export function day2PrizePool(flightPools, directPool) {
 }
 
 async function countsFor(supabase, tournamentId, onlyDirect) {
-  const { data, error } = await supabase
+  const { data, error } = await readTournamentRows(options => supabase
     .from('commander_tournament_entries')
-    .select('status, rebuy_count, addon_taken, metadata')
+    .select('id, status, rebuy_count, addon_taken, metadata', options)
     .eq('tournament_id', tournamentId)
-    .neq('status', 'cancelled')
-    .limit(5000);
+    .neq('status', 'cancelled'));
   if (error) throw error;
   const rows = (data || []).filter((e) => !onlyDirect || !(e.metadata && (e.metadata.merged_from_flights || e.metadata.merge_mode)));
   return {
@@ -1098,17 +1011,24 @@ async function pinDay2PrizePool(supabase, target, newSourceIds) {
     .in('id', mergedIds)
     .eq('venue_id', day2.venue_id);
   if (fErr) throw fErr;
+  if (!Array.isArray(flights) || mergedIds.some(id => !flights.some(flight => flight.id === id))) {
+    throw new Error('Could Not Confirm Every Merged Flight');
+  }
   const flightPools = [];
   for (const f of flights || []) {
     flightPools.push(collectedPrizePool(f, await countsFor(supabase, f.id, false)));
   }
   const directPool = collectedPrizePool(day2, await countsFor(supabase, day2.id, true));
   const pool = day2PrizePool(flightPools, directPool);
-  const { error: upErr } = await supabase
+  let update = supabase
     .from('commander_tournaments')
     .update({ actual_prizepool: pool, settings: { ...settings, merged_flight_ids: mergedIds } })
     .eq('id', day2.id)
     .eq('venue_id', day2.venue_id);
-  if (upErr) throw upErr;
+  // The clock and flight mergers share settings. Preserve a concurrent clock
+  // start, or another merge's flight list, and let the idempotent retry re-read.
+  update = day2.settings == null ? update.is('settings', null) : update.eq('settings', JSON.stringify(day2.settings));
+  const { data, error } = await update.select('id').maybeSingle();
+  if (error || !data) throw error || new Error('Event Changed During Merge');
   return pool;
 }

@@ -24,22 +24,13 @@ import {
 import { denyCrossVenue, isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
-import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
+import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
-function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
-  const rows = parseBlindStructure(blindStructure);
-  const idx = Number(currentLevelIdx) || 0;
-  if (rows.length === 0) return idx + 1;
-  let playLevel = 0;
-  for (let i = 0; i <= idx && i < rows.length; i++) {
-    if (!rows[i]?.is_break) playLevel += 1;
-  }
-  return playLevel;
-}
+
 
 let _supabase = null;
 function getSupabase() {

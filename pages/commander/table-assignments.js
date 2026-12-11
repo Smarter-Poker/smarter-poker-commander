@@ -1,3 +1,4 @@
+import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
 /**
  * Table Assignments - Floor Manager Control Center
  * /commander/table-assignments
@@ -8,7 +9,7 @@
  *   - Tournament (linked to active tournament, with bulk table allocation)
  */
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -19,6 +20,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAuth';
+import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -74,6 +76,8 @@ export default function TableAssignments() {
 
   useEffect(() => { busEmit.sessionStart('commander-table-assignments'); }, []);
   const router = useRouter();
+  const assignmentRefresh = useRef(null);
+  const [venueId, setVenueId] = useState('');
   const [tables, setTables] = useState([]);
   const [tournaments, setTournaments] = useState([]);
   const [gameTypesCatalog, setGameTypesCatalog] = useState([]);
@@ -107,59 +111,68 @@ export default function TableAssignments() {
     return () => clearTimeout(t);
   }, [success]);
 
-  const fetchData = useCallback(async (signal) => {
+  const readAssignments = useCallback(async signal => {
     try {
-      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+      const fetchOpts = { signal };
       const [assignRes, catalogRes] = await Promise.all([
         commanderFetch('/api/commander/table-assignments', fetchOpts),
         commanderFetch('/api/commander/game-types', fetchOpts).catch(() => null),
       ]);
 
       const assignJson = await assignRes.json().catch(() => ({}));
+      if (signal.aborted) return;
       if (!assignRes.ok || !assignJson.success) {
         setLoadError(apiError(assignRes, assignJson, 'Table Assignments'));
         setErrorInfo(parseApiError(assignJson, `Failed To Load Tables (${assignRes.status})`));
       } else {
         setLoadError(null);
         const payload = apiData(assignJson);
-        setTables(asArray(payload.tables));
+        const nextTables = asArray(payload.tables);
+        setTables(nextTables);
         const tList = asArray(payload.tournaments);
         setTournaments(tList);
-        if (tList.length > 0) {
-          setBulkTournamentId(prev => prev || tList[0].id);
-        }
+        setBulkTournamentId(prev => tList.some(t => t.id === prev) ? prev : '');
+        setBulkSelectedIds(prev => prev.filter(id => nextTables.some(table => table.id === id)));
       }
 
       if (catalogRes && catalogRes.ok) {
         const catJson = await catalogRes.json().catch(() => ({}));
-        if (catJson.success) {
+        if (!signal.aborted && catJson.success) {
           setGameTypesCatalog(asArray(catJson.data));
         }
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (!signal.aborted && err?.name !== 'AbortError') {
         console.warn(err);
         setLoadError('Could Not Load Table Assignments');
         setErrorInfo({ code: null, message: 'Failed To Load Table Data', tournamentId: null });
       }
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const stored = getStaffSession();
-    if (!stored) {
+    const staff = getStaffSession() ? getStaffData() : null;
+    if (!staff?.venue_id) {
       router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-      return () => controller.abort();
+      return;
     }
-    fetchData(controller.signal);
-    return () => controller.abort();
-  }, [fetchData, router]);
+    setVenueId(staff.venue_id);
+  }, [router]);
 
-  const venueId = (() => { try { return getStaffData().venue_id || ''; } catch { return ''; } })();
-  useCommanderSync(venueId, () => fetchData(), { entities: ['tables', 'games'] });
+  const fetchData = useCallback(() => assignmentRefresh.current?.refresh(), []);
+  useEffect(() => {
+    if (!venueId) return;
+    const reader = createFloorRefresh(readAssignments);
+    assignmentRefresh.current = reader;
+    fetchData();
+    return () => {
+      assignmentRefresh.current = null;
+      reader.stop();
+    };
+  }, [venueId, readAssignments, fetchData]);
+  useCommanderSync(venueId, fetchData, { entities: ['tables', 'games', 'tournaments'], poll: true });
 
   const effectiveCatalog = gameTypesCatalog.length > 0 ? gameTypesCatalog : FALLBACK_GAME_TYPES;
 
@@ -186,15 +199,17 @@ export default function TableAssignments() {
     setSaving(true);
     setErrorInfo(null);
     try {
-      const body = { table_id: selectedTable.id, mode: assignMode };
+      const body = { table_id: selectedTable.id, mode: assignMode, expected: selectedTable.assignment_snapshot };
       if (assignMode === 'cash') {
         body.game_type = String(cashGameType).trim().toLowerCase();
         body.stakes = String(cashStakes).trim();
+
       }
       if (assignMode === 'tournament' && selectedTournament) {
         body.tournament_id = selectedTournament;
       }
 
+      body.request_id = floorOperationKey(venueId, 'assign', body);
       const res = await commanderFetch('/api/commander/table-assignments', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -212,6 +227,7 @@ export default function TableAssignments() {
 
       broadcastChange('tables');
       broadcastChange('games');
+      finishFloorOperation(venueId, 'assign');
       const modeText = assignMode === 'inactive'
         ? 'Inactive'
         : assignMode === 'cash'
@@ -235,7 +251,8 @@ export default function TableAssignments() {
       const res = await commanderFetch('/api/commander/table-assignments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ table_id: table.id }),
+        body: JSON.stringify({ table_id: table.id, expected: table.assignment_snapshot,
+          request_id: floorOperationKey(venueId, 'release', [table.id, table.assignment_snapshot]) }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
@@ -249,6 +266,7 @@ export default function TableAssignments() {
 
       broadcastChange('tables');
       broadcastChange('games');
+      finishFloorOperation(venueId, 'release');
       setSuccess(`Table ${table.table_number} Closed`);
       await fetchData();
     } catch (err) {
@@ -261,11 +279,8 @@ export default function TableAssignments() {
 
   const closeTable = (table) => {
     if ((table.active_players || 0) > 0) {
-      requestConfirm(
-        `Table ${table.table_number} Has ${table.active_players} Player${table.active_players !== 1 ? 's' : ''} Seated. Close This Table And End Active Sessions?`,
-        () => executeCloseTable(table),
-        { confirmLabel: 'Close Table', cancelLabel: 'Cancel', variant: 'danger' }
-      );
+      setErrorInfo({ code: 'TABLE_OCCUPIED', tournamentId: table.tournament_id || null,
+        message: `Table ${table.table_number} Has ${table.active_players} Active Players. Move Or Check Them Out Before Closing It.` });
       return;
     }
     executeCloseTable(table);
@@ -275,15 +290,11 @@ export default function TableAssignments() {
     setBulkSelectedIds(prev => (prev.includes(tableId) ? prev.filter(id => id !== tableId) : [...prev, tableId]));
   };
 
-  const runBulkAction = async (mode) => {
+  const runBulkAction = async (mode, body) => {
     if (bulkSelectedIds.length === 0) return;
     setBulkWorking(true);
     setErrorInfo(null);
     try {
-      const body = { table_ids: bulkSelectedIds, mode };
-      if (mode === 'tournament' && bulkTournamentId) {
-        body.tournament_id = bulkTournamentId;
-      }
       const res = await commanderFetch('/api/commander/table-assignments', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -291,10 +302,12 @@ export default function TableAssignments() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
+        await fetchData();
         setErrorInfo(parseApiError(json, `Bulk Update Failed (${res.status})`));
         return;
       }
       const payload = apiData(json);
+      finishFloorOperation(venueId, 'allocate');
       const updatedCount = asArray(payload.updated).length;
       const conflictList = asArray(payload.conflicts);
       broadcastChange('tables');
@@ -326,6 +339,29 @@ export default function TableAssignments() {
     }
   };
 
+  const reviewBulk = (mode) => {
+    const selected = tables.filter(t => bulkSelectedIds.includes(t.id));
+    if (!selected.length || bulkWorking) return;
+    const tournament = tournaments.find(t => t.id === bulkTournamentId);
+    const target = mode === 'tournament' ? tournament?.name : 'inactive';
+    if (!target) return;
+    const body = { table_ids: selected.map(t => t.id), mode, tournament_id: mode === 'tournament' ? tournament.id : null,
+      expected: Object.fromEntries(selected.map(t => [t.id, t.assignment_snapshot])) };
+    body.request_id = floorOperationKey(venueId, 'allocate', body);
+    const changes = selected.map(t => `Table ${t.table_number} (${t.mode} → ${target})`).join(', ');
+    requestConfirm(changes, () => runBulkAction(mode, body), { confirmLabel: 'Apply Assignments', cancelLabel: 'Cancel' });
+  };
+
+  const openedFromLink = useRef(null);
+  const requestedTable = tables.find(t => String(t.id) === router.query?.tableId);
+  useEffect(() => {
+    if (!requestedTable || !venueId) return;
+    const key = venueId + '/' + requestedTable.id;
+    if (openedFromLink.current === key) return;
+    openedFromLink.current = key;
+    openAssign(requestedTable);
+  }, [venueId, requestedTable]); // The table comes only from the current room response.
+
   // Stats
   const activeCash = tables.filter(t => t.mode === 'cash').length;
   const activeTournament = tables.filter(t => t.mode === 'tournament').length;
@@ -342,6 +378,12 @@ export default function TableAssignments() {
         <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
       </div>
     );
+  }
+
+  if (loadError) {
+    return <CommanderLayout title="Table Assignments" backHref="/commander/dashboard?card=floor">
+      <LoadError message={loadError} onRetry={() => fetchData()} />
+    </CommanderLayout>;
   }
 
   return (
@@ -381,12 +423,6 @@ export default function TableAssignments() {
             </button>
           </div>
         </PageBar>
-
-        {loadError && (
-          <div className="px-4">
-            <LoadError message={loadError} onRetry={() => fetchData()} />
-          </div>
-        )}
 
         {/* Success Banner */}
         {success && (
@@ -437,7 +473,7 @@ export default function TableAssignments() {
               <div>
                 <p className="text-sm font-bold text-[#22D3EE]">Bulk Table Allocation</p>
                 <p className="text-xs text-[#BDD0E2]">
-                  {bulkSelectedIds.length} Table{bulkSelectedIds.length !== 1 ? 's' : ''} Selected
+                  {bulkSelectedIds.length ? `${bulkSelectedIds.length} Tables Selected` : 'Select Tables To Assign Or Release.'}{!tournaments.length && ' Open A Tournament To Enable Tournament Assignment.'}
                 </p>
               </div>
               <div className="flex gap-2">
@@ -465,6 +501,7 @@ export default function TableAssignments() {
                   aria-label="Select Tournament For Bulk Assignment"
                   className="flex-1 min-w-[180px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-xs text-white"
                 >
+                  <option value="" disabled>Choose A Tournament</option>
                   {tournaments.map(t => (
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
@@ -472,8 +509,8 @@ export default function TableAssignments() {
               )}
               <button
                 type="button"
-                disabled={bulkSelectedIds.length === 0 || bulkWorking}
-                onClick={() => runBulkAction('tournament')}
+                disabled={bulkSelectedIds.length === 0 || !bulkTournamentId || bulkWorking}
+                onClick={() => reviewBulk('tournament')}
                 className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0C55C0] text-white text-xs font-semibold disabled:opacity-40 flex items-center gap-1.5"
               >
                 {bulkWorking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
@@ -482,7 +519,7 @@ export default function TableAssignments() {
               <button
                 type="button"
                 disabled={bulkSelectedIds.length === 0 || bulkWorking}
-                onClick={() => runBulkAction('inactive')}
+                onClick={() => reviewBulk('inactive')}
                 className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold disabled:opacity-40 flex items-center gap-1.5"
               >
                 <Power className="w-3.5 h-3.5" /> Release To Inactive

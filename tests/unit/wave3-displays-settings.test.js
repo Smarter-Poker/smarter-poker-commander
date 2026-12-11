@@ -113,7 +113,8 @@ describe('P0-22 & P0-02: TV Clock Display (clock-display.js)', () => {
     expect(src).toContain('lastBreakAlertKeyRef');
     expect(src).toContain('prevFinalTableRef');
     expect(src).toContain('from_level: currentLevelIdx');
-    expect(src).toMatch(/setPreset\(normalizeClockPreset\(found\)\)/);
+    expect(src).toMatch(/const next = row \? normalizeClockPreset\(row\) : null/);
+    expect(src).toContain('setPreset(next)');
     // P1 Table Captain features: rotation, announcement ticker, QR to public page
     expect(src).toContain('rotationEnabled');
     expect(src).toContain('announce-ticker');

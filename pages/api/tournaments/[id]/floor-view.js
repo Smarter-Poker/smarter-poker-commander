@@ -11,7 +11,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
-import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
+import { parseBlindStructure, displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 // Shared pool math so the floor console quotes the same prize pool as the
 // payouts screen, the public live page and every bust.
@@ -21,6 +21,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { advanceOverdueLevel, endOverdueBreak } from './clock';
 import { isLiveEntry } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 
 let _supabase = null;
 function getSupabase() {
@@ -91,7 +92,8 @@ const INCLUDE_PARTS = [
   'tables',
   'alternates',
   'entries',      // the expensive one
-  'eliminated'
+  'eliminated',
+  'preset'        // opt-in only, keep the legacy payload and query count unchanged
 ];
 
 /**
@@ -149,13 +151,10 @@ export function paginateEntries(rows, query) {
 }
 
 function selectEntries(tournamentId, columns) {
-  return getSupabase()
+  return readTournamentRows(options => getSupabase()
     .from('commander_tournament_entries')
-    .select(columns)
-    .eq('tournament_id', tournamentId)
-    .order('table_number', { ascending: true })
-    .order('seat_number', { ascending: true })
-    .limit(5000);
+    .select(columns, options)
+    .eq('tournament_id', tournamentId));
 }
 
 /**
@@ -240,7 +239,7 @@ export default async function handler(req, res) {
     const include = parseInclude(req.query.include);
     const want = (part) => !include || include.has(part);
     // Anything derived from the entry list. A caller asking for nothing but
-    // the tournament header and the clock skips the 5000 row scan entirely.
+    // the tournament header and the clock skips the roster read entirely.
     const needsEntries = want('stats') || want('stacks') || want('alerts') ||
       want('tables') || want('alternates') || want('entries') || want('eliminated');
     // Display names and avatars only matter to the sections that render people.
@@ -261,14 +260,15 @@ export default async function handler(req, res) {
           .select(TOURNAMENT_COLUMNS)
           .eq('id', tournamentId)
           .maybeSingle(),
-        // Get ALL entries (active + eliminated + registered) - Up to 5000 to prevent cutoff on massive fields
+        // Read the whole field before deriving counts, queues and seating.
         needsEntries
           ? selectEntries(tournamentId, _entriesHaveBountyColumns === false ? ENTRY_COLUMNS : ENTRY_COLUMNS_WITH_BOUNTY)
           : Promise.resolve({ data: [], error: null })
       ]);
 
       const { data: tournament, error: tErr } = tournamentRes;
-      if (tErr || !tournament) return res.status(404).json({ success: false, error: 'Tournament Not Found' });
+      if (tErr) return res.status(503).json({ success: false, error: 'Tournament Read Unavailable' });
+      if (!tournament) return res.status(404).json({ success: false, error: 'Tournament Not Found' });
 
       // Venue scope: this payload is the whole floor - every player name,
       // chip count, seat and the alternate queue.
@@ -293,13 +293,19 @@ export default async function handler(req, res) {
         // remember, so this costs one failed select per process, not per poll.
         _entriesHaveBountyColumns = false;
         entriesResult = await selectEntries(tournamentId, ENTRY_COLUMNS);
-      } else if (needsEntries && !entriesResult.error) {
+      } else if (needsEntries && _entriesHaveBountyColumns !== false && !entriesResult.error) {
         // Only a real select proves anything. A skipped one must not flip the
         // memo back to true and undo a previously detected missing column.
         _entriesHaveBountyColumns = true;
       }
 
-      const entries = entriesResult.data || [];
+      if (entriesResult.error) return res.status(503).json({ success: false, error: 'Tournament Roster Unavailable' });
+      // Use seat order for the full floor view. Paged entry consumers use the
+      // immutable ID order so moving someone cannot shift them across pages.
+      const rosterById = entriesResult.data || [];
+      const entries = rosterById.slice().sort((left, right) =>
+        (left.table_number ?? Infinity) - (right.table_number ?? Infinity) ||
+        (left.seat_number ?? Infinity) - (right.seat_number ?? Infinity));
       // TWO different questions, two different lists. Conflating them is what
       // made a bagged player vanish from the field.
       //   activeEntries  = "who is physically holding a chair right now"
@@ -327,7 +333,9 @@ export default async function handler(req, res) {
       const playerIds = needsProfiles
         ? [...new Set(entries.map(e => e.player_id).filter(Boolean))]
         : [];
-      const [profilesRes, dbTablesRes] = await Promise.all([
+      const wantsPreset = include?.has('preset');
+      const presetId = wantsPreset ? tournament.settings?.clock_preset_id : null;
+      const [profilesRes, dbTablesRes, presetRes] = await Promise.all([
         playerIds.length > 0
           ? getSupabase()
               .from('profiles')
@@ -342,9 +350,18 @@ export default async function handler(req, res) {
               .eq('venue_id', tournament.venue_id)
               .in('table_number', tableNumbers)
               .limit(100)
-          : Promise.resolve({ data: null })
+          : Promise.resolve({ data: null }),
+        presetId
+          ? getSupabase()
+              .from('commander_clock_presets')
+              .select('id,theme,display_options')
+              .eq('venue_id', tournament.venue_id)
+              .eq('id', presetId)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
       ]);
 
+      if (dbTablesRes.error) return res.status(503).json({ success: false, error: 'Table Configuration Unavailable' });
       // Batch fetch profile avatars for linked players
       const avatarMap = {};
       if (profilesRes.data) {
@@ -437,15 +454,9 @@ export default async function handler(req, res) {
         Math.max(collectedPool, tournament.guaranteed_pool || 0);
       const overlayAmount = Math.max(0, (tournament.guaranteed_pool || 0) - collectedPool);
 
-      // Check late registration.
-      // 2026-08-20 fix: this used current_level <= late_registration_levels
-      // while register.js and entries.js close registration when
-      // (current_level + 1) > late_registration_levels. The two disagreed by a
-      // full level, so the console advertised late reg as OPEN for a level in
-      // which the registration endpoints were already rejecting players, and
-      // the cashier only found out when the buy-in bounced.
+      // Use the same playing level as registration, including during breaks.
       const lateRegLevels = tournament.late_registration_levels || 0;
-      const currentLevelNumber = (tournament.current_level || 0) + 1;
+      const currentLevelNumber = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
       const lateRegOpen = tournament.status === 'running' &&
         currentLevelNumber <= lateRegLevels;
 
@@ -782,9 +793,9 @@ export default async function handler(req, res) {
         // the table map and the alerts all have to see the WHOLE field, so
         // the rows are read either way and only the slice is serialised.
         // No entries_limit means the whole list, exactly as before.
-        const { rows: entryPage, page: entriesPageMeta } = paginateEntries(entries, req.query);
+        const { rows: entryPage, page: entriesPageMeta } = paginateEntries(rosterById, req.query);
         if (entriesPageMeta) data.entries_page = entriesPageMeta;
-        data.entries = buildEntryRows(entryPage);
+        data.entries = buildEntryRows(entriesPageMeta ? entryPage : entries);
       }
 
       if (want('eliminated')) data.eliminated = eliminatedEntries
@@ -797,6 +808,13 @@ export default async function handler(req, res) {
               eliminated_at: e.eliminated_at,
               payout_amount: e.payout_amount
             }));
+
+      if (wantsPreset) {
+        // A read failure leaves the clock usable and lets the next
+        // refresh try again without erasing the last confirmed preset.
+        if (presetRes.error) console.warn('[floor-view] Could not load screen preset:', presetRes.error.message);
+        else data.preset = presetRes.data ?? null;
+      }
 
       const responseBody = { success: true, data };
       return res.status(200).json(responseBody);

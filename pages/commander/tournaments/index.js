@@ -22,11 +22,12 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../../src/lib/commander/apiShape';
-import { businessDateKey, toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
+import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import dynamic from 'next/dynamic';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
-import { tournamentStartLabel } from '../../../src/lib/commander/tournamentSchedule';
+import { nextVenueLocalStart, parseVenueLocalStart, tournamentStartLabel } from '../../../src/lib/commander/tournamentSchedule';
+const TournamentReadiness = dynamic(() => import('../../../src/components/commander/tournaments/TournamentReadiness'), { ssr: false });
 const TournamentScheduleDialog = dynamic(() => import('../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 
 import { isBountyFormat } from '../../../src/lib/commander/tournamentFormat';
@@ -170,6 +171,8 @@ export default function CommanderTournamentsPage() {
   const [page, setPage] = useState(1);
 
   // Clone modal state
+  const [readinessId, setReadinessId] = useState(null);
+  const readinessEvent = tournaments.find(event => event.id === readinessId);
   const [editSchedule, setEditSchedule] = useState(null);
   const [cloneModal, setCloneModal] = useState(null);
   const [copyDayOpen, setCopyDayOpen] = useState(false);
@@ -200,6 +203,7 @@ export default function CommanderTournamentsPage() {
     } catch { /* Storage may be disabled. */ }
     if (view) {
       setFilter(view.filter);
+      setReadinessId(view.readinessId || null);
       setTestData(['hide', 'only'].includes(view.testData) ? view.testData : 'all');
       setFormatFilter(view.formatFilter);
       setSearchQuery(view.searchQuery);
@@ -210,10 +214,10 @@ export default function CommanderTournamentsPage() {
   useEffect(() => {
     if (listRestored && router.pathname === '/commander/tournaments') {
       try {
-        sessionStorage.setItem('commander_tournament_list_' + window.history.state?.key, JSON.stringify({ filter, testData, formatFilter, searchQuery, page }));
+        sessionStorage.setItem('commander_tournament_list_' + window.history.state?.key, JSON.stringify({ filter, testData, formatFilter, searchQuery, page, readinessId }));
       } catch { /* The list remains usable with storage disabled. */ }
     }
-  }, [listRestored, router.pathname, filter, testData, formatFilter, searchQuery, page]);
+  }, [listRestored, router.pathname, filter, testData, formatFilter, searchQuery, page, readinessId]);
 
   /* ─── Init staff session ─── */
   useEffect(() => {
@@ -327,9 +331,7 @@ export default function CommanderTournamentsPage() {
 
   /* ─── Clone handlers ─── */
   const openCloneModal = (t) => {
-    const base = t?.scheduled_start ? new Date(t.scheduled_start) : new Date();
-    const next = new Date((Number.isNaN(base.getTime()) ? new Date() : base).getTime() + 7 * 24 * 60 * 60 * 1000);
-    setCloneStart(toDateTimeLocalValue(next));
+    setCloneStart(nextVenueLocalStart(t?.scheduled_start, venueTz));
     setCloneName('');
     setCloneFlight('');
     setCloneCount(1);
@@ -339,9 +341,9 @@ export default function CommanderTournamentsPage() {
 
   const submitClone = async () => {
     if (!cloneModal || !cloneStart || cloning) return;
-    const start = new Date(cloneStart);
-    if (Number.isNaN(start.getTime())) {
-      setToast({ type: 'error', text: 'Enter A Valid Start Date And Time.' });
+    const start = parseVenueLocalStart(cloneStart, venueTz);
+    if (!start) {
+      setToast({ type: 'error', text: 'Enter A Valid Start Date And Time At The Venue.' });
       return;
     }
     setCloning(true);
@@ -763,6 +765,13 @@ export default function CommanderTournamentsPage() {
                       ))}
                     </div>
 
+                    {isTournamentDirector(staff) && (isActive || UPCOMING_STATUSES.includes(t.status)) && (
+                      <span role="button" tabIndex={0} className="mt-3 mr-2 inline-block rounded border border-slate-600 px-3 py-1 text-sm"
+                        onClick={e => { e.stopPropagation(); setReadinessId(t.id); }}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setReadinessId(t.id); } }}>
+                        Event Readiness
+                      </span>
+                    )}
                     {isTournamentDirector(staff) && UPCOMING_STATUSES.includes(t.status) && Date.parse(t.scheduled_start) > Date.now() && (
                       <span role="button" tabIndex={0} className="mt-3 inline-block rounded border border-slate-600 px-3 py-1 text-sm"
                         onClick={e => { e.stopPropagation(); setEditSchedule(t); }}
@@ -810,6 +819,9 @@ export default function CommanderTournamentsPage() {
         @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.45; } }
       `} />
 
+      {readinessEvent && String(readinessEvent.venue_id) === String(venueId) && (
+        <TournamentReadiness event={readinessEvent} onClose={() => setReadinessId(null)} />
+      )}
       {editSchedule && String(editSchedule.venue_id) === String(venueId) && (
         <TournamentScheduleDialog event={editSchedule} zone={venueTz} onClose={() => setEditSchedule(null)}
           onDone={count => { setEditSchedule(null); fetchTournaments(true); broadcastChange('tournaments'); setToast({ type: 'success', text: `Updated ${count} Event(s).` }); }} />
@@ -871,8 +883,9 @@ export default function CommanderTournamentsPage() {
               Copies The Full Setup Of {cloneModal.name || 'This Tournament'}
             </p>
 
-            <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>New Start Date And Time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</label>
+            <label htmlFor="manager-clone-start" style={{ ...S.label, display: 'block', marginBottom: 6 }}>New Start Date And Time ({venueTz})</label>
             <input
+              id="manager-clone-start"
               type="datetime-local"
               value={cloneStart}
               onChange={e => setCloneStart(e.target.value)}

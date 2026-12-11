@@ -1,3 +1,4 @@
+import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
 /**
  * Must-Move Games Manager - Chain-Based Horizontal Layout
  * /commander/must-move
@@ -116,9 +117,7 @@ export default function MustMoveManager() {
       const res = await commanderFetch(`/api/commander/games/must-move-status?venue_id=${venueId}`, fetchOpts);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        if (!silent) {
-          setLoadError(extractApiError(json, `Failed To Load Must-Move Data (${res.status})`));
-        }
+        setLoadError(extractApiError(json, `Failed To Load Must-Move Data (${res.status})`));
         return;
       }
       const payload = apiData(json);
@@ -129,7 +128,7 @@ export default function MustMoveManager() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
-        if (!silent) setLoadError('Network Error Loading Must-Move Games');
+        setLoadError('Network Error Loading Must-Move Games');
       }
     } finally {
       if (!silent) setLoading(false);
@@ -253,7 +252,7 @@ export default function MustMoveManager() {
   };
 
   // Move player (longest-seated or selected) to target table (specific open seat or auto)
-  const movePlayer = async (mustMoveGameId, targetGameId, seatId = null, targetSeatNumber = null) => {
+  const movePlayer = async (mustMoveGameId, targetGameId, seat, targetSeatNumber) => {
     if (moveLoading) return;
     setMoveLoading(mustMoveGameId);
     try {
@@ -261,8 +260,11 @@ export default function MustMoveManager() {
         must_move_game_id: mustMoveGameId,
         target_game_id: targetGameId
       };
-      if (seatId) payload.seat_id = seatId;
-      if (targetSeatNumber) payload.target_seat_number = targetSeatNumber;
+      if (!seat?.id || !targetSeatNumber) return;
+      payload.seat_id = seat.id;
+      payload.expected = { seated_at: seat.seated_at ?? null, player_id: seat.player_id ?? null, player_name: seat.player_name ?? null };
+      payload.target_seat_number = targetSeatNumber;
+      payload.request_id = floorOperationKey(venueId, 'move', payload);
 
       const res = await commanderFetch('/api/commander/games/must-move-status', {
         method: 'POST',
@@ -271,10 +273,12 @@ export default function MustMoveManager() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
+        await fetchData(undefined, true);
         setMessage({ type: 'error', text: extractApiError(json, `Failed To Move Player (${res.status})`) });
         return;
       }
       setMessage({ type: 'success', text: apiData(json)?.message || 'Player Moved Successfully' });
+      finishFloorOperation(venueId, 'move');
       // Reset selections for this game
       setTargetSeatByGame(prev => ({ ...prev, [mustMoveGameId]: null }));
       setSelectedPlayerByGame(prev => ({ ...prev, [mustMoveGameId]: null }));
@@ -287,6 +291,12 @@ export default function MustMoveManager() {
     } finally {
       setMoveLoading(null);
     }
+  };
+
+  const reviewMove = (gameId, targetId, seat, targetSeat, tableNumber) => {
+    if (!seat?.id || !targetSeat) return;
+    requestConfirm(`Move ${seat.player_name || 'player'} From Seat ${seat.seat_number} To Table ${tableNumber}, Seat ${targetSeat}?`,
+      () => movePlayer(gameId, targetId, seat, targetSeat), { confirmLabel: 'Move Player', cancelLabel: 'Cancel' });
   };
 
   // Record a player declining a Must-Move seat, apply lock/back-of-queue policy, and surface next player
@@ -325,6 +335,9 @@ export default function MustMoveManager() {
   };
 
   const groups = Array.isArray(data?.must_move_groups) ? data.must_move_groups : [];
+  const containingGroup = groups.find(group => group.all?.some(game =>
+    String(game.table_id) === router.query?.tableId || String(game.id) === router.query?.gameId));
+  const orderedGroups = containingGroup ? [containingGroup, ...groups.filter(group => group !== containingGroup)] : groups;
   const singles = Array.isArray(data?.single_games) ? data.single_games : [];
   const moveAlerts = Array.isArray(data?.move_alerts) ? data.move_alerts : [];
 
@@ -344,8 +357,8 @@ export default function MustMoveManager() {
         }} data-page-bar="">
           <h1 className="sr-only">Must-Move Games</h1>
           <p role="status" style={{ flex: 1, fontSize: 13, fontWeight: 600, color: '#BDD0E2', margin: 0 }}>
-            {data?.total_active || 0} Active Games · {groups.length} Must-Move Group{groups.length !== 1 ? 's' : ''}
-            {moveAlerts.length > 0 ? ` · ${moveAlerts.length} Move Ready` : ''}
+            {loadError ? 'Room Status Unavailable' : !data ? 'Loading Games…' : `${data.total_active || 0} Active Games · ${groups.length} Must-Move Group${groups.length !== 1 ? 's' : ''}`}
+            {!loadError && moveAlerts.length > 0 ? ` · ${moveAlerts.length} Move Ready` : ''}
           </p>
           <button
             type="button"
@@ -402,7 +415,7 @@ export default function MustMoveManager() {
           </div>
         )}
 
-        {loading ? (
+        {loadError && !loading ? null : loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '80px 0' }}>
             <Loader2 size={32} color="#1981EC" className="animate-spin" />
           </div>
@@ -438,7 +451,7 @@ export default function MustMoveManager() {
                       <button
                         type="button"
                         disabled={moveLoading === alert.must_move_game_id}
-                        onClick={() => movePlayer(alert.must_move_game_id, alert.target_game_id, null, alert.suggested_seat)}
+                        onClick={() => reviewMove(alert.must_move_game_id, alert.target_game_id, alert.seat, alert.suggested_seat, alert.to_table)}
                         style={{
                           padding: '6px 12px', borderRadius: 6, background: '#31A24C', color: '#FFFFFF',
                           border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer',
@@ -467,7 +480,7 @@ export default function MustMoveManager() {
             </div>
 
             {/* ── Must-Move Groups ── */}
-            {groups.length > 0 ? groups.map((group, gi) => {
+            {groups.length > 0 ? orderedGroups.map((group, gi) => {
               const chain = Array.isArray(group.chain) ? group.chain : (Array.isArray(group.all) ? group.all : []);
               const unlinkedGames = Array.isArray(group.unlinked) ? group.unlinked : [];
               const mainGame = group.main || chain[0] || null;
@@ -769,7 +782,7 @@ export default function MustMoveManager() {
                                 {/* Primary Move Button */}
                                 <button
                                   type="button"
-                                  onClick={() => movePlayer(game.id, targetGame.id, chosenSeatId, chosenTargetSeat)}
+                                  onClick={() => reviewMove(game.id, targetGame.id, chosenPlayer, chosenTargetSeat, targetGame.table_number)}
                                   disabled={!canMove || moveLoading === game.id}
                                   style={{
                                     width: '100%', padding: '10px 12px', borderRadius: 8, fontSize: 12, fontWeight: 800,

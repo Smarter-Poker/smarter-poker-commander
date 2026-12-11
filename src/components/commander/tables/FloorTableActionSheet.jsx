@@ -6,14 +6,15 @@
 import { useState } from 'react';
 import { useRouter } from 'next/router';
 import {
-  X, Users, Clock, Play, Square, UserCheck, Bell, ExternalLink, Loader2, ShieldAlert
+  X, Users, Clock, Play, Square, UserCheck, Bell, ExternalLink, ShieldAlert
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { finishFloorOperation, floorOperationKey } from '../../../lib/commander/floorOperationKey';
 import { breakTableThenClose } from '../../../lib/commander/breakTable';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 
-const DEFAULT_GAME_TYPES = ['NLH', 'PLO', 'PLO5', 'Mixed', 'Limit', 'Stud', 'Razz'];
-const DEFAULT_STAKES = ['$1/$2', '$1/$3', '$2/$5', '$5/$10', '$10/$20'];
+import TableToolLinks from './TableToolLinks';
+
 const CALL_REASONS = [
   { key: 'chip_fill', label: 'Chip Fill', priority: 'normal' },
   { key: 'buyin', label: 'Buy-In', priority: 'normal' },
@@ -35,8 +36,10 @@ export default function FloorTableActionSheet({
   table,
   venueId,
   dealerName,
+  dealerFeedAvailable = true,
   dealers = [],
   activeCalls = [],
+  heldSeats = [],
   elapsed = '',
   statusConfig,
   gameColors,
@@ -46,12 +49,8 @@ export default function FloorTableActionSheet({
   requestConfirm,
 }) {
   const router = useRouter();
-  const [panel, setPanel] = useState(null); // 'open_game' | 'assign_dealer' | 'floor_call' | null
+  const [panel, setPanel] = useState(null); // 'assign_dealer' | 'floor_call' | null
   const [busy, setBusy] = useState(false);
-  const [gameType, setGameType] = useState('NLH');
-  const [stakes, setStakes] = useState('$1/$3');
-  const [maxPlayers, setMaxPlayers] = useState(table?.max_seats || 9);
-
   if (!table) return null;
 
   const tNum = table.table_number ?? table.number;
@@ -66,55 +65,6 @@ export default function FloorTableActionSheet({
     ? table.commander_games.find((g) => g.status !== 'closed')
     : null;
   const activeGameId = table.active_game_id || activeGame?.id || table.current_game_id || null;
-
-  const handleOpenGame = async () => {
-    setBusy(true);
-    try {
-      const res = await commanderFetch('/api/commander/games', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          table_id: table.id,
-          game_type: gameType,
-          stakes,
-          max_players: maxPlayers,
-          status: 'waiting',
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || json.success === false) {
-        onError(extractErr(json, 'Failed To Open Game'));
-        return;
-      }
-
-      const patchRes = await commanderFetch(`/api/commander/tables/${table.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: 'in_use',
-          game_type: gameType,
-          stakes,
-          mode: 'cash',
-          table_purpose: 'cash_game',
-        }),
-      });
-      const patchJson = await patchRes.json().catch(() => ({}));
-      if (!patchRes.ok || patchJson.success === false) {
-        onError(extractErr(patchJson, 'Game Created But Failed To Update Table'));
-        return;
-      }
-
-      broadcastChange('games');
-      broadcastChange('tables');
-      onSuccess(`Opened ${gameType} ${stakes} On Table ${tNum}`);
-      onClose();
-    } catch {
-      onError('Network Error Opening Game');
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleAssignDealer = async (dealer) => {
     if (!dealer?.id) return;
@@ -186,16 +136,24 @@ export default function FloorTableActionSheet({
           onError(extractErr(json1, 'Failed To Close Game'));
           return;
         }
-      }
-      const res2 = await commanderFetch(`/api/commander/tables/${table.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'available', game_type: null, stakes: null, mode: 'inactive' }),
-      });
-      const json2 = await res2.json().catch(() => ({}));
-      if (!res2.ok || json2.success === false) {
-        onError(extractErr(json2, 'Failed To Close Table'));
-        return;
+      } else {
+        const body = {
+          table_id: table.id,
+          expected: { status: table.status, mode: table.mode ?? null, game: table.current_game_id ?? null,
+            tournament: table.tournament_id ?? null, game_type: table.game_type ?? null, stakes: table.stakes ?? null },
+        };
+        const response = await commanderFetch('/api/commander/table-assignments', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...body, request_id: floorOperationKey(venueId, 'close-from-map', body) }),
+        });
+        const json = await response.json().catch(() => ({}));
+        if (!response.ok || !json.success) {
+          if (response.status < 500) finishFloorOperation(venueId, 'close-from-map');
+          onError(extractErr(json, 'Failed To Close Table'));
+          return;
+        }
+        finishFloorOperation(venueId, 'close-from-map');
       }
       broadcastChange('games');
       broadcastChange('tables');
@@ -242,7 +200,7 @@ export default function FloorTableActionSheet({
           </h3>
           <p style={{ fontSize: 12, color: '#9FB3C8', margin: '2px 0 0' }}>
             {table.table_name && table.table_name !== `Table ${tNum}` ? `${table.table_name} · ` : ''}
-            {dealerName ? `Dealer: ${dealerName}` : 'No Dealer Assigned'}
+            {!dealerFeedAvailable ? 'Dealer Status Unavailable' : dealerName ? `Dealer: ${dealerName}` : 'No Dealer Assigned'}
           </p>
         </div>
         <button
@@ -293,33 +251,6 @@ export default function FloorTableActionSheet({
       </div>
 
       {/* Inline Sub-Panels */}
-      {panel === 'open_game' && (
-        <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12, marginBottom: 12 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', marginBottom: 8 }}>Open Game On Table {tNum}</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-            {DEFAULT_GAME_TYPES.map((gt) => (
-              <button key={gt} type="button" onClick={() => setGameType(gt)} style={pillBtn(gameType === gt)}>
-                {gt}
-              </button>
-            ))}
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-            {DEFAULT_STAKES.map((st) => (
-              <button key={st} type="button" onClick={() => setStakes(st)} style={pillBtn(stakes === st)}>
-                {st}
-              </button>
-            ))}
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" onClick={() => setPanel(null)} style={sheetBtn('#132A42', '#BDD0E2', '#2A4560', false)}>Cancel</button>
-            <button type="button" disabled={busy} onClick={handleOpenGame} style={sheetBtn('#31A24C', '#fff', '#31A24C', busy)}>
-              {busy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-              Start {gameType} {stakes}
-            </button>
-          </div>
-        </div>
-      )}
-
       {panel === 'assign_dealer' && (
         <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12, marginBottom: 12 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', marginBottom: 8 }}>Assign Dealer To Table {tNum}</div>
@@ -370,6 +301,8 @@ export default function FloorTableActionSheet({
         </div>
       )}
 
+      {heldSeats.length > 0 && <p className="mb-3 text-sm font-semibold text-[#86DAFF]">Held Seats: {heldSeats.join(', ')}</p>}
+      <TableToolLinks table={table} onMap />
       {/* Primary Action Buttons */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
         <button
@@ -393,7 +326,7 @@ export default function FloorTableActionSheet({
         {!isActive && status === 'available' && (
           <button
             type="button"
-            onClick={() => setPanel(panel === 'open_game' ? null : 'open_game')}
+            onClick={() => router.push({ pathname: '/commander/open-game', query: { tableId: table.id } })}
             style={sheetBtn('rgba(49,162,76,0.18)', '#31A24C', '#31A24C50', false)}
           >
             <Play size={15} /> Open Game
@@ -402,6 +335,7 @@ export default function FloorTableActionSheet({
 
         <button
           type="button"
+          disabled={!dealerFeedAvailable}
           onClick={() => setPanel(panel === 'assign_dealer' ? null : 'assign_dealer')}
           style={sheetBtn('#132A42', '#F2F7FF', '#2A4560', false)}
         >

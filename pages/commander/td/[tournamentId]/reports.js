@@ -5,7 +5,7 @@
  * CSV export capability with full formula-injection-safe escaping.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -19,11 +19,12 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
+import { latestEntryCorrections, priorCorrectionRequest } from '../../../../src/lib/commander/tournamentCorrectionReview';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
 
-const REPORT_ARRAYS = ['entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'w2g_candidates', 'bounty_leaderboard'];
+const REPORT_ARRAYS = ['corrections', 'entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'standings', 'w2g_candidates', 'bounty_leaderboard'];
 const REPORT_OBJECTS = ['summary', 'tournament', 'counts', 'variance', 'expected_in', 'actual_in', 'expected_out', 'actual_out', 'derivation'];
 
 /** One shape for every report tab, whatever the server sent. */
@@ -50,7 +51,9 @@ const REPORT_TABS = [
     { key: 'cashier', label: 'Cashier', icon: CreditCard },
     { key: 'bounties', label: 'Bounties', icon: Coins },
     { key: 'activity', label: 'Activity', icon: UserCheck },
+    { key: 'corrections', label: 'Corrections', icon: Receipt },
     { key: 'reconciliation', label: 'Drawer', icon: Scale },
+    { key: 'closeout', label: 'Closeout', icon: CheckCircle2 },
 ];
 
 const ACTIVITY_FILTERS = [
@@ -178,6 +181,29 @@ export function buildReportCSV(tab, reportData, tournamentId) {
         return { csv: lines.join('\n') + '\n', filename: `bounty_leaderboard_${tournamentId}.csv` };
     }
 
+    if (tab === 'closeout') {
+        const counts = reportData.counts || {};
+        const rows = [
+            ['Tournament', reportData.tournament?.name],
+            ['Status', reportData.tournament?.status],
+            ['Entries', counts.entries],
+            ['Rebuys', counts.rebuys],
+            ['Eliminations', reportData.eliminations],
+            ['Recorded Payouts', reportData.expected_out?.payouts],
+            ['Drawer Payouts', reportData.actual_out?.total],
+            [],
+            ['Entry ID', 'Finish', 'Player', 'Recorded Payout', 'Payment Recorded'],
+            ...(reportData.standings || []).map(entry => [
+                entry.entry_id, entry.finish_position, entry.player_name, entry.payout_amount,
+                entry.payout_amount > 0 ? (entry.paid ? 'Yes' : 'No') : ''
+            ]),
+            [],
+            ['Discrepancy Severity', 'Code', 'Message'],
+            ...(reportData.discrepancies || []).map(item => [item.severity, item.code, item.message])
+        ];
+        return { csv: rows.map(row => row.map(csvCell).join(',')).join('\n') + '\n', filename: `tournament_closeout_${tournamentId}.csv` };
+    }
+
     if (tab === 'reconciliation') {
         const v = reportData.variance || {};
         const rows = [
@@ -208,6 +234,14 @@ export function buildReportCSV(tab, reportData, tournamentId) {
         return { csv, filename: `cash_drawer_reconciliation_${tournamentId}.csv` };
     }
 
+    if (tab === 'corrections') {
+        const rows = [['Time', 'Actor', 'Action', 'Entry ID', 'Player', 'Changes'],
+            ...(reportData.corrections || []).map(row => [
+                row.at, row.actor, row.action, row.entry_id, row.player_name, JSON.stringify(row.changes ?? {})
+            ])];
+        return { csv: rows.map(row => row.map(csvCell).join(',')).join('\n') + '\n', filename: `tournament_corrections_${tournamentId}.csv` };
+    }
+
     const lines = [['Type', 'Player', 'Details', 'Time'].map(csvCell).join(',')];
     (reportData.activities || []).forEach(a => {
         lines.push([a.type || '', a.player_name || '', a.details || '', a.timestamp || ''].map(csvCell).join(','));
@@ -224,10 +258,15 @@ export default function TDReports() {
     const [reportData, setReportData] = useState(null);
     const [loadError, setLoadError] = useState('');
     const [busy, setBusy] = useState(false);
+    const [restoring, setRestoring] = useState(null);
+    const [confirmRestore, setConfirmRestore] = useState(null);
     const [toast, setToast] = useState(null);
     const [regQuery, setRegQuery] = useState('');
     const [activityFilter, setActivityFilter] = useState('all');
     const [activityLimit, setActivityLimit] = useState(100);
+    const latestRequest = useRef(0);
+    const activeReport = useRef({ tournamentId, tab });
+    activeReport.current = { tournamentId, tab };
 
     useEffect(() => {
         if (!toast) return;
@@ -238,14 +277,19 @@ export default function TDReports() {
     const fetchReport = useCallback(async (type, signal) => {
         if (!tournamentId) return;
         const safeOpts = signal instanceof AbortSignal ? { signal } : {};
+        const request = ++latestRequest.current;
+        const isCurrent = () => request === latestRequest.current && !safeOpts.signal?.aborted &&
+            activeReport.current.tournamentId === tournamentId && activeReport.current.tab === type;
         setLoading(true);
         try {
             const apiType = type === 'bounties' ? 'registration' : type;
-            const url = type === 'reconciliation'
-                ? `/api/commander/tournaments/${tournamentId}/reconciliation`
+            const isCloseout = type === 'closeout';
+            const url = type === 'reconciliation' || isCloseout
+                ? `/api/commander/tournaments/${tournamentId}/reconciliation${isCloseout ? '?view=closeout' : ''}`
                 : `/api/commander/tournaments/${tournamentId}/reports?type=${apiType}`;
             const res = await commanderFetch(url, safeOpts);
             const json = await readJson(res);
+            if (!isCurrent()) return;
             const payload = apiData(json);
             if (apiFailed(res, json) || Object.keys(payload).length === 0) {
                 setReportData(null);
@@ -255,13 +299,13 @@ export default function TDReports() {
                 setLoadError('');
             }
         } catch (err) {
-            if (err?.name !== 'AbortError') {
+            if (isCurrent() && err?.name !== 'AbortError') {
                 console.warn('Fetch report error:', err);
                 setReportData(null);
                 setLoadError(`Could Not Load This Report${err?.message ? `: ${err.message}` : ''}`);
             }
         } finally {
-            setLoading(false);
+            if (isCurrent()) setLoading(false);
         }
     }, [tournamentId]);
 
@@ -273,6 +317,40 @@ export default function TDReports() {
     }, [router.isReady, tournamentId, tab, fetchReport]);
 
     useTournamentRealtime(tournamentId, () => fetchReport(tab));
+
+    async function restorePrevious(row) {
+        const correction = priorCorrectionRequest(row);
+        if (!correction || restoring) return;
+        setRestoring(row.id);
+        const unconfirmed = () => setToast({
+            type: 'error',
+            text: 'Outcome Unavailable. Check The Current Ticket Or Seat Before Trying Again.'
+        });
+        try {
+            const url = `/api/commander/tournaments/${tournamentId}/entries/${row.entry_id}/${correction.endpoint}`;
+            const res = await commanderFetch(url, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(correction.fields)
+            });
+            const payload = await readJson(res);
+            if (res.ok && payload?.success === true) {
+                setToast({ type: 'success', text: 'Previous Value Restored' });
+            } else if (res.status >= 500 || res.status === 408 || (res.ok && payload?.success !== false)) {
+                unconfirmed();
+            } else {
+                setToast({ type: 'error', text: apiError(res, payload, 'Previous Value') });
+            }
+        } catch {
+            unconfirmed();
+        } finally {
+            setConfirmRestore(null);
+            if (activeReport.current.tournamentId === tournamentId && activeReport.current.tab === 'corrections') {
+                await fetchReport('corrections');
+            }
+            setRestoring(null);
+        }
+    }
 
     const printReconciliation = async () => {
         if (!tournamentId || !reportData?.variance) return;
@@ -404,6 +482,8 @@ td.num, th.num { text-align: right; }
         return list.filter(a => a.type === activityFilter);
     }, [reportData, activityFilter]);
 
+    const availableRestores = useMemo(() => latestEntryCorrections(reportData?.corrections || []), [reportData]);
+
     const backHref = tournamentId ? `/commander/td/${tournamentId}` : '/commander/tournaments';
 
     if (!router.isReady) {
@@ -423,7 +503,7 @@ td.num, th.num { text-align: right; }
                 {/* Header */}
                 <PageBar
                     title="Reports"
-                    summary="Reports For This Tournament In Five Tabs: Registration, Cashier, Bounties, Activity And Drawer. Drawer Reconciles The Money Taken Against What Should Be There. Print Or Download Any Tab As CSV."
+                    summary="Review Activity, Cash Drawer Reconciliation And Tournament Closeout."
                     className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
                     innerClassName="max-w-2xl mx-auto"
                     sticky
@@ -469,7 +549,15 @@ td.num, th.num { text-align: right; }
                         {REPORT_TABS.map(t => {
                             const Icon = t.icon;
                             return (
-                                <button key={t.key} onClick={() => setTab(t.key)}
+                                <button key={t.key} aria-pressed={tab === t.key} disabled={restoring !== null} onClick={() => {
+                                    if (tab === t.key) return;
+                                    latestRequest.current += 1;
+                                    setConfirmRestore(null);
+                                    setReportData(null);
+                                    setLoadError('');
+                                    setLoading(true);
+                                    setTab(t.key);
+                                }}
                                     className={`flex-1 min-w-[72px] min-h-[44px] py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-colors ${tab === t.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
                                         }`}>
                                     <Icon className="w-4 h-4 flex-shrink-0" />
@@ -745,6 +833,38 @@ td.num, th.num { text-align: right; }
                                 </div>
                             )}
 
+                            {tab === 'corrections' && reportData && (
+                                <section aria-label="Recent Tournament Corrections" className="space-y-3">
+                                    {reportData.corrections.length === 0 && <p>No Corrections Recorded.</p>}
+                                    {reportData.corrections.map(row => (
+                                        <article key={row.id} className="space-y-2 rounded-xl border border-[#445E77] p-3">
+                                            <header className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                                                <h2 className="font-semibold capitalize">{row.action.replaceAll('_', ' ')}{row.player_name ? ` · ${row.player_name}` : ''}</h2>
+                                                <time dateTime={row.at} className="text-[#BDD0E2]">{new Date(row.at).toLocaleString()}</time>
+                                            </header>
+                                            <p className="break-words text-sm text-[#BDD0E2]">By {row.actor}</p>
+                                            <dl className="space-y-1 text-sm">
+                                                {Object.entries(row.changes || {}).filter(([, change]) => change && change.old !== change.new).map(([field, change]) => (
+                                                    <div key={field} className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
+                                                        <dt className="capitalize text-[#BDD0E2]">{field.replaceAll('_', ' ')}</dt>
+                                                        <dd className="break-words">{String(change.old ?? 'Unrecorded')} → {String(change.new ?? 'Unrecorded')}</dd>
+                                                    </div>
+                                                ))}
+                                            </dl>
+                                            {reportData.can_correct && availableRestores.has(row.id) && priorCorrectionRequest(row) && (
+                                                confirmRestore === row.id
+                                                    ? <div className="flex flex-wrap gap-2">
+                                                        <button className="min-h-11 rounded-lg bg-[#0C55C0] px-3" disabled={!!restoring} onClick={() => restorePrevious(row)}>Confirm Restore</button>
+                                                        <button className="min-h-11 px-3" disabled={!!restoring} onClick={() => setConfirmRestore(null)}>Cancel</button>
+                                                    </div>
+                                                    : <button className="min-h-11 underline" disabled={!!restoring} onClick={() => setConfirmRestore(row.id)}>Restore Previous Value</button>
+                                            )}
+                                        </article>
+                                    ))}
+                                </section>
+                            )}
+                            {tab === 'closeout' && reportData && <CloseoutSection data={reportData} />}
+
                             {/* Cash Drawer Reconciliation */}
                             {tab === 'reconciliation' && reportData && (
                                 <ReconciliationSection
@@ -814,6 +934,62 @@ function VarianceRow({ label, expected, actual }) {
                 {balanced ? '--' : formatSigned(diff)}
             </span>
         </div>
+    );
+}
+
+function CloseoutSection({ data }) {
+    const counts = data.counts || {};
+    return (
+        <section aria-label="Tournament Closeout" className="space-y-4">
+            <header>
+                <h2 className="text-lg font-semibold">{data.tournament?.name || 'Tournament Closeout'}</h2>
+                <p className="text-sm text-[#BDD0E2]">Event Status {data.tournament?.status || 'unknown'}</p>
+            </header>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <SummaryCard label="Entries" value={counts.entries ?? 0} />
+                <SummaryCard label="Rebuys" value={counts.rebuys ?? 0} />
+                <SummaryCard label="Eliminations" value={data.eliminations ?? 0} />
+                <SummaryCard label="Recorded Payouts" value={formatMoney(data.expected_out?.payouts)} />
+                <SummaryCard label="Drawer Payouts" value={formatMoney(data.actual_out?.total)} />
+            </div>
+            <div className="space-y-2">
+                <h3 className="font-semibold">Discrepancies For Review</h3>
+                {data.discrepancies.length ? (
+                    <ul className="space-y-2">
+                        {data.discrepancies.map((item, index) => (
+                            <li key={`${item.code}-${index}`} className="rounded-lg border border-[#445E77] p-3 text-sm">
+                                {item.message}
+                            </li>
+                        ))}
+                    </ul>
+                ) : <p className="text-sm text-[#BDD0E2]">No Discrepancies Reported.</p>}
+            </div>
+            <div className="space-y-2">
+                <h3 className="font-semibold">Recorded Standings</h3>
+                {data.standings.length ? (
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-sm">
+                            <thead><tr>
+                                <th scope="col" className="p-2">Finish</th>
+                                <th scope="col" className="p-2">Player</th>
+                                <th scope="col" className="p-2">Payout</th>
+                                <th scope="col" className="p-2">Payment</th>
+                            </tr></thead>
+                            <tbody>
+                                {data.standings.map(entry => (
+                                    <tr key={entry.entry_id} className="border-t border-[#445E77]">
+                                        <td className="p-2">{entry.finish_position ? ordinal(entry.finish_position) : 'Unrecorded'}</td>
+                                        <td className="p-2 break-words">{entry.player_name}</td>
+                                        <td className="p-2">{formatMoney(entry.payout_amount)}</td>
+                                        <td className="p-2">{entry.payout_amount > 0 ? (entry.paid ? 'Recorded' : 'Pending') : 'None Due'}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : <p className="text-sm text-[#BDD0E2]">No Finishes Or Payouts Recorded.</p>}
+            </div>
+        </section>
     );
 }
 

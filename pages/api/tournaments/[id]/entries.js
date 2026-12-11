@@ -17,7 +17,7 @@ import { seatConflictResponse, isUniqueViolation, conflictError } from '../../..
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
-import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
+import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { isPreStart, refundTournamentMoney, findTournamentRefundRows } from '../../../../src/lib/commander/tournamentRefunds';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../src/lib/commander/dualCustody';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
@@ -25,18 +25,6 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 
-
-// Display play-level number (1-indexed, skipping interleaved is_break rows)
-function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
-  const rows = parseBlindStructure(blindStructure);
-  const idx = Number(currentLevelIdx) || 0;
-  if (rows.length === 0) return idx + 1;
-  let playLevel = 0;
-  for (let i = 0; i <= idx && i < rows.length; i++) {
-    if (!rows[i]?.is_break) playLevel += 1;
-  }
-  return playLevel;
-}
 
 // 2026-12-10 route audit (CMD-B). Staff who cancel a registration before the
 // start also void the player's buy-in in the cage ledger (the refund below).

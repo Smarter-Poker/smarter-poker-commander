@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 110,
+  "tableCount": 111,
   "tables": {
     "commander_activity_log": {
       "actor_id": "string | null",
@@ -421,6 +421,14 @@
       "responded_by": "string | null",
       "status": "string | null",
       "table_number": "number",
+      "venue_id": "number"
+    },
+    "commander_floor_operation_receipts": {
+      "created_at": "string",
+      "intent": "Json",
+      "operation": "string",
+      "request_id": "string",
+      "result": "Json | null",
       "venue_id": "number"
     },
     "commander_freeroll_attendance": {
@@ -2472,6 +2480,38 @@
         "p_ended_by"
       ]
     },
+    "commander_floor_allocate": {
+      "params": [
+        "p_allocation",
+        "p_key",
+        "p_venue"
+      ],
+      "sourceMigration": "20261211000100_commander_floor_operations.sql"
+    },
+    "commander_floor_move": {
+      "params": [
+        "p_key",
+        "p_move",
+        "p_venue"
+      ],
+      "sourceMigration": "20261211000100_commander_floor_operations.sql"
+    },
+    "commander_floor_open": {
+      "params": [
+        "p_game",
+        "p_key",
+        "p_venue"
+      ],
+      "sourceMigration": "20261211000100_commander_floor_operations.sql"
+    },
+    "commander_floor_push": {
+      "params": [
+        "p_key",
+        "p_plan",
+        "p_venue"
+      ],
+      "sourceMigration": "20261211000100_commander_floor_operations.sql"
+    },
     "commander_freeroll_mark_attendance": {
       "params": [
         "p_action",
@@ -2480,6 +2520,36 @@
         "p_venue_id"
       ],
       "sourceMigration": "20261210235510_commander_freeroll_attendance.sql"
+    },
+    "commander_clear_owned_cash_table": {
+      "params": [
+        "p_venue_id",
+        "p_table_id",
+        "p_game_id",
+        "p_closed_at"
+      ],
+      "sourceMigration": "20261211023500_commander_commit_day2_seating.sql"
+    },
+    "commander_commit_day2_seating": {
+      "params": [
+        "p_tournament_id",
+        "p_venue_id",
+        "p_expected_status",
+        "p_source_ids",
+        "p_source_entries",
+        "p_entries",
+        "p_updates",
+        "p_actor_id"
+      ],
+      "sourceMigration": "20261211023500_commander_commit_day2_seating.sql"
+    },
+    "commander_merge_day2_stacks": {
+      "params": [
+        "p_tournament_id",
+        "p_updates",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261211012500_commander_merge_day2_stacks.sql"
     },
     "commander_purchase_card_time": {
       "params": [
@@ -2493,6 +2563,18 @@
         "p_operation",
         "p_day"
       ]
+    },
+    "commander_record_clock_correction": {
+      "params": [
+        "p_tournament_id",
+        "p_clock_state",
+        "p_updates",
+        "p_expected",
+        "p_actor_id",
+        "p_actor_name",
+        "p_action"
+      ],
+      "sourceMigration": "20261211013000_commander_record_clock_correction.sql"
     },
     "commander_seat_waitlist_atomic": {
       "params": [
@@ -2618,7 +2700,11 @@
       "sourceMigration": "20261211002000_commander_test_batch_retirement.sql"
     },
     "fn_commander_open_day": {
-      "params": ["p_venue_id", "p_opening_record", "p_updated_by"],
+      "params": [
+        "p_venue_id",
+        "p_opening_record",
+        "p_updated_by"
+      ],
       "sourceMigration": "20261210155200_commander_open_day_uses_atomic_desk_owner.sql"
     },
     "fn_commander_record_tournament_payouts": {
@@ -2767,5 +2853,5 @@
       ]
     }
   },
-  "rpcCount": 49
+  "rpcCount": 57
 }

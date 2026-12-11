@@ -1,0 +1,26 @@
+// Run against the disposable DB after floor-operations-schema.sql, migration and proof.sql.
+import { execFile } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+const exec = promisify(execFile);
+const sql = async query => (await exec('psql',['-XAtq','-v','ON_ERROR_STOP=1','-c',query])).stdout.trim();
+assert.match(process.env.PGDATABASE || '', /^floorops[0-9]*$/, 'Use the disposable floorops fixture database');
+const table = randomUUID();
+const intent = JSON.stringify({ table_id: table, game_type:'plo8', stakes:'5/10', max_players:6 });
+await sql(`insert into commander_tables(id,venue_id,table_number) values('${table}',7,91)`);
+const open = key => sql(`select commander_floor_open(7,'${key}','${intent}')`);
+const shared = randomUUID();
+const opens = await Promise.all([open(shared),open(shared)]);
+assert.deepEqual(opens[0],opens[1]);
+await assert.rejects(open(randomUUID()), /already in use/);
+const count = await sql(`select count(*) from commander_games where table_id='${table}'`);
+assert.equal(count,'1');
+const id = randomUUID();
+await sql(`insert into commander_dealers(id,venue_id,name,is_active,current_status) values('${id}',7,'Relief',true,'available')`);
+const plan = JSON.stringify({ slots:[{table_id:table,dealer_id:null,rotation_id:null}],incoming_id:id,all_tables:false });
+const push = key => sql(`select commander_floor_push(7,'${key}','${plan}')`);
+const attempts = await Promise.allSettled([push(randomUUID()),push(randomUUID())]);
+assert.deepEqual(attempts.map(a=>a.status).sort(),['fulfilled','rejected']);
+assert.equal(await sql(`select count(*) from commander_dealer_rotations where dealer_id='${id}' and ended_at is null`),'1');
+console.log('Concurrent duplicate opens converge on one receipt. Concurrent independent dealer pushes leave one open rotation.');
