@@ -622,7 +622,7 @@ export default function LeaderboardBuilder() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] p-4 sm:p-5">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans p-4 sm:p-5">
         {/* Toast */}
         {toast && (
           <div className={`fixed top-20 right-5 z-50 px-5 py-3 rounded-xl font-semibold text-sm shadow-2xl border ${

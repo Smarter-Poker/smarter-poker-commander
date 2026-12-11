@@ -492,7 +492,7 @@ export default function OpenGame() {
         description="Open A New Cash Game From Your Venue Catalog And Call Waiting Players."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Open Cash Game"
           summary="Launch A New Cash Table From Your Venue Game Catalog, Link As Must-Move When Opening A Second Table, And Call Top Interest-List Players In One Tap."

@@ -471,7 +471,7 @@ export default function MemberImport() {
             <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
           </div>
         ) : (
-          <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+          <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
             {/* Header */}
             <PageBar
               title="Import Members"

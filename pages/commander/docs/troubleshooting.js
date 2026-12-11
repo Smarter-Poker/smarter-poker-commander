@@ -353,7 +353,7 @@ export default function TroubleshootingPage() {
         noindex={true}
       />
 
-      <div className="cmd-page min-h-screen font-['Inter']">
+      <div className="cmd-page min-h-screen font-sans">
         <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
           {/* P1 #1: Inline Quick Self-Check Diagnostics Bar */}
           <div className="cmd-panel p-4 flex flex-col gap-3">

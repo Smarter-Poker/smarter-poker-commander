@@ -896,7 +896,7 @@ export default function TDControlCenter() {
         noindex={true}
       />
 
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-20 font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-20 font-sans">
 
         {/* ===== TOURNAMENT HEADER ===== */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5" data-page-bar="">

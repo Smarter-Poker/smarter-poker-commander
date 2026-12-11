@@ -297,7 +297,7 @@ export default function CommanderLanding() {
         jsonLd={COMMANDER_JSON_LD}
       />
 
-      <div className="min-h-screen bg-[#040D18] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] font-sans">
         {/* Sticky Navigation (does not overlap StandaloneGlobalHeader) */}
         <nav className="sticky top-0 bg-[#0F1D32]/90 backdrop-blur-md z-30 border-b border-[#445E77]">
           <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
