@@ -433,3 +433,7 @@ async function handlePost(req, res, staff) {
 export function isTableChangeRequest(entry) {
   return /\[TC:/i.test(String(entry?.notes || ''));
 }
+
+// The combined Needs Attention read (pages/api/floor/attention.js) reuses this
+// read after its own staff check, so both answers come from one place.
+export { handleGet as readMustMoveStatusForStaff };

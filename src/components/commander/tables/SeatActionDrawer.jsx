@@ -756,6 +756,7 @@ export default function SeatActionDrawer({
             {!confirmUnseatInline ? (
               <button
                 type="button"
+                data-focus="end-session"
                 disabled={busy}
                 onClick={handleUnseatClick}
                 style={actionBtn('rgba(239,68,68,0.14)', '#EF4444', '#EF444450', busy)}

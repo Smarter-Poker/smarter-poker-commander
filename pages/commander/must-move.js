@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { useFocusParam } from '../../src/lib/commander/useFocusParam';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -342,6 +343,8 @@ export default function MustMoveManager() {
   const orderedGroups = containingGroup ? [containingGroup, ...groups.filter(group => group !== containingGroup)] : groups;
   const singles = Array.isArray(data?.single_games) ? data.single_games : [];
   const moveAlerts = Array.isArray(data?.move_alerts) ? data.move_alerts : [];
+  // ?focus=move-<game id> lands on that move's review button (Needs Attention).
+  useFocusParam();
 
   return (
     <CommanderLayout title="Must-Move Games" backHref="/commander/dashboard?card=floor">
@@ -452,6 +455,7 @@ export default function MustMoveManager() {
                       </span>
                       <button
                         type="button"
+                        data-focus={`move-${alert.must_move_game_id}`}
                         disabled={moveLoading === alert.must_move_game_id}
                         onClick={() => reviewMove(alert.must_move_game_id, alert.target_game_id, alert.seat, alert.suggested_seat, alert.to_table)}
                         style={{
