@@ -1,14 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { ChevronRight, Lock, X } from 'lucide-react';
+import FloorAttention from '../floor/FloorAttention';
 import styles from './DashboardToolsDialog.module.css';
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 
-export default function DashboardToolsDialog({ card, onClose, onSelect, isLocked, badges }) {
+export default function DashboardToolsDialog({ card, staff, tier, onClose, onSelect, isLocked, badges }) {
   const dialogRef = useRef(null);
   const containTab = (event) => {
     if (event.key !== 'Tab') return;
-    const controls = [...dialogRef.current.querySelectorAll('button:not([disabled])')].filter(control => control.getClientRects().length);
+    const controls = [...dialogRef.current.querySelectorAll('button:not([disabled]), a[href], summary')].filter(control => control.getClientRects().length);
     const first = controls[0];
     const last = controls[controls.length - 1];
     if (event.shiftKey && document.activeElement === first) {
@@ -47,6 +48,7 @@ export default function DashboardToolsDialog({ card, onClose, onSelect, isLocked
           </div>
         </header>
         <div className={styles.body} data-cobalt-tools-scroll="">
+          {card.id === 'floor' && <FloorAttention staff={staff} tier={tier} />}
           <div className={styles.sectionHeading}>
             <h3>Choose A Tool</h3>
             <span>{card.features.length} {card.features.length === 1 ? 'Tool' : 'Tools'}</span>

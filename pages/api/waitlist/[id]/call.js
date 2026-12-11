@@ -160,6 +160,7 @@ export default async function handler(req, res) {
 
       if (deadlineElapsed(entry)) return waitlistChanged(res);
 
+      if (req.body?.expected_status === 'waiting' && entry.status !== 'waiting') return waitlistChanged(res);
       const isRecall = entry.status === 'called';
       const nextCallCount = (entry.call_count || 0) + 1;
       const now = nextCallTimestamp(entry);
@@ -185,191 +186,12 @@ export default async function handler(req, res) {
         });
       }
 
-      // Lookup venue call timeout setting (non-blocking)
-      let timeoutMinutes = 5;
-      try {
-        const { data: venueSettings, error: settingsErr } = await getSupabase()
-          .from('commander_venue_settings')
-          .select('call_timeout_minutes')
-          .eq('venue_id', entry.venue_id)
-          .maybeSingle();
-        if (settingsErr) {
-          console.warn('Waitlist call timeout lookup warning:', settingsErr?.message || settingsErr);
-        } else if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
-          timeoutMinutes = Number(venueSettings.call_timeout_minutes);
-        }
-      } catch { /* fallback to default */ }
-
-      timeoutMinutes = callWindowMinutes(updatedEntry, timeoutMinutes);
-
-      // Settings: SMS on/off, cooldown and template; push on/off (D-8).
-      // entry is the row as it was BEFORE this call, so last_called_at is the
-      // previous call and drives the cooldown.
-      const plan = planSeatCallNotifications({
-        settings: await loadVenueSettings(entry.venue_id, getSupabase()),
-        entry,
-        venueName: entry.poker_venues?.name || 'The Venue',
-        timeoutMinutes,
-        requestSms: notify_sms !== false,
-        requestPush: notify_push !== false,
+      const data = await deliverClaimedSeatCall({
+        entry, updatedEntry, staff, req, notify_sms, notify_push, message, resolvedTableNumber, now, nextCallCount, isRecall, id,
       });
-
-      // Send notifications (honoring table_number when calling from Open Cash Game or Desk)
-      const notifications = [];
-      let smsStatus = entry.player_phone ? 'unknown' : 'no_phone';
-      const tablePhrase = resolvedTableNumber !== null ? ` At Table ${resolvedTableNumber}` : '';
-      const notificationMessage = message ||
-        `${isRecall ? 'Reminder: ' : ''}Your Seat Is Ready${tablePhrase} At ${entry.poker_venues?.name || 'The Venue'} For ${entry.stakes} ${(entry.game_type || '').toUpperCase()}. Please Check In Within ${timeoutMinutes} Minutes.`;
-      const smsMessage = message || `${isRecall ? 'Reminder: ' : ''}${plan.smsBody}${tablePhrase ? ` (${tablePhrase.trim()})` : ''}`;
-
-      if (entry.player_id || entry.player_phone) {
-        const notificationData = {
-          venue_id: entry.venue_id,
-          player_id: entry.player_id || null,
-          notification_type: 'called_for_seat',
-          title: isRecall ? 'Seat Reminder' : 'Seat Available',
-          message: notificationMessage,
-          status: 'pending',
-          metadata: {
-            waitlist_id: entry.id,
-            game_type: entry.game_type,
-            stakes: entry.stakes,
-            call_count: nextCallCount,
-            is_recall: isRecall,
-            ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})
-          }
-        };
-
-        smsStatus = await recordSeatSms(getSupabase(), updatedEntry, {
-          message: smsMessage, enabled: plan.sendSms && entry.poker_venues?.auto_text_enabled !== false, custom: Boolean(message)
-        });
-        if (smsStatus === 'sent') notifications.push({ channel: 'sms' });
-
-        // Push notification via OneSignal
-        if (plan.sendPush && entry.player_id) {
-          const { data: pushNotification, error: pushError } = await getSupabase()
-            .from('commander_notifications')
-            .insert({
-              ...notificationData,
-              channel: 'push'
-            })
-            .select()
-            .maybeSingle();
-
-          if (!pushError && pushNotification) {
-
-
-            const pushResult = await sendOneSignalPush(
-              entry.player_id,
-              isRecall ? 'Seat Reminder' : 'Seat Available',
-              notificationMessage,
-              {
-                type: 'seat_ready',
-                waitlist_id: entry.id,
-                venue_id: entry.venue_id,
-                game_type: entry.game_type,
-                stakes: entry.stakes,
-                call_count: nextCallCount,
-                ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})
-              }
-            );
-
-            if (pushResult.success) notifications.push(pushNotification);
-            const { error: pushUpdErr } = await getSupabase()
-              .from('commander_notifications')
-              .update({
-                status: pushResult.success ? 'sent' : 'failed',
-                sent_at: pushResult.success ? new Date().toISOString() : null,
-                metadata: {
-                  ...pushNotification.metadata,
-                  onesignal_id: pushResult.id,
-                  error: pushResult.error
-                }
-              })
-              .eq('id', pushNotification.id);
-            if (pushUpdErr) console.warn('Push notification status update warning:', pushUpdErr?.message || pushUpdErr);
-          }
-        }
-
-        // In-app notification
-        if (entry.player_id) {
-          const { data: inAppNotification, error: inAppErr } = await getSupabase()
-            .from('commander_notifications')
-            .insert({
-              ...notificationData,
-              channel: 'in_app',
-              status: 'sent'
-            })
-            .select()
-            .maybeSingle();
-
-          if (inAppErr) {
-            console.warn('In-app notification insert warning:', inAppErr?.message || inAppErr);
-          } else if (inAppNotification) {
-            notifications.push(inAppNotification);
-          }
-        }
-      }
-
-      // Native WebPush delivery (non-blocking — reaches walk-in SMS waitlist status subscribers too)
-      let webPushSent = 0;
-      if (plan.sendPush) {
-        try {
-          const wpRes = await sendWebPushToPlayer(getSupabase(), {
-            venueId: entry.venue_id,
-            playerId: entry.player_id || null,
-            waitlistEntryId: entry.id,
-            payload: {
-              title: isRecall ? 'Seat Reminder' : 'Seat Available',
-              body: notificationMessage,
-              tag: `waitlist-call-${entry.id}`,
-              requireInteraction: true,
-              data: {
-                url: `/commander/waitlist/status/${entry.id}?k=${signWaitlistSelfToken(entry.id)}`,
-                type: 'seat_ready',
-                waitlist_id: entry.id,
-                venue_id: entry.venue_id,
-              },
-            },
-          });
-          webPushSent = wpRes?.sent || 0;
-        } catch (wpErr) {
-          console.warn('[waitlist/[id]/call] webpush warning:', wpErr?.message || wpErr);
-        }
-      }
-
-      // Audit log
-      try {
-        await logAction(AuditActions.WAITLIST_CALL, {
-          venueId: staff.venue_id,
-          staffId: staff.id,
-          targetId: id,
-          targetType: 'commander_waitlist',
-          targetName: entry.player_name || 'Player',
-          metadata: {
-            called_at: now,
-            call_count: nextCallCount,
-            is_recall: isRecall,
-            ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})
-          },
-          req
-        });
-      } catch { /* audit non-blocking */ }
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          entry: updatedEntry,
-          call_delivery: { sms_status: smsStatus },
-          is_recall: isRecall,
-          call_count: nextCallCount,
-          timeout_minutes: timeoutMinutes,
-          ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {}),
-          notifications_sent: notifications.length + webPushSent,
-          web_push_sent: webPushSent
-        }
-      });
+      return res.status(200).json({ success: true, data });
     } catch (error) {
+      try { reportApiError(error, req); } catch (loggingError) { console.warn('Waitlist Call Reporting Failed:', loggingError?.message); }
       console.warn('Commander waitlist call API error:', error);
       return res.status(500).json({
         success: false,
@@ -382,4 +204,190 @@ export default async function handler(req, res) {
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' } });
   }
+}
+
+// Both the desk and an interest launch notify only after their seat-call claim commits.
+export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, notify_sms = true, notify_push = true,
+  message = '', resolvedTableNumber, now, nextCallCount, isRecall = false, id }) {
+  // Lookup venue call timeout setting (non-blocking)
+  let timeoutMinutes = 5;
+  try {
+    const { data: venueSettings, error: settingsErr } = await getSupabase()
+      .from('commander_venue_settings')
+      .select('call_timeout_minutes')
+      .eq('venue_id', entry.venue_id)
+      .maybeSingle();
+    if (settingsErr) {
+      console.warn('Waitlist call timeout lookup warning:', settingsErr?.message || settingsErr);
+    } else if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
+      timeoutMinutes = Number(venueSettings.call_timeout_minutes);
+    }
+  } catch { /* fallback to default */ }
+
+  timeoutMinutes = callWindowMinutes(updatedEntry, timeoutMinutes);
+
+  // Settings: SMS on/off, cooldown and template; push on/off (D-8).
+  // entry is the row as it was BEFORE this call, so last_called_at is the
+  // previous call and drives the cooldown.
+  const plan = planSeatCallNotifications({
+    settings: await loadVenueSettings(entry.venue_id, getSupabase()),
+    entry,
+    venueName: entry.poker_venues?.name || 'The Venue',
+    timeoutMinutes,
+    requestSms: notify_sms !== false,
+    requestPush: notify_push !== false,
+  });
+
+  // Send notifications (honoring table_number when calling from Open Cash Game or Desk)
+  const notifications = [];
+  let smsStatus = entry.player_phone ? 'unknown' : 'no_phone';
+  const tablePhrase = resolvedTableNumber !== null ? ` At Table ${resolvedTableNumber}` : '';
+  const notificationMessage = message ||
+    `${isRecall ? 'Reminder: ' : ''}Your Seat Is Ready${tablePhrase} At ${entry.poker_venues?.name || 'The Venue'} For ${entry.stakes} ${(entry.game_type || '').toUpperCase()}. Please Check In Within ${timeoutMinutes} Minutes.`;
+  const smsMessage = message || `${isRecall ? 'Reminder: ' : ''}${plan.smsBody}${tablePhrase ? ` (${tablePhrase.trim()})` : ''}`;
+
+  if (entry.player_id || entry.player_phone) {
+    const notificationData = {
+      venue_id: entry.venue_id,
+      player_id: entry.player_id || null,
+      notification_type: 'called_for_seat',
+      title: isRecall ? 'Seat Reminder' : 'Seat Available',
+      message: notificationMessage,
+      status: 'pending',
+      metadata: {
+        waitlist_id: entry.id,
+        game_type: entry.game_type,
+        stakes: entry.stakes,
+        call_count: nextCallCount,
+        is_recall: isRecall,
+        ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})
+      }
+    };
+
+    smsStatus = await recordSeatSms(getSupabase(), updatedEntry, {
+      message: smsMessage, enabled: plan.sendSms && entry.poker_venues?.auto_text_enabled !== false, custom: Boolean(message)
+    });
+    if (smsStatus === 'sent') notifications.push({ channel: 'sms' });
+
+    // Push notification via OneSignal
+    if (plan.sendPush && entry.player_id) {
+      const { data: pushNotification, error: pushError } = await getSupabase()
+        .from('commander_notifications')
+        .insert({
+          ...notificationData,
+          channel: 'push'
+        })
+        .select()
+        .maybeSingle();
+
+      if (!pushError && pushNotification) {
+
+
+        const pushResult = await sendOneSignalPush(
+          entry.player_id,
+          isRecall ? 'Seat Reminder' : 'Seat Available',
+          notificationMessage,
+          {
+            type: 'seat_ready',
+            waitlist_id: entry.id,
+            venue_id: entry.venue_id,
+            game_type: entry.game_type,
+            stakes: entry.stakes,
+            call_count: nextCallCount,
+            ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})
+          }
+        );
+
+        if (pushResult.success) notifications.push(pushNotification);
+        const { error: pushUpdErr } = await getSupabase()
+          .from('commander_notifications')
+          .update({
+            status: pushResult.success ? 'sent' : 'failed',
+            sent_at: pushResult.success ? new Date().toISOString() : null,
+            metadata: {
+              ...pushNotification.metadata,
+              onesignal_id: pushResult.id,
+              error: pushResult.error
+            }
+          })
+          .eq('id', pushNotification.id);
+        if (pushUpdErr) console.warn('Push notification status update warning:', pushUpdErr?.message || pushUpdErr);
+      }
+    }
+
+    // In-app notification
+    if (entry.player_id) {
+      const { data: inAppNotification, error: inAppErr } = await getSupabase()
+        .from('commander_notifications')
+        .insert({
+          ...notificationData,
+          channel: 'in_app',
+          status: 'sent'
+        })
+        .select()
+        .maybeSingle();
+
+      if (inAppErr) {
+        console.warn('In-app notification insert warning:', inAppErr?.message || inAppErr);
+      } else if (inAppNotification) {
+        notifications.push(inAppNotification);
+      }
+    }
+  }
+
+  // Native WebPush delivery (non-blocking — reaches walk-in SMS waitlist status subscribers too)
+  let webPushSent = 0;
+  if (plan.sendPush) {
+    try {
+      const wpRes = await sendWebPushToPlayer(getSupabase(), {
+        venueId: entry.venue_id,
+        playerId: entry.player_id || null,
+        waitlistEntryId: entry.id,
+        payload: {
+          title: isRecall ? 'Seat Reminder' : 'Seat Available',
+          body: notificationMessage,
+          tag: `waitlist-call-${entry.id}`,
+          requireInteraction: true,
+          data: {
+            url: `/commander/waitlist/status/${entry.id}?k=${signWaitlistSelfToken(entry.id)}`,
+            type: 'seat_ready',
+            waitlist_id: entry.id,
+            venue_id: entry.venue_id,
+          },
+        },
+      });
+      webPushSent = wpRes?.sent || 0;
+    } catch (wpErr) {
+      console.warn('[waitlist/[id]/call] webpush warning:', wpErr?.message || wpErr);
+    }
+  }
+
+  // Audit log
+  try {
+    await logAction(AuditActions.WAITLIST_CALL, {
+      venueId: staff.venue_id,
+      staffId: staff.id,
+      targetId: id,
+      targetType: 'commander_waitlist',
+      targetName: entry.player_name || 'Player',
+      metadata: {
+        called_at: now,
+        call_count: nextCallCount,
+        is_recall: isRecall,
+        ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})
+      },
+      req
+    });
+  } catch { /* audit non-blocking */ }
+
+  return {
+      entry: updatedEntry,
+      call_delivery: { sms_status: smsStatus },
+      is_recall: isRecall,
+      call_count: nextCallCount,
+      timeout_minutes: timeoutMinutes,
+      ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {}),
+      notifications_sent: notifications.length + webPushSent,
+      web_push_sent: webPushSent
+  };
 }

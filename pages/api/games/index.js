@@ -9,7 +9,7 @@ import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { floorTransaction } from '../../../src/lib/commander/floorOperationServer';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -133,189 +133,14 @@ export default async function handler(req, res) {
         });
       }
 
-      // Verify parent_game_id belongs to this venue when must-move linking is requested
-      let resolvedParentGameId = null;
-      if (is_must_move && parent_game_id) {
-        const { data: parentGame, error: parentGameErr } = await getSupabase()
-          .from('commander_games')
-          .select('id, venue_id, status')
-          .eq('id', parent_game_id)
-          .eq('venue_id', effectiveVenueId)
-          .maybeSingle();
-        if (parentGameErr) throw parentGameErr;
-
-        if (!parentGame) {
-          return res.status(404).json({
-            success: false,
-            error: { code: 'PARENT_GAME_NOT_FOUND', message: 'Parent Main Game Not Found For Must-Move Link' },
-          });
-        }
-        resolvedParentGameId = parentGame.id;
-      }
-
-      // If table_id provided, verify table belongs to venue, is not assigned to a tournament, and is available
-      let priorTableState = null;
-      if (table_id) {
-        const { data: table, error: tableError } = await getSupabase()
-          .from('commander_tables')
-          .select('id, venue_id, status, mode, table_purpose, tournament_id, game_type, stakes, current_game_id')
-          .eq('id', table_id)
-          .eq('venue_id', effectiveVenueId)
-          .maybeSingle();
-
-        if (tableError || !table) {
-          return res.status(404).json({
-            success: false,
-            error: { code: 'NOT_FOUND', message: 'Table Not Found' },
-          });
-        }
-
-        if (table.mode === 'tournament' || table.table_purpose === 'tournament' || table.tournament_id) {
-          return res.status(409).json({
-            success: false,
-            error: { code: 'TABLE_TOURNAMENT_CONFLICT', message: 'Table Is Currently Assigned To A Tournament' },
-          });
-        }
-
-        if (table.status && table.status !== 'available') {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Table Is Not Available' },
-          });
-        }
-
-        priorTableState = {
-          status: table.status || 'available',
-          current_game_id: table.current_game_id || null,
-          mode: table.mode || 'inactive',
-          table_purpose: table.table_purpose || null,
-          game_type: table.game_type || null,
-          stakes: table.stakes || null,
-        };
-      }
-
-      // 1. Create the game record first (never flip table to in_use before game succeeds)
-      const { data: game, error: gameError } = await getSupabase()
-        .from('commander_games')
-        .insert({
-          venue_id: effectiveVenueId,
-          table_id: table_id || null,
-          game_type: normalizedGameType,
-          stakes: trimmedStakes,
-          min_buyin: min_buyin || null,
-          max_buyin: max_buyin || null,
-          max_players: safeMaxPlayers,
-          is_must_move: Boolean(is_must_move && resolvedParentGameId),
-          parent_game_id: resolvedParentGameId,
-          settings,
-          status: 'waiting',
-          current_players: 0,
-        })
-        .select()
-        .maybeSingle();
-
-      if (gameError || !game) {
-        console.warn('Commander game create error:', gameError);
-        // Ensure table stays rolled back to available if anything ever pre-marked it
-        if (table_id && priorTableState) {
-          try {
-            noteWrite(await getSupabase()
-              .from('commander_tables')
-              .update(priorTableState)
-              .eq('id', table_id)
-              .eq('venue_id', effectiveVenueId), 'games/index:commander_tables.update');
-          } catch (rbErr) {
-            console.warn('Commander table rollback error:', rbErr?.message || rbErr);
-          }
-        }
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Create Game' },
-        });
-      }
-
-      // 2. Claim table atomically with optimistic status='available' predicate to prevent TOCTOU double-booking
-      if (table_id) {
-        const { data: claimedTable, error: tableUpdateErr } = await getSupabase()
-          .from('commander_tables')
-          .update({
-            status: 'in_use',
-            current_game_id: game.id,
-            mode: 'cash',
-            table_purpose: 'cash_game',
-            game_type: normalizedGameType,
-            stakes: trimmedStakes,
-          })
-          .eq('id', table_id)
-          .eq('venue_id', effectiveVenueId)
-          .eq('status', 'available')
-          .select('id')
-          .maybeSingle();
-
-        if (tableUpdateErr || !claimedTable) {
-          console.warn('Commander table claim failed, rolling back game:', tableUpdateErr || 'table already claimed');
-          try {
-            const { error: rbGameErr } = await getSupabase()
-              .from('commander_games')
-              .update({ status: 'closed', closed_at: new Date().toISOString() })
-              .eq('id', game.id)
-              .eq('venue_id', effectiveVenueId);
-            if (rbGameErr) console.warn('Commander game rollback error:', rbGameErr?.message || rbGameErr);
-          } catch (rbErr) {
-            console.warn('Commander game rollback error:', rbErr?.message || rbErr);
-          }
-          if (!tableUpdateErr && !claimedTable) {
-            return res.status(409).json({
-              success: false,
-              error: { code: 'TABLE_ALREADY_IN_USE', message: 'Table Was Just Opened By Another Device. Refresh And Pick Another Table.' },
-            });
-          }
-          return res.status(500).json({
-            success: false,
-            error: { code: 'DATABASE_ERROR', message: 'Failed To Assign Table To New Game' },
-          });
-        }
-      }
-
-      // 3. Initialize empty seats; roll back table + game if seat initialization fails
-      const seats = [];
-      for (let i = 1; i <= safeMaxPlayers; i++) {
-        seats.push({
-          game_id: game.id,
-          seat_number: i,
-          status: 'empty',
-        });
-      }
-
-      const { error: seatsErr } = await getSupabase().from('commander_seats').insert(seats);
-      if (seatsErr) {
-        console.warn('Commander seat initialization failed, rolling back table and game:', seatsErr);
-        try {
-          if (table_id && priorTableState) {
-            noteWrite(await getSupabase()
-              .from('commander_tables')
-              .update(priorTableState)
-              .eq('id', table_id)
-              .eq('venue_id', effectiveVenueId), 'games/index:commander_tables.update');
-          }
-          noteWrite(await getSupabase()
-            .from('commander_games')
-            .update({ status: 'closed', closed_at: new Date().toISOString() })
-            .eq('id', game.id)
-            .eq('venue_id', effectiveVenueId), 'games/index:commander_games.update');
-        } catch (rbErr) {
-          console.warn('Commander rollback error:', rbErr?.message || rbErr);
-        }
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Initialize Seats For Game' },
-        });
-      }
-
-      return res.status(201).json({
-        success: true,
-        data: { game },
-      });
+      return await floorTransaction(res, req.body.request_id, p_key => getSupabase().rpc('commander_floor_open', { p_key,
+        p_venue: effectiveVenueId,
+        p_game: {
+          table_id: table_id || null, game_type: normalizedGameType, stakes: trimmedStakes,
+          max_players: safeMaxPlayers, min_buyin: min_buyin ?? null, max_buyin: max_buyin ?? null,
+          parent_game_id: is_must_move ? parent_game_id || null : null, settings,
+        },
+      }), 201);
     } catch (error) {
       console.warn('Commander games API error:', error);
       return res.status(500).json({

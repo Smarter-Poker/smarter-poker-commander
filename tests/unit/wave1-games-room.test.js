@@ -30,6 +30,7 @@ function createChain(tableName) {
     insert: (payload) => { ops.action = 'insert'; ops.payload = payload; return chain; },
     update: (payload) => { ops.action = 'update'; ops.payload = payload; return chain; },
     delete: () => { ops.action = 'delete'; return chain; },
+    is: (col, val) => { ops.filters.push(['is', col, val]); return chain; },
     eq: (col, val) => { ops.filters.push(['eq', col, val]); return chain; },
     ilike: (col, val) => { ops.filters.push(['ilike', col, val]); return chain; },
     in: (col, val) => { ops.filters.push(['in', col, val]); return chain; },
@@ -63,6 +64,12 @@ function createChain(tableName) {
 vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
     from: (tableName) => createChain(tableName),
+    rpc: async (name, args) => {
+      mockState.queries.push({ rpc: name, args });
+      if (name === 'commander_floor_allocate') return { data: { updated: [mockState.tables['commander_tables:update']] } };
+      if (mockState.failOn.rpc) return { error: mockState.failOn.rpc };
+      return { data: { game: mockState.tables['commander_games:insert'] } };
+    },
     auth: { getUser: async () => ({ data: { user: null } }) },
   }),
 }));
@@ -252,7 +259,7 @@ describe('pages/api/games/index.js — P0-23 Omaha Hi-Lo & Rollback safety', () 
     mockState.tables.commander_tables = { id: 'tbl-2', venue_id: 'venue-1', status: 'available', mode: 'inactive', table_purpose: null };
     mockState.tables['commander_games:insert'] = { id: 'game-bad', venue_id: 'venue-1', game_type: 'nlh', stakes: '$1/$3' };
     mockState.tables['commander_tables:update'] = { id: 'tbl-2', status: 'in_use' };
-    mockState.failOn['commander_seats:insert'] = 'seats insert failed';
+    mockState.failOn.rpc = { code: '23514', message: 'seats insert failed' };
 
     const req = makeReq({
       method: 'POST',
@@ -262,11 +269,8 @@ describe('pages/api/games/index.js — P0-23 Omaha Hi-Lo & Rollback safety', () 
     await handler(req, res);
 
     expect(res.statusCode).toBe(500);
-    const tableUpdates = mockState.queries.filter(q => q.table === 'commander_tables' && q.action === 'update');
-    expect(tableUpdates.length).toBe(2);
-    expect(tableUpdates[0].payload.status).toBe('in_use');
-    expect(tableUpdates[1].payload.status).toBe('available');
-    expect(tableUpdates[1].payload.current_game_id).toBeNull();
+    expect(mockState.queries.filter(q => q.rpc === 'commander_floor_open')).toHaveLength(1);
+    expect(mockState.queries.filter(q => q.action === 'update' || q.action === 'insert')).toHaveLength(0);
   });
 
   it('rejects cross-venue POST with 403 and tournament-assigned table with 409', async () => {
@@ -281,6 +285,7 @@ describe('pages/api/games/index.js — P0-23 Omaha Hi-Lo & Rollback safety', () 
 
     mockState.tables.poker_venues = { id: 'venue-1', commander_enabled: true };
     mockState.tables.commander_tables = { id: 'tbl-t', venue_id: 'venue-1', status: 'available', mode: 'tournament', tournament_id: 'tourn-1' };
+    mockState.failOn.rpc = { code: 'P0409', message: 'This table is assigned to a tournament.', details: 'TABLE_TOURNAMENT_CONFLICT' };
     const tournRes = makeRes();
     await handler(makeReq({
       method: 'POST',
@@ -304,6 +309,20 @@ describe('pages/api/table-assignments.js — P0-16 Cash validation, P0-17 409, P
     expect(res.statusCode).toBe(400);
     expect(res.body.success).toBe(false);
     expect(mockState.queries.filter(q => q.table === 'commander_games' && q.action === 'insert')).toHaveLength(0);
+  });
+
+  it('opens cash assignments through the same database transaction as the wizard', async () => {
+    const { default: handler } = await import('../../pages/api/table-assignments.js');
+    mockState.tables.commander_tables = { id: 't-2', venue_id: 'venue-1', mode: 'inactive', max_seats: 8 };
+    mockState.tables.commander_games = [];
+    mockState.tables['commander_games:insert'] = { id: 'from-rpc' };
+    const res = makeRes();
+    await handler(makeReq({ method: 'PUT', body: { table_id: 't-2', mode: 'cash', game_type: 'NLH', stakes: '1/2' } }), res);
+    expect(res.body.data.current_game_id).toBe('from-rpc');
+    expect(mockState.queries).toContainEqual(expect.objectContaining({ rpc: 'commander_floor_open', args: expect.objectContaining({
+      p_venue: 'venue-1', p_game: { table_id: 't-2', game_type: 'nlh', stakes: '1/2', max_players: 8 },
+    }) }));
+    expect(mockState.queries.filter(q => q.action === 'insert' || q.action === 'update')).toHaveLength(0);
   });
 
   it('preserves an already-running matching cash game instead of closing it', async () => {
@@ -335,8 +354,8 @@ describe('pages/api/table-assignments.js — P0-16 Cash validation, P0-17 409, P
     const resInactive = makeRes();
     await handler(makeReq({ method: 'PUT', body: { table_id: 'tbl-3', mode: 'inactive' } }), resInactive);
     expect(resInactive.statusCode).toBe(200);
-    const tblUpd = mockState.queries.find(q => q.table === 'commander_tables' && q.action === 'update');
-    expect(tblUpd.payload.current_game_id).toBeNull();
+    expect(resInactive.body.data.current_game_id).toBeNull();
+    expect(mockState.queries.find(q => q.rpc === 'commander_floor_allocate').args.p_allocation.mode).toBe('inactive');
 
     // Tournament table with seated players -> 409 TABLE_OCCUPIED with tournament_id
     mockState.queries = [];
