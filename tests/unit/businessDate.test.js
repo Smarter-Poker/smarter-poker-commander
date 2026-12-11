@@ -106,12 +106,15 @@ describe('business day ranges for timestamptz queries', () => {
     expect(businessDayStartISO(new Date('2026-11-28T03:30:00Z'), 'America/Chicago')).toBe('2026-11-27T06:00:00.000Z');
     expect(businessDayStartISO(new Date('2026-11-28T03:30:00Z'), 'UTC')).toBe('2026-11-28T00:00:00.000Z');
   });
-  it('report windows: today from the venue midnight, rolling windows unchanged', () => {
+  it('report windows: every preset starts at a venue business-day start (2026-12-11)', () => {
+    // 9:30 PM Nov 27 in Chicago. The 7, 30 and 90 day presets used to be rolling
+    // (03:30Z seven days back, a calendar month back); they are now 7, 30 and 90
+    // business days, today included.
     const now = new Date('2026-11-28T03:30:00Z');
     expect(reportRangeStartISO('today', 'America/Chicago', now)).toBe('2026-11-27T06:00:00.000Z');
-    expect(reportRangeStartISO('week', 'America/Chicago', now)).toBe('2026-11-21T03:30:00.000Z');
-    expect(reportRangeStartISO('month', 'America/Chicago', now)).toBe('2026-10-28T03:30:00.000Z');
-    expect(reportRangeStartISO('quarter', 'America/Chicago', now)).toBe('2026-08-28T03:30:00.000Z');
+    expect(reportRangeStartISO('week', 'America/Chicago', now)).toBe('2026-11-21T06:00:00.000Z');
+    expect(reportRangeStartISO('month', 'America/Chicago', now)).toBe('2026-10-29T05:00:00.000Z');
+    expect(reportRangeStartISO('quarter', 'America/Chicago', now)).toBe('2026-08-30T05:00:00.000Z');
   });
   it('a bad key gives null, never a range from "undefined"', () => {
     expect(businessDayRange('undefined', 'America/Chicago')).toBeNull();
