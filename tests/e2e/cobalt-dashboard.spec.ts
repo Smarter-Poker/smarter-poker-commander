@@ -1014,6 +1014,13 @@ test('floor staff can open table details, edit the map, filter calls and inspect
   await expect(page.getByRole('link', { name: 'Preview In New Tab' }).first()).toHaveAttribute('href', /tablet\/7\?venue=990001&preview=1$/);
 });
 
+// Slow tablet budgets (ms) at 768px, 48 tables, 80 ms latency, 6/1.5 Mbps and
+// a 4x CPU slowdown. Measured 2026-12-11 on four local Chromium runs: find a
+// table 58-96, open its details 95-247, see a new floor call 911-917 (most of
+// it the 500 ms change-channel throttle plus the refetch). Budgets keep about
+// 3x headroom for slower CI hosts; tighten, never loosen, without a new measurement.
+const SLOW_TABLET_BUDGET_MS = { find: 750, details: 1000, newCall: 2500 };
+
 for (const width of [390, 768, 1440]) {
   test(`populated floor navigation and room fit at ${width}px`, async ({ dashboard, page }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -1064,11 +1071,52 @@ for (const width of [390, 768, 1440]) {
         samples.push(Math.round(performance.now() - before));
         await page.getByRole('button', { name: 'Close Table Actions' }).click();
       }
+      // A slow tablet: the same network plus a CPU four times slower. Each
+      // floor step must stay under its threshold (measured locally, with
+      // headroom; see the "Slow tablet timings" log line).
+      await network.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+      const slow = { findMs: [] as number[], detailsMs: [] as number[], newCallMs: 0 };
+      for (const n of [7, 30, 47]) {
+        let before = performance.now();
+        await page.getByRole('combobox', { name: 'Find Table' }).selectOption(`peak-table-${n}`);
+        await expect(page.getByRole('navigation', { name: `Tools for table ${n}` })).toBeVisible();
+        slow.findMs.push(Math.round(performance.now() - before));
+        await page.getByRole('button', { name: 'Close Table Actions' }).click();
+        const details = room.getByRole('button', { name: `Table ${n + 1} Details` });
+        await details.scrollIntoViewIfNeeded();
+        before = performance.now();
+        await details.click();
+        await expect(details).toHaveAttribute('aria-expanded', 'true');
+        slow.detailsMs.push(Math.round(performance.now() - before));
+        await page.getByRole('button', { name: 'Close Table Actions' }).click();
+      }
+      // A floor call raised from another tab reaches this map through the
+      // same-browser change channel (broadcastChange in useCommanderSync).
+      const newCall = { id: 'slow-tablet-call', table_number: 21, priority: 'urgent', reason: 'chip_fill', status: 'pending', created_at: new Date().toISOString() };
+      await page.route('**/api/commander/floor-calls?**', route => route.fulfill({ json: { success: true, data: [newCall] } }));
+      const callBadge = room.getByText('Urgent · Chip Fill');
+      await expect(callBadge).toHaveCount(0);
+      const raised = performance.now();
+      await page.evaluate(() => {
+        const channel = new BroadcastChannel('commander-sync');
+        channel.postMessage({ type: 'data-changed', entity: 'floor_calls', tabId: 'slow-tablet-other-tab', ts: Date.now() });
+        channel.close();
+      });
+      await expect(callBadge).toBeVisible();
+      slow.newCallMs = Math.round(performance.now() - raised);
+      await network.send('Emulation.setCPUThrottlingRate', { rate: 1 });
       const report = { width, tables: tables.length, latencyMs: 80, downMbps: 6, upMbps: 1.5,
         warmSelectionMs: samples, observedNetworkRequests: requests, observedHttpCacheHits: cacheHits.size };
       console.info('Local tablet fixture measurements', JSON.stringify(report));
+      const slowReport = { width, tables: tables.length, cpuSlowdown: 4, latencyMs: 80, downMbps: 6, ...slow,
+        thresholdsMs: SLOW_TABLET_BUDGET_MS };
+      console.info('Slow tablet timings', JSON.stringify(slowReport));
+      await info.attach('slow-tablet-profile', { body: JSON.stringify(slowReport), contentType: 'application/json' });
       await info.attach('tablet-network-profile', { body: JSON.stringify(report), contentType: 'application/json' });
       await network.detach();
+      expect(Math.max(...slow.findMs), 'find a table').toBeLessThan(SLOW_TABLET_BUDGET_MS.find);
+      expect(Math.max(...slow.detailsMs), 'open table details').toBeLessThan(SLOW_TABLET_BUDGET_MS.details);
+      expect(slow.newCallMs, 'see a new floor call').toBeLessThan(SLOW_TABLET_BUDGET_MS.newCall);
     }
     await page.goto('/commander/tables');
     await expect(page.getByRole('link', { name: 'Manage Must-Move' })).toHaveAttribute('href', '/commander/must-move');
@@ -1116,6 +1164,40 @@ test('floor bookmark opens actionable alerts and distinguishes an unavailable fe
   await expect(alerts.getByRole('link', { name: /Table 12/ })).toHaveAttribute('href', '/commander/floor-calls?callId=call-12');
   await expect(alerts.getByText(/Dealer Coverage Unavailable/)).toBeVisible();
   await expect(alerts.getByText('No outstanding alerts.')).toHaveCount(0);
+});
+
+test('a floor page keeps its last tables when a refresh fails and follows a club switch from another tab', async ({ page, dashboard }) => {
+  await dashboard.open();
+  let failing = false;
+  await page.route('**/api/commander/tables?**', route => route.fulfill(failing
+    ? { status: 503, json: { success: false, error: 'Table feed unavailable' } }
+    : { json: { success: true, data: { tables: [{ id: 'kept-7', table_number: 7, table_name: 'Kept', max_seats: 9, status: 'available' }] } } }));
+  await page.goto('/commander/floor');
+  const room = page.getByRole('region', { name: 'Room layout' });
+  await expect(room.getByRole('button', { name: 'Table 7 Details' })).toBeVisible();
+  failing = true;
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel('commander-sync');
+    channel.postMessage({ type: 'data-changed', entity: 'tables', tabId: 'resilience-other-tab', ts: Date.now() });
+    channel.close();
+  });
+  const banner = page.locator('[data-stale-banner]');
+  // The fixture clock is 12:00 PM in the venue zone.
+  await expect(banner).toHaveText('Not Updated Since 12:00 PM. Retry');
+  await expect(room.getByRole('button', { name: 'Table 7 Details' })).toBeVisible();
+  await expect(page.getByText('Table feed unavailable')).toHaveCount(0);
+  failing = false;
+  await banner.getByRole('button', { name: 'Retry' }).click();
+  await expect(banner).toHaveCount(0);
+
+  await page.evaluate(() => {
+    const staff = JSON.parse(localStorage.getItem('commander_staff')!);
+    localStorage.setItem('commander_staff', JSON.stringify({ ...staff, venue_id: 990002, venue_name: 'Second Fixture Room' }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'commander_staff' }));
+  });
+  await expect(page.getByText('Switched To Second Fixture Room')).toBeVisible();
+  await expect(page).toHaveURL(/\/commander\/floor$/);
+  await expect(room.getByRole('button', { name: 'Table 7 Details' })).toBeVisible();
 });
 
 test('room counts distinguish delayed, failed and empty reads', async ({ page, dashboard }) => {
@@ -1484,6 +1566,21 @@ test('table context reaches the assignment, paired tablet and cash preview and e
   await page.goto('/commander/dealer-rotation');
   await expect(page.getByRole('button', { name: 'Advance Entire String' })).toBeDisabled();
   await expect(page.getByText('Open a game to add its table to the rotation.')).toBeVisible();
+});
+
+test('dealer push interval buttons and countdown are 44px touch targets at 390px', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await dashboard.open();
+  await page.goto('/commander/dealer-rotation');
+  const intervals = page.getByRole('group', { name: 'Push Interval Selector' }).getByRole('button');
+  await expect(intervals.first()).toBeVisible();
+  for (const box of await intervals.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()))) {
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+  }
+  const countdown = await page.getByLabel('Next Push Countdown').boundingBox();
+  expect(countdown!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
 });
 
 test('Free Rolls roster searches by name and preserves registration and check-in after reopening', async ({ page, dashboard }) => {

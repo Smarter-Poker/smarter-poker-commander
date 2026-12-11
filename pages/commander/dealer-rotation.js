@@ -39,6 +39,8 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { pickIncomingDealer } from '../../src/lib/commander/dealerString';
 import { DEALER_PUSH_DUE_MINUTES } from '../../src/lib/commander/floorAttention';
+import useLastGoodData from '../../src/lib/commander/useLastGoodData';
+import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 
 // Shared with Needs Attention so both screens call a dealer Push Due at the same point.
 const PUSH_THRESHOLD = DEALER_PUSH_DUE_MINUTES;
@@ -127,6 +129,8 @@ export default function DealerRotation() {
   const [showFairnessOptimizer, setShowFairnessOptimizer] = useState(false);
   const [panelRefreshKey, setPanelRefreshKey] = useState(0);
   const [toast, setToast] = useState(null);
+  const lastGood = useLastGoodData();
+  const { succeed: markLoaded, fail: keepLastGood } = lastGood;
 
   useEffect(() => {
     if (!toast) return;
@@ -179,10 +183,12 @@ export default function DealerRotation() {
         [gamesResp, gamesJson, 'Active Games'],
       ].find(([response, payload]) => apiFailed(response, payload));
       if (failedSource) {
-        setLoadError(apiError(...failedSource));
+        // After the first load a failed refresh keeps the last rotation on screen.
+        if (!keepLastGood()) setLoadError(apiError(...failedSource));
         return;
       }
       setLoadError(null);
+      markLoaded();
 
       const dPayload = apiData(dealersJson);
       const dealersArr = asArray(dPayload.dealers).length > 0
@@ -213,11 +219,11 @@ export default function DealerRotation() {
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.warn('[DealerRotation] fetch error:', err);
-      setLoadError('Could Not Load Dealer Rotation');
+      if (!keepLastGood()) setLoadError('Could Not Load Dealer Rotation');
     } finally {
       setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, markLoaded, keepLastGood]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -599,6 +605,7 @@ export default function DealerRotation() {
           </div>
         </PageBar>
 
+        <FloorDataStatus lastGood={lastGood} onRetry={() => fetchData()} />
         {loadError ? (
           <div style={{ padding: 16 }}>
             <LoadError message={loadError} onRetry={() => fetchData()} />
