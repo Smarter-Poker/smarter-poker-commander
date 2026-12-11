@@ -24,6 +24,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, asArray, asObject, asNumber } from '../../../src/lib/commander/apiShape';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { AUTO_DETECT_RETRY_MS, pickOverlayTournament } from '../../../src/lib/commander/streamSettings';
 
 const POLL_FAST_MS = 5000;
 const POLL_SLOW_MS = 15000;
@@ -156,6 +157,7 @@ export default function TournamentStreamOverlay() {
   const [overlayData, setOverlayData] = useState(null);
   const [remainingSeconds, setRemainingSeconds] = useState(null);
   const [loadError, setLoadError] = useState('');
+  const [detectAttempt, setDetectAttempt] = useState(0);
 
   const serverOffsetRef = useRef(0);
   const clockAnchorRef = useRef(null);
@@ -184,11 +186,7 @@ export default function TournamentStreamOverlay() {
       .then((json) => {
         if (controller.signal.aborted) return;
         const payload = apiData(json);
-        const list = asArray(payload.tournaments);
-        const active =
-          list.find((t) => ['running', 'final_table', 'paused', 'break'].includes(String(t.status || '').toLowerCase())) ||
-          list.find((t) => ['registering', 'registration', 'scheduled'].includes(String(t.status || '').toLowerCase())) ||
-          list[0];
+        const active = pickOverlayTournament(asArray(payload.tournaments));
         if (active?.id) {
           setResolvedTournamentId(String(active.id));
           setLoadError('');
@@ -203,7 +201,14 @@ export default function TournamentStreamOverlay() {
       });
 
     return () => controller.abort();
-  }, [router.isReady, queryTournamentId, queryVenueId]);
+  }, [router.isReady, queryTournamentId, queryVenueId, detectAttempt]);
+
+  // Keep looking while auto-detect has found nothing yet.
+  useEffect(() => {
+    if (!router.isReady || queryTournamentId || !queryVenueId || resolvedTournamentId) return undefined;
+    const t = setInterval(() => setDetectAttempt((n) => n + 1), AUTO_DETECT_RETRY_MS);
+    return () => clearInterval(t);
+  }, [router.isReady, queryTournamentId, queryVenueId, resolvedTournamentId]);
 
   const fetchOverlayState = useCallback(async (signal) => {
     if (!resolvedTournamentId) return;

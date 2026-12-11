@@ -3,7 +3,7 @@
  * Configure and control feature table streams, OBS overlays, and RFID delay locks
  * #SMARTERDESIGN theme
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -43,6 +43,7 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow';
+import { streamDelayError, canDisableHoleCardLock, startStreamBody } from '../../src/lib/commander/streamSettings';
 
 const PLATFORMS = [
   { id: 'youtube', label: 'YouTube', icon: Youtube, color: '#EF4444' },
@@ -345,7 +346,7 @@ function StreamCard({
   );
 }
 
-function ConfigureModal({ stream, venueId, origin, onSave, onClose, onCopyUrl }) {
+function ConfigureModal({ stream, venueId, origin, staffRole, onSave, onClose, onCopyUrl }) {
   const initialOverlay = mergeOverlayConfig(stream.overlay_config);
   const [config, setConfig] = useState({
     platforms: asArray(stream.platforms),
@@ -368,6 +369,12 @@ function ConfigureModal({ stream, venueId, origin, onSave, onClose, onCopyUrl })
 
   const rfidActive = config.overlay_config.showHoleCards || config.overlay_config.rfidEnabled;
   const securityViolation = rfidActive && config.overlay_config.holeCardSecurityLock && Number(config.delay_minutes) < 15;
+  // The box is the source of the saved delay: blank, negative or over 120
+  // used to save the last valid number, or be refused only after Save.
+  const delayError = streamDelayError(customDelayInput, rfidActive && config.overlay_config.holeCardSecurityLock);
+  // Only owner, manager and admin may turn the lock off; the route refuses
+  // anyone else, so the box says so instead of failing on Save.
+  const lockToggleBlocked = config.overlay_config.holeCardSecurityLock && !canDisableHoleCardLock(staffRole);
   const obsUrl = buildObsOverlayUrl(origin, venueId, stream, config);
 
   function togglePlatform(platformId) {
@@ -404,8 +411,13 @@ function ConfigureModal({ stream, venueId, origin, onSave, onClose, onCopyUrl })
   }
 
   async function handleSave() {
+    if (saving) return;
     if (securityViolation) {
       setFormError('Hole-Card Security Lock Requires At Least 15 Minutes Delay.');
+      return;
+    }
+    if (delayError) {
+      setFormError(delayError);
       return;
     }
     setSaving(true);
@@ -547,10 +559,14 @@ function ConfigureModal({ stream, venueId, origin, onSave, onClose, onCopyUrl })
                 type="checkbox"
                 checked={config.overlay_config.holeCardSecurityLock}
                 onChange={(e) => updateOverlayField('holeCardSecurityLock', e.target.checked)}
+                disabled={lockToggleBlocked}
                 aria-label="Enable Hole-Card Security Lock"
-                className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF]"
+                className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF] disabled:opacity-50"
               />
             </div>
+            {lockToggleBlocked && (
+              <p className="text-xs text-[#93A9C0]">Only An Owner Or Manager Can Turn The Security Lock Off.</p>
+            )}
 
             <label className="flex items-center justify-between text-sm text-[#BDD0E2]">
               <span>RFID Reader / Show Hole Cards</span>
@@ -605,6 +621,9 @@ function ConfigureModal({ stream, venueId, origin, onSave, onClose, onCopyUrl })
                 />
                 <span className="text-xs text-[#93A9C0]">(0 - 120m)</span>
               </div>
+              {delayError && (
+                <p className="text-xs text-[#EF4444] mt-1.5">{delayError}</p>
+              )}
             </div>
 
             {rfidActive && config.overlay_config.holeCardSecurityLock && (
@@ -675,7 +694,7 @@ function ConfigureModal({ stream, venueId, origin, onSave, onClose, onCopyUrl })
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving || securityViolation}
+              disabled={saving || securityViolation || Boolean(delayError)}
               className="cmd-btn cmd-btn-primary flex-1 min-h-[48px] flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Save Settings'}
@@ -708,6 +727,9 @@ export default function StreamingPage() {
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [busyTableId, setBusyTableId] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
+  // Refs, not state: two taps in one frame both read the same state value.
+  const busyRef = useRef(false);
+  const streamsLoadedRef = useRef(false);
 
   // OBS / vMix Tournament Broadcast Overlay URL Generator state
   const [tournaments, setTournaments] = useState([]);
@@ -764,10 +786,14 @@ export default function StreamingPage() {
       });
       const json = await readJson(res);
       if (!res.ok || json?.success !== true) {
-        const msg = extractApiError(json, `Failed To Load Streams (${res.status})`);
-        setLoadError(msg);
+        // The 15 second background refresh must not replace the tables on
+        // screen with an error page because one poll failed.
+        if (!silent || !streamsLoadedRef.current) {
+          setLoadError(extractApiError(json, `Failed To Load Streams (${res.status})`));
+        }
         return;
       }
+      streamsLoadedRef.current = true;
       const payload = apiData(json);
       const list = asArray(payload.streams);
       setStreams(list);
@@ -787,7 +813,9 @@ export default function StreamingPage() {
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.warn('Fetch streams failed:', err);
-      setLoadError('Could Not Load Streaming Tables. Please Try Again.');
+      if (!silent || !streamsLoadedRef.current) {
+        setLoadError('Could Not Load Streaming Tables. Please Try Again.');
+      }
     } finally {
       setInitialLoading(false);
       setRefreshing(false);
@@ -843,17 +871,20 @@ export default function StreamingPage() {
   });
 
   async function handleStartStream(stream) {
-    if (busyTableId) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusyTableId(stream.table_id);
     try {
       const res = await commanderFetch(`/api/commander/streaming/${stream.table_id}/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId })
+        body: JSON.stringify(startStreamBody(venueId, stream))
       });
       const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
+      if (!res.ok || json?.success !== true) {
         setToast({ type: 'error', text: extractApiError(json, `Failed To Start Stream (${res.status})`) });
+        // Another staff member may have started it: show the table as it is.
+        await fetchStreams(null, true);
         return;
       }
       setToast({ type: 'success', text: `Table ${stream.table_number} Stream Started` });
@@ -863,11 +894,14 @@ export default function StreamingPage() {
       console.warn('Start stream failed:', err);
       setToast({ type: 'error', text: 'Failed To Start Stream. Please Try Again.' });
     } finally {
+      busyRef.current = false;
       setBusyTableId(null);
     }
   }
 
   async function executeStopStream(stream) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusyTableId(stream.table_id);
     try {
       const res = await commanderFetch(`/api/commander/streaming/${stream.table_id}/stop`, {
@@ -876,8 +910,10 @@ export default function StreamingPage() {
         body: JSON.stringify({ venue_id: venueId })
       });
       const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
+      if (!res.ok || json?.success !== true) {
         setToast({ type: 'error', text: extractApiError(json, `Failed To Stop Stream (${res.status})`) });
+        // Already stopped elsewhere: stop showing it as live.
+        await fetchStreams(null, true);
         return;
       }
       setToast({ type: 'success', text: `Table ${stream.table_number} Stream Stopped` });
@@ -887,12 +923,13 @@ export default function StreamingPage() {
       console.warn('Stop stream failed:', err);
       setToast({ type: 'error', text: 'Failed To Stop Stream. Please Try Again.' });
     } finally {
+      busyRef.current = false;
       setBusyTableId(null);
     }
   }
 
   function handleStopStream(stream) {
-    if (busyTableId) return;
+    if (busyRef.current) return;
     requestConfirm({
       title: `Stop Table ${stream.table_number} Stream?`,
       message: 'This Will Immediately End The Live Broadcast Feed For All Viewers.',
@@ -910,7 +947,7 @@ export default function StreamingPage() {
         body: JSON.stringify({ venue_id: venueId, ...config })
       });
       const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
+      if (!res.ok || json?.success !== true) {
         const msg = extractApiError(json, `Failed To Save Stream Settings (${res.status})`);
         setToast({ type: 'error', text: msg });
         return msg;
@@ -1080,11 +1117,7 @@ export default function StreamingPage() {
                     className="cmd-input w-full text-sm min-h-[44px]"
                   >
                     <option value="">
-                      {loadingTournaments
-                        ? 'Loading Venue Tournaments...'
-                        : tournaments.length === 0
-                          ? 'Auto-Detect Venue Active Event'
-                          : 'Auto-Detect Venue Active Event'}
+                      {loadingTournaments ? 'Loading Venue Tournaments...' : 'Auto-Detect Venue Active Event'}
                     </option>
                     {tournaments.map((t) => (
                       <option key={t.id} value={String(t.id)}>
@@ -1384,6 +1417,7 @@ export default function StreamingPage() {
             stream={configuring}
             venueId={venueId}
             origin={origin}
+            staffRole={staff?.role}
             onSave={handleSaveConfig}
             onClose={() => setConfiguring(null)}
             onCopyUrl={handleCopyObsUrl}
