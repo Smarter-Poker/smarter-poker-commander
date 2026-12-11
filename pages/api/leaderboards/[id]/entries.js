@@ -18,6 +18,7 @@ import { entryIdentity, profileKey, memberKey, parsePlayerKey } from '../../../.
 import { aggregateHighHands } from '../../../../src/lib/commander/leaderboardHighHands';
 import { readAutoLedger, droppedAutoKeys, removableAutoRows, nextAutoLedger, AUTO_LEDGER_KEY } from '../../../../src/lib/commander/leaderboardAutoEntries';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { canDo } from '../../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -235,7 +236,7 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
     const { action = 'update' } = body;
 
     if (action === 'finalize') {
-      if (!['owner', 'manager'].includes(staff.role)) {
+      if (!canDo(staff, 'leaderboard.finalize')) {
         return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Finalize' });
       }
       const nowIso = new Date().toISOString();
@@ -268,7 +269,7 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
     }
 
     // Manual score adjustments & direct entry upserts require Owner/Manager role
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'leaderboard.entries')) {
       return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Modify Leaderboard Scores' });
     }
 
@@ -443,7 +444,7 @@ async function deleteEntry(req, res, leaderboardId, staff) {
 
     if (denyCrossVenue(res, staff, leaderboard, 'Leaderboard')) return;
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'leaderboard.entries')) {
       return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Remove Leaderboard Entries' });
     }
 

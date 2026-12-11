@@ -17,6 +17,12 @@
  * It used to build a chain at export time over whatever it read, which proved
  * only that the export agreed with itself. If the chain cannot be verified the
  * pack is refused rather than issued unverified.
+ *
+ * 2026-12-11 (round 3): every source is read 1,000 rows a page until it is
+ * done (src/lib/commander/pagedRead.js), up to 250,000 rows a source. It used
+ * to ask for 5,000 rows in one request, which PostgREST cut to 1,000, so a
+ * busy month came back short without the INCOMPLETE flag ever showing. A pack
+ * whose source passes 250,000 rows is still marked INCOMPLETE.
  */
 import { createHash } from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -33,6 +39,10 @@ import {
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { computeAuditEntryHash } from '../../../src/lib/commander/auditChain';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages, sortRows, EXPORT_ROW_LIMIT } from '../../../src/lib/commander/pagedRead';
+
+/** Rows read per source before the pack is marked incomplete. */
+export const AUDIT_PACK_ROW_LIMIT = EXPORT_ROW_LIMIT;
 
 let _supabase = null;
 function getSupabase() {
@@ -88,7 +98,7 @@ function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, chainBrea
   lines.push(`# Venue: ${String(venue?.name || 'Venue').replace(/[\r\n]+/g, ' ')}`);
   lines.push(`# Reporting Window: ${period.start_date} To ${period.end_date} (${period.timezone})`);
   if (summary.audit_logs_truncated || summary.tax_events_truncated || summary.cash_transactions_truncated) {
-    lines.push('# INCOMPLETE: At Least One Source Reached The 5000-Row Limit. Export A Shorter Window For A Complete Pack.');
+    lines.push(`# INCOMPLETE: At Least One Source Passed The ${AUDIT_PACK_ROW_LIMIT}-Row Limit. Export A Shorter Window For A Complete Pack.`);
   }
   lines.push('');
 
@@ -222,43 +232,45 @@ export default async function handler(req, res) {
     const startIso = startBounds.start;
     const endIso = endBounds.end;
 
+    // Each source is read in pages of 1,000 by id until it is done; a failed
+    // page fails that source rather than returning part of it.
+    const pagedSource = (label, buildQuery) => readAllPages(buildQuery, { maxRows: AUDIT_PACK_ROW_LIMIT })
+      .then((out) => ({ ...out, error: null }))
+      .catch((error) => ({ rows: [], truncated: false, error: error || new Error(`${label} read failed`) }));
+
     const [
       { data: venueRow, error: venueErr },
-      { data: auditRows, error: auditErr },
-      { data: taxRows, error: taxErr },
-      { data: cashRows, error: cashErr },
+      auditRead,
+      taxRead,
+      cashRead,
     ] = await Promise.all([
       supabase
         .from('poker_venues')
         .select('id, name, address, city, state, zip, timezone')
         .eq('id', venueId)
         .maybeSingle(),
-      supabase
+      pagedSource('audit logs', () => supabase
         .from('commander_audit_logs')
         .select('id, chain_seq, prev_hash, entry_hash, action, action_category, actor_name, actor_type, staff_id, user_id, target_type, target_id, target_name, status, changes, metadata, created_at')
         .eq('venue_id', venueId)
         .gte('created_at', startIso)
-        .lt('created_at', endIso)
-        .order('chain_seq', { ascending: true, nullsFirst: true })
-        .order('created_at', { ascending: true })
-        .limit(5000),
-      supabase
+        .lt('created_at', endIso)),
+      pagedSource('tax events', () => supabase
         .from('commander_tax_events')
         .select('id, entry_id, tournament_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount, w2g_generated, withholding_required, withholding_amount, withholding_rate, player_acknowledged, notes, created_at')
         .eq('venue_id', venueId)
         .gte('event_date', startKey)
-        .lte('event_date', endKey)
-        .order('event_date', { ascending: true })
-        .limit(5000),
-      supabase
+        .lte('event_date', endKey)),
+      pagedSource('cash transactions', () => supabase
         .from('commander_cash_transactions')
         .select('id, type, amount, chip_count, payment_method, player_name, table_number, seat_number, processed_by, voided_by, voided_at, void_reason, notes, created_at')
         .eq('venue_id', venueId)
         .gte('created_at', startIso)
-        .lt('created_at', endIso)
-        .order('created_at', { ascending: true })
-        .limit(5000),
+        .lt('created_at', endIso)),
     ]);
+    const auditErr = auditRead.error;
+    const taxErr = taxRead.error;
+    const cashErr = cashRead.error;
 
     if (venueErr) {
       console.error('[reports/regulatory-audit-pack] venue lookup error:', venueErr.message || venueErr);
@@ -277,9 +289,11 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: 'Database Error' });
     }
 
-    const safeAuditLogs = Array.isArray(auditRows) ? auditRows : [];
-    const safeTaxEvents = Array.isArray(taxRows) ? taxRows : [];
-    const safeCashTxns = Array.isArray(cashRows) ? cashRows : [];
+    // Pages come back in id order; present the chain in link order (rows
+    // written before the chain first), tax events by date and cash by time.
+    const safeAuditLogs = sortRows(auditRead.rows, [['chain_seq', 'asc'], ['created_at', 'asc'], ['id', 'asc']]);
+    const safeTaxEvents = sortRows(taxRead.rows, [['event_date', 'asc'], ['created_at', 'asc'], ['id', 'asc']]);
+    const safeCashTxns = sortRows(cashRead.rows, [['created_at', 'asc'], ['id', 'asc']]);
 
     // The database walks the venue's whole chain; a pack is never issued on a
     // chain it could not check.
@@ -347,11 +361,13 @@ export default async function handler(req, res) {
       cash_transaction_count: safeCashTxns.length,
       cash_total_volume_usd: cashVolume,
       voided_transaction_count: voidedCashCount,
-      // Each source is read to a 5,000-row ceiling. A pack that hit it does not
-      // hold the whole window and says so, instead of passing as complete.
-      audit_logs_truncated: safeAuditLogs.length >= 5000,
-      tax_events_truncated: safeTaxEvents.length >= 5000,
-      cash_transactions_truncated: safeCashTxns.length >= 5000,
+      // Each source is read in pages to a 250,000-row ceiling. A pack with a
+      // source past it does not hold the whole window and says so, instead of
+      // passing as complete.
+      audit_logs_truncated: auditRead.truncated,
+      tax_events_truncated: taxRead.truncated,
+      cash_transactions_truncated: cashRead.truncated,
+      row_limit_per_source: AUDIT_PACK_ROW_LIMIT,
     };
 
     const venueInfo = {

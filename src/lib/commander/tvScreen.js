@@ -1,0 +1,174 @@
+/**
+ * Room TV behaviour shared by every TV screen under /commander/displays
+ * (2026-12-11).
+ *
+ * 1. Ride out short outages: a screen keeps its last good board on screen when
+ *    a refresh fails and, once that board is older than 90 seconds, shows a
+ *    small "Updated N Min Ago" note. The note goes away on the next good
+ *    refresh. Screens never blank or put an error over a board that has loaded.
+ * 2. Quiet reload after a release: the screen polls Commander's health route
+ *    and, when the deployed version differs from the one it loaded with,
+ *    reloads once at a quiet moment (no takeover on screen, no finite
+ *    animation running), at most once per version per browser tab.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import {
+  COMMANDER_HEALTH_PATH,
+  extractVerifiedHealthVersion,
+} from './versionSkew';
+
+export const TV_STALE_AFTER_MS = 90_000;
+export const TV_STALE_TICK_MS = 15_000;
+export const TV_VERSION_POLL_MS = 4 * 60_000;
+export const TV_QUIET_RETRY_MS = 15_000;
+export const TV_MAX_RELOAD_DEFER_MS = 10 * 60_000;
+export const TV_RELOAD_STORAGE_KEY = 'commander_tv_reloaded_for_version';
+
+const UNVERSIONED = new Set(['', 'local', 'dev', 'unknown']);
+
+/** "Updated 3 Min Ago" once the last good board is older than 90 s, else ''. */
+export function tvStaleLabel(lastGoodAt, nowMs) {
+  if (!Number.isFinite(lastGoodAt) || !Number.isFinite(nowMs)) return '';
+  const age = nowMs - lastGoodAt;
+  if (!(age > TV_STALE_AFTER_MS)) return '';
+  const minutes = Math.max(1, Math.floor(age / 60_000));
+  if (minutes < 60) return `Updated ${minutes} Min Ago`;
+  const hours = Math.floor(minutes / 60);
+  return `Updated ${hours} ${hours === 1 ? 'Hour' : 'Hours'} Ago`;
+}
+
+/**
+ * Tracks the last good refresh of a TV board.
+ * Call markGood() after a refresh that produced a complete board.
+ * `loaded` is true once any board has been shown; screens use it to keep
+ * their content and drop error banners after the first load.
+ */
+export function useTvFreshness() {
+  const [lastGoodAt, setLastGoodAt] = useState(null);
+  const [nowMs, setNowMs] = useState(0);
+  const loaded = lastGoodAt != null;
+  const markGood = useCallback(() => {
+    const at = Date.now();
+    setLastGoodAt(at);
+    setNowMs(at);
+  }, []);
+  useEffect(() => {
+    if (!loaded) return undefined;
+    const timer = setInterval(() => setNowMs(Date.now()), TV_STALE_TICK_MS);
+    return () => clearInterval(timer);
+  }, [loaded]);
+  return { loaded, lastGoodAt, staleLabel: tvStaleLabel(lastGoodAt, nowMs), markGood };
+}
+
+function normalVersion(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return UNVERSIONED.has(text.toLowerCase()) ? '' : text;
+}
+
+/** The version baked into this bundle at build time ('' in local builds). */
+export function bundleVersion() {
+  return normalVersion(process.env.NEXT_PUBLIC_COMMANDER_VERSION || '');
+}
+
+/**
+ * True when this tab may reload for `version`. Fails closed: without a
+ * readable and writable sessionStorage the screen never reloads, so a locked
+ * down browser can never loop.
+ */
+export function claimTvReload(storage, version) {
+  if (!version) return false;
+  try {
+    if (storage.getItem(TV_RELOAD_STORAGE_KEY) === version) return false;
+    storage.setItem(TV_RELOAD_STORAGE_KEY, version);
+    return storage.getItem(TV_RELOAD_STORAGE_KEY) === version;
+  } catch {
+    return false;
+  }
+}
+
+/** A takeover on screen or a finite animation in progress means "not now". */
+export function isTvQuiet(doc) {
+  try {
+    if (doc.querySelector('.tv-takeover-card, [data-tv-busy]')) return false;
+    const animations = typeof doc.getAnimations === 'function' ? doc.getAnimations() : [];
+    return !animations.some(animation => {
+      if (animation.playState !== 'running') return false;
+      const end = animation.effect?.getComputedTiming?.().endTime;
+      return Number.isFinite(end);
+    });
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Polls Commander's health route and reloads once, quietly, after a release.
+ * The health route is reached as /api/commander/health so a screen opened
+ * through smarter.poker/commander/* asks Commander and not the World Hub, and
+ * only an answer that names service "smarter-poker-commander" counts.
+ */
+export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMMANDER_HEALTH_PATH } = {}) {
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    // The app-wide skew check reloads immediately; on a TV this hook owns it.
+    window.__commanderTvReloadOwner = (window.__commanderTvReloadOwner || 0) + 1;
+    let baseline = bundleVersion();
+    let pending = '';
+    let deferredSince = 0;
+    let retry = null;
+    let inFlight = null;
+
+    const tryReload = () => {
+      retry = null;
+      if (!pending) return;
+      const waited = deferredSince ? Date.now() - deferredSince : 0;
+      if (!isTvQuiet(document) && waited < TV_MAX_RELOAD_DEFER_MS) {
+        if (!deferredSince) deferredSince = Date.now();
+        retry = setTimeout(tryReload, TV_QUIET_RETRY_MS);
+        return;
+      }
+      const version = pending;
+      pending = '';
+      let storage = null;
+      try { storage = window.sessionStorage; } catch { storage = null; }
+      if (storage && claimTvReload(storage, version)) window.location.reload();
+    };
+
+    const check = async () => {
+      if (inFlight || pending || document.visibilityState === 'hidden') return;
+      const controller = new AbortController();
+      inFlight = controller;
+      try {
+        const res = await fetch(healthPath, { cache: 'no-store', signal: controller.signal });
+        if (!res?.ok) return;
+        const body = await res.json().catch(() => null);
+        const observed = normalVersion(extractVerifiedHealthVersion(res, body) || '');
+        if (!observed) return;
+        if (!baseline) { baseline = observed; return; }
+        if (observed === baseline) return;
+        pending = observed;
+        deferredSince = 0;
+        tryReload();
+      } catch {
+        // Offline or a blip: never reload on a failed check.
+      } finally {
+        if (inFlight === controller) inFlight = null;
+      }
+    };
+
+    check();
+    const timer = setInterval(check, pollMs);
+    return () => {
+      clearInterval(timer);
+      if (retry) clearTimeout(retry);
+      inFlight?.abort();
+      window.__commanderTvReloadOwner = Math.max(0, (window.__commanderTvReloadOwner || 1) - 1);
+    };
+  }, [pollMs, healthPath]);
+}
+
+/** Both TV behaviours plus the stale note label, for a screen's top component. */
+export function useTvScreen() {
+  useTvAutoReload();
+  return useTvFreshness();
+}
