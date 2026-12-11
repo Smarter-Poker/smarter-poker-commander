@@ -15,6 +15,7 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import CurrencyReportsPanel from '../../../src/components/commander/reports/CurrencyReportsPanel';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
@@ -95,6 +96,7 @@ export default function DailySummaryReport() {
   const [partialWarning, setPartialWarning] = useState('');
   const [cashierLoaded, setCashierLoaded] = useState(false);
   const [floorLoaded, setFloorLoaded] = useState(false);
+  const [currencyRefresh, setCurrencyRefresh] = useState(0);
 
   useEffect(() => {
     try {
@@ -120,6 +122,7 @@ export default function DailySummaryReport() {
       setLoading(true);
       setPartialWarning('');
     }
+    setCurrencyRefresh((n) => n + 1);
     try {
       // Independent requests so a single failure never wipes out valid cashier or floor data
       const [summaryRes, cashierRes, dailyRes] = await Promise.all([
@@ -553,6 +556,9 @@ export default function DailySummaryReport() {
                 )}
               </div>
             </div>
+
+            {/* Title 31 currency reports for this business day (manager read). */}
+            {venueId && <CurrencyReportsPanel venueId={venueId} date={requestedDate} variant="section" refreshKey={currencyRefresh} />}
 
             {/* Full Transaction Ledger */}
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">

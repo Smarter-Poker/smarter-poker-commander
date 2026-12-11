@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { lighten } from '../../../lib/commander/colorUtils';
 import { titleCase } from '../../../lib/commander/formatters';
+import { SMARTERDESIGN_WAITLIST_COLORS as SD_STD, applySmarterDesignWaitlistColors, isSmarterDesignWaitlistColors } from '../../../lib/commander/waitlistBoardPreset';
 
 function makeBtn(c) {
   return {
@@ -424,6 +425,25 @@ export function WaitlistDeskSettingsModal({
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
           {activeTab === 'colors' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {/* 2026-12-11 (lane 2): one click sets the six board colours to the
+                  SmarterDesign standard; logo, ticker, game types and font size are kept.
+                  The desk behind this dialog previews it live; Save keeps it. */}
+              <button type="button" data-testid="sd-standard-preset" aria-pressed={isSmarterDesignWaitlistColors(draft)} onClick={() => {
+                const next = applySmarterDesignWaitlistColors(draft);
+                setDraft(next);
+                onUpdate(next);
+                setToast({ type: 'success', text: 'SmarterDesign Standard Applied. Press Save To Keep It.' });
+              }} style={{ padding: '10px 12px', background: '#0D192E', border: '1px solid #2D53D3', borderRadius: '8px', color: '#F2F7FF', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '12px', textAlign: 'left' }}>
+                <span aria-hidden="true" style={{ display: 'inline-flex', flexDirection: 'column', width: '64px', height: '40px', borderRadius: '4px', overflow: 'hidden', border: `1px solid ${SD_STD.borderColor}`, background: SD_STD.bgColor, flexShrink: 0 }}>
+                  <span style={{ height: '10px', background: SD_STD.headerColor }} />
+                  <span style={{ margin: '4px', height: '8px', borderRadius: '2px', background: SD_STD.cardBgColor, borderLeft: `3px solid ${SD_STD.accentColor}` }} />
+                  <span style={{ margin: '0 4px', height: '3px', width: '60%', background: SD_STD.textColor }} />
+                </span>
+                <span>
+                  <span style={{ display: 'block' }}>{isSmarterDesignWaitlistColors(draft) ? 'SmarterDesign Standard In Use' : 'Use SmarterDesign Standard'}</span>
+                  <span style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: '#BDD0E2' }}>Ink, Cobalt And Silver. Changes Colors Only.</span>
+                </span>
+              </button>
               {colorFields.map((cf) => (
                 <div key={cf.key}>
                   <p style={{ margin: '0 0 2px', fontSize: '14px', fontWeight: 600, color: '#BDD0E2' }}>{cf.label}</p>
