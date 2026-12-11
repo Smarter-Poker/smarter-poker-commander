@@ -19,6 +19,7 @@ import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
+import { isSmsNumberSuppressed } from '../../../src/lib/commander/smsSafety';
 
 let _supabase = null;
 function getSupabase() {
@@ -665,6 +666,11 @@ export default async function handler(req, res) {
       // that id. Email and SMS go to the member's own roster address and
       // phone instead (2026-12-11, lane 4). A typed phone still wins for SMS.
       const contact = memberContactForSend(roomMember, phone);
+      // A roster phone is a text destination like a typed one: same per-number
+      // and per-room limit, so picking a member cannot route around it.
+      if (!phone && contact.phone && requestedChannels.includes('sms')) {
+        if (await denyTypedPhoneSms(res, venue_id, contact.phone)) return;
+      }
 
       const notifications = [];
       const errors = [];
@@ -839,6 +845,19 @@ async function sendSmsNotification(notification, phone) {
         })
         .eq('id', notification.id), 'notifications/send:commander_notifications.update');
       return { ok: false, status: 'failed', error: 'Invalid Phone Number Format' };
+    }
+
+    // Every other Commander SMS path checks the suppression list (numbers that
+    // replied STOP or that carriers refused) before dialing; this one did not.
+    if (await isSmsNumberSuppressed(getSupabase(), normalizedPhone)) {
+      noteWrite(await getSupabase()
+        .from('commander_notifications')
+        .update({
+          status: 'failed',
+          metadata: { ...(notification.metadata || {}), error: 'Number Has Opted Out Of Text Messages' }
+        })
+        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
+      return { ok: false, status: 'failed', error: 'Number Has Opted Out Of Text Messages' };
     }
 
     const smsResult = await twilioSendSMS(normalizedPhone, notification.message);

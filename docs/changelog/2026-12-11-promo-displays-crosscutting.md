@@ -159,3 +159,17 @@ Streaming (four steps, starting with "The Stream Runs In OBS Or vMix"),
 Leaderboard Builder ("When A Player Stops Qualifying") and Comps (new curated
 steps: Dashboard, Issue Comp And Redeem, Auto Rake-Back, Rates And
 Multipliers).
+
+## Coordinator follow-up: text safety on the notification route
+- Sending to a member's roster phone (new in this change) skipped the per-number
+  and per-room text limit that a typed phone goes through (5 an hour per number,
+  60 an hour per room, refused when the limiter cannot answer). The roster phone
+  now goes through the same limit.
+- Pre-existing gap, fixed here: SMS from `/api/notifications/send` never checked
+  the suppression list (`fn_sms_number_is_suppressed`: numbers that replied STOP
+  or that carriers refused), unlike the waitlist and schedule senders. Every text
+  from this route now checks it first; a suppressed number is not texted and the
+  row records "Number Has Opted Out Of Text Messages".
+- Tests in `tests/unit/notificationMemberContact.test.js`: limit reached (429, no
+  text), limiter down (503, no text), suppressed number (no text, reason on row),
+  email unaffected.
