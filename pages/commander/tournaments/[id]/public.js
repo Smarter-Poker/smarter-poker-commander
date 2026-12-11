@@ -111,12 +111,12 @@ export const STATUS_CONFIG = {
   scheduled: { color: '#BDD0E2', label: 'Upcoming', bg: '#BDD0E2' },
   registering: { color: '#1981EC', label: 'Registration Open', bg: '#1981EC' },
   registration: { color: '#1981EC', label: 'Registration Open', bg: '#1981EC' },
-  running: { color: '#31A24C', label: 'In Progress', bg: '#31A24C' },
+  running: { color: '#5AA9FF', label: 'In Progress', bg: '#5AA9FF' },
   paused: { color: '#22D3EE', label: 'Paused', bg: '#22D3EE' },
   break: { color: '#22D3EE', label: 'On Break', bg: '#22D3EE' },
   hand_for_hand: { color: '#EF4444', label: 'Hand-For-Hand', bg: '#EF4444' },
   final_table: { color: '#5AA9FF', label: 'Final Table', bg: '#5AA9FF' },
-  completed: { color: '#31A24C', label: 'Completed', bg: '#31A24C' },
+  completed: { color: '#5AA9FF', label: 'Completed', bg: '#5AA9FF' },
   cancelled: { color: '#EF4444', label: 'Cancelled', bg: '#EF4444' },
 };
 
@@ -154,10 +154,10 @@ export function resolveTournamentStageBadge(tournament, remainingCount, paidPlac
   const paid = Number(paidPlaces) || 0;
   const remaining = Number(remainingCount) || 0;
   if (t.status === 'completed') {
-    return { key: 'completed', label: 'Completed', color: '#10B981' };
+    return { key: 'completed', label: 'Completed', color: '#5AA9FF' };
   }
   if (paid > 0 && remaining > 0 && remaining <= paid) {
-    return { key: 'itm', label: 'In The Money', color: '#10B981' };
+    return { key: 'itm', label: 'In The Money', color: '#5AA9FF' };
   }
   if (t.status === 'hand_for_hand' || (paid > 0 && remaining > 0 && remaining <= paid + 1)) {
     return { key: 'bubble', label: 'Money Bubble - Hand-For-Hand', color: '#EF4444' };
@@ -475,11 +475,11 @@ export default function TournamentPublic() {
           <div className="flex items-center justify-center gap-2 mt-3">
             <button type="button" onClick={handleShare}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold active:bg-[#132A42]">
-              {copied ? <CheckCircle2 className="w-3.5 h-3.5 text-[#31A24C]" /> : <Share2 className="w-3.5 h-3.5" />}
+              {copied ? <CheckCircle2 className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Share2 className="w-3.5 h-3.5" />}
               {copied ? 'Link Copied' : 'Share'}
             </button>
             <button type="button" onClick={handlePostToMyPage} disabled={posting || posted}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold ${posted ? 'bg-[#31A24C]/20 border border-[#31A24C]/40 text-[#31A24C]' : 'bg-[#0C55C0] text-white active:bg-[#0A4AA8]'} disabled:opacity-60`}>
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold ${posted ? 'bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF]' : 'bg-[#0C55C0] text-white active:bg-[#0A4AA8]'} disabled:opacity-60`}>
               {posting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : posted ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               {posted ? 'Shared' : 'Post To My Page'}
             </button>
@@ -517,7 +517,7 @@ export default function TournamentPublic() {
             <p className="text-xs text-[#22D3EE] uppercase tracking-wider mb-1">Champion</p>
             <p className="text-2xl font-bold text-white">{getName(finalStandings[0]) || 'TBD'}</p>
             {finalStandings[0]?.payout_amount > 0 && (
-              <p className="text-lg font-semibold text-[#31A24C] mt-1">${Number(finalStandings[0].payout_amount).toLocaleString()}</p>
+              <p className="text-lg font-semibold text-[#5AA9FF] mt-1">${Number(finalStandings[0].payout_amount).toLocaleString()}</p>
             )}
           </div>
         )}
@@ -525,7 +525,7 @@ export default function TournamentPublic() {
         {/* Stats */}
         <div className="px-4 mt-4 grid grid-cols-3 gap-2">
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-            <DollarSign className="w-5 h-5 text-[#31A24C] mx-auto mb-1" />
+            <DollarSign className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />
             <p className="text-lg font-bold text-white">
               ${t.buyin_amount ?? 0}{t.buyin_fee ? `+$${t.buyin_fee}` : ''}
             </p>
@@ -628,7 +628,7 @@ export default function TournamentPublic() {
                         )}
                       </div>
                       <div className="text-right flex-shrink-0">
-                        <p className="text-sm font-bold text-[#10B981] tabular-nums">
+                        <p className="text-sm font-bold text-[#5AA9FF] tabular-nums">
                           {chips.toLocaleString()}
                         </p>
                         {stackBB != null && (
@@ -710,7 +710,7 @@ export default function TournamentPublic() {
                     </span>
                     <span className="flex-1 text-sm font-medium text-white">{getName(e)}</span>
                     {e.payout_amount > 0 && (
-                      <span className="text-sm font-bold text-[#31A24C]">${Number(e.payout_amount).toLocaleString()}</span>
+                      <span className="text-sm font-bold text-[#5AA9FF]">${Number(e.payout_amount).toLocaleString()}</span>
                     )}
                   </div>
                 ))}
@@ -858,7 +858,7 @@ export default function TournamentPublic() {
                           )}
                         </div>
                         {Number(e.current_chips) > 0 && (
-                          <span className="text-sm font-bold text-[#31A24C] tabular-nums">
+                          <span className="text-sm font-bold text-[#5AA9FF] tabular-nums">
                             {Number(e.current_chips).toLocaleString()}
                           </span>
                         )}
@@ -882,7 +882,7 @@ export default function TournamentPublic() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

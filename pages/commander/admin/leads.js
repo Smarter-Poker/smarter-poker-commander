@@ -37,8 +37,8 @@ const STATUS_CONFIG = {
   demo_completed: { label: 'Demo Completed', dot: 'bg-sky-400', badge: 'bg-sky-400/20 text-sky-200 border-sky-400/40', textColor: 'text-sky-300' },
   negotiating: { label: 'Negotiating', dot: 'bg-blue-400', badge: 'bg-blue-400/20 text-blue-200 border-blue-400/40', textColor: 'text-blue-300' },
   signed: { label: 'Signed', dot: 'bg-cyan-400', badge: 'bg-cyan-400/20 text-cyan-200 border-cyan-400/40', textColor: 'text-cyan-300' },
-  setup: { label: 'In Setup', dot: 'bg-teal-500', badge: 'bg-teal-500/20 text-teal-300 border-teal-500/40', textColor: 'text-teal-400' },
-  live: { label: 'Live', dot: 'bg-emerald-500', badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', textColor: 'text-emerald-400' },
+  setup: { label: 'In Setup', dot: 'bg-sky-500', badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40', textColor: 'text-sky-400' },
+  live: { label: 'Live', dot: 'bg-sky-500', badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40', textColor: 'text-sky-400' },
   declined: { label: 'Declined', dot: 'bg-red-500', badge: 'bg-red-500/20 text-red-300 border-red-500/40', textColor: 'text-red-400' },
   lost: { label: 'Lost', dot: 'bg-slate-500', badge: 'bg-slate-500/20 text-slate-300 border-slate-500/40', textColor: 'text-slate-400' },
 };
@@ -312,7 +312,7 @@ export default function LeadManagementPage() {
     ['New', stats?.new || 0, '#60A5FA'],
     ['Demos Scheduled', stats?.demo_scheduled || 0, '#22D3EE'],
     ['Signed', stats?.signed || 0, '#67E8F9'],
-    ['Live', stats?.live || 0, '#34D399'],
+    ['Live', stats?.live || 0, '#5AA9FF'],
     ['Conversion', `${conversionRate.toFixed(1)}%`, '#86DAFF'],
   ];
 
@@ -366,7 +366,7 @@ export default function LeadManagementPage() {
 
         <div className="max-w-7xl mx-auto px-4 py-4">
           {actionMessage && (
-            <div className="mb-4 p-3 rounded-lg bg-[#31A24C]/15 border border-[#31A24C]/30 text-[#31A24C] text-sm font-medium">
+            <div className="mb-4 p-3 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] text-sm font-medium">
               {actionMessage}
             </div>
           )}
@@ -702,7 +702,7 @@ export default function LeadManagementPage() {
                     <button
                       type="button"
                       onClick={() => router.push('/commander/admin/pilots')}
-                      className="flex-1 px-4 py-2 rounded-lg bg-[#31A24C] hover:bg-[#2B8C42] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+                      className="flex-1 px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
                     >
                       <Rocket className="w-4 h-4" />
                       Convert To Pilot

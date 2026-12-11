@@ -202,7 +202,7 @@ function ActivityTrendLine({ dailyData }) {
     return (
       <div className="cmd-panel p-5">
         <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-          <TrendingUp className="w-5 h-5 text-[#31A24C]" />
+          <TrendingUp className="w-5 h-5 text-[#5AA9FF]" />
           Activity Trend
         </h2>
         <p className="text-sm text-[#BDD0E2] py-6 text-center">Not Enough Data For Trend Visualization</p>
@@ -229,7 +229,7 @@ function ActivityTrendLine({ dailyData }) {
   return (
     <div className="cmd-panel p-5">
       <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-        <TrendingUp className="w-5 h-5 text-[#31A24C]" />
+        <TrendingUp className="w-5 h-5 text-[#5AA9FF]" />
         Activity Trend
       </h2>
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" style={{ maxHeight: 140 }}>
@@ -278,7 +278,7 @@ function StatCard({ title, value, subtitle, change, icon: Icon, color = '#1981EC
             {change === null ? (
               <span className="text-xs font-medium text-[#93A9C0]">No Prior Data</span>
             ) : hasChange ? (
-              <div className={`flex items-center gap-1 text-xs font-semibold ${isPositive ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
+              <div className={`flex items-center gap-1 text-xs font-semibold ${isPositive ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
                 {isPositive ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
                 {Math.abs(change)}%
               </div>
@@ -361,7 +361,7 @@ function TopPlayersTable({ players }) {
               </td>
               <td className="text-right py-3 px-4 text-sm text-white">{player.sessions}</td>
               <td className="text-right py-3 px-4 text-sm text-white">{player.hours}h</td>
-              <td className="text-right py-3 px-4 text-sm font-medium text-[#31A24C]">
+              <td className="text-right py-3 px-4 text-sm font-medium text-[#5AA9FF]">
                 ${player.buyins.toLocaleString()}
               </td>
             </tr>
@@ -790,7 +790,7 @@ export default function AnalyticsPage() {
           <div className="max-w-6xl mx-auto px-4 pt-3">
             <div className={`px-4 py-2.5 rounded-xl text-sm font-medium ${
               toast.type === 'success'
-                ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30'
+                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
             }`}>
               {toast.text}
@@ -894,7 +894,7 @@ export default function AnalyticsPage() {
                   value={stats.totalSessions.toLocaleString()}
                   change={stats.sessionsChange}
                   icon={Target}
-                  color="#31A24C"
+                  color="#5AA9FF"
                   href="/commander/reports/player-activity"
                 />
                 <StatCard
@@ -919,7 +919,7 @@ export default function AnalyticsPage() {
                   value={`$${stats.roomRevenue.toLocaleString()}`}
                   change={stats.revenueChange}
                   icon={TrendingUp}
-                  color="#10B981"
+                  color="#5AA9FF"
                   href="/commander/reports/revenue"
                 />
               </div>

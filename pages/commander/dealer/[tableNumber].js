@@ -1513,7 +1513,7 @@ export default function DealerTablet() {
                 </div>
                 <div className="bg-[#040D18] rounded-lg px-2 py-1.5 text-center">
                   <p className="text-[9px] uppercase tracking-wider text-[#BDD0E2]">Time Left</p>
-                  <p className="text-sm font-mono font-bold text-[#31A24C]">
+                  <p className="text-sm font-mono font-bold text-[#5AA9FF]">
                     {levelRemaining === null || levelRemaining === undefined ? '--:--' : formatCountdown(levelRemaining)}
                   </p>
                 </div>
@@ -1551,7 +1551,7 @@ export default function DealerTablet() {
                 </div>
                 <span className={`px-2.5 py-1 rounded-full text-xs font-extrabold border ${
                   allTablesComplete
-                    ? 'bg-[#31A24C]/20 border-[#31A24C] text-[#31A24C]'
+                    ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
                     : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
                 }`}>
                   {completedCount} Of {totalTables} Tables Complete
@@ -1563,7 +1563,7 @@ export default function DealerTablet() {
                 onClick={toggleDealerHandForHand}
                 className={`w-full min-h-[72px] px-5 py-4 rounded-2xl border-2 text-lg font-extrabold flex items-center justify-center gap-3 active:scale-[0.98] transition-all disabled:opacity-60 ${
                   isThisTableComplete
-                    ? 'bg-[#31A24C] border-[#F2F7FF] text-white'
+                    ? 'bg-[#0C55C0] border-[#F2F7FF] text-white'
                     : 'bg-[#0C55C0] border-[#86DAFF] text-white'
                 }`}
               >
@@ -1592,7 +1592,7 @@ export default function DealerTablet() {
         {/* SEAT MAP */}
         <div className="flex-1 relative p-4 overflow-hidden">
           <div className="relative w-full max-w-lg mx-auto" style={{ aspectRatio: '4/3' }}>
-            <div className="absolute inset-[12%] rounded-[50%] bg-[#31A24C]/8 border-2 border-[#31A24C]/20" />
+            <div className="absolute inset-[12%] rounded-[50%] bg-[#5AA9FF]/8 border-2 border-[#5AA9FF]/20" />
             {/* Dealer Position - center of table */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center flex flex-col items-center gap-2">
               <p className="text-[9px] text-[#BDD0E2] uppercase tracking-wider">T{tableNumber}</p>
@@ -1627,7 +1627,7 @@ export default function DealerTablet() {
                 }}
                 onContextMenu={e => e.preventDefault()}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 select-none ${currentDealer
-                  ? 'bg-[#31A24C]/20 border border-[#31A24C]/40 text-[#31A24C]'
+                  ? 'bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF]'
                   : 'bg-[#0C55C0]/20 border border-[#1981EC]/40 text-[#86DAFF] animate-pulse'
                   }`}>
                 <ScanLine className="w-3.5 h-3.5" />
@@ -1764,7 +1764,7 @@ export default function DealerTablet() {
                   )}
                   {/* Cash mode: time remaining */}
                   {!tournamentMode && player && t !== null && t !== undefined && (
-                    <span className={`text-xs font-mono font-bold ${isPaused || isMealBreak ? 'text-[#22D3EE]' : isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#22D3EE]' : 'text-[#31A24C]'}`}>
+                    <span className={`text-xs font-mono font-bold ${isPaused || isMealBreak ? 'text-[#22D3EE]' : isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
                       {isExpired ? 'EXPIRED' : formatCountdown(t)}
                     </span>
                   )}
@@ -1831,13 +1831,13 @@ export default function DealerTablet() {
                             {player.membership_tier?.toUpperCase()}
                           </span>
                         )}
-                        <span className={`text-sm font-mono font-bold w-16 text-right ${isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#22D3EE]' : 'text-[#31A24C]'}`}>
+                        <span className={`text-sm font-mono font-bold w-16 text-right ${isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
                           {t === null || t === undefined ? '--:--' : isExpired ? 'OUT' : formatCountdown(t)}
                         </span>
                         <button onClick={(e) => { e.stopPropagation(); setAddTimePlayer(player); }}
                           aria-label={`Manage ${player.player_name}`}
-                          className="w-11 h-11 rounded-full bg-[#31A24C]/15 flex items-center justify-center active:bg-[#31A24C]/30">
-                          <Plus className="w-4 h-4 text-[#31A24C]" />
+                          className="w-11 h-11 rounded-full bg-[#5AA9FF]/15 flex items-center justify-center active:bg-[#5AA9FF]/30">
+                          <Plus className="w-4 h-4 text-[#5AA9FF]" />
                         </button>
                         <button onClick={(e) => { e.stopPropagation(); removePlayer(player.session_id); }}
                           disabled={removingPlayer}
@@ -1928,7 +1928,7 @@ export default function DealerTablet() {
             </button>
             <button onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
-              <UtensilsCrossed className="w-4 h-4 text-[#31A24C]" /> Food / Drink
+              <UtensilsCrossed className="w-4 h-4 text-[#5AA9FF]" /> Food / Drink
             </button>
             <button onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
               className="py-3 rounded-xl bg-[#132A42] border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
@@ -2042,13 +2042,13 @@ export default function DealerTablet() {
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
-                        <div className={`p-3 rounded-xl flex items-center gap-2 ${scannedMember.membership_active ? 'bg-[#31A24C]/10' : 'bg-[#EF4444]/10'}`}>
-                          <Shield className={`w-5 h-5 ${scannedMember.membership_active ? 'text-[#31A24C]' : 'text-[#EF4444]'}`} />
-                          <div><p className={`text-sm font-bold ${scannedMember.membership_active ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>{scannedMember.membership_active ? 'ACTIVE' : 'INACTIVE'}</p><p className="text-[10px] text-[#BDD0E2]">Membership</p></div>
+                        <div className={`p-3 rounded-xl flex items-center gap-2 ${scannedMember.membership_active ? 'bg-[#5AA9FF]/10' : 'bg-[#EF4444]/10'}`}>
+                          <Shield className={`w-5 h-5 ${scannedMember.membership_active ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`} />
+                          <div><p className={`text-sm font-bold ${scannedMember.membership_active ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>{scannedMember.membership_active ? 'ACTIVE' : 'INACTIVE'}</p><p className="text-[10px] text-[#BDD0E2]">Membership</p></div>
                         </div>
-                        <div className={`p-3 rounded-xl flex items-center gap-2 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'bg-[#31A24C]/10' : 'bg-[#EF4444]/10'}`}>
-                          <Timer className={`w-5 h-5 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#31A24C]' : 'text-[#EF4444]'}`} />
-                          <div><p className={`text-sm font-bold ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>{scannedMember.time_balance_minutes || 0} MIN</p><p className="text-[10px] text-[#BDD0E2]">Time Balance</p></div>
+                        <div className={`p-3 rounded-xl flex items-center gap-2 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'bg-[#5AA9FF]/10' : 'bg-[#EF4444]/10'}`}>
+                          <Timer className={`w-5 h-5 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`} />
+                          <div><p className={`text-sm font-bold ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>{scannedMember.time_balance_minutes || 0} MIN</p><p className="text-[10px] text-[#BDD0E2]">Time Balance</p></div>
                         </div>
                       </div>
                     </div>
@@ -2073,7 +2073,7 @@ export default function DealerTablet() {
                             </div>
                           </div>
                         )}
-                        <button onClick={seatPlayer} className="w-full py-4 rounded-xl bg-[#31A24C] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#28883F]">
+                        <button onClick={seatPlayer} className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#22558D]">
                           <CheckCircle2 className="w-5 h-5" /> Seat At S{targetSeat}, {scannedMember.time_balance_minutes} Min
                         </button>
                       </>
@@ -2163,7 +2163,7 @@ export default function DealerTablet() {
                 <div className="grid grid-cols-2 gap-2">
                   {isPaused ? (
                     <button onClick={() => handleCashSessionAction(addTimePlayer, 'resume')} disabled={busy}
-                      className="py-3 rounded-xl bg-[#31A24C]/20 border border-[#31A24C]/50 text-[#31A24C] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
+                      className="py-3 rounded-xl bg-[#5AA9FF]/20 border border-[#5AA9FF]/50 text-[#5AA9FF] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
                       <Play className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Back In Play' : 'Resume Timer'}
                     </button>
                   ) : (
@@ -2258,13 +2258,13 @@ export default function DealerTablet() {
                   <div className="grid grid-cols-4 gap-2">
                     {[30, 60, 120, 180].map(m => (
                       <button key={m} onClick={() => setAddTimeMinutes(String(m))}
-                        className={`py-3 rounded-xl text-sm font-semibold ${addTimeMinutes === String(m) ? 'bg-[#31A24C] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                        className={`py-3 rounded-xl text-sm font-semibold ${addTimeMinutes === String(m) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
                         +{m >= 60 ? `${m / 60}hr` : `${m}m`}
                       </button>
                     ))}
                   </div>
                   <button onClick={addTime} disabled={busy}
-                    className="w-full py-3.5 rounded-xl bg-[#31A24C] text-white font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2">
+                    className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2">
                     {addingTime ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} Add +{addTimeMinutes} Min
                   </button>
                 </div>
@@ -2377,11 +2377,11 @@ export default function DealerTablet() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <button onClick={() => rebuyPlayer(p)} disabled={busy}
-                    className="py-4 rounded-xl bg-[#31A24C] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#28883F] disabled:opacity-50">
+                    className="py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">
                     {tdBusy === 'rebuy' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Coins className="w-5 h-5" />} Rebuy
                   </button>
                   <button onClick={() => addonPlayer(p)} disabled={busy}
-                    className="py-4 rounded-xl bg-[#31A24C]/15 border border-[#31A24C]/40 text-[#31A24C] text-base font-semibold flex items-center justify-center gap-2 active:bg-[#31A24C]/25 disabled:opacity-50">
+                    className="py-4 rounded-xl bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-base font-semibold flex items-center justify-center gap-2 active:bg-[#5AA9FF]/25 disabled:opacity-50">
                     {tdBusy === 'addon' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />} Add-On
                   </button>
                 </div>
@@ -2427,7 +2427,7 @@ export default function DealerTablet() {
                   <p className="text-sm text-[#BDD0E2]">Seat Alternate Here</p>
                   {(tournamentMode.alternates || []).slice(0, 8).map(alt => (
                     <button key={alt.entry_id} onClick={() => promoteAlternateToSeat(alt, emptySeatAction)} disabled={tdBusy !== ''}
-                      className="w-full py-3.5 rounded-xl bg-[#31A24C] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#28883F] disabled:opacity-50">
+                      className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">
                       {tdBusy === 'promote' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Users className="w-5 h-5" />}
                       {alt.player_name}, Queue {Number(alt.queue_position || 0).toLocaleString()}
                     </button>
@@ -2597,7 +2597,7 @@ export default function DealerTablet() {
                 <button onClick={() => { setChipEntryPlayer(null); setChipEntryValue(''); }}
                   className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
                 <button onClick={updatePlayerChips} disabled={savingChips || !chipEntryValue}
-                  className="flex-1 py-3 rounded-xl bg-[#31A24C] text-white font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2">
+                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2">
                   {savingChips ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                   {savingChips ? 'Saving...' : 'Save Chips'}
                 </button>
@@ -2612,7 +2612,7 @@ export default function DealerTablet() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

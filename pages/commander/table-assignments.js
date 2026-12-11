@@ -31,14 +31,14 @@ import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
 
 const MODE_COLORS = {
   inactive: { bg: '#2A4560', border: '#3A5873', text: '#BDD0E2', label: 'Inactive', icon: Power },
-  cash: { bg: '#31A24C', border: '#28883F', text: '#fff', label: 'Cash Game', icon: DollarSign },
+  cash: { bg: '#5AA9FF', border: '#22558D', text: '#fff', label: 'Cash Game', icon: DollarSign },
   tournament: { bg: '#22D3EE', border: '#0EA5C6', text: '#fff', label: 'Tournament', icon: Trophy },
 };
 
 const FALLBACK_GAME_TYPES = [
   { id: 'fb-nlh-13', name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', color: '#1981EC' },
   { id: 'fb-nlh-25', name: "No Limit Hold'em", short_code: 'NLH', stakes: '$2/$5', color: '#1981EC' },
-  { id: 'fb-plo-12', name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '$1/$2', color: '#31A24C' },
+  { id: 'fb-plo-12', name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '$1/$2', color: '#5AA9FF' },
   { id: 'fb-plo8-24', name: 'Omaha Hi-Lo', short_code: 'PLO8', stakes: '$2/$4', color: '#EF4444' },
   { id: 'fb-mixed-48', name: 'Mixed Game', short_code: 'MIXED', stakes: '$4/$8', color: '#22D3EE' },
 ];
@@ -427,12 +427,12 @@ export default function TableAssignments() {
 
         {/* Success Banner */}
         {success && (
-          <div className="mx-4 mt-3 p-3 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl flex items-center justify-between gap-2">
+          <div className="mx-4 mt-3 p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Check className="w-4 h-4 text-[#31A24C] flex-shrink-0" />
-              <span className="text-xs text-[#31A24C] font-medium">{success}</span>
+              <Check className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
+              <span className="text-xs text-[#5AA9FF] font-medium">{success}</span>
             </div>
-            <button type="button" onClick={() => setSuccess(null)} aria-label="Dismiss Message" className="p-1 text-[#31A24C]">
+            <button type="button" onClick={() => setSuccess(null)} aria-label="Dismiss Message" className="p-1 text-[#5AA9FF]">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -696,7 +696,7 @@ export default function TableAssignments() {
                   <div className="grid grid-cols-3 gap-2">
                     {[
                       { mode: 'inactive', label: 'Inactive', icon: Power, color: '#BDD0E2' },
-                      { mode: 'cash', label: 'Cash Game', icon: DollarSign, color: '#31A24C' },
+                      { mode: 'cash', label: 'Cash Game', icon: DollarSign, color: '#5AA9FF' },
                       { mode: 'tournament', label: 'Tournament', icon: Trophy, color: '#22D3EE' },
                     ].map(opt => (
                       <button
@@ -721,7 +721,7 @@ export default function TableAssignments() {
                 {/* Cash Game Type & Stakes Picker (Dynamic from /api/commander/game-types) */}
                 {assignMode === 'cash' && (
                   <div className="space-y-3 p-4 bg-[#132A42]/50 border border-[#445E77] rounded-xl">
-                    <p className="text-xs text-[#9BEAC7] font-semibold uppercase tracking-wider">
+                    <p className="text-xs text-[#86DAFF] font-semibold uppercase tracking-wider">
                       Select Cash Game & Stakes
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -739,7 +739,7 @@ export default function TableAssignments() {
                             }}
                             className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
                               isPicked
-                                ? 'bg-[#31A24C]/20 border-[#31A24C] text-[#31A24C]'
+                                ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
                                 : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] hover:border-[#86DAFF]'
                             }`}
                           >

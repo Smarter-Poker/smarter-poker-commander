@@ -38,7 +38,7 @@ const TIERS = {
   silver: { l: 'Silver', c: '#BDD0E2' },
   annual: { l: 'Annual', c: '#5AA9FF' },
   monthly: { l: 'Monthly', c: '#3B82F6' },
-  weekly: { l: 'Weekly', c: '#10B981' },
+  weekly: { l: 'Weekly', c: '#5AA9FF' },
   daily: { l: 'Daily', c: '#7F97B0' },
 };
 
@@ -637,7 +637,7 @@ export default function LeaderboardDisplay() {
                               </span>
                             )}
                             {board?.source === 'poy' && entry.wins > 0 && (
-                              <span className="inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#31A24C]/20 text-[#31A24C] border border-[#31A24C]/45">
+                              <span className="inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#5AA9FF]/20 text-[#5AA9FF] border border-[#5AA9FF]/45">
                                 <Trophy className="w-3.5 h-3.5" />
                                 {entry.wins} {entry.wins === 1 ? 'Win' : 'Wins'}
                               </span>
@@ -699,7 +699,7 @@ export default function LeaderboardDisplay() {
                     {asArray(board.prizes).map((p, idx) => (
                       <div key={idx} className="bg-[#0A1829] border border-[#445E77]/60 rounded-xl px-4 py-3 flex items-center justify-between">
                         <span className="text-lg font-bold text-[#BDD0E2]">Place {p.label}</span>
-                        <span className="text-xl font-black text-[#31A24C] font-mono inline-flex items-center gap-0.5">
+                        <span className="text-xl font-black text-[#5AA9FF] font-mono inline-flex items-center gap-0.5">
                           {p.amount > 0 ? <><DollarSign className="w-4 h-4" />{p.amount.toLocaleString()}</> : (p.text || 'Prize')}
                         </span>
                       </div>

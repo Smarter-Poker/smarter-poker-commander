@@ -48,7 +48,7 @@ const CORE_REPORTS = [
     icon: DollarSign,
     title: 'Revenue Report',
     description: 'Time Sales, Memberships, Tournament Fees, Payment Split, Comps',
-    color: '#31A24C',
+    color: '#5AA9FF',
     supportsRange: true,
   },
   {
@@ -84,7 +84,7 @@ const CORE_REPORTS = [
     icon: Trophy,
     title: 'Tournament Results',
     description: 'Completed Events, Prize Pools, Payouts, Hendon Mob Export',
-    color: '#31A24C',
+    color: '#5AA9FF',
     supportsRange: false,
   },
   {
@@ -147,7 +147,7 @@ const INTELLIGENCE_REPORTS = [
     icon: Database,
     title: 'Bulk Data Exports',
     description: 'Download Venue Tables, Members, Ledger, And Tournament Data',
-    color: '#31A24C',
+    color: '#5AA9FF',
   },
 ];
 
@@ -520,7 +520,7 @@ function QuickStat({ label, value, sub, delta, icon: Icon }) {
           <span
             className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-semibold ${
               isUp
-                ? 'bg-[#31A24C]/20 text-[#31A24C]'
+                ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]'
                 : isDown
                   ? 'bg-[#EF4444]/20 text-[#EF4444]'
                   : 'bg-[#132A42] text-[#BDD0E2]'

@@ -414,7 +414,7 @@ export default function PilotVenuesPage() {
                         </div>
                         <div className="h-2 bg-[#0A1829] rounded-full overflow-hidden">
                           <div
-                            className={`h-full rounded-full transition-all ${progress >= 100 ? 'bg-[#31A24C]' : 'bg-[#0C55C0]'}`}
+                            className={`h-full rounded-full transition-all ${progress >= 100 ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'}`}
                             style={{ width: `${Math.min(progress, 100)}%` }}
                           />
                         </div>
@@ -430,7 +430,7 @@ export default function PilotVenuesPage() {
                   </div>
                   <div className="h-3 bg-[#132A42] rounded-full overflow-hidden mt-2">
                     <div
-                      className={`h-full rounded-full transition-all ${activePilots.length >= 5 ? 'bg-[#31A24C]' : 'bg-[#0C55C0]'}`}
+                      className={`h-full rounded-full transition-all ${activePilots.length >= 5 ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'}`}
                       style={{ width: `${Math.min(100, (activePilots.length / 5) * 100)}%` }}
                     />
                   </div>
@@ -495,7 +495,7 @@ export default function PilotVenuesPage() {
                           <span
                             className={`px-2 py-1 rounded text-xs font-medium capitalize ${
                               pilot.status === 'active'
-                                ? 'bg-[#31A24C]/20 text-[#31A24C]'
+                                ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]'
                                 : pilot.status === 'completed'
                                   ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
                                   : 'bg-[#132A42] text-[#BDD0E2]'
@@ -610,7 +610,7 @@ function PilotRowMetric({ label, value, pass }) {
       <div className="text-xs text-[#BDD0E2] mb-1">{label}</div>
       <div className="flex items-center gap-2">
         <span className="text-white font-medium text-sm">{value}</span>
-        {pass === true && <CheckCircle className="w-4 h-4 text-[#31A24C]" />}
+        {pass === true && <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />}
         {pass === false && <AlertTriangle className="w-4 h-4 text-[#22D3EE]" />}
       </div>
     </div>
@@ -865,7 +865,7 @@ function MetricCard({ label, value, unit, target, targetUnit, status }) {
       value={<>{value}<span className="text-sm font-normal text-[#BDD0E2]">{unit}</span></>}
       labelFirst
       header={status === 'pass' ? (
-        <CheckCircle aria-label="Target Met" className="w-5 h-5 mx-auto text-[#31A24C]" />
+        <CheckCircle aria-label="Target Met" className="w-5 h-5 mx-auto text-[#5AA9FF]" />
       ) : status === 'fail' ? (
         <XCircle aria-label="Below Target" className="w-5 h-5 mx-auto text-[#EF4444]" />
       ) : (
@@ -881,11 +881,11 @@ function ChecklistItem({ checked, pending, interactive, onToggle, label, descrip
     <div className="flex items-start gap-3">
       <div
         className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 ${
-          checked ? 'bg-[#31A24C]/20' : 'bg-[#132A42] border border-[#445E77]'
+          checked ? 'bg-[#5AA9FF]/20' : 'bg-[#132A42] border border-[#445E77]'
         }`}
       >
         {checked ? (
-          <CheckCircle className="w-4 h-4 text-[#31A24C]" />
+          <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />
         ) : pending ? (
           <AlertTriangle className="w-3.5 h-3.5 text-[#22D3EE]" />
         ) : (

@@ -1092,7 +1092,7 @@ export default function MembershipPlansPage() {
                   <div className="text-xs text-[#9FB3C8]">Auto-Renew Plans</div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
-                  <div className="text-lg font-bold text-[#10B981]">{Number(autoRenewSummary.covered_members || 0)}</div>
+                  <div className="text-lg font-bold text-[#5AA9FF]">{Number(autoRenewSummary.covered_members || 0)}</div>
                   <div className="text-xs text-[#9FB3C8]">Covered Members</div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
@@ -1188,7 +1188,7 @@ export default function MembershipPlansPage() {
                     onClick={() => handleCopyRenewalLink(activeRenewalPath)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#86DAFF]"
                   >
-                    {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#10B981]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedPortal ? 'Portal Link Copied' : 'Copy Self-Renewal Link'}
                   </button>
                 </div>
@@ -1259,7 +1259,7 @@ export default function MembershipPlansPage() {
         .mp-plan__meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
         .mp-plan__subs { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: #132A42; color: #86DAFF; font-size: .75rem; font-weight: 700; }
         .mp-plan__autorenew { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.35); color: #22D3EE; font-size: .72rem; font-weight: 700; }
-        .mp-plan__perk { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.28); color: #A7F3D0; font-size: .72rem; font-weight: 600; }
+        .mp-plan__perk { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(90, 169, 255, 0.12); border: 1px solid rgba(90, 169, 255, 0.28); color: #D3E7FA; font-size: .72rem; font-weight: 600; }
         .mp-plan__right { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
         .mp-plan__price { margin: 0; color: #F2F7FF; font: 700 clamp(1.25rem, 3vw, 1.65rem)/1 var(--sd-type); font-variant-numeric: tabular-nums; }
         .mp-plan__price span { color: #BDD0E2; font-size: .58em; font-weight: 600; }
@@ -1277,7 +1277,7 @@ export default function MembershipPlansPage() {
         .mp-plan__error { margin: 0; color: #F87171; font-size: .82rem; font-weight: 600; }
         .mp-empty { margin: 0; padding: 28px 8px; color: #BDD0E2; text-align: center; }
         .mp-toast { position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 60; padding: 10px 18px; border-radius: 10px; font-weight: 700; color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
-        .mp-toast.ok { background: #166534; }
+        .mp-toast.ok { background: #22558D; }
         .mp-toast.err { background: #991B1B; }
       `} />
     </CommanderLayout>

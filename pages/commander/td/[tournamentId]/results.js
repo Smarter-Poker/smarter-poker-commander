@@ -749,7 +749,7 @@ export default function TDResults() {
                                     <Ticket className="w-5 h-5" /> Seat, {formatMoney(winner.amount)} Value
                                 </p>
                             ) : (
-                                <p className="text-lg font-bold text-[#31A24C] mt-1">{formatMoney(winner.amount)}</p>
+                                <p className="text-lg font-bold text-[#5AA9FF] mt-1">{formatMoney(winner.amount)}</p>
                             )
                         )}
                         {winner?.projected && (
@@ -774,7 +774,7 @@ export default function TDResults() {
                             disabled={busy}
                             className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
                         >
-                            <FileSpreadsheet className="w-4 h-4 text-[#31A24C]" /> Official Results CSV
+                            <FileSpreadsheet className="w-4 h-4 text-[#5AA9FF]" /> Official Results CSV
                         </button>
                         {!isCashier && <button
                             onClick={publishToClubPage}
@@ -788,8 +788,8 @@ export default function TDResults() {
 
                     {/* Money summary */}
                     <div className="grid grid-cols-2 gap-3">
-                        <SummaryCard label="Prize Pool" value={formatMoney(payoutData?.prize_pool)} color="#31A24C" />
-                        <SummaryCard label="Total Awarded" value={formatMoney(totalPaid)} color="#31A24C" />
+                        <SummaryCard label="Prize Pool" value={formatMoney(payoutData?.prize_pool)} color="#5AA9FF" />
+                        <SummaryCard label="Total Awarded" value={formatMoney(totalPaid)} color="#5AA9FF" />
                         <SummaryCard label="Collected" value={formatMoney(payoutData?.collected_pool)} />
                         <SummaryCard
                             label="Overlay"
@@ -950,7 +950,7 @@ export default function TDResults() {
                                     </div>
                                     <span className={`text-sm font-bold flex-shrink-0 ${Number(r.amount) <= 0
                                         ? 'text-[#BDD0E2]'
-                                        : r.is_seat ? 'text-[#86DAFF]' : 'text-[#31A24C]'}`}>
+                                        : r.is_seat ? 'text-[#86DAFF]' : 'text-[#5AA9FF]'}`}>
                                         {Number(r.amount) <= 0 ? '--' : (r.is_seat ? 'Seat' : formatMoney(r.amount))}
                                     </span>
                                 </div>
@@ -967,7 +967,7 @@ export default function TDResults() {
                             </div>
                             <span
                                 className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${closeoutStatus.completedCount === 4
-                                    ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#10B981]'
+                                    ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                                     : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'}`}
                             >
                                 {closeoutStatus.completedCount} / 4 Complete
@@ -1059,7 +1059,7 @@ export default function TDResults() {
 
                             {!confirmFinalize ? (
                                 <button onClick={() => setConfirmFinalize(true)} disabled={busy || standings.length === 0}
-                                    className="w-full h-12 rounded-xl bg-[#31A24C] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                                    className="w-full h-12 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
                                     <CheckCircle2 className="w-5 h-5" /> Finalize Tournament
                                 </button>
                             ) : (
@@ -1086,9 +1086,9 @@ export default function TDResults() {
                     )}
 
                     {isCompleted && (
-                        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-[#31A24C]/10 border border-[#31A24C]/30">
-                            <CheckCircle2 className="w-5 h-5 text-[#31A24C] flex-shrink-0" />
-                            <p className="text-sm text-[#31A24C] font-medium">This Tournament Is Completed.</p>
+                        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-[#5AA9FF]/10 border border-[#5AA9FF]/30">
+                            <CheckCircle2 className="w-5 h-5 text-[#5AA9FF] flex-shrink-0" />
+                            <p className="text-sm text-[#5AA9FF] font-medium">This Tournament Is Completed.</p>
                         </div>
                     )}
                 </div>
@@ -1154,7 +1154,7 @@ export default function TDResults() {
                 {/* Toast */}
                 {toast && (
                     <div className="fixed bottom-24 left-4 right-4 z-50 flex justify-center no-print">
-                        <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#31A24C]'}`}>
+                        <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'}`}>
                             {toast.text}
                         </div>
                     </div>
@@ -1203,13 +1203,13 @@ function CloseoutChecklistRow({ checked, title, detail, onToggle, actionLabel, o
             >
                 <span
                     className={`w-5 h-5 rounded-md flex items-center justify-center border flex-shrink-0 transition-colors ${checked
-                        ? 'bg-[#10B981] border-[#10B981] text-[#040D18]'
+                        ? 'bg-[#0C55C0] border-[#5AA9FF] text-[#040D18]'
                         : 'bg-[#132240] border-[#445E77] text-transparent'}`}
                 >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                 </span>
                 <span className="min-w-0">
-                    <span className={`block text-xs font-bold truncate ${checked ? 'text-[#10B981]' : 'text-[#F2F7FF]'}`}>
+                    <span className={`block text-xs font-bold truncate ${checked ? 'text-[#5AA9FF]' : 'text-[#F2F7FF]'}`}>
                         {title}
                     </span>
                     <span className="block text-xs text-[#9FB3C8] truncate">{detail}</span>
@@ -1233,9 +1233,9 @@ function ChecklistRow({ ok, label, actionLabel, onAction }) {
         <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77]">
             <div className="flex items-center gap-2 min-w-0">
                 {ok
-                    ? <CheckCircle2 className="w-4 h-4 text-[#31A24C] flex-shrink-0" />
+                    ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
                     : <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />}
-                <span className={`text-xs font-medium truncate ${ok ? 'text-[#31A24C]' : 'text-[#F2F7FF]'}`}>
+                <span className={`text-xs font-medium truncate ${ok ? 'text-[#5AA9FF]' : 'text-[#F2F7FF]'}`}>
                     {label}
                 </span>
             </div>

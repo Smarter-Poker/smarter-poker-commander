@@ -326,10 +326,10 @@ export default function TableUtilization() {
               {[
                 { label: 'Table-Open Hours', value: `${asNumber(summary.total_table_hours)}h`, icon: Clock, color: '#1981EC' },
                 { label: 'Seat Hours', value: `${asNumber(summary.total_seat_hours)}h`, icon: Users, color: '#5AA9FF' },
-                { label: 'Seat Occupancy', value: `${asNumber(summary.avg_seat_occupancy_percent)}%`, icon: TrendingUp, color: '#31A24C' },
+                { label: 'Seat Occupancy', value: `${asNumber(summary.avg_seat_occupancy_percent)}%`, icon: TrendingUp, color: '#5AA9FF' },
                 { label: 'Avg Uptime', value: `${asNumber(summary.avg_uptime_percent)}%`, icon: TrendingUp, color: '#22D3EE' },
                 { label: 'Active Tables', value: `${asNumber(summary.active_tables)}/${asNumber(summary.total_tables)}`, icon: LayoutGrid, color: '#38BDF8' },
-                { label: 'Revenue / Table-Hr', value: fmtMoney(summary.revenue_per_table_hour), icon: DollarSign, color: '#31A24C' },
+                { label: 'Revenue / Table-Hr', value: fmtMoney(summary.revenue_per_table_hour), icon: DollarSign, color: '#5AA9FF' },
               ].map((c) => (
                 <div key={c.label} className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-3.5">
                   <div className="flex items-center gap-2 mb-1.5">
@@ -422,7 +422,7 @@ export default function TableUtilization() {
               <h2 className="text-sm font-bold text-white mb-3">Per-Table Utilization ({sortedTables.length})</h2>
               <div className="space-y-3">
                 {sortedTables.map((t) => {
-                  const uptimeColor = t.uptime_percent >= 60 ? '#31A24C' : t.uptime_percent >= 30 ? '#22D3EE' : '#EF4444';
+                  const uptimeColor = t.uptime_percent >= 60 ? '#5AA9FF' : t.uptime_percent >= 30 ? '#22D3EE' : '#EF4444';
                   return (
                     <div key={t.table_number} className="bg-[#132A42]/40 rounded-xl p-3.5 border border-[#445E77]/60">
                       <div className="flex items-center justify-between mb-2">
@@ -446,7 +446,7 @@ export default function TableUtilization() {
                       <div className="grid grid-cols-3 md:grid-cols-6 gap-2 text-center">
                         <div><p className="text-sm font-bold text-white">{t.total_hours}h</p><p className="text-xs text-[#93A9C0]">Table Hrs</p></div>
                         <div><p className="text-sm font-bold text-[#86DAFF]">{t.seat_hours}h</p><p className="text-xs text-[#93A9C0]">Seat Hrs</p></div>
-                        <div><p className="text-sm font-bold text-[#31A24C]">{t.seat_occupancy_percent}%</p><p className="text-xs text-[#93A9C0]">Occupancy</p></div>
+                        <div><p className="text-sm font-bold text-[#5AA9FF]">{t.seat_occupancy_percent}%</p><p className="text-xs text-[#93A9C0]">Occupancy</p></div>
                         <div><p className="text-sm font-bold text-white">{t.avg_players}</p><p className="text-xs text-[#93A9C0]">Avg Players</p></div>
                         <div><p className="text-sm font-bold text-white">{t.session_count}</p><p className="text-xs text-[#93A9C0]">Sessions</p></div>
                         <div><p className="text-sm font-bold text-[#22D3EE]">{fmtHour(t.peak_hour)}</p><p className="text-xs text-[#93A9C0]">Peak Hour</p></div>

@@ -387,7 +387,7 @@ export default function TournamentResultsReport() {
               {[
                 { label: 'Completed Events', value: kpis.events, icon: Trophy, color: '#22D3EE' },
                 { label: 'Total Entries', value: kpis.totalEntries.toLocaleString(), icon: Users, color: '#1981EC' },
-                { label: 'Total Prize Pools', value: fmtMoney(kpis.totalPrizePools), icon: DollarSign, color: '#31A24C' },
+                { label: 'Total Prize Pools', value: fmtMoney(kpis.totalPrizePools), icon: DollarSign, color: '#5AA9FF' },
                 { label: 'Est. House Fees', value: fmtMoney(kpis.totalHouseFees), icon: DollarSign, color: '#38BDF8' },
                 { label: 'Total Overlays', value: fmtMoney(kpis.totalOverlay), icon: AlertTriangle, color: kpis.totalOverlay > 0 ? '#EF4444' : '#BDD0E2' },
               ].map((c) => (
@@ -430,7 +430,7 @@ export default function TournamentResultsReport() {
                             <span>{(t.actual_start || t.scheduled_start) ? new Date(t.actual_start || t.scheduled_start).toLocaleDateString('en-US') : '--'}</span>
                             <span>${asNumber(t.buyin_amount)} + ${asNumber(t.buyin_fee)} Fee</span>
                             <span>{asNumber(t.current_entries, 0)} Entries</span>
-                            <span className="text-[#31A24C] font-semibold">{fmtMoney(prizePool)} Pool</span>
+                            <span className="text-[#5AA9FF] font-semibold">{fmtMoney(prizePool)} Pool</span>
                           </div>
                         </div>
                         <ChevronDown className={`w-5 h-5 text-[#BDD0E2] shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
@@ -489,7 +489,7 @@ export default function TournamentResultsReport() {
                                     </span>
                                     <span className="flex-1 text-sm text-[#F2F7FF] truncate">{e.player_name || 'Unknown Player'}</span>
                                     {asNumber(e.payout_amount) > 0 && (
-                                      <span className="text-sm font-semibold text-[#31A24C] shrink-0">
+                                      <span className="text-sm font-semibold text-[#5AA9FF] shrink-0">
                                         {fmtMoney(e.payout_amount)}
                                       </span>
                                     )}

@@ -906,13 +906,13 @@ export default function ResponsibleGaming() {
                               ? 'bg-[#EF4444]/12 border-[#EF4444]/50'
                               : isLimited
                                 ? 'bg-[#22D3EE]/12 border-[#22D3EE]/50'
-                                : 'bg-[#31A24C]/12 border-[#31A24C]/40';
+                                : 'bg-[#5AA9FF]/12 border-[#5AA9FF]/40';
 
                             const iconBg = isFailed || isExcluded
                               ? 'bg-[#EF4444]/20'
                               : isLimited
                                 ? 'bg-[#22D3EE]/20'
-                                : 'bg-[#31A24C]/20';
+                                : 'bg-[#5AA9FF]/20';
 
                             const expiryIso = p.has_exclusion_record ? p.exclusion?.expires_at : null;
                             const exTypeLabel = EXCLUSION_TYPE_LABELS[p.exclusion?.exclusion_type] || 'Self-Exclusion';
@@ -932,7 +932,7 @@ export default function ResponsibleGaming() {
                                     ) : isLimited ? (
                                       <AlertTriangle className="w-5 h-5 text-[#22D3EE]" />
                                     ) : (
-                                      <CheckCircle2 className="w-5 h-5 text-[#31A24C]" />
+                                      <CheckCircle2 className="w-5 h-5 text-[#5AA9FF]" />
                                     )}
                                   </div>
                                   <div className="flex-1 min-w-0">
@@ -977,7 +977,7 @@ export default function ResponsibleGaming() {
                                         </p>
                                       </div>
                                     ) : isClear ? (
-                                      <p className="text-xs text-[#31A24C] font-medium mt-0.5">
+                                      <p className="text-xs text-[#5AA9FF] font-medium mt-0.5">
                                         Clear, OK To Seat
                                       </p>
                                     ) : (
@@ -1033,7 +1033,7 @@ export default function ResponsibleGaming() {
                           { icon: Search, text: 'Always Check New Players Before Seating', color: '#1981EC' },
                           { icon: Ban, text: 'Self-Excluded Players Must Be Denied Entry To Gaming Areas', color: '#EF4444' },
                           { icon: Clock, text: 'Monitor For Signs Of Problem Gambling (Chasing Losses, Extended Sessions)', color: '#22D3EE' },
-                          { icon: Shield, text: 'Offer Responsible Gaming Resources When Asked', color: '#31A24C' }
+                          { icon: Shield, text: 'Offer Responsible Gaming Resources When Asked', color: '#5AA9FF' }
                         ].map((g, i) => (
                           <div key={i} className="flex items-start gap-3">
                             <g.icon className="w-4 h-4 mt-0.5 shrink-0" style={{ color: g.color }} />
@@ -1128,7 +1128,7 @@ export default function ResponsibleGaming() {
                           ? 'bg-[#EF4444]/20 text-[#EF4444] border-[#EF4444]/40'
                           : status === 'expired'
                             ? 'bg-[#132A42] text-[#9FB3C8] border-[#445E77]'
-                            : 'bg-[#31A24C]/20 text-[#31A24C] border-[#31A24C]/40';
+                            : 'bg-[#5AA9FF]/20 text-[#5AA9FF] border-[#5AA9FF]/40';
                         const typeLabel = EXCLUSION_TYPE_LABELS[item.exclusion_type] || 'Self-Exclusion';
 
                         return (
@@ -1442,7 +1442,7 @@ export default function ResponsibleGaming() {
                         <span
                           className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
                             coalitionOptedIn
-                              ? 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/40'
+                              ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/40'
                               : 'bg-[#132240] text-[#9FB3C8] border-[#445E77]'
                           }`}
                         >
@@ -1464,7 +1464,7 @@ export default function ResponsibleGaming() {
                     onClick={handleToggleCoalitionOptIn}
                     className={`min-h-[40px] px-4 rounded-xl text-xs font-bold border inline-flex items-center gap-2 transition-colors disabled:opacity-50 ${
                       coalitionOptedIn
-                        ? 'bg-[#10B981]/15 border-[#10B981]/50 text-[#10B981] hover:bg-[#10B981]/25'
+                        ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/50 text-[#5AA9FF] hover:bg-[#5AA9FF]/25'
                         : 'bg-[#1981EC] border-[#5AA9FF] text-white hover:bg-[#1981EC]/90'
                     }`}
                   >
@@ -1574,7 +1574,7 @@ export default function ResponsibleGaming() {
 
                         {coalitionAlerts.length === 0 ? (
                           <div className="flex-1 flex flex-col items-center justify-center py-6 text-center">
-                            <CheckCircle2 className="w-7 h-7 text-[#10B981] mb-2" />
+                            <CheckCircle2 className="w-7 h-7 text-[#5AA9FF] mb-2" />
                             <p className="text-xs font-semibold text-[#A9BDD1]">No Active Coalition Alerts</p>
                             <p className="text-xs text-[#9FB3C8] mt-0.5">
                               Security Advisories From Opted-In Sister Venues Appear Here Instantly.
@@ -1739,12 +1739,12 @@ export default function ResponsibleGaming() {
             role="status"
             className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl border text-sm font-semibold flex items-center gap-2 max-w-sm ${
               toast.type === 'success'
-                ? 'bg-[#0A1829] border-[#31A24C] text-[#F2F7FF]'
+                ? 'bg-[#0A1829] border-[#5AA9FF] text-[#F2F7FF]'
                 : 'bg-[#0A1829] border-[#EF4444] text-[#F2F7FF]'
             }`}
           >
             {toast.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-[#31A24C] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" />
             ) : (
               <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
             )}

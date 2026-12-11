@@ -296,13 +296,13 @@ function HighHandCard({ highHand, onVerify, onPay }) {
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {highHand.is_paid && (
-            <span className="flex items-center gap-1 px-2.5 py-1 bg-[#10B981]/15 text-[#10B981] text-xs font-semibold rounded-full">
+            <span className="flex items-center gap-1 px-2.5 py-1 bg-[#5AA9FF]/15 text-[#5AA9FF] text-xs font-semibold rounded-full">
               Paid
             </span>
           )}
           {highHand.verified_at ? (
             <>
-              <span className="flex items-center gap-1 px-2.5 py-1 bg-[#31A24C]/10 text-[#31A24C] text-xs font-medium rounded-full">
+              <span className="flex items-center gap-1 px-2.5 py-1 bg-[#5AA9FF]/10 text-[#5AA9FF] text-xs font-medium rounded-full">
                 <CheckCircle className="w-3.5 h-3.5" />
                 Verified
               </span>
@@ -337,7 +337,7 @@ function HighHandCard({ highHand, onVerify, onPay }) {
           <span>Table {highHand.table_number}</span>
         )}
         {Number(highHand.prize_amount || 0) > 0 && (
-          <span className="flex items-center gap-1 text-[#10B981] font-semibold">
+          <span className="flex items-center gap-1 text-[#5AA9FF] font-semibold">
             <DollarSign className="w-4 h-4" />
             ${Number(highHand.prize_amount).toLocaleString()}
           </span>
@@ -1457,7 +1457,7 @@ export default function PromotionsPage() {
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6,
                     padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#31A24C', color: '#fff',
+                    background: '#5AA9FF', color: '#fff',
                     border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
                     opacity: seedingPromos ? 0.5 : 1,
                   }}
@@ -1510,8 +1510,8 @@ export default function PromotionsPage() {
             {[
               { key: 'promotions', label: 'Promotions', icon: Gift, color: '#1981EC' },
               { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#22D3EE' },
-              { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#31A24C' },
-              { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#10B981' },
+              { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#5AA9FF' },
+              { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#5AA9FF' },
               { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#5AA9FF' },
             ].map(tab => {
               const isActive = activeTab === tab.key;
@@ -1640,7 +1640,7 @@ export default function PromotionsPage() {
                       onClick={handleCreateJackpot}
                       style={{
                         minHeight: 42, padding: '0 16px', borderRadius: 8,
-                        background: '#10B981', color: '#040D18', border: 'none',
+                        background: '#5AA9FF', color: '#040D18', border: 'none',
                         fontSize: 13, fontWeight: 700, cursor: 'pointer',
                       }}
                     >
@@ -1804,7 +1804,7 @@ export default function PromotionsPage() {
                     <button
                       type="button"
                       onClick={() => bulkToggle(true)}
-                      style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(16,185,129,0.15)', color: '#10B981', border: '1px solid rgba(16,185,129,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                      style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(90, 169, 255,0.15)', color: '#5AA9FF', border: '1px solid rgba(90, 169, 255,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                     >
                       Activate All
                     </button>
@@ -1963,8 +1963,8 @@ export default function PromotionsPage() {
                                 }}
                                 style={{
                                   padding: '4px 10px', borderRadius: 6,
-                                  background: 'rgba(16,185,129,0.18)', color: '#10B981',
-                                  border: '1px solid rgba(16,185,129,0.4)',
+                                  background: 'rgba(90, 169, 255,0.18)', color: '#5AA9FF',
+                                  border: '1px solid rgba(90, 169, 255,0.4)',
                                   fontSize: 12, fontWeight: 700, cursor: 'pointer',
                                 }}
                               >
@@ -1976,9 +1976,9 @@ export default function PromotionsPage() {
                               onClick={() => handleToggle(promo)}
                               style={{
                                 padding: '4px 10px', borderRadius: 6,
-                                background: active ? 'rgba(34,211,238,0.12)' : 'rgba(16,185,129,0.12)',
-                                color: active ? '#22D3EE' : '#10B981',
-                                border: `1px solid ${active ? 'rgba(34,211,238,0.35)' : 'rgba(16,185,129,0.35)'}`,
+                                background: active ? 'rgba(34,211,238,0.12)' : 'rgba(90, 169, 255,0.12)',
+                                color: active ? '#22D3EE' : '#5AA9FF',
+                                border: `1px solid ${active ? 'rgba(34,211,238,0.35)' : 'rgba(90, 169, 255,0.35)'}`,
                                 fontSize: 12, fontWeight: 600, cursor: 'pointer',
                               }}
                             >
@@ -2100,7 +2100,7 @@ export default function PromotionsPage() {
             <>
               {promoCodesLoading ? (
                 <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-                  <Loader2 size={32} color="#31A24C" className="animate-spin" />
+                  <Loader2 size={32} color="#5AA9FF" className="animate-spin" />
                 </div>
               ) : promoCodes.length === 0 ? (
                 <div style={{
@@ -2121,7 +2121,7 @@ export default function PromotionsPage() {
                     style={{
                       display: 'inline-flex', alignItems: 'center', gap: 6,
                       padding: '10px 24px', borderRadius: 8,
-                      background: '#31A24C', color: '#fff',
+                      background: '#5AA9FF', color: '#fff',
                       border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
                       opacity: seedingPromos ? 0.5 : 1,
                     }}
@@ -2149,16 +2149,16 @@ export default function PromotionsPage() {
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <span style={{
-                              background: 'rgba(49,162,76,0.15)', color: '#31A24C',
+                              background: 'rgba(90, 169, 255,0.15)', color: '#5AA9FF',
                               padding: '3px 10px', borderRadius: 6,
                               fontFamily: 'monospace', fontSize: 13, fontWeight: 700,
-                              border: '1px solid rgba(49,162,76,0.3)',
+                              border: '1px solid rgba(90, 169, 255,0.3)',
                             }}>{code.code}</span>
                             <span style={{
                               fontSize: 12, fontWeight: 700, padding: '2px 8px', borderRadius: 20,
-                              background: code.is_active ? 'rgba(16,185,129,0.15)' : '#2A4560',
-                              color: code.is_active ? '#10B981' : '#9FB3C8',
-                              border: `1px solid ${code.is_active ? 'rgba(16,185,129,0.3)' : '#3A5873'}`,
+                              background: code.is_active ? 'rgba(90, 169, 255,0.15)' : '#2A4560',
+                              color: code.is_active ? '#5AA9FF' : '#9FB3C8',
+                              border: `1px solid ${code.is_active ? 'rgba(90, 169, 255,0.3)' : '#3A5873'}`,
                             }}>
                               {code.is_active ? 'Active' : 'Inactive'}
                             </span>
@@ -2169,7 +2169,7 @@ export default function PromotionsPage() {
                             aria-label={`Toggle ${code.code}`}
                             style={{
                               background: 'none', border: 'none', padding: 4, cursor: 'pointer',
-                              color: code.is_active ? '#31A24C' : '#9FB3C8',
+                              color: code.is_active ? '#5AA9FF' : '#9FB3C8',
                             }}
                           >
                             {code.is_active ? <ToggleRight size={26} /> : <ToggleLeft size={26} />}
@@ -2227,7 +2227,7 @@ export default function PromotionsPage() {
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14, marginBottom: 16 }}>
                     {[
                       { label: 'Total Promotions', value: analytics.total, color: '#1981EC', icon: Gift },
-                      { label: 'Active Now', value: analytics.activeCount, color: '#10B981', icon: CheckCircle },
+                      { label: 'Active Now', value: analytics.activeCount, color: '#5AA9FF', icon: CheckCircle },
                       { label: 'Total Awarded', value: analytics.totalAwarded, color: '#22D3EE', icon: Award },
                       { label: 'Total Value', value: `$${analytics.totalValue.toLocaleString()}`, color: '#38BDF8', icon: DollarSign },
                       { label: 'Avg Per Award', value: analytics.avgPerAward > 0 ? `$${analytics.avgPerAward.toLocaleString()}` : '-', color: '#22D3EE', icon: BarChart3 },
@@ -2253,7 +2253,7 @@ export default function PromotionsPage() {
                   <div style={{ display: 'flex', gap: 12, marginBottom: 24, flexWrap: 'wrap' }}>
                     {[
                       { label: 'Draft', value: analytics.draftCount, color: '#9FB3C8' },
-                      { label: 'Active', value: analytics.activeCount, color: '#10B981' },
+                      { label: 'Active', value: analytics.activeCount, color: '#5AA9FF' },
                       { label: 'Expired', value: analytics.expiredCount, color: '#EF4444' },
                       { label: 'Paused', value: analytics.pausedCount, color: '#22D3EE' },
                     ].map((s, i) => (
@@ -2285,7 +2285,7 @@ export default function PromotionsPage() {
                             </td>
                             <td style={{ padding: '10px 18px', fontSize: 13, color: '#BDD0E2', textAlign: 'center' }}>{data.count}</td>
                             <td style={{ padding: '10px 18px', fontSize: 13, color: '#BDD0E2', textAlign: 'center' }}>{data.awarded}</td>
-                            <td style={{ padding: '10px 18px', fontSize: 13, color: '#10B981', fontWeight: 600, textAlign: 'right' }}>${data.value.toLocaleString()}</td>
+                            <td style={{ padding: '10px 18px', fontSize: 13, color: '#5AA9FF', fontWeight: 600, textAlign: 'right' }}>${data.value.toLocaleString()}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -2401,7 +2401,7 @@ export default function PromotionsPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-[#9FB3C8]">Winner Share ({payoutForm.winner_pct}%)</span>
-                <span className="font-bold text-[#10B981]">${payoutPreview.winner.toLocaleString()}</span>
+                <span className="font-bold text-[#5AA9FF]">${payoutPreview.winner.toLocaleString()}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#9FB3C8]">Table Share ({payoutPreview.seats} Seats)</span>
@@ -2483,7 +2483,7 @@ export default function PromotionsPage() {
               <button type="button" onClick={() => setSplashPromo(null)} className="flex-1 min-h-[44px] rounded-lg bg-[#132A42] text-[#BDD0E2] font-semibold text-sm">
                 Cancel
               </button>
-              <button type="button" disabled={splashBusy} onClick={handleTriggerSplashPot} className="flex-1 min-h-[44px] rounded-lg bg-[#10B981] text-[#040D18] font-bold text-sm disabled:opacity-50">
+              <button type="button" disabled={splashBusy} onClick={handleTriggerSplashPot} className="flex-1 min-h-[44px] rounded-lg bg-[#0C55C0] text-[#040D18] font-bold text-sm disabled:opacity-50">
                 Splash Pot Now
               </button>
             </div>
@@ -2712,7 +2712,7 @@ export default function PromotionsPage() {
                       type="button"
                       disabled={awardBusyId === 'new' || !newAwardForm.player_name.trim() || !newAwardForm.prize_value}
                       onClick={handleCreateAward}
-                      className="min-h-[38px] px-4 rounded-lg bg-[#10B981] text-[#040D18] text-xs font-bold disabled:opacity-50"
+                      className="min-h-[38px] px-4 rounded-lg bg-[#0C55C0] text-[#040D18] text-xs font-bold disabled:opacity-50"
                     >
                       Save Award
                     </button>
@@ -2760,7 +2760,7 @@ export default function PromotionsPage() {
                           </div>
                           <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
                             award.status === 'paid'
-                              ? 'bg-[#10B981]/15 text-[#10B981]'
+                              ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
                               : award.status === 'approved'
                                 ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
                                 : award.status === 'void'
@@ -2773,7 +2773,7 @@ export default function PromotionsPage() {
 
                         <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2]">
                           <span className="flex items-center gap-1 font-bold text-white">
-                            <DollarSign className="w-3.5 h-3.5 text-[#10B981]" />
+                            <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" />
                             ${Number(award.prize_value || 0).toLocaleString()}
                           </span>
                           {award.prize_description && <span>{award.prize_description}</span>}
@@ -2799,7 +2799,7 @@ export default function PromotionsPage() {
                               type="button"
                               disabled={isBusy}
                               onClick={() => handleAwardAction(award, 'pay')}
-                              className="min-h-[36px] px-3 rounded-lg bg-[#10B981]/20 border border-[#10B981]/40 text-[#10B981] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+                              className="min-h-[36px] px-3 rounded-lg bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
                             >
                               <DollarSign className="w-3.5 h-3.5" />
                               Mark Paid
@@ -2830,7 +2830,7 @@ export default function PromotionsPage() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#10B981' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: toast.type === 'success' ? '#040D18' : '#fff',
           fontSize: 13, fontWeight: 700,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',

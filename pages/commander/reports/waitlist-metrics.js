@@ -318,7 +318,7 @@ export default function WaitlistMetrics() {
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
               {[
                 { label: 'Total Entries', value: asNumber(summary.total_entries), icon: Users, color: '#1981EC' },
-                { label: 'Seated (Conv)', value: `${asNumber(summary.seated)} (${asNumber(summary.call_to_seat_rate)}%)`, icon: CheckCircle2, color: '#31A24C' },
+                { label: 'Seated (Conv)', value: `${asNumber(summary.seated)} (${asNumber(summary.call_to_seat_rate)}%)`, icon: CheckCircle2, color: '#5AA9FF' },
                 { label: 'Abandonment', value: `${asNumber(summary.abandonment_rate)}%`, icon: UserX, color: '#EF4444' },
                 { label: 'No-Shows', value: `${asNumber(summary.no_shows)} (${asNumber(summary.no_show_rate)}%)`, icon: AlertTriangle, color: '#EF4444' },
                 { label: 'Pass Rate', value: `${asNumber(summary.pass_rate)}%`, icon: SkipForward, color: '#22D3EE' },
@@ -370,7 +370,7 @@ export default function WaitlistMetrics() {
                         <span className="text-xs text-[#BDD0E2]">{g.total} Entries</span>
                       </div>
                       <div className="grid grid-cols-5 gap-2 text-center">
-                        <div><p className="text-sm font-bold text-[#31A24C]">{g.conversion_rate}%</p><p className="text-xs text-[#93A9C0]">Conv Rate</p></div>
+                        <div><p className="text-sm font-bold text-[#5AA9FF]">{g.conversion_rate}%</p><p className="text-xs text-[#93A9C0]">Conv Rate</p></div>
                         <div><p className="text-sm font-bold text-white">{g.seated}</p><p className="text-xs text-[#93A9C0]">Seated</p></div>
                         <div><p className="text-sm font-bold text-[#EF4444]">{g.no_show}</p><p className="text-xs text-[#93A9C0]">No-Shows</p></div>
                         <div><p className="text-sm font-bold text-[#EF4444]">{g.abandonment_rate}%</p><p className="text-xs text-[#93A9C0]">Abandoned</p></div>

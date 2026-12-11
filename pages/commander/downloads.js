@@ -128,13 +128,13 @@ export default function DownloadsPage() {
             <h1 className="text-3xl sm:text-4xl font-bold text-[#F2F7FF] mb-3">Club Commander Desktop</h1>
             <p className="text-[#BDD0E2] text-lg">The Fastest Way To Manage Your Poker Room</p>
             {desktopRuntime && (
-              <div className="inline-flex items-center gap-2 mt-3 px-3.5 py-1.5 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/40 text-[#31A24C] text-xs font-semibold">
+              <div className="inline-flex items-center gap-2 mt-3 px-3.5 py-1.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold">
                 <Check className="w-4 h-4" />
                 Running Club Commander Desktop ({desktopRuntime})
               </div>
             )}
             {status === 'ready' && release && (
-              <p className="text-[#31A24C] text-sm mt-2 flex items-center justify-center gap-1" data-desktop-release-version>
+              <p className="text-[#5AA9FF] text-sm mt-2 flex items-center justify-center gap-1" data-desktop-release-version>
                 <Check className="w-4 h-4" /> Version {release.version}
                 {releasedOn(release.publishedAt) ? ` - Released ${releasedOn(release.publishedAt)}` : ''}
               </p>
@@ -215,7 +215,7 @@ export default function DownloadsPage() {
                       </p>
                       {primary.sha256 && (
                         <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#9FB3C8] font-mono">
-                          <Shield className="w-3.5 h-3.5 text-[#31A24C]" />
+                          <Shield className="w-3.5 h-3.5 text-[#5AA9FF]" />
                           SHA-256: {String(primary.sha256).slice(0, 24)}...
                           <button
                             type="button"
@@ -269,7 +269,7 @@ export default function DownloadsPage() {
                   <ul className="text-[#BDD0E2] text-sm space-y-1">
                     {requirementsFor(platform, release).map((req) => (
                       <li key={req} className="flex items-center gap-2">
-                        <Check className="w-4 h-4 text-[#31A24C] flex-shrink-0" /> {req}
+                        <Check className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" /> {req}
                       </li>
                     ))}
                   </ul>
@@ -292,7 +292,7 @@ export default function DownloadsPage() {
                         onClick={() => copyText('mac-cmd', MAC_XATTR_CMD)}
                         className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-white text-xs font-semibold flex items-center gap-1 shrink-0"
                       >
-                        {copiedId === 'mac-cmd' ? <Check className="w-3.5 h-3.5 text-[#31A24C]" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedId === 'mac-cmd' ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
                         {copiedId === 'mac-cmd' ? 'Copied' : 'Copy'}
                       </button>
                     </div>
@@ -344,7 +344,7 @@ export default function DownloadsPage() {
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#BDD0E2] flex items-center gap-1"
                       >
-                        {copiedId === station.path ? <Check className="w-3.5 h-3.5 text-[#31A24C]" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedId === station.path ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
                         {copiedId === station.path ? 'Copied' : 'Copy URL'}
                       </button>
                       <Link
@@ -364,8 +364,8 @@ export default function DownloadsPage() {
           {/* Tablet / Phone Install (P0 #1: crisp Lucide Tablet icon) */}
           <div className="max-w-2xl mx-auto bg-[#0A1829] rounded-xl p-6 border border-[#445E77] mb-8">
             <div className="flex items-center gap-4">
-              <div className="w-14 h-14 rounded-xl bg-[#31A24C]/15 flex items-center justify-center shrink-0">
-                <Tablet className="w-7 h-7 text-[#31A24C]" />
+              <div className="w-14 h-14 rounded-xl bg-[#5AA9FF]/15 flex items-center justify-center shrink-0">
+                <Tablet className="w-7 h-7 text-[#5AA9FF]" />
               </div>
               <div className="flex-1">
                 <h3 className="text-[#F2F7FF] font-bold text-lg mb-1">iPad &amp; Android</h3>
@@ -376,7 +376,7 @@ export default function DownloadsPage() {
             </div>
             <Link
               href="/commander/install"
-              className="mt-4 w-full py-3 rounded-xl bg-[#31A24C] text-white font-bold text-sm flex items-center justify-center gap-2 hover:bg-[#2B8C42] transition-colors"
+              className="mt-4 w-full py-3 rounded-xl bg-[#0C55C0] text-white font-bold text-sm flex items-center justify-center gap-2 hover:bg-[#0C55C0] transition-colors"
             >
               View iPad &amp; Android Install Guide
             </Link>

@@ -223,7 +223,7 @@ export default async function handler(req, res) {
           },
           {
             tier: 'weekly', name: 'Weekly Membership', description: 'Seven-Day Access Pass',
-            color: '#31A24C', sort_order: 1,
+            color: '#5AA9FF', sort_order: 1,
             price_daily: null, price_weekly: 10, price_monthly: null, price_yearly: null,
             comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
             priority_waitlist: false, reserved_seating: false,

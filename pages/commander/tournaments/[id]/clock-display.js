@@ -74,7 +74,7 @@ export function buildBreakAlertKey(currentLevel, onBreak) {
 export const CLOCK_COLOR_BACKGROUNDS = Object.freeze({
   navy: '#0D192E',
   red: '#2A0A0A',
-  green: '#0A3D0A',
+  green: '#122B46',
   royal: '#10264A',
   purple: '#10264A',
   ice: '#1E3A52',
@@ -1215,8 +1215,8 @@ export default function ClockDisplay() {
               style={{
                 ...S.controlBtn,
                 ...S.controlBtnPrimary,
-                background: playAction === 'pause' ? 'rgba(34, 211, 238, 0.3)' : 'rgba(49, 162, 76, 0.35)',
-                borderColor: playAction === 'pause' ? '#22D3EE' : '#31A24C',
+                background: playAction === 'pause' ? 'rgba(34, 211, 238, 0.3)' : 'rgba(90, 169, 255, 0.35)',
+                borderColor: playAction === 'pause' ? '#22D3EE' : '#5AA9FF',
               }}
               onClick={() => clockAction(playAction)}
               disabled={actionLoading}
@@ -1278,8 +1278,8 @@ export default function ClockDisplay() {
                   ...S.controlBtn,
                   padding: '8px 12px',
                   fontSize: 13,
-                  background: rotationEnabled ? 'rgba(49, 162, 76, 0.35)' : 'rgba(255,255,255,0.1)',
-                  borderColor: rotationEnabled ? '#31A24C' : 'rgba(255,255,255,0.2)',
+                  background: rotationEnabled ? 'rgba(90, 169, 255, 0.35)' : 'rgba(255,255,255,0.1)',
+                  borderColor: rotationEnabled ? '#5AA9FF' : 'rgba(255,255,255,0.2)',
                 }}
               >
                 {rotationEnabled ? `Auto-Rotate: On (${rotationIntervalSec}s)` : 'Auto-Rotate: Off'}
@@ -1345,8 +1345,8 @@ export default function ClockDisplay() {
                   ...S.controlBtn,
                   padding: '8px 12px',
                   fontSize: 13,
-                  background: effectiveVoiceOn ? 'rgba(16, 185, 129, 0.28)' : 'rgba(255,255,255,0.1)',
-                  borderColor: effectiveVoiceOn ? '#10B981' : 'rgba(255,255,255,0.2)',
+                  background: effectiveVoiceOn ? 'rgba(90, 169, 255, 0.28)' : 'rgba(255,255,255,0.1)',
+                  borderColor: effectiveVoiceOn ? '#5AA9FF' : 'rgba(255,255,255,0.2)',
                   opacity: mutedParam || previewParam ? 0.5 : 0.95,
                 }}
               >
@@ -1494,7 +1494,7 @@ export default function ClockDisplay() {
                       const closeAt = lateRegCloseDate(blindStructure, currentLevelIdx, displaySeconds, t.late_registration_levels, effectiveNowMs);
                       return (
                         <>
-                          <span style={{ color: '#31A24C' }}>Late Reg Open</span>
+                          <span style={{ color: '#5AA9FF' }}>Late Reg Open</span>
                           {closeAt && (
                             <span style={{ opacity: 0.75, marginLeft: 10 }}>
                               Closes ~{closeAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
@@ -1684,7 +1684,7 @@ export default function ClockDisplay() {
                     <span style={{ flex: 1, fontSize: 24, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {player.name || 'Player'}
                     </span>
-                    <span style={{ fontSize: 26, fontWeight: 800, color: '#31A24C', fontVariantNumeric: 'tabular-nums' }}>
+                    <span style={{ fontSize: 26, fontWeight: 800, color: '#5AA9FF', fontVariantNumeric: 'tabular-nums' }}>
                       {formatChipCount(player.chips)}
                     </span>
                   </div>
@@ -1738,7 +1738,7 @@ export default function ClockDisplay() {
                               {p.player_name || p.name || 'Player'}
                             </span>
                             {p.current_chips > 0 && (
-                              <span style={{ color: '#31A24C', fontWeight: 700, marginLeft: 8 }}>
+                              <span style={{ color: '#5AA9FF', fontWeight: 700, marginLeft: 8 }}>
                                 {formatChipCount(p.current_chips)}
                               </span>
                             )}
@@ -1805,8 +1805,8 @@ export default function ClockDisplay() {
                     padding: '6px 16px',
                     borderRadius: 6,
                     border: '2px solid',
-                    borderColor: chopMode === 'icm' ? '#31A24C' : 'rgba(255,255,255,0.2)',
-                    background: chopMode === 'icm' ? 'rgba(49,162,76,0.3)' : 'rgba(255,255,255,0.05)',
+                    borderColor: chopMode === 'icm' ? '#5AA9FF' : 'rgba(255,255,255,0.2)',
+                    background: chopMode === 'icm' ? 'rgba(90, 169, 255,0.3)' : 'rgba(255,255,255,0.05)',
                     color: '#FFFFFF',
                     fontSize: 13,
                     fontWeight: 700,
@@ -1837,7 +1837,7 @@ export default function ClockDisplay() {
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 20, marginBottom: 12, flexShrink: 0 }}>
               <div style={{ fontSize: 16, fontWeight: 700 }}>
-                Prize Pool: <span style={{ color: '#31A24C' }}>{formatMoney(prizePool)}</span>
+                Prize Pool: <span style={{ color: '#5AA9FF' }}>{formatMoney(prizePool)}</span>
               </div>
               <button
                 type="button"
@@ -1866,9 +1866,9 @@ export default function ClockDisplay() {
                 style={{
                   padding: '6px 14px',
                   borderRadius: 6,
-                  border: '2px solid rgba(49,162,76,0.5)',
-                  background: 'rgba(49,162,76,0.15)',
-                  color: '#31A24C',
+                  border: '2px solid rgba(90, 169, 255,0.5)',
+                  background: 'rgba(90, 169, 255,0.15)',
+                  color: '#5AA9FF',
                   fontSize: 13,
                   fontWeight: 700,
                   cursor: 'pointer',
@@ -1885,7 +1885,7 @@ export default function ClockDisplay() {
                   <span style={{ fontSize: 12, fontWeight: 700, opacity: 0.6 }}>#</span>
                   <span style={{ fontSize: 12, fontWeight: 700, opacity: 0.6 }}>Player</span>
                   <span style={{ fontSize: 12, fontWeight: 700, opacity: 0.6 }}>Chips</span>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#31A24C' }}>{chopMode === 'icm' ? 'ICM Value' : 'Chop Value'}</span>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#5AA9FF' }}>{chopMode === 'icm' ? 'ICM Value' : 'Chop Value'}</span>
                   <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>{chopMode === 'icm' ? 'Chip Chop' : 'Vs ICM'}</span>
                   <span style={{ fontSize: 12, fontWeight: 700, opacity: 0.6 }}>Equity</span>
                   <span></span>
@@ -1954,7 +1954,7 @@ export default function ClockDisplay() {
                             textAlign: 'right',
                           }}
                         />
-                        <span style={{ color: '#31A24C', fontWeight: 700, fontSize: 15, textAlign: 'right' }}>
+                        <span style={{ color: '#5AA9FF', fontWeight: 700, fontSize: 15, textAlign: 'right' }}>
                           {isValid && icmRow ? formatMoney(chopMode === 'icm' ? icmRow.equity : chopRow?.chop || 0) : '-'}
                         </span>
                         <span style={{ color: '#86DAFF', fontWeight: 700, fontSize: 15, textAlign: 'right' }}>

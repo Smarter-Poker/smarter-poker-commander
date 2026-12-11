@@ -394,7 +394,7 @@ export default function TDDealers() {
                             onClick={() => push({ action: 'push_table', tableNumber: t.table_number, dealerId: dealer.id })}
                             className="w-full min-h-[44px] px-3 rounded-lg bg-[#132A42] text-left text-sm text-[#F2F7FF] flex items-center justify-between active:bg-[#1B3753]">
                             <span className="truncate">{dealer.name}</span>
-                            <span className="text-xs text-[#31A24C] flex-shrink-0">Available</span>
+                            <span className="text-xs text-[#5AA9FF] flex-shrink-0">Available</span>
                           </button>
                         ))}
                         {(data.on_break_dealers || []).map(dealer => (
@@ -444,7 +444,7 @@ export default function TDDealers() {
         {toast && (
           <div className="fixed left-4 right-4 bottom-20 z-50">
             <div className={`rounded-xl px-4 py-3 text-sm font-medium flex items-center gap-2 max-w-lg mx-auto ${toast.type === 'success'
-              ? 'bg-[#31A24C] text-white'
+              ? 'bg-[#0C55C0] text-white'
               : 'bg-[#EF4444] text-white'}`}>
               <span className="flex-1">{toast.text}</span>
               <button onClick={() => setToast(null)} aria-label="Dismiss" className="p-1">

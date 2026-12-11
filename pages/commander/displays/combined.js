@@ -563,14 +563,14 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
                   {players.slice(0, 8).map((p, i) => (
                     <div
                       key={p.id || i}
-                      className={`flex items-center gap-2 px-2.5 py-1 rounded-lg ${p.status === 'called' ? 'bg-[#31A24C]/25 called' : 'bg-white/[0.03]'}`}
+                      className={`flex items-center gap-2 px-2.5 py-1 rounded-lg ${p.status === 'called' ? 'bg-[#5AA9FF]/25 called' : 'bg-white/[0.03]'}`}
                     >
                       <span className="text-sm font-mono text-white/50 w-5">{i + 1}</span>
-                      <span className={`text-base font-semibold truncate ${p.status === 'called' ? 'text-[#31A24C]' : 'text-white/90'}`}>
+                      <span className={`text-base font-semibold truncate ${p.status === 'called' ? 'text-[#5AA9FF]' : 'text-white/90'}`}>
                         {displayPlayerName(p.player_name, showNames)}
                       </span>
                       {p.status === 'called' && (
-                        <span className="ml-auto text-xs text-[#31A24C] font-extrabold">SEAT OPEN</span>
+                        <span className="ml-auto text-xs text-[#5AA9FF] font-extrabold">SEAT OPEN</span>
                       )}
                     </div>
                   ))}
@@ -646,7 +646,7 @@ function TablesPanel({ tables }) {
                 key={t.id || t.table_number}
                 className={`rounded-xl p-2.5 text-center border ${
                   open > 0 && t.status === 'in_use'
-                    ? 'bg-[#31A24C]/15 border-[#31A24C]/40'
+                    ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40'
                     : seated > 0
                       ? 'bg-[#0C55C0]/15 border-[#1981EC]/40'
                       : 'bg-white/5 border-white/10'
@@ -655,7 +655,7 @@ function TablesPanel({ tables }) {
                 <p className="text-lg font-extrabold text-white">T{t.table_number}</p>
                 <p className="text-xs text-[#BDD0E2] truncate">{gType}{gStakes ? ` ${gStakes}` : ''}</p>
                 <p className="text-sm font-bold text-white/80 mt-0.5">{seated}/{max}</p>
-                {t.status === 'in_use' && open > 0 && <p className="text-xs text-[#31A24C] font-extrabold">{open} OPEN</p>}
+                {t.status === 'in_use' && open > 0 && <p className="text-xs text-[#5AA9FF] font-extrabold">{open} OPEN</p>}
               </div>
             );
           })}

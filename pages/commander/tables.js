@@ -40,14 +40,14 @@ const TableRuleTagsDrawer = dynamic(() => import('../../src/components/commander
 const sp = seatScale(1050);
 
 const STATUS_COLORS = {
-  available: { bg: 'rgba(49,162,76,0.15)', border: '#31A24C', text: '#31A24C', label: 'Available' },
+  available: { bg: 'rgba(90, 169, 255,0.15)', border: '#5AA9FF', text: '#5AA9FF', label: 'Available' },
   in_use: { bg: 'rgba(25, 129, 236,0.15)', border: '#1981EC', text: '#1981EC', label: 'In Use' },
   reserved: { bg: 'rgba(34, 211, 238,0.15)', border: '#22D3EE', text: '#22D3EE', label: 'Reserved' },
   maintenance: { bg: 'rgba(239,68,68,0.15)', border: '#EF4444', text: '#EF4444', label: 'Maintenance' },
 };
 
 const PURPOSE_COLORS = {
-  cash_game: { bg: 'rgba(49,162,76,0.15)', border: '#31A24C', text: '#31A24C', label: 'Cash Game' },
+  cash_game: { bg: 'rgba(90, 169, 255,0.15)', border: '#5AA9FF', text: '#5AA9FF', label: 'Cash Game' },
   tournament: { bg: 'rgba(34, 211, 238,0.15)', border: '#22D3EE', text: '#22D3EE', label: 'Tournament' },
 };
 
@@ -735,7 +735,7 @@ export default function CommanderTablesPage() {
                               <div style={{
                                 padding: '12px 16px',
                                 background: game.status === 'running'
-                                  ? 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)'
+                                  ? 'linear-gradient(135deg, #5AA9FF 0%, #5AA9FF 100%)'
                                   : 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)',
                                 color: '#fff',
                               }}>
@@ -842,7 +842,7 @@ export default function CommanderTablesPage() {
                                         const mins = Math.floor(rem / 60);
                                         const secs = rem % 60;
                                         timerText = rem <= 0 ? 'EXPIRED' : `${mins}:${String(secs).padStart(2, '0')}`;
-                                        timerColor = rem <= 0 ? '#EF4444' : rem <= 300 ? '#EF4444' : rem <= 900 ? '#22D3EE' : '#31A24C';
+                                        timerColor = rem <= 0 ? '#EF4444' : rem <= 300 ? '#EF4444' : rem <= 900 ? '#22D3EE' : '#5AA9FF';
                                       } else if (seat.taken.started_at && nowMs) {
                                         const elapsed = Math.max(0, Math.floor((nowMs - new Date(seat.taken.started_at).getTime()) / 1000));
                                         const hrs = Math.floor(elapsed / 3600);
@@ -1114,7 +1114,7 @@ export default function CommanderTablesPage() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

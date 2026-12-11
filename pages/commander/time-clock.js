@@ -620,7 +620,7 @@ export default function TimeClock() {
           {/* Summary Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="cmd-panel p-3 text-center">
-              <Users className="w-5 h-5 text-[#10B981] mx-auto mb-1" />
+              <Users className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />
               <div className="text-xl font-bold text-white">{summary.on_shift}</div>
               <div className="text-xs text-[#BDD0E2]">On Shift</div>
             </div>
@@ -655,7 +655,7 @@ export default function TimeClock() {
               role="status"
               className={`p-4 rounded-xl border-2 flex items-center gap-3 ${
                 isPositiveResult
-                  ? 'bg-[#10B981]/10 border-[#10B981]/50'
+                  ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/50'
                   : scanResult.action === 'break_start'
                     ? 'bg-[#22D3EE]/10 border-[#22D3EE]/50'
                     : 'bg-[#EF4444]/10 border-[#EF4444]/50'
@@ -664,7 +664,7 @@ export default function TimeClock() {
               <CheckCircle
                 className={`w-8 h-8 flex-shrink-0 ${
                   isPositiveResult
-                    ? 'text-[#10B981]'
+                    ? 'text-[#5AA9FF]'
                     : scanResult.action === 'break_start'
                       ? 'text-[#22D3EE]'
                       : 'text-[#EF4444]'
@@ -675,7 +675,7 @@ export default function TimeClock() {
                 <div
                   className={`text-sm font-semibold ${
                     isPositiveResult
-                      ? 'text-[#10B981]'
+                      ? 'text-[#5AA9FF]'
                       : scanResult.action === 'break_start'
                         ? 'text-[#22D3EE]'
                         : 'text-[#FCA5A5]'
@@ -763,7 +763,7 @@ export default function TimeClock() {
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                       punchAction === act.id
                         ? act.id === 'auto'
-                          ? 'bg-[#10B981] text-[#040D18]'
+                          ? 'bg-[#0C55C0] text-[#040D18]'
                           : 'bg-[#22D3EE] text-[#040D18]'
                         : 'text-[#BDD0E2] hover:text-white'
                     }`}
@@ -858,7 +858,7 @@ export default function TimeClock() {
                         className="w-full max-w-sm rounded-xl bg-black mx-auto"
                       />
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                        <div className="w-48 h-48 border-2 border-[#10B981] rounded-xl" />
+                        <div className="w-48 h-48 border-2 border-[#5AA9FF] rounded-xl" />
                       </div>
                     </div>
                     {barcodeUnsupported ? (
@@ -878,8 +878,8 @@ export default function TimeClock() {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    <div className="w-14 h-14 bg-[#10B981]/10 rounded-full flex items-center justify-center mx-auto border border-[#10B981]/30">
-                      <ScanLine className="w-7 h-7 text-[#10B981]" />
+                    <div className="w-14 h-14 bg-[#5AA9FF]/10 rounded-full flex items-center justify-center mx-auto border border-[#5AA9FF]/30">
+                      <ScanLine className="w-7 h-7 text-[#5AA9FF]" />
                     </div>
                     <div>
                       <h2 className="text-base font-bold text-white">Scan Staff QR Badge</h2>
@@ -906,7 +906,7 @@ export default function TimeClock() {
                       onChange={(e) => setManualQR(e.target.value)}
                       placeholder="STAFF-1996-abc123"
                       aria-label="Manual Staff QR Code"
-                      className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#10B981] focus:outline-none"
+                      className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#5AA9FF] focus:outline-none"
                     />
                     <button
                       type="submit"
@@ -1036,7 +1036,7 @@ export default function TimeClock() {
           <div className="cmd-panel">
             <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
               <h3 className="font-bold text-white text-sm flex items-center gap-2">
-                <Clock className="w-4 h-4 text-[#10B981]" />
+                <Clock className="w-4 h-4 text-[#5AA9FF]" />
                 {rangeMode === 'today' ? "Today's Time Log" : 'Time Log Entries'}
               </h3>
               <span className="text-xs text-[#9FB3C8]">{entries.length} Entries</span>
@@ -1062,7 +1062,7 @@ export default function TimeClock() {
                             ? 'bg-[#132A42]'
                             : entry.on_break
                               ? 'bg-[#22D3EE]/15'
-                              : 'bg-[#10B981]/15'
+                              : 'bg-[#5AA9FF]/15'
                         }`}
                       >
                         {entry.clock_out ? (
@@ -1070,7 +1070,7 @@ export default function TimeClock() {
                         ) : entry.on_break ? (
                           <Coffee className="w-4 h-4 text-[#22D3EE]" />
                         ) : (
-                          <LogIn className="w-4 h-4 text-[#10B981]" />
+                          <LogIn className="w-4 h-4 text-[#5AA9FF]" />
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
@@ -1113,7 +1113,7 @@ export default function TimeClock() {
                               ? 'text-[#BDD0E2]'
                               : entry.on_break
                                 ? 'text-[#22D3EE]'
-                                : 'text-[#10B981]'
+                                : 'text-[#5AA9FF]'
                           }`}
                         >
                           {entry.clock_out

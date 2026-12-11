@@ -58,7 +58,7 @@ function tableOccupancy(t) {
 
 const GAME_COLORS = {
   NLH: '#1981EC',
-  PLO: '#31A24C',
+  PLO: '#5AA9FF',
   MIXED: '#22D3EE',
   OMAHA: '#EF4444',
   STUD: '#5AA9FF',
@@ -407,7 +407,7 @@ export default function LobbyDisplay() {
                                   ))}
                                 </div>
                               </div>
-                              <span className={`text-sm font-semibold tabular-nums ${open > 0 ? 'text-[#31A24C]' : 'text-[#BDD0E2]/60'}`}>
+                              <span className={`text-sm font-semibold tabular-nums ${open > 0 ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]/60'}`}>
                                 {occupied}/{max}
                               </span>
                             </div>
@@ -435,7 +435,7 @@ export default function LobbyDisplay() {
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-base font-bold text-white truncate">{highHand.notes || highHand.cards || 'Qualifying Hand'}</p>
                       {highHand.prize_amount && (
-                        <span className="text-base font-bold text-[#31A24C] flex-shrink-0">
+                        <span className="text-base font-bold text-[#5AA9FF] flex-shrink-0">
                           ${Number(highHand.prize_amount).toLocaleString()}
                         </span>
                       )}
@@ -478,7 +478,7 @@ export default function LobbyDisplay() {
                     {tournaments.map(t => {
                       const statusColors = {
                         scheduled: '#BDD0E2', registering: '#86DAFF', registration: '#86DAFF',
-                        running: '#31A24C', break: '#22D3EE', final_table: '#5AA9FF'
+                        running: '#5AA9FF', break: '#22D3EE', final_table: '#5AA9FF'
                       };
                       const statusLabels = {
                         scheduled: 'Upcoming', registering: 'Reg Open', registration: 'Reg Open',

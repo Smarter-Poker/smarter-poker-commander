@@ -68,7 +68,7 @@ function fmtSlaDuration(sec) {
 }
 
 const SLA_GRADE_STYLES = {
-  A: { bg: 'rgba(16, 185, 129, 0.16)', border: 'rgba(16, 185, 129, 0.45)', color: '#10B981', label: 'Grade A' },
+  A: { bg: 'rgba(90, 169, 255, 0.16)', border: 'rgba(90, 169, 255, 0.45)', color: '#5AA9FF', label: 'Grade A' },
   B: { bg: 'rgba(34, 211, 238, 0.16)', border: 'rgba(34, 211, 238, 0.45)', color: '#22D3EE', label: 'Grade B' },
   C: { bg: 'rgba(90, 169, 255, 0.16)', border: 'rgba(90, 169, 255, 0.45)', color: '#5AA9FF', label: 'Grade C' },
   D: { bg: 'rgba(239, 68, 68, 0.16)', border: 'rgba(239, 68, 68, 0.45)', color: '#EF4444', label: 'Grade D' },
@@ -598,7 +598,7 @@ export default function StaffActivity() {
                           a.incident_status === 'open'
                             ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
                             : a.incident_status === 'resolved'
-                              ? 'bg-[#31A24C]/20 text-[#31A24C]'
+                              ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]'
                               : 'bg-[#132A42] text-[#BDD0E2]'
                         }`}>
                           {a.incident_status || 'logged'}
@@ -671,13 +671,13 @@ export default function StaffActivity() {
                       <p className="text-xs text-[#BDD0E2]">Hours Clocked</p>
                     </div>
                     <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-                      <Activity className="w-4 h-4 text-[#31A24C] mx-auto mb-1" />
+                      <Activity className="w-4 h-4 text-[#5AA9FF] mx-auto mb-1" />
                       <p className="text-xl font-bold text-white">{asNumber(shiftTotals.total_transactions)}</p>
                       <p className="text-xs text-[#BDD0E2]">Cashier Txns</p>
                     </div>
                     <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-                      <Shield className="w-4 h-4 text-[#31A24C] mx-auto mb-1" />
-                      <p className="text-xl font-bold text-[#31A24C]">{fmtMoney(shiftTotals.total_volume)}</p>
+                      <Shield className="w-4 h-4 text-[#5AA9FF] mx-auto mb-1" />
+                      <p className="text-xl font-bold text-[#5AA9FF]">{fmtMoney(shiftTotals.total_volume)}</p>
                       <p className="text-xs text-[#BDD0E2]">Volume Processed</p>
                     </div>
                     <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
@@ -710,7 +710,7 @@ export default function StaffActivity() {
                               <td className="p-3 text-right text-[#F2F7FF]">{s.shifts_count}</td>
                               <td className="p-3 text-right text-white font-semibold">{s.hours_clocked}h</td>
                               <td className="p-3 text-right text-[#F2F7FF]">{s.transactions_processed}</td>
-                              <td className="p-3 text-right text-[#31A24C] font-semibold">{fmtMoney(s.volume_processed)}</td>
+                              <td className="p-3 text-right text-[#5AA9FF] font-semibold">{fmtMoney(s.volume_processed)}</td>
                               <td className="p-3 text-right text-[#EF4444] font-semibold">{s.voids_processed}</td>
                               <td className="p-3 text-right text-[#22D3EE]">{s.incidents_resolved}</td>
                             </tr>
@@ -804,7 +804,7 @@ export default function StaffActivity() {
                     </div>
                     <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 text-center">
                       <p className="text-xs text-[#9FB3C8]">Avg Cage Accuracy</p>
-                      <p className="text-lg font-bold text-[#10B981] mt-0.5">
+                      <p className="text-lg font-bold text-[#5AA9FF] mt-0.5">
                         {asNumber(slaSummary?.avg_cage_accuracy_pct, 100)}%
                       </p>
                     </div>
@@ -829,7 +829,7 @@ export default function StaffActivity() {
                           {slaScorecards.map((row) => {
                             const gradeMeta = SLA_GRADE_STYLES[row.sla_grade] || SLA_GRADE_STYLES['N/A'];
                             const acc = asNumber(row.cage_accuracy_pct, 100);
-                            const accColor = acc >= 98 ? '#10B981' : acc >= 90 ? '#22D3EE' : '#EF4444';
+                            const accColor = acc >= 98 ? '#5AA9FF' : acc >= 90 ? '#22D3EE' : '#EF4444';
                             return (
                               <tr key={row.staff_id} className="hover:bg-[#132240]/60">
                                 <td className="p-3 font-semibold text-white">{row.display_name}</td>

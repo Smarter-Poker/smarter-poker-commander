@@ -95,8 +95,8 @@ function normalizeSnapshot(payload) {
 }
 
 const STATUS_STYLES = {
-  completed: { label: 'Transaction Complete', color: '#10B981', bg: 'rgba(16, 185, 129, 0.14)', border: 'rgba(16, 185, 129, 0.4)' },
-  paid: { label: 'Paid', color: '#10B981', bg: 'rgba(16, 185, 129, 0.14)', border: 'rgba(16, 185, 129, 0.4)' },
+  completed: { label: 'Transaction Complete', color: '#5AA9FF', bg: 'rgba(90, 169, 255, 0.14)', border: 'rgba(90, 169, 255, 0.4)' },
+  paid: { label: 'Paid', color: '#5AA9FF', bg: 'rgba(90, 169, 255, 0.14)', border: 'rgba(90, 169, 255, 0.4)' },
   processing: { label: 'Processing', color: '#22D3EE', bg: 'rgba(34, 211, 238, 0.14)', border: 'rgba(34, 211, 238, 0.4)' },
   pending: { label: 'Pending Confirmation', color: '#22D3EE', bg: 'rgba(34, 211, 238, 0.14)', border: 'rgba(34, 211, 238, 0.4)' },
   voided: { label: 'Voided', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.14)', border: 'rgba(239, 68, 68, 0.4)' },
@@ -302,7 +302,7 @@ export default function CashierCustomerDisplay() {
               role="status"
               className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold border ${
                 realtimeConnected
-                  ? 'bg-[#10B981]/15 border-[#10B981]/45 text-[#10B981]'
+                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/45 text-[#5AA9FF]'
                   : 'bg-[#132240] border-[#445E77] text-[#86DAFF]'
               }`}
             >
@@ -347,7 +347,7 @@ export default function CashierCustomerDisplay() {
                 Your Live Buy-In, Chip Cash-Out, Time Purchase, And Comp Balance Summary Will Appear Here Automatically.
               </p>
               <div className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-[#132A42] border border-[#2A4560] text-sm font-semibold text-[#86DAFF]">
-                <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
+                <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
                 Cashier Display Ready
               </div>
             </div>
@@ -453,7 +453,7 @@ export default function CashierCustomerDisplay() {
                   <span className="text-xl font-bold uppercase tracking-wider text-[#BDD0E2]">
                     Total Amount
                   </span>
-                  <span className="text-4xl font-mono font-extrabold text-[#10B981] tabular-nums">
+                  <span className="text-4xl font-mono font-extrabold text-[#5AA9FF] tabular-nums">
                     {snapshot.total}
                   </span>
                 </div>

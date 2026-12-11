@@ -623,17 +623,17 @@ export default function TournamentSettingsPage() {
 
                     {/* Success Banner with Direct TD Launch */}
                     {createSuccess && (
-                        <div className="p-3 bg-[#10B981]/10 border border-[#10B981]/30 rounded-lg flex items-center justify-between gap-3 flex-wrap animate-fadeIn">
+                        <div className="p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-lg flex items-center justify-between gap-3 flex-wrap animate-fadeIn">
                             <div className="flex items-center gap-3">
-                                <Trophy className="w-5 h-5 text-[#10B981]" />
-                                <span className="text-sm text-[#10B981] font-medium">
+                                <Trophy className="w-5 h-5 text-[#5AA9FF]" />
+                                <span className="text-sm text-[#5AA9FF] font-medium">
                                     &ldquo;{createSuccess.name}&rdquo; Created And Added To Schedule.
                                 </span>
                             </div>
                             {createSuccess.id && (
                                 <button
                                     onClick={() => router.push(`/commander/td/${createSuccess.id}`)}
-                                    className="px-3 py-1.5 rounded-lg bg-[#10B981] text-[#040D18] text-xs font-bold flex items-center gap-1.5"
+                                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-[#040D18] text-xs font-bold flex items-center gap-1.5"
                                 >
                                     <Play className="w-3.5 h-3.5" /> Open TD Console
                                 </button>
@@ -722,7 +722,7 @@ export default function TournamentSettingsPage() {
                                                             </span>
                                                         )}
                                                         {tpl.allows_rebuys && (
-                                                            <span className="px-2 py-0.5 bg-[#10B981]/10 rounded text-xs text-[#10B981]">
+                                                            <span className="px-2 py-0.5 bg-[#5AA9FF]/10 rounded text-xs text-[#5AA9FF]">
                                                                 Rebuys L1-{tpl.rebuy_end_level || 6}
                                                             </span>
                                                         )}
@@ -802,7 +802,7 @@ export default function TournamentSettingsPage() {
                                                         </span>
                                                     )}
                                                     {template.allows_rebuys && (
-                                                        <span className="px-2 py-0.5 bg-[#10B981]/10 rounded text-xs text-[#10B981]">
+                                                        <span className="px-2 py-0.5 bg-[#5AA9FF]/10 rounded text-xs text-[#5AA9FF]">
                                                             Rebuys L1-{template.rebuy_end_level}
                                                         </span>
                                                     )}
@@ -1376,7 +1376,7 @@ export default function TournamentSettingsPage() {
                 <div style={{
                     position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
                     padding: '12px 20px', borderRadius: 12,
-                    background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+                    background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
                     color: '#fff', fontSize: 13, fontWeight: 600,
                     boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
                     display: 'flex', alignItems: 'center', gap: 8,

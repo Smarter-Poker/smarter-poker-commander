@@ -293,7 +293,7 @@ export default function TDPlayers() {
       type: 'rebuy', player,
       message: `Rebuy For ${player.player_name}?`,
       detail: floor?.tournament?.rebuy_cost ? `Cost: $${floor.tournament.rebuy_cost}, Chips: ${formatChips(floor.tournament.rebuy_chips || floor.tournament.starting_chips)}` : 'Process Rebuy For This Player.',
-      color: '#31A24C' });
+      color: '#5AA9FF' });
   };
 
   // Rebuy / add-on card, rendered by the shared template module.
@@ -857,11 +857,11 @@ export default function TDPlayers() {
         {/* Post-Bustout 1-Tap Seat Next Alternate Prompt Banner */}
         {bustoutAlternatePrompt && nextAlternate && (
           <div className="px-4 pt-3">
-            <div className="bg-[#31A24C]/15 border-2 border-[#31A24C]/50 rounded-xl p-3.5 flex items-center justify-between gap-3 flex-wrap">
+            <div className="bg-[#5AA9FF]/15 border-2 border-[#5AA9FF]/50 rounded-xl p-3.5 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                <Zap className="w-5 h-5 text-[#31A24C] flex-shrink-0 mt-0.5" />
+                <Zap className="w-5 h-5 text-[#5AA9FF] flex-shrink-0 mt-0.5" />
                 <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#31A24C]">
+                  <p className="text-sm font-bold text-[#5AA9FF]">
                     Seat Open After Bustout: {bustoutAlternatePrompt.bustedPlayerName}
                   </p>
                   <p className="text-xs text-[#F2F7FF] mt-0.5">
@@ -877,7 +877,7 @@ export default function TDPlayers() {
                   type="button"
                   onClick={() => handleAutoSeatNextAlternate(nextAlternate)}
                   disabled={actionLoading === 'auto-seat-alternate'}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#31A24C] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
+                  className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
                 >
                   {actionLoading === 'auto-seat-alternate'
                     ? <Loader2 className="w-4 h-4 animate-spin" />
@@ -918,7 +918,7 @@ export default function TDPlayers() {
                 type="button"
                 onClick={() => handleAutoSeatNextAlternate(nextAlternate)}
                 disabled={actionLoading === 'auto-seat-alternate'}
-                className="min-h-[44px] px-4 rounded-xl bg-[#31A24C] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
+                className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
               >
                 {actionLoading === 'auto-seat-alternate'
                   ? <Loader2 className="w-4 h-4 animate-spin" />
@@ -1104,7 +1104,7 @@ export default function TDPlayers() {
                       onClick={() => openAssignSeat(selectedPlayer)} />
                     <ActionBtn icon={Coins} label="Update Chips" color="#22D3EE"
                       onClick={() => { setChipModal(selectedPlayer); setChipValue(String(selectedPlayer.current_chips || '')); }} />
-                    <ActionBtn icon={RotateCcw} label="Rebuy" color="#31A24C"
+                    <ActionBtn icon={RotateCcw} label="Rebuy" color="#5AA9FF"
                       loading={actionLoading === 'rebuy'}
                       onClick={() => handleRebuy(selectedPlayer)} />
                     <ActionBtn icon={Star} label="Add-On" color="#BDD0E2"
@@ -1120,7 +1120,7 @@ export default function TDPlayers() {
                 )}
                 {selectedPlayer.status === 'eliminated' && (
                   <>
-                    <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#31A24C"
+                    <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#5AA9FF"
                       loading={actionLoading === 'reentry'}
                       onClick={() => performQuickReentry(selectedPlayer)} />
                     <ActionBtn icon={UserPlus} label="Re-Enter With Payment Options" color="#1981EC"
@@ -1135,12 +1135,12 @@ export default function TDPlayers() {
                     way the floor can put a named player in a named seat
                     (accessibility, a feature table, or fixing a manual mistake). */}
                 {selectedPlayer.status === 'registered' && (
-                  <ActionBtn icon={UserPlus} label="Assign Seat" color="#31A24C"
+                  <ActionBtn icon={UserPlus} label="Assign Seat" color="#5AA9FF"
                     loading={actionLoading === 'move'}
                     onClick={() => openAssignSeat(selectedPlayer)} />
                 )}
                 {selectedPlayer.status === 'alternate' && (
-                  <ActionBtn icon={UserPlus} label="Seat Alternate" color="#31A24C"
+                  <ActionBtn icon={UserPlus} label="Seat Alternate" color="#5AA9FF"
                     loading={actionLoading === 'promote'}
                     onClick={() => performPromote(selectedPlayer)} />
                 )}
@@ -1151,7 +1151,7 @@ export default function TDPlayers() {
                     and a player who forfeits without returning. */}
                 {selectedPlayer.status === 'bagged' && (
                   <>
-                    <ActionBtn icon={UserPlus} label="Assign Exact Seat" color="#31A24C"
+                    <ActionBtn icon={UserPlus} label="Assign Exact Seat" color="#5AA9FF"
                       loading={actionLoading === 'move'}
                       onClick={() => openAssignSeat(selectedPlayer)} />
                     <ActionBtn icon={Coins} label="Correct Bagged Chips" color="#22D3EE"
@@ -1266,7 +1266,7 @@ export default function TDPlayers() {
                             disabled={isOccupied}
                             className={`relative rounded-xl p-2 text-center border-2 transition-all ${isSelected ? 'bg-[#0C55C0]/20 border-[#1981EC] text-[#86DAFF]' :
                               isOccupied ? 'bg-[#132240]/40 border-[#445E77] text-[#9FB3C8]/50 cursor-not-allowed' :
-                                'bg-[#31A24C]/10 border-[#31A24C]/40 text-[#31A24C] active:bg-[#31A24C]/20'
+                                'bg-[#5AA9FF]/10 border-[#5AA9FF]/40 text-[#5AA9FF] active:bg-[#5AA9FF]/20'
                               }`}>
                             <div className="text-lg font-bold">{s}</div>
                             <div className="text-[9px] truncate">
@@ -1402,7 +1402,7 @@ export default function TDPlayers() {
           // 'warning' (cyan) is used for advisories such as an add-on sold
           // outside the scheduled add-on break: the action DID succeed, so
           // painting it error-red would read as a failed sale.
-          background: toast.type === 'success' ? '#10B981'
+          background: toast.type === 'success' ? '#5AA9FF'
             : toast.type === 'warning' ? '#22D3EE'
               : '#EF4444',
           color: toast.type === 'warning' ? '#040D18' : '#fff', fontSize: 13, fontWeight: 600,

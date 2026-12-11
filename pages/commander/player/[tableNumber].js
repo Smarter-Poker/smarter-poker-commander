@@ -70,7 +70,7 @@ function getTimeColor(seconds, status) {
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
   if (seconds <= 900) return '#22D3EE';
-  return '#31A24C';
+  return '#5AA9FF';
 }
 
 function formatDealerTime(startedAt, nowMs) {
@@ -580,7 +580,7 @@ export default function PlayerTableDisplay() {
         <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-5 py-2.5 flex items-center justify-between gap-4 flex-shrink-0">
           <div className="flex items-center gap-4 min-w-0">
             <div className="flex items-center gap-2.5">
-              <div className={`w-9 h-9 rounded-full flex items-center justify-center border-2 ${dealer ? 'bg-[#31A24C]/20 border-[#31A24C]/60 text-[#31A24C]' : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'} font-bold text-sm`}>
+              <div className={`w-9 h-9 rounded-full flex items-center justify-center border-2 ${dealer ? 'bg-[#5AA9FF]/20 border-[#5AA9FF]/60 text-[#5AA9FF]' : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'} font-bold text-sm`}>
                 D
               </div>
               <div>
@@ -640,10 +640,10 @@ export default function PlayerTableDisplay() {
           <div className="fixed top-28 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl border-2 text-sm font-semibold text-white shadow-xl flex items-center gap-2"
             style={{
               background: statusToast.type === 'success' ? '#0A1829' : '#2A1015',
-              borderColor: statusToast.type === 'success' ? '#31A24C' : '#EF4444'
+              borderColor: statusToast.type === 'success' ? '#5AA9FF' : '#EF4444'
             }}>
             {statusToast.type === 'success'
-              ? <CheckCircle2 className="w-4 h-4 text-[#31A24C]" />
+              ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
               : <AlertTriangle className="w-4 h-4 text-[#EF4444]" />}
             <span>{statusToast.text}</span>
           </div>
@@ -654,7 +654,7 @@ export default function PlayerTableDisplay() {
           <div className="flex-1 w-full flex items-center justify-center min-w-0">
           <div className="relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
             {/* Table felt */}
-            <div className="absolute inset-[10%] rounded-[50%] bg-[#1a3a1a]/30 border-2 border-[#31A24C]/40" />
+            <div className="absolute inset-[10%] rounded-[50%] bg-[#122B46]/30 border-2 border-[#5AA9FF]/40" />
 
             {/* Center label */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
@@ -1039,19 +1039,19 @@ export default function PlayerTableDisplay() {
               onClick={() => setPayWithComps(prev => !prev)}
               className={`w-full px-4 py-3 rounded-xl border flex items-center justify-between text-left ${
                 payWithComps
-                  ? 'bg-[#31A24C]/15 border-[#31A24C] text-white'
+                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF] text-white'
                   : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
               }`}
             >
               <div className="flex items-center gap-2.5">
-                <Sparkles className={`w-4 h-4 ${payWithComps ? 'text-[#31A24C]' : 'text-[#86DAFF]'}`} />
+                <Sparkles className={`w-4 h-4 ${payWithComps ? 'text-[#5AA9FF]' : 'text-[#86DAFF]'}`} />
                 <div>
                   <p className="text-sm font-bold text-white">Pay With Comps</p>
                   <p className="text-xs text-[#9FB3C8]">Deduct Eligible Order From Comp Balance</p>
                 </div>
               </div>
               <div className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center ${
-                payWithComps ? 'bg-[#31A24C] justify-end' : 'bg-[#2A4560] justify-start'
+                payWithComps ? 'bg-[#0C55C0] justify-end' : 'bg-[#2A4560] justify-start'
               }`}>
                 <div className="w-5 h-5 rounded-full bg-white" />
               </div>
@@ -1072,7 +1072,7 @@ export default function PlayerTableDisplay() {
               type="button"
               onClick={submitServiceRequest}
               disabled={serviceSending}
-              className="w-full py-3.5 rounded-xl bg-[#31A24C] text-white text-base font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-bold flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {serviceSending ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
               Send Request

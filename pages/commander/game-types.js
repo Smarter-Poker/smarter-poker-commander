@@ -27,7 +27,7 @@ const PRESET_GAMES = [
   { name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', min_buyin: 100, max_buyin: 500, max_players: 9, color: '#1981EC' },
   { name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '$1/$2', min_buyin: 200, max_buyin: 1000, max_players: 9, color: '#22D3EE' },
   { name: 'Omaha Hi-Lo', short_code: 'PLO8', stakes: '$2/$4', min_buyin: 200, max_buyin: 1000, max_players: 9, color: '#EF4444' },
-  { name: "Limit Hold'em", short_code: 'LHE', stakes: '$4/$8', min_buyin: 100, max_buyin: 0, max_players: 10, color: '#31A24C' },
+  { name: "Limit Hold'em", short_code: 'LHE', stakes: '$4/$8', min_buyin: 100, max_buyin: 0, max_players: 10, color: '#5AA9FF' },
   { name: '5-Card PLO', short_code: 'PLO5', stakes: '$2/$5', min_buyin: 300, max_buyin: 1500, max_players: 8, color: '#5AA9FF' },
   { name: '7-Card Stud', short_code: 'STUD', stakes: '$3/$6', min_buyin: 100, max_buyin: 0, max_players: 8, color: '#38BDF8' },
   { name: 'Mixed Game', short_code: 'MIXED', stakes: '$4/$8', min_buyin: 200, max_buyin: 0, max_players: 8, color: '#3A8FC0' },
@@ -772,7 +772,7 @@ export default function GameTypesPage() {
                           title={gt.is_active ? 'Archive Game Type' : 'Restore Game Type'}
                         >
                           {gt.is_active
-                            ? <ToggleRight className="w-5 h-5 text-[#31A24C]" />
+                            ? <ToggleRight className="w-5 h-5 text-[#5AA9FF]" />
                             : <ToggleLeft className="w-5 h-5 text-[#BDD0E2]" />}
                         </button>
                         <button
@@ -798,11 +798,11 @@ export default function GameTypesPage() {
                           <button
                             type="button"
                             onClick={() => handleToggleActive(gt)}
-                            className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-[#31A24C]/10 rounded-lg"
+                            className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-[#5AA9FF]/10 rounded-lg"
                             aria-label={`Restore ${gt.name} ${gt.stakes}`}
                             title="Restore Game Type"
                           >
-                            <RotateCcw className="w-4 h-4 text-[#31A24C]" />
+                            <RotateCcw className="w-4 h-4 text-[#5AA9FF]" />
                           </button>
                         )}
                         <button
@@ -835,7 +835,7 @@ export default function GameTypesPage() {
           role="status"
           className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 max-w-sm border ${
             toast.type === 'success'
-              ? 'bg-[#0A1829] border-[#31A24C] text-[#31A24C]'
+              ? 'bg-[#0A1829] border-[#5AA9FF] text-[#5AA9FF]'
               : 'bg-[#0A1829] border-[#EF4444] text-[#EF4444]'
           }`}
         >

@@ -66,7 +66,7 @@ function getGameBadgeStyle(gameType) {
     return { bg: 'rgba(34, 211, 238, 0.18)', border: 'rgba(34, 211, 238, 0.5)', text: '#22D3EE' };
   }
   if (g.includes('MIX') || g.includes('HORSE') || g.includes('8-GAME') || g.includes('STUD')) {
-    return { bg: 'rgba(16, 185, 129, 0.18)', border: 'rgba(16, 185, 129, 0.5)', text: '#10B981' };
+    return { bg: 'rgba(90, 169, 255, 0.18)', border: 'rgba(90, 169, 255, 0.5)', text: '#5AA9FF' };
   }
   if (g.includes('LIMIT') && !g.includes('NO') && !g.includes('NL')) {
     return { bg: 'rgba(90, 169, 255, 0.18)', border: 'rgba(90, 169, 255, 0.5)', text: '#86DAFF' };
@@ -115,7 +115,7 @@ function getTimerColor(seconds) {
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
   if (seconds <= 900) return '#22D3EE';
-  return '#31A24C';
+  return '#5AA9FF';
 }
 
 export default function TablesDisplay() {
@@ -374,7 +374,7 @@ export default function TablesDisplay() {
           });
         }
 
-        // Detect newly opened seats to trigger emerald pulse
+        // Detect newly opened seats to trigger blue pulse
         const nextOpenCounts = {};
         const pulseUpdates = {};
         tablesArr.forEach(t => {
@@ -891,8 +891,8 @@ export default function TablesDisplay() {
               {overlayConfig.showPot && (
                 <div style={{
                   padding: '8px 16px', borderRadius: 12,
-                  background: 'rgba(4, 13, 24, 0.88)', border: '1.5px solid rgba(16, 185, 129, 0.5)',
-                  fontSize: 14, fontWeight: 800, color: '#10B981',
+                  background: 'rgba(4, 13, 24, 0.88)', border: '1.5px solid rgba(90, 169, 255, 0.5)',
+                  fontSize: 14, fontWeight: 800, color: '#5AA9FF',
                 }}>
                   {seatedPlayers.length}/{maxSeats} Seated
                 </div>
@@ -900,8 +900,8 @@ export default function TablesDisplay() {
               {overlayConfig.rfidEnabled && (
                 <div style={{
                   padding: '8px 14px', borderRadius: 12,
-                  background: 'rgba(16, 185, 129, 0.18)', border: '1.5px solid rgba(16, 185, 129, 0.6)',
-                  fontSize: 12, fontWeight: 800, color: '#10B981', textTransform: 'uppercase', letterSpacing: '0.06em',
+                  background: 'rgba(90, 169, 255, 0.18)', border: '1.5px solid rgba(90, 169, 255, 0.6)',
+                  fontSize: 12, fontWeight: 800, color: '#5AA9FF', textTransform: 'uppercase', letterSpacing: '0.06em',
                 }}>
                   RFID Delay {overlayConfig.delayMinutes}m
                 </div>
@@ -1008,7 +1008,7 @@ export default function TablesDisplay() {
         />
         <div style={{
           position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column',
-          background: 'radial-gradient(ellipse at 50% 45%, #0f1a12 0%, #0c1210 25%, #080d0b 50%, #050808 75%, #020303 100%)',
+          background: 'radial-gradient(ellipse at 50% 45%, #081321 0%, #081321 25%, #081321 50%, #050808 75%, #020303 100%)',
           color: '#F2F7FF', fontFamily: 'Inter, sans-serif', overflow: 'hidden', zIndex: 50,
         }}>
 
@@ -1046,7 +1046,7 @@ export default function TablesDisplay() {
             <div style={{
               position: 'absolute', top: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 80,
               padding: '12px 24px', borderRadius: 14,
-              background: toast.type === 'success' ? 'rgba(49,162,76,0.95)' : 'rgba(239,68,68,0.95)',
+              background: toast.type === 'success' ? 'rgba(90, 169, 255,0.95)' : 'rgba(239,68,68,0.95)',
               color: '#fff', fontSize: 15, fontWeight: 700, boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
             }}>
               {toast.text}
@@ -1225,16 +1225,16 @@ export default function TablesDisplay() {
                             )}
                           </div>
                           <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
-                            <div className="ca-seat__name" style={{ fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2, color: isOccupied ? '#F2F7FF' : (movingPlayer ? '#10B981' : '#7F97B0'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: sp(140, 40) }}>
+                            <div className="ca-seat__name" style={{ fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2, color: isOccupied ? '#F2F7FF' : (movingPlayer ? '#5AA9FF' : '#7F97B0'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: sp(140, 40) }}>
                               {isOccupied ? fullName : (movingPlayer ? 'Move Here' : 'Open')}
                             </div>
                             {isOccupied && seat.player?.session_status && seat.player.session_status !== 'active' && (
-                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), fontWeight: 700, color: seat.player.session_status === 'meal_break' ? '#10B981' : '#22D3EE', lineHeight: 1.2 }}>
+                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), fontWeight: 700, color: seat.player.session_status === 'meal_break' ? '#5AA9FF' : '#22D3EE', lineHeight: 1.2 }}>
                                 {seat.player.session_status === 'paused' ? 'Paused' : 'Meal Break'}
                               </div>
                             )}
                             {!isOccupied && (
-                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(16,185,129,0.8)' : 'rgba(255,255,255,0.35)' }}>
+                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(90, 169, 255,0.8)' : 'rgba(255,255,255,0.35)' }}>
                                 {movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}
                               </div>
                             )}
@@ -1286,7 +1286,7 @@ export default function TablesDisplay() {
                     { label: 'Move Player', color: '#1981EC', action: () => startMovePlayer(showPlayerMenu) },
                     { label: 'Remove Player', color: '#EF4444', action: () => removePlayer(showPlayerMenu) },
                     ...(showPlayerMenu.player?.session_status === 'paused' || showPlayerMenu.player?.session_status === 'meal_break'
-                      ? [{ label: 'Resume Timer', color: '#10B981', action: async () => { const json = await callSessionAction(showPlayerMenu, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name || 'Player'} Resumed` }); } else { setToast({ type: 'error', text: extractError(json, 'Resume Failed') }); } setShowPlayerMenu(null); fetchData(); } }]
+                      ? [{ label: 'Resume Timer', color: '#5AA9FF', action: async () => { const json = await callSessionAction(showPlayerMenu, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name || 'Player'} Resumed` }); } else { setToast({ type: 'error', text: extractError(json, 'Resume Failed') }); } setShowPlayerMenu(null); fetchData(); } }]
                       : [{ label: 'Pause Timer', color: '#22D3EE', action: () => pausePlayer(showPlayerMenu) }]),
                     { label: 'Missed Blinds', color: '#EF4444', action: () => markMissedBlinds(showPlayerMenu) },
                     { label: '30-Min Meal Break', color: '#5AA9FF', action: () => addMealBreak(showPlayerMenu) },
@@ -1459,7 +1459,7 @@ export default function TablesDisplay() {
                 <strong>{totalSeated}</strong> Playing
               </span>
               <span className="text-lg opacity-90">
-                <strong className={totalOpen > 0 ? 'text-[#31A24C]' : ''}>{totalOpen}</strong> Open
+                <strong className={totalOpen > 0 ? 'text-[#5AA9FF]' : ''}>{totalOpen}</strong> Open
               </span>
               {waitlists.length > 0 && (
                 <span className="text-lg opacity-90">
@@ -1529,15 +1529,15 @@ export default function TablesDisplay() {
                     key={table.id || tNum}
                     onClick={(e) => { e.stopPropagation(); lockToTable(tNum); }}
                     className={`relative rounded-2xl p-3 flex flex-col items-center justify-center border-2 cursor-pointer transition-all duration-200 hover:scale-[1.02] hover:brightness-110 ${
-                      isPulsingOpen ? 'animate-pulse bg-[#10B981]/20 border-[#10B981]'
+                      isPulsingOpen ? 'animate-pulse bg-[#5AA9FF]/20 border-[#5AA9FF]'
                         : !isActive ? 'bg-white/[0.03] border-white/10'
                           : isFull ? 'bg-[#0C55C0]/10 border-[#1981EC]/30'
-                            : 'bg-[#31A24C]/10 border-[#31A24C]/30'
+                            : 'bg-[#5AA9FF]/10 border-[#5AA9FF]/30'
                     }`}
                   >
                     {/* Mini seat ring */}
                     <div className="relative w-20 h-16 mb-1">
-                      <div className={`absolute inset-[15%] rounded-[50%] border ${!isActive ? 'border-white/10' : isFull ? 'border-[#1981EC]/25' : 'border-[#31A24C]/25'}`} />
+                      <div className={`absolute inset-[15%] rounded-[50%] border ${!isActive ? 'border-white/10' : isFull ? 'border-[#1981EC]/25' : 'border-[#5AA9FF]/25'}`} />
                       {seatPositions.map((pos, i) => {
                         const seatData = seats.find(s => s.seat_number === i + 1);
                         const isOccupied = seatData?.status === 'occupied' || (isActive && i < seated);
@@ -1594,7 +1594,7 @@ export default function TablesDisplay() {
                     <div className="mt-1 flex items-center gap-1.5 flex-wrap justify-center">
                       <span className="text-sm font-medium text-white/80">{seated}/{maxSeats}</span>
                       {isActive && open > 0 && (
-                        <span className="text-xs font-bold text-[#31A24C] bg-[#31A24C]/20 px-2 py-0.5 rounded-full">
+                        <span className="text-xs font-bold text-[#5AA9FF] bg-[#5AA9FF]/20 px-2 py-0.5 rounded-full">
                           {open} OPEN
                         </span>
                       )}

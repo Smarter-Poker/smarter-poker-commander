@@ -896,7 +896,7 @@ export default function TimeBilling() {
           {/* Start a new session with Live Table/Seat Picker + Searchable Member Picker */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-3">
-              <Play className="w-5 h-5 text-[#31A24C]" />
+              <Play className="w-5 h-5 text-[#5AA9FF]" />
               <h3 className="text-sm font-bold text-white">Start Session</h3>
               <div className="flex-1" />
               <span className="text-xs text-[#86DAFF] font-mono">{formatMoney(pricing.time_billing_rate)}/hr</span>
@@ -1030,7 +1030,7 @@ export default function TimeBilling() {
               <button
                 onClick={handleStartSession}
                 disabled={starting || !startForm.player_name.trim()}
-                className="sm:col-span-2 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#31A24C] text-white text-sm font-bold disabled:opacity-50"
+                className="sm:col-span-2 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-sm font-bold disabled:opacity-50"
               >
                 {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Start'}
               </button>
@@ -1039,7 +1039,7 @@ export default function TimeBilling() {
             {/* Selected Member Prepaid Indicator & Optional Time Allocation */}
             {startForm.member_id && (
               <div className="mt-2.5 flex flex-wrap items-center gap-2 pt-2 border-t border-[#445E77]/50">
-                <span className="inline-flex items-center gap-1 text-xs text-[#31A24C] font-semibold">
+                <span className="inline-flex items-center gap-1 text-xs text-[#5AA9FF] font-semibold">
                   <UserCheck className="w-3.5 h-3.5" />
                   Linked Member
                 </span>
@@ -1107,7 +1107,7 @@ export default function TimeBilling() {
                   : isPaused
                     ? { label: 'Paused', cls: 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40' }
                     : isActiveGroup
-                      ? { label: 'Active', cls: 'bg-[#31A24C]/15 text-[#31A24C] border-[#31A24C]/40' }
+                      ? { label: 'Active', cls: 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/40' }
                       : { label: 'Completed', cls: 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]' };
 
                 const cardBorder = isExpiredPrepaid
@@ -1151,7 +1151,7 @@ export default function TimeBilling() {
                               </span>
                             )}
                             {Number(s.member_time_balance_minutes) > 0 && (
-                              <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#31A24C] font-mono">
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#5AA9FF] font-mono">
                                 Prepaid Bank: {formatMinutesLabel(s.member_time_balance_minutes)}
                               </span>
                             )}
@@ -1161,7 +1161,7 @@ export default function TimeBilling() {
                       <div className="text-right shrink-0">
                         <p className="text-sm font-mono font-bold text-white">{formatMoney(charge)}</p>
                         {paid > 0 && (
-                          <p className="text-[10px] text-[#31A24C] font-medium">Paid {formatMoney(paid)}</p>
+                          <p className="text-[10px] text-[#5AA9FF] font-medium">Paid {formatMoney(paid)}</p>
                         )}
                         {balanceDue > 0 && paid > 0 && (
                           <p className="text-[10px] text-[#22D3EE] font-mono">Due {formatMoney(balanceDue)}</p>
@@ -1227,7 +1227,7 @@ export default function TimeBilling() {
 
                       <button
                         onClick={() => openPayModal(s)}
-                        className="flex-1 min-w-[84px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#31A24C] text-white text-xs font-medium"
+                        className="flex-1 min-w-[84px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-medium"
                       >
                         <CreditCard className="w-3.5 h-3.5" />
                         {balanceDue > 0 ? 'Collect Payment' : 'Pay'}
@@ -1425,13 +1425,13 @@ export default function TimeBilling() {
                         </div>
                         <div>
                           <label className="text-[9px] text-[#9FB3C8] block mb-0.5">Eff. Rate</label>
-                          <div className={`px-2 py-1.5 rounded text-sm text-center font-mono ${isDiscount ? 'bg-[#31A24C]/10 text-[#31A24C] font-bold' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                          <div className={`px-2 py-1.5 rounded text-sm text-center font-mono ${isDiscount ? 'bg-[#5AA9FF]/10 text-[#5AA9FF] font-bold' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
                             ${perHr.toFixed(2)}/hr
                           </div>
                         </div>
                       </div>
                       {isDiscount && (
-                        <p className="text-[10px] text-[#31A24C] mt-1.5">
+                        <p className="text-[10px] text-[#5AA9FF] mt-1.5">
                           Save ${((pricing.time_billing_rate - perHr) * pkg.hours).toFixed(2)} Vs Standard Rate
                         </p>
                       )}
@@ -1457,7 +1457,7 @@ export default function TimeBilling() {
               <div className="space-y-3">
                 {sortedMemberPlans.map(plan => {
                   const tierLabels = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
-                  const tierColors = { daily: '#22D3EE', weekly: '#31A24C', monthly: '#22D3EE', yearly: '#5AA9FF' };
+                  const tierColors = { daily: '#22D3EE', weekly: '#5AA9FF', monthly: '#22D3EE', yearly: '#5AA9FF' };
                   const priceField = plan.tier === 'daily'
                     ? 'price_daily'
                     : plan.tier === 'weekly'
@@ -1527,7 +1527,7 @@ export default function TimeBilling() {
         >
           <div role="dialog" aria-modal="true" aria-labelledby="time-payment-title" className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-5 w-full max-w-sm" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-2 mb-4">
-              <CreditCard className="w-5 h-5 text-[#31A24C]" />
+              <CreditCard className="w-5 h-5 text-[#5AA9FF]" />
               <h3 id="time-payment-title" className="text-base font-bold text-white flex-1">Record Payment</h3>
               <button
                 onClick={() => { if (!paying) { setPayModal(null); setPayAmount(''); } }}
@@ -1577,7 +1577,7 @@ export default function TimeBilling() {
             <button
               onClick={() => requestPinFor('payment')}
               disabled={paying || !payAmount || parseFloat(payAmount) <= 0}
-              className="w-full py-3 rounded-lg bg-[#31A24C] text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-2"
+              className="w-full py-3 rounded-lg bg-[#0C55C0] text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {paying && <Loader2 className="w-4 h-4 animate-spin" />}
               {paying ? 'Processing...' : 'Confirm Payment'}
@@ -1652,7 +1652,7 @@ export default function TimeBilling() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

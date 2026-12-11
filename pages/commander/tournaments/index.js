@@ -40,7 +40,7 @@ const STATUS_CONFIG = {
   scheduled: { color: '#BDD0E2', bg: 'rgba(159,179,200,0.14)', label: 'Scheduled' },
   registration: { color: '#1981EC', bg: 'rgba(25, 129, 236,0.12)', label: 'Registration' },
   registering: { color: '#1981EC', bg: 'rgba(25, 129, 236,0.12)', label: 'Registration' },
-  running: { color: '#31A24C', bg: 'rgba(49,162,76,0.12)', label: 'Running' },
+  running: { color: '#5AA9FF', bg: 'rgba(90, 169, 255,0.12)', label: 'Running' },
   paused: { color: '#22D3EE', bg: 'rgba(34, 211, 238,0.12)', label: 'Paused' },
   break: { color: '#22D3EE', bg: 'rgba(34, 211, 238,0.12)', label: 'On Break' },
   hand_for_hand: { color: '#EF4444', bg: 'rgba(239,68,68,0.14)', label: 'Hand-For-Hand' },
@@ -514,7 +514,7 @@ export default function CommanderTournamentsPage() {
           {/* ── Stats Row (Always reflects full venue counts) ── */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10 }}>
             {[
-              { label: 'Active', count: activeTournaments.length, color: '#31A24C', tint: 'rgba(49,162,76,0.10)', icon: Play, filterKey: 'active' },
+              { label: 'Active', count: activeTournaments.length, color: '#5AA9FF', tint: 'rgba(90, 169, 255,0.10)', icon: Play, filterKey: 'active' },
               { label: 'Upcoming', count: upcomingTournaments.length, color: '#1981EC', tint: 'rgba(25,129,236,0.10)', icon: Calendar, filterKey: 'upcoming' },
               { label: 'Completed', count: completedTournaments.length, color: '#22D3EE', tint: 'rgba(34,211,238,0.10)', icon: Trophy, filterKey: 'completed' },
             ].map(({ label, count, color, tint, icon: Icon, filterKey }) => (
@@ -658,10 +658,10 @@ export default function CommanderTournamentsPage() {
                     style={{
                       ...S.panel,
                       width: '100%', padding: '16px 18px', textAlign: 'left', cursor: 'pointer',
-                      borderLeft: isActive ? '3px solid #31A24C' : '1px solid #2A4560'
+                      borderLeft: isActive ? '3px solid #5AA9FF' : '1px solid #2A4560'
                     }}
                     onMouseEnter={e => { e.currentTarget.style.borderColor = '#1981EC'; }}
-                    onMouseLeave={e => { e.currentTarget.style.borderColor = isActive ? '#31A24C' : '#2A4560'; }}
+                    onMouseLeave={e => { e.currentTarget.style.borderColor = isActive ? '#5AA9FF' : '#2A4560'; }}
                   >
                     {/* Header row */}
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12, gap: 8 }}>
@@ -674,7 +674,7 @@ export default function CommanderTournamentsPage() {
                             {st.label}
                           </span>
                           {isBba && (
-                            <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 800, letterSpacing: 0.4, background: 'rgba(16,185,129,0.14)', border: '1px solid rgba(16,185,129,0.35)', color: '#10B981' }}>
+                            <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 800, letterSpacing: 0.4, background: 'rgba(90, 169, 255,0.14)', border: '1px solid rgba(90, 169, 255,0.35)', color: '#5AA9FF' }}>
                               BBA
                             </span>
                           )}
@@ -752,7 +752,7 @@ export default function CommanderTournamentsPage() {
                       {[
                         { icon: Calendar, label: isTodayEvt ? 'Today' : formatDate(t.scheduled_start, venueTz), sub: tournamentStartLabel(t.scheduled_start, venueTz), color: '#BDD0E2' },
                         { icon: Users, label: `${t.current_entries || 0}${t.max_entries ? `/${t.max_entries}` : ''}`, sub: 'Entries', color: '#1981EC' },
-                        { icon: DollarSign, label: `$${(prize || 0).toLocaleString()}`, sub: 'Prize Pool', color: '#31A24C' },
+                        { icon: DollarSign, label: `$${(prize || 0).toLocaleString()}`, sub: 'Prize Pool', color: '#5AA9FF' },
                         { icon: Clock, label: t.starting_chips ? `${(t.starting_chips / 1000).toFixed(0)}K` : '--', sub: startingBB > 0 ? `${startingBB} BB Start` : 'Chips', color: '#BDD0E2' },
                       ].map(({ icon: Icon, label, sub, color }, idx) => (
                         <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -786,8 +786,8 @@ export default function CommanderTournamentsPage() {
                           <span style={{ fontSize: 12, color: '#9FB3C8' }}>{levelLabel(t)}</span>
                           <span style={{ fontSize: 12, color: '#9FB3C8' }}>{remainingCount} Remaining</span>
                         </div>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: '#31A24C', display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#31A24C', display: 'inline-block', boxShadow: '0 0 6px #31A24C', animation: 'pulse 1.5s infinite' }} />
+                        <span style={{ fontSize: 12, fontWeight: 700, color: '#5AA9FF', display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#5AA9FF', display: 'inline-block', boxShadow: '0 0 6px #5AA9FF', animation: 'pulse 1.5s infinite' }} />
                           LIVE
                         </span>
                       </div>
@@ -963,7 +963,7 @@ export default function CommanderTournamentsPage() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

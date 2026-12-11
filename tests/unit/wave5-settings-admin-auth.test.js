@@ -228,10 +228,10 @@ describe('Wave 5E — Onboarding, Landing, PWA, Downloads & Docs P0s', () => {
     expect(leadsApi).toMatch(/return res\.status\(500\)/);
   });
 
-  it('docs pages fix text-[#31A24C] typo, session TTLs, CSV/JSON formats, and keep exact CommanderLayout wrapper', () => {
+  it('docs pages fix text-[#5AA9FF] typo, session TTLs, CSV/JSON formats, and keep exact CommanderLayout wrapper', () => {
     const staff = read('pages/commander/docs/staff-guide.js');
-    expect(staff).not.toContain('text--[#31A24C]');
-    expect(staff).toContain('text-[#31A24C]');
+    expect(staff).not.toContain('text--[#5AA9FF]');
+    expect(staff).toContain('text-[#5AA9FF]');
 
     const ts = read('pages/commander/docs/troubleshooting.js');
     expect(ts).toContain('24 Hours');

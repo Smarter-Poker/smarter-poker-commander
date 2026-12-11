@@ -36,7 +36,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 const TIER_COLORS = {
   daily: '#3B82F6',
   weekly: '#22D3EE',
-  monthly: '#10B981',
+  monthly: '#5AA9FF',
   yearly: '#5AA9FF',
   vip: '#86DAFF',
   standard: '#BDD0E2',
@@ -50,7 +50,7 @@ const TIER_LABELS = {
   standard: 'No Plan',
 };
 const STATUS_COLORS = {
-  active: '#31A24C',
+  active: '#5AA9FF',
   suspended: '#22D3EE',
   expired: '#9FB3C8',
   banned: '#EF4444',
@@ -807,8 +807,8 @@ export default function MembersPage() {
                                   className="flex items-center gap-1.5 hover:opacity-80 transition-opacity"
                                   title="Click To Manage Comps"
                                 >
-                                  <DollarSign className="w-3.5 h-3.5 text-[#10B981]" />
-                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#10B981]' : 'text-[#9FB3C8]'}`}>
+                                  <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" />
+                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#9FB3C8]'}`}>
                                     ${Number(compBal).toFixed(2)}
                                   </span>
                                 </button>
@@ -912,7 +912,7 @@ export default function MembersPage() {
                               className="bg-[#040D18] rounded-lg p-2 text-center hover:bg-[#132A42]/50 transition-colors"
                             >
                               <div className="text-[10px] text-[#9FB3C8] mb-0.5">Comps</div>
-                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#10B981]' : 'text-[#9FB3C8]'}`}>
+                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#9FB3C8]'}`}>
                                 <DollarSign className="w-3 h-3" />{Number(compBal).toFixed(2)}
                               </div>
                             </button>
@@ -965,7 +965,7 @@ export default function MembersPage() {
           <div
             role="status"
             className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl text-white text-sm font-semibold shadow-2xl flex items-center gap-2 max-w-sm"
-            style={{ background: toast.type === 'success' ? '#31A24C' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#5AA9FF' : '#EF4444' }}
           >
             {toast.type === 'success' ? <Check className="w-4 h-4 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}
             <span>{toast.text}</span>

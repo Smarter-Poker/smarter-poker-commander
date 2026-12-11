@@ -439,9 +439,9 @@ export default function AnnouncementsDisplay() {
             </h1>
             <span style={{
               padding: '4px 14px', borderRadius: 20, fontSize: 12, fontWeight: 700, letterSpacing: 1,
-              background: roomOpen ? 'rgba(49,162,76,0.2)' : 'rgba(239,68,68,0.2)',
-              color: roomOpen ? '#31A24C' : '#EF4444',
-              border: `1px solid ${roomOpen ? 'rgba(49,162,76,0.35)' : 'rgba(239,68,68,0.35)'}`,
+              background: roomOpen ? 'rgba(90, 169, 255,0.2)' : 'rgba(239,68,68,0.2)',
+              color: roomOpen ? '#5AA9FF' : '#EF4444',
+              border: `1px solid ${roomOpen ? 'rgba(90, 169, 255,0.35)' : 'rgba(239,68,68,0.35)'}`,
             }}>
               {roomOpen ? 'ROOM OPEN' : 'ROOM CLOSED'}
             </span>
@@ -884,7 +884,7 @@ export default function AnnouncementsDisplay() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360,

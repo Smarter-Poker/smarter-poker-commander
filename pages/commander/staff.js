@@ -61,8 +61,8 @@ const US_STATES = [
 const ROLES = [
   { value: 'owner', label: 'Owner', color: 'bg-[#3B82F6] text-white' },
   { value: 'manager', label: 'Manager', color: 'bg-[#2563EB] text-white' },
-  { value: 'dualrate', label: 'Dual Rate', color: 'bg-[#0D9488] text-white' },
-  { value: 'floor', label: 'Floor', color: 'bg-[#059669] text-white' },
+  { value: 'dualrate', label: 'Dual Rate', color: 'bg-[#22558D] text-white' },
+  { value: 'floor', label: 'Floor', color: 'bg-[#22558D] text-white' },
   { value: 'brush', label: 'Brush', color: 'bg-[#0EA5C6] text-white' },
   { value: 'cashier', label: 'Cashier', color: 'bg-[#3B82F6]/80 text-white' },
   { value: 'dealer', label: 'Dealer', color: 'bg-[#6B7280] text-white' },
@@ -636,7 +636,7 @@ export default function CommanderStaffPage() {
                   ))}
                 </div>
 
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-xs font-semibold text-[#10B981]">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 text-xs font-semibold text-[#5AA9FF]">
                   <Clock className="w-3.5 h-3.5" />
                   <span>{onShiftCount} On Shift Now</span>
                 </div>
@@ -729,7 +729,7 @@ export default function CommanderStaffPage() {
                                 </span>
                               )}
                               {isOnShift && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/40">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40">
                                   <Clock className="w-3 h-3" /> On Shift
                                 </span>
                               )}
@@ -754,7 +754,7 @@ export default function CommanderStaffPage() {
                                 </span>
                               )}
                               {staff.linked_user_id ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30">
                                   <CheckCircle className="w-3 h-3" /> Linked
                                 </span>
                               ) : (
@@ -802,7 +802,7 @@ export default function CommanderStaffPage() {
                               <button
                                 type="button"
                                 onClick={() => printQRBadge(staff)}
-                                className="p-2.5 text-[#10B981] hover:bg-[#10B981]/15 rounded-lg transition-colors"
+                                className="p-2.5 text-[#5AA9FF] hover:bg-[#5AA9FF]/15 rounded-lg transition-colors"
                                 title="Reprint QR Badge"
                                 aria-label="Reprint QR Badge"
                               >
@@ -839,7 +839,7 @@ export default function CommanderStaffPage() {
                               <button
                                 type="button"
                                 onClick={() => handleReactivateStaff(staff)}
-                                className="px-3 py-2 text-xs font-semibold bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/40 rounded-lg hover:bg-[#10B981]/25 transition-colors inline-flex items-center gap-1"
+                                className="px-3 py-2 text-xs font-semibold bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40 rounded-lg hover:bg-[#5AA9FF]/25 transition-colors inline-flex items-center gap-1"
                                 title="Reactivate Staff Member"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
@@ -920,7 +920,7 @@ export default function CommanderStaffPage() {
           style={{
             position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+            background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
             color: '#fff', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,
@@ -1288,7 +1288,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
           {isEditing && staff?.qr_code && (
             <div className="flex items-center justify-between gap-3 p-3 bg-[#040D18] border border-[#445E77] rounded-lg">
               <div className="flex items-center gap-3 min-w-0">
-                <QrCode className="w-5 h-5 text-[#10B981] flex-shrink-0" />
+                <QrCode className="w-5 h-5 text-[#5AA9FF] flex-shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs text-[#BDD0E2]">Staff QR Code</p>
                   <p className="text-sm text-white font-mono truncate">{staff.qr_code}</p>
@@ -1412,7 +1412,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
             {isEditing && !showPinReset ? (
               <div className="flex items-center justify-between px-3 py-2.5 bg-[#040D18] rounded-lg border border-[#2A4560]">
                 <span className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5 text-[#10B981]" />
+                  <Lock className="w-3.5 h-3.5 text-[#5AA9FF]" />
                   {staff?.has_pin ? 'Encrypted PIN Is Set. Leave Unchanged To Keep It.' : 'No PIN Set Yet. Tap Change PIN To Assign One.'}
                 </span>
               </div>

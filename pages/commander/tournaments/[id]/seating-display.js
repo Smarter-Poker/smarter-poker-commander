@@ -444,7 +444,7 @@ function TableCard({ tableNum, players, isUnassigned }) {
               {getPlayerLabel(p)}
             </span>
             {Number(p.current_chips) > 0 && (
-              <span className="text-sm font-bold text-[#31A24C] tabular-nums">
+              <span className="text-sm font-bold text-[#5AA9FF] tabular-nums">
                 {Number(p.current_chips).toLocaleString()}
               </span>
             )}

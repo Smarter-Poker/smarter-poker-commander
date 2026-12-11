@@ -367,9 +367,9 @@ export default function StaffGuidePage() {
                         )}
 
                         {item.tip && (
-                          <div className="flex items-start gap-2 p-3 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-lg mt-3">
-                            <CheckCircle className="w-5 h-5 text-[#31A24C] flex-shrink-0 mt-0.5" />
-                            <p className="text-sm text-[#31A24C]">{item.tip}</p>
+                          <div className="flex items-start gap-2 p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-lg mt-3">
+                            <CheckCircle className="w-5 h-5 text-[#5AA9FF] flex-shrink-0 mt-0.5" />
+                            <p className="text-sm text-[#5AA9FF]">{item.tip}</p>
                           </div>
                         )}
                       </div>

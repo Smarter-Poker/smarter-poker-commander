@@ -311,7 +311,7 @@ export function computeIntervalCountdown(promo, nowDate) {
 function getSuitColor(suit, fourColor) {
   if (suit === 'h') return '#EF4444';
   if (suit === 'd') return fourColor ? '#38BDF8' : '#EF4444';
-  if (suit === 'c') return fourColor ? '#10B981' : '#F2F7FF';
+  if (suit === 'c') return fourColor ? '#5AA9FF' : '#F2F7FF';
   return '#F2F7FF';
 }
 
@@ -1024,7 +1024,7 @@ export default function HighHands() {
               </span>
             )}
             {h.is_paid && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold">
                 Paid
               </span>
             )}
@@ -1051,7 +1051,7 @@ export default function HighHands() {
               type="button"
               onClick={() => handleVerify(h.id)}
               disabled={isBusy}
-              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#31A24C]/15 border border-[#31A24C]/30 text-[#31A24C] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#31A24C]/25 disabled:opacity-50"
+              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#5AA9FF]/25 disabled:opacity-50"
               aria-label="Verify High Hand"
             >
               <CheckCircle2 className="w-4 h-4" />
@@ -1071,7 +1071,7 @@ export default function HighHands() {
             </button>
           )}
           {h.verified_at && h.is_paid && (
-            <span className="inline-flex items-center gap-1 text-xs text-[#10B981] font-semibold px-2.5 py-1 bg-[#10B981]/10 rounded-full">
+            <span className="inline-flex items-center gap-1 text-xs text-[#5AA9FF] font-semibold px-2.5 py-1 bg-[#5AA9FF]/10 rounded-full">
               <ShieldCheck className="w-3.5 h-3.5" />
               Verified
             </span>
@@ -1149,7 +1149,7 @@ export default function HighHands() {
         {message && (
           <div className={`mx-4 mt-3 px-4 py-2.5 rounded-xl text-sm font-medium border ${
             message.type === 'success'
-              ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+              ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
               : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
           }`}>
             {message.text}
@@ -1187,7 +1187,7 @@ export default function HighHands() {
                         }`}>
                           {countdown ? countdown.display : '--:--'}
                         </span>
-                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981] font-bold">
+                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] font-bold">
                           Pool: ${activePrizePool.toLocaleString()}
                           {currentRollover > 0 ? ` (+$${currentRollover.toLocaleString()} Rollover)` : ''}
                         </span>
@@ -1205,7 +1205,7 @@ export default function HighHands() {
                         type="button"
                         onClick={handleClosePeriodAward}
                         disabled={periodBusy}
-                        className="min-h-[44px] px-3.5 rounded-xl bg-[#10B981] text-[#040D18] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                        className="min-h-[44px] px-3.5 rounded-xl bg-[#0C55C0] text-[#040D18] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <Trophy className="w-4 h-4" />
                         {periodWinner ? 'Close Period (Winner Already Paid)' : 'Close Period And Award Winner'}
@@ -1543,9 +1543,9 @@ export default function HighHands() {
 
                   {/* Auto-Evaluated Result Banner */}
                   {evaluatedHand && (
-                    <div className="px-3 py-2 rounded-lg bg-[#10B981]/15 border border-[#10B981]/40 flex items-center justify-between gap-2">
+                    <div className="px-3 py-2 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 flex items-center justify-between gap-2">
                       <div>
-                        <p className="text-xs text-[#10B981] font-bold uppercase tracking-wider">
+                        <p className="text-xs text-[#5AA9FF] font-bold uppercase tracking-wider">
                           Auto-Evaluated Hand
                         </p>
                         <p className="text-sm font-bold text-white">

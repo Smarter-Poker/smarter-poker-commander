@@ -551,7 +551,7 @@ export default function DealerRotation() {
         .dr-string-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
         .dr-string-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
         .dr-string-pill { display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 8px; background: #040D18; border: 1px solid #2A4560; font-size: 12px; font-weight: 700; color: #F2F7FF; }
-        .dr-string-pill.incoming { border-color: rgba(49,162,76,0.45); color: #31A24C; background: rgba(49,162,76,0.08); }
+        .dr-string-pill.incoming { border-color: rgba(90, 169, 255,0.45); color: #5AA9FF; background: rgba(90, 169, 255,0.08); }
         .dr-string-pill.outgoing { border-color: rgba(34,211,238,0.45); color: #22D3EE; background: rgba(34,211,238,0.08); }
 
         .dr-card { background: #0A1829; border: 1px solid #2A4560; border-radius: 12px; margin-bottom: 10px; overflow: hidden; transition: border-color 0.2s; }
@@ -950,7 +950,7 @@ export default function DealerRotation() {
                           disabled={actionLoading === d.id}
                           style={{
                             flex: 1, height: 38, borderRadius: 8, fontSize: 12, fontWeight: 700,
-                            background: 'rgba(49,162,76,0.16)', color: '#31A24C', border: '1px solid rgba(49,162,76,0.4)',
+                            background: 'rgba(90, 169, 255,0.16)', color: '#5AA9FF', border: '1px solid rgba(90, 169, 255,0.4)',
                             cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
                           }}
                         >
@@ -976,7 +976,7 @@ export default function DealerRotation() {
 
               {/* Available */}
               <div className="dr-section-title" style={{ marginTop: 20 }}>
-                <CheckCircle2 style={{ width: 14, height: 14, color: '#31A24C' }} /> Available ({availableDealers.length})
+                <CheckCircle2 style={{ width: 14, height: 14, color: '#5AA9FF' }} /> Available ({availableDealers.length})
               </div>
               <input type="search" aria-label="Find Available Dealers" placeholder="Find Dealer Or Game" value={dealerQuery} onChange={event => setDealerQuery(event.target.value)} className="w-full mb-3 rounded-lg border border-[#445E77] bg-[#091a2a] px-3 py-2 text-white" />
               {matchingDealers.length === 0 ? (
@@ -988,7 +988,7 @@ export default function DealerRotation() {
                   return (
                     <div key={d.id} className="dr-side-card">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#31A24C', flexShrink: 0 }} />
+                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#5AA9FF', flexShrink: 0 }} />
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>{d.name || d.display_name}</div>
                           <div style={{ fontSize: 12, color: '#9FB3C8', marginTop: 2 }}>
@@ -1104,7 +1104,7 @@ export default function DealerRotation() {
                             disabled={actionLoading === d.id}
                             style={{
                               height: 34, padding: '0 10px', borderRadius: 8, fontSize: 12, fontWeight: 700,
-                              background: 'rgba(49,162,76,0.16)', color: '#31A24C', border: '1px solid rgba(49,162,76,0.4)',
+                              background: 'rgba(90, 169, 255,0.16)', color: '#5AA9FF', border: '1px solid rgba(90, 169, 255,0.4)',
                               cursor: 'pointer',
                             }}
                           >
@@ -1145,7 +1145,7 @@ export default function DealerRotation() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
