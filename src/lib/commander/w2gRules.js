@@ -91,6 +91,20 @@ export function backupWithholdingBase(eventType, gross, net) {
   return money(Math.max(0, isTournamentEvent(eventType) ? Number(gross) || 0 : Number(net) || 0));
 }
 
+/**
+ * Backup withholding applies when the winner did not furnish a TIN
+ * (tin_status 'refused'). 'on_file' and an unrecorded status do not withhold:
+ * money is never withheld on a guess, and an unrecorded status blocks the form
+ * instead (pages/api/tax/w2g.js).
+ */
+export const TIN_STATUSES = Object.freeze(['on_file', 'refused']);
+export function normalizeTinStatus(value) {
+  return TIN_STATUSES.includes(value) ? value : null;
+}
+export function backupWithholdingRequired(tinStatus) {
+  return normalizeTinStatus(tinStatus) === 'refused';
+}
+
 /** 24% of the base, rounded to the cent. */
 export function backupWithholdingAmount(eventType, gross, net) {
   return money(backupWithholdingBase(eventType, gross, net) * BACKUP_WITHHOLDING_RATE);
