@@ -42,7 +42,7 @@ export default function GameGrid({ games = [], onGameSelect, onOpenGame }) {
 function GameCard({ game, onClick }) {
   const statusColors = {
     waiting: 'bg-[#22D3EE] text-white',
-    running: 'bg-[#10B981] text-white',
+    running: 'bg-[#0C55C0] text-white',
     breaking: 'bg-[#6B7280] text-white',
     closed: 'bg-[#EF4444] text-white'
   };

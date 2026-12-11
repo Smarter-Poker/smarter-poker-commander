@@ -30,7 +30,7 @@ export default function QuickActions({
       label: 'Add Walk-In',
       icon: UserPlus,
       onClick: onAddWalkIn,
-      color: 'bg-[#10B981]',
+      color: 'bg-[#0C55C0]',
       show: permissions.manage_waitlist !== false
     },
     {

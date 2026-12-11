@@ -1308,7 +1308,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
               {/* Dynamic Club Page Link */}
               <button
                 className="cmd-menu-item"
-                style={{ color: clubPageId ? '#1981EC' : '#31A24C', fontWeight: 600 }}
+                style={{ color: clubPageId ? '#1981EC' : '#86DAFF', fontWeight: 600 }}
                 onClick={() => {
                   setMenuOpen(false);
                   if (clubPageId) {

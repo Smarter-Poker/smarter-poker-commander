@@ -95,7 +95,7 @@ export default function AddWalkInModal({ isOpen, onClose, onSubmit, venueId, act
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-[#10B981] rounded-lg flex items-center justify-center">
+            <div className="w-10 h-10 bg-[#0C55C0] rounded-lg flex items-center justify-center">
               <UserPlus className="w-5 h-5 text-white" />
             </div>
             <h2 className="text-lg font-semibold text-white">Add Walk-In</h2>
@@ -233,7 +233,7 @@ export default function AddWalkInModal({ isOpen, onClose, onSubmit, venueId, act
           <button
             type="submit"
             disabled={submitting}
-            className="w-full h-12 bg-[#10B981] text-white font-semibold rounded-lg hover:bg-[#059669] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            className="w-full h-12 bg-[#0C55C0] text-white font-semibold rounded-lg hover:bg-[#0A4AA8] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
             <UserPlus className="w-5 h-5" />
             {submitting ? 'Adding...' : 'Add To Waitlist'}

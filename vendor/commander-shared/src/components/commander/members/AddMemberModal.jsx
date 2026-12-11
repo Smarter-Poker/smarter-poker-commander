@@ -67,7 +67,7 @@ const TIERS = [
     { value: 'standard', label: 'No Plan', desc: 'Sell A Plan At The Cashier', color: '#BDD0E2' },
     { value: 'daily', label: 'Daily', desc: 'Single-Day Access Pass', color: '#3B82F6' },
     { value: 'weekly', label: 'Weekly', desc: '7-Day Membership', color: '#22D3EE' },
-    { value: 'monthly', label: 'Monthly', desc: '30-Day Membership', color: '#10B981' },
+    { value: 'monthly', label: 'Monthly', desc: '30-Day Membership', color: '#86DAFF' },
     { value: 'yearly', label: 'Yearly', desc: 'Full Year Membership', color: '#5AA9FF' },
 ];
 
@@ -424,12 +424,12 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
 
                                 {idNotice && (
                                     <div className={`p-2.5 rounded-lg flex items-start gap-2 border ${idNotice.tone === 'ok'
-                                        ? 'bg-[#31A24C]/10 border-[#31A24C]/30'
+                                        ? 'bg-[#0C55C0]/10 border-[#86DAFF]/30'
                                         : 'bg-[#22D3EE]/10 border-[#22D3EE]/30'}`}>
                                         {idNotice.tone === 'ok'
-                                            ? <ShieldCheck className="w-4 h-4 text-[#31A24C] flex-shrink-0 mt-0.5" />
+                                            ? <ShieldCheck className="w-4 h-4 text-[#86DAFF] flex-shrink-0 mt-0.5" />
                                             : <AlertCircle className="w-4 h-4 text-[#22D3EE] flex-shrink-0 mt-0.5" />}
-                                        <p className={`text-xs ${idNotice.tone === 'ok' ? 'text-[#31A24C]' : 'text-[#22D3EE]'}`}>
+                                        <p className={`text-xs ${idNotice.tone === 'ok' ? 'text-[#86DAFF]' : 'text-[#22D3EE]'}`}>
                                             {idNotice.text}
                                             {idSource && idNotice.tone === 'ok' && (
                                                 <span className="text-[#9FB3C8]">
@@ -697,7 +697,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                         </button>
                     ) : (
                         <button onClick={handleSubmit} disabled={submitting}
-                            className="flex items-center gap-2 px-6 py-2.5 bg-[#31A24C] hover:bg-[#2b8f43] disabled:bg-[#132A42] text-white rounded-lg text-sm font-medium">
+                            className="flex items-center gap-2 px-6 py-2.5 bg-[#0C55C0] hover:bg-[#0A4AA8] disabled:bg-[#132A42] text-white rounded-lg text-sm font-medium">
                             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                             {submitting ? 'Saving…' : 'Create Member'}
                         </button>

@@ -9,7 +9,7 @@ export default function WaitlistCard({ entry, onLeave, confirmingLeave = false }
   const isCalled = waitlist_entry?.status === 'called';
 
   return (
-    <div className={`cmd-panel cmd-corner-lights p-6 ${isCalled ? 'shadow-[0_0_30px_rgba(16,185,129,0.4)]' : ''}`}>
+    <div className={`cmd-panel cmd-corner-lights p-6 ${isCalled ? 'shadow-[0_0_30px_rgba(134, 218, 255,0.4)]' : ''}`}>
       {/* Corner glow lights */}
       <span className="cmd-light cmd-light-tl" />
       <span className="cmd-light cmd-light-tr" />
@@ -25,13 +25,13 @@ export default function WaitlistCard({ entry, onLeave, confirmingLeave = false }
       {/* Seat Ready Alert */}
       {isCalled && (
         <div className="mb-5 cmd-inset p-5 text-center" style={{
-          borderColor: '#10B981',
-          boxShadow: '0 0 25px rgba(16, 185, 129, 0.3), inset 0 4px 12px rgba(0,0,0,0.5)'
+          borderColor: '#86DAFF',
+          boxShadow: '0 0 25px rgba(134, 218, 255, 0.3), inset 0 4px 12px rgba(0,0,0,0.5)'
         }}>
           <div className="flex items-center justify-center gap-3">
-            <AlertTriangle className="w-6 h-6 text-[#10B981]" />
+            <AlertTriangle className="w-6 h-6 text-[#86DAFF]" />
             <div>
-              <p className="font-extrabold text-[#10B981] text-lg uppercase tracking-wider cmd-text-glow">
+              <p className="font-extrabold text-[#86DAFF] text-lg uppercase tracking-wider cmd-text-glow">
                 YOUR SEAT IS READY!
               </p>
               <p className="text-sm text-[#CBD5E1] font-medium mt-1">Please Check In At The Desk</p>

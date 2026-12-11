@@ -7,9 +7,9 @@ import { Users, Clock, Play, Wrench } from 'lucide-react';
 
 const STATUS_CONFIG = {
   available: {
-    color: 'bg-[#10B981]',
-    textColor: 'text-[#10B981]',
-    bgColor: 'bg-[#10B981]/10',
+    color: 'bg-[#0C55C0]',
+    textColor: 'text-[#86DAFF]',
+    bgColor: 'bg-[#0C55C0]/10',
     icon: Play,
     label: 'Available'
   },

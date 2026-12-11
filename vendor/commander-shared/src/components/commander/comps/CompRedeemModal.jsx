@@ -10,7 +10,7 @@ const REDEMPTION_TYPES = [
   { value: 'food', label: 'Food & Beverage', icon: UtensilsCrossed, color: '#22D3EE' },
   { value: 'merchandise', label: 'Merchandise', icon: ShoppingBag, color: '#5AA9FF' },
   { value: 'tournament', label: 'Tournament Entry', icon: Trophy, color: '#3B82F6' },
-  { value: 'cash', label: 'Cash Out', icon: Banknote, color: '#22C55E' },
+  { value: 'cash', label: 'Cash Out', icon: Banknote, color: '#86DAFF' },
   { value: 'hotel', label: 'Hotel', icon: Hotel, color: '#38BDF8' },
   { value: 'other', label: 'Other', icon: Gift, color: '#6B7280' }
 ];
@@ -58,7 +58,7 @@ export default function CompRedeemModal({
           {/* Balance Display */}
           <div className="p-4 rounded-lg text-center bg-[#0B1426]">
             <div className="text-sm text-[#9FB3C8] mb-1">Available Balance</div>
-            <div className="text-3xl font-bold text-green-400">
+            <div className="text-3xl font-bold text-[#86DAFF]">
               ${currentBalance.toFixed(2)}
             </div>
             {player?.display_name && (
@@ -158,7 +158,7 @@ export default function CompRedeemModal({
               </div>
               <div className="flex justify-between text-sm">
                 <span className="text-[#9FB3C8]">Remaining Balance</span>
-                <span className="text-green-400 font-medium">
+                <span className="text-[#86DAFF] font-medium">
                   ${(currentBalance - parseFloat(amount)).toFixed(2)}
                 </span>
               </div>

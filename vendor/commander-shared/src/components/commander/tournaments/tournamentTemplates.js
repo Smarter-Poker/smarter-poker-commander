@@ -599,7 +599,7 @@ export const TOURNAMENT_TEMPLATES = [
         addon_at_break: 2,
         bounty_amount: 0,
         icon: 'RefreshCw',
-        color: '#10B981',
+        color: '#86DAFF',
     },
     {
         id: 'satellite-qualifier',
@@ -696,7 +696,7 @@ export const TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         icon: 'Layers',
-        color: '#10B981',
+        color: '#86DAFF',
     },
     {
         id: 'monster-stack-championship',
@@ -737,7 +737,7 @@ export const TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         icon: 'Trophy',
-        color: '#10B981',
+        color: '#86DAFF',
     },
 ];
 

@@ -11,7 +11,7 @@ import {
 import { rsvpGuestCount, rsvpSeatCount } from './rsvpCapacity.mjs';
 
 const RSVP_STATUS = {
-  yes: { label: 'Going', color: '#10B981', icon: UserCheck },
+  yes: { label: 'Going', color: '#86DAFF', icon: UserCheck },
   maybe: { label: 'Maybe', color: '#22D3EE', icon: Clock },
   no: { label: 'Declined', color: '#EF4444', icon: UserX },
   waitlist: { label: 'Waitlist', color: '#6B7280', icon: Clock },
@@ -90,7 +90,7 @@ export default function RSVPManager({
           <span className="text-white font-medium">
             {confirmed} / {capacity}
             {spotsLeft > 0 && (
-              <span className="text-[#10B981] ml-2">({spotsLeft} spots left)</span>
+              <span className="text-[#86DAFF] ml-2">({spotsLeft} spots left)</span>
             )}
             {spotsLeft <= 0 && (
               <span className="text-[#EF4444] ml-2">(Full)</span>
@@ -102,7 +102,7 @@ export default function RSVPManager({
             className="h-full rounded-full transition-all"
             style={{
               width: `${Math.min((confirmed / capacity) * 100, 100)}%`,
-              backgroundColor: confirmed >= capacity ? '#EF4444' : '#10B981'
+              backgroundColor: confirmed >= capacity ? '#EF4444' : '#86DAFF'
             }}
           />
         </div>
@@ -195,7 +195,7 @@ export default function RSVPManager({
                           <button
                             onClick={() => onApprove?.(rsvp.id)}
                             disabled={isLoading}
-                            className="p-2 rounded-lg border border-[#445E77] text-[#10B981] hover:border-[#10B981] transition-colors disabled:opacity-50"
+                            className="p-2 rounded-lg border border-[#445E77] text-[#86DAFF] hover:border-[#86DAFF] transition-colors disabled:opacity-50"
                             title="Approve"
                           >
                             <Check size={16} />

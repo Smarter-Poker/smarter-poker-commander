@@ -28,12 +28,12 @@ const ACTION_ICONS = {
 const ACTION_COLORS = {
   auth: '#3B82F6',
   waitlist: '#5AA9FF',
-  game: '#10B981',
+  game: '#86DAFF',
   table: '#6B7280',
   tournament: '#22D3EE',
   player: '#38BDF8',
   promotion: '#EF4444',
-  comp: '#14B8A6',
+  comp: '#86DAFF',
   settings: '#3B82F6',
   staff: '#F97316',
   export: '#06B6D4',
@@ -172,7 +172,7 @@ function LogEntry({ log }) {
                     <>
                       <span className="text-red-400 line-through">{JSON.stringify(change.old)}</span>
                       <span className="text-[#8FA6BE]">-</span>
-                      <span className="text-green-400">{JSON.stringify(change.new)}</span>
+                      <span className="text-[#86DAFF]">{JSON.stringify(change.new)}</span>
                     </>
                   ) : (
                     <span className="text-[#BDD0E2]">{JSON.stringify(change)}</span>
