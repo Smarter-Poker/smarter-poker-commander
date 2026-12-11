@@ -947,9 +947,11 @@ export default function DealersPage() {
 
   if (!staff) {
     return (
-      <div className="cmd-page flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
-      </div>
+      <CommanderLayout title="Dealer Management" backHref="/commander/dashboard?card=floor">
+        <div className="cmd-page flex items-center justify-center">
+          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+        </div>
+      </CommanderLayout>
     );
   }
 

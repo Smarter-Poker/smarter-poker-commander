@@ -577,9 +577,11 @@ export default function FloorCalls() {
 
   if (!staff) {
     return (
-      <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Loader2 size={32} color="#86DAFF" style={{ animation: 'spin 1s linear infinite' }} />
-      </div>
+      <CommanderLayout title={`Floor Calls${pendingCount > 0 ? ` (${pendingCount})` : ''}`} backHref="/commander/dashboard?card=floor">
+        <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Loader2 size={32} color="#86DAFF" style={{ animation: 'spin 1s linear infinite' }} />
+        </div>
+      </CommanderLayout>
     );
   }
 

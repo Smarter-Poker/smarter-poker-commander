@@ -1101,9 +1101,11 @@ export default function MarketplacePage() {
 
   if (!staff) {
     return (
-      <div className="cmd-page flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
-      </div>
+      <CommanderLayout title="Marketplace | Commander" backHref="/commander/dashboard?card=reports">
+        <div className="cmd-page flex items-center justify-center">
+          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+        </div>
+      </CommanderLayout>
     );
   }
 
