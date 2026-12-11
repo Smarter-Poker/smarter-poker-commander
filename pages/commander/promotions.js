@@ -278,7 +278,10 @@ function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staf
   );
 }
 
-function HighHandCard({ highHand, onVerify, onPay, busy = false }) {
+const PAYOUT_ROLES = ['owner', 'manager'];
+const PAYOUT_ROLE_REASON = 'An Owner Or Manager Records And Pays Awards';
+
+function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }) {
   const rankLabel = formatHandRankLabel(highHand.hand_rank);
   const description = highHand.hand_description || highHand.notes || rankLabel;
 
@@ -311,7 +314,8 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false }) {
               {!highHand.is_paid && onPay && (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !canPay}
+                  title={canPay ? undefined : PAYOUT_ROLE_REASON}
                   onClick={() => onPay(highHand)}
                   className="px-3 min-h-[36px] rounded-full bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold disabled:opacity-50"
                 >
@@ -385,6 +389,8 @@ export default function PromotionsPage() {
   useEffect(() => { busEmit.sessionStart('commander-promotions'); }, []);
 
   const [staff, setStaff] = useState(null);
+  // The award and high-hand payout routes accept owner and manager only.
+  const canPayPromotions = PAYOUT_ROLES.includes(String(staff?.role || '').toLowerCase());
   const [venueId, setVenueId] = useState(null);
   const [promotions, setPromotions] = useState([]);
   const [highHands, setHighHands] = useState([]);
@@ -2208,6 +2214,7 @@ export default function PromotionsPage() {
                       highHand={hh}
                       onVerify={handleVerifyHighHand}
                       onPay={handlePayHighHand}
+                      canPay={canPayPromotions}
                       busy={highHandBusyId === hh.id}
                     />
                   ))}
@@ -2771,7 +2778,9 @@ export default function PromotionsPage() {
                 <button
                   type="button"
                   onClick={() => setShowNewAwardForm(v => !v)}
-                  className="min-h-[38px] px-3 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1"
+                  disabled={!canPayPromotions}
+                  title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
+                  className="min-h-[38px] px-3 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1 disabled:opacity-50"
                 >
                   <Plus className="w-4 h-4" />
                   Record Award
@@ -2787,7 +2796,12 @@ export default function PromotionsPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {showNewAwardForm && (
+              {!canPayPromotions && (
+                <p role="note" className="text-xs text-[#BDD0E2] mb-3">
+                  {PAYOUT_ROLE_REASON}. You Can Review Awards Here.
+                </p>
+              )}
+              {showNewAwardForm && canPayPromotions && (
                 <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
                   <h4 className="text-sm font-bold text-white">New Award Entry</h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2919,7 +2933,8 @@ export default function PromotionsPage() {
                           <div className="flex items-center justify-end pt-2 border-t border-[#2A4560]">
                             <button
                               type="button"
-                              disabled={isBusy}
+                              disabled={isBusy || !canPayPromotions}
+                              title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
                               onClick={() => handleAwardAction(award, 'void')}
                               className="min-h-[36px] px-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
                             >
@@ -2934,7 +2949,8 @@ export default function PromotionsPage() {
                             {award.status === 'pending' && (
                               <button
                                 type="button"
-                                disabled={isBusy}
+                                disabled={isBusy || !canPayPromotions}
+                                title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
                                 onClick={() => handleAwardAction(award, 'approve')}
                                 className="min-h-[36px] px-3 rounded-lg bg-[#0C55C0]/25 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
                               >
@@ -2944,7 +2960,8 @@ export default function PromotionsPage() {
                             )}
                             <button
                               type="button"
-                              disabled={isBusy}
+                              disabled={isBusy || !canPayPromotions}
+                              title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
                               onClick={() => handleAwardAction(award, 'pay')}
                               className="min-h-[36px] px-3 rounded-lg bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
                             >
@@ -2953,7 +2970,8 @@ export default function PromotionsPage() {
                             </button>
                             <button
                               type="button"
-                              disabled={isBusy}
+                              disabled={isBusy || !canPayPromotions}
+                              title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
                               onClick={() => handleAwardAction(award, 'void')}
                               className="min-h-[36px] px-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-bold flex items-center gap-1 ml-auto disabled:opacity-50"
                             >

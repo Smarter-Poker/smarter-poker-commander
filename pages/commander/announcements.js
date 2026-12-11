@@ -793,7 +793,7 @@ export default function CommanderAnnouncementsPage() {
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
                 <Tv className="w-4 h-4 text-[#00D4FF]" />
-                Active TV & Tablet Announcements ({tvAnnouncements.length})
+                TV & Tablet Announcements ({nowMs == null ? tvAnnouncements.length : announcementCountLabel(tvAnnouncements, nowMs, 'Live On TVs')})
               </h2>
               <button
                 type="button"

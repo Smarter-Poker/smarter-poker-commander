@@ -139,3 +139,15 @@ this change does not add.
 
 No database or production access. Nothing was paid, voided, drawn, broadcast
 or sent.
+
+## Follow-up: payout controls and one remaining count
+- The promotion awards dialog offered Record Award, Approve, Mark Paid and
+  Void to every role, and the Promotions High Hands tab offered Mark Paid; the
+  award and high-hand payout routes accept owner and manager only. They are
+  now disabled for other roles, with "An Owner Or Manager Records And Pays
+  Awards" shown in the dialog (not only on hover, which tablets lack). Verify
+  stays open to all staff, as the route allows.
+- `pages/commander/announcements.js`: the list heading "Active TV & Tablet
+  Announcements (N)" counted scheduled rows; it now shows the same Live / Scheduled
+  label as the status line.
+- Checked in the browser as floor staff with the awards dialog open.

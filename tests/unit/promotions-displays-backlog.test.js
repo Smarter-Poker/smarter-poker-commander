@@ -384,3 +384,27 @@ describe('10. Void Hand: a verified hand that is not paid', () => {
     expect(src).toContain('onClick={() => handleVoid(h)}');
   });
 });
+
+describe('payout controls follow the server roles (follow-up)', () => {
+  const { readFileSync } = require('node:fs');
+  const { resolve } = require('node:path');
+  const page = readFileSync(resolve(__dirname, '../../pages/commander/promotions.js'), 'utf8');
+
+  it('disables Record Award, Approve, Mark Paid and Void for roles the award routes refuse', () => {
+    expect(page).toContain("const PAYOUT_ROLES = ['owner', 'manager'];");
+    expect(page.match(/disabled=\{isBusy \|\| !canPayPromotions\}/g)).toHaveLength(4);
+    expect(page).toContain('disabled={!canPayPromotions}');
+    expect(page).toContain('{showNewAwardForm && canPayPromotions && (');
+  });
+
+  it('disables the High Hands tab Mark Paid the same way', () => {
+    expect(page).toContain('disabled={busy || !canPay}');
+    expect(page).toContain('canPay={canPayPromotions}');
+  });
+
+  it('the announcements list heading no longer calls scheduled rows active', () => {
+    const ann = readFileSync(resolve(__dirname, '../../pages/commander/announcements.js'), 'utf8');
+    expect(ann).not.toContain('Active TV & Tablet Announcements');
+    expect(ann).toContain("announcementCountLabel(tvAnnouncements, nowMs, 'Live On TVs')})");
+  });
+});
