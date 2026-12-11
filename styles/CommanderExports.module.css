@@ -1,0 +1,193 @@
+/* Club Commander Data Exports (2026-12-11). Page-owned material on top of the
+   shared satin tokens in commander-smarterdesign.css. */
+
+.page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: .75rem clamp(8px, 2vw, 24px) 5rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.panel {
+  display: grid;
+  gap: .85rem;
+  padding: clamp(.85rem, 2.2vw, 1.25rem);
+  border: 1px solid #46627d;
+  border-radius: 14px;
+  background-color: var(--sd-surface);
+  background-image: var(--sd-navy);
+  box-shadow: var(--sd-panel-depth);
+}
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; }
+.title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  color: #f2f7ff;
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.7rem;
+  height: 1.7rem;
+  padding: 0 .45rem;
+  border: 1px solid #3d93e0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #14304b, #071627);
+  box-shadow: inset 0 1px 0 #a9cdea59, 0 0 8px #1672e659;
+  color: #bfe6ff;
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+/* Recessed well that seats the rendered artwork. */
+.artWell {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--well, 68px);
+  height: var(--well, 68px);
+  border-radius: 15px;
+  background: radial-gradient(circle at 35% 16%, #24528a, #071627 62%, #020914);
+  box-shadow: inset 0 3px 7px #000000e6, inset 0 -1px 0 #7fa6c866, 0 1px 0 #6d93b680;
+}
+.artWell > img {
+  width: 86%;
+  height: 86%;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 3px #000c);
+  transition: transform .18s ease;
+}
+.artSmall { --well: 48px; border-radius: 11px; }
+
+.tileGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(18.5rem, 100%), 1fr)); gap: .65rem; }
+.tile.tile {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .85rem;
+  width: 100%;
+  min-height: 88px;
+  padding: .6rem .8rem .6rem .6rem;
+  border: 1px solid #46627d;
+  border-radius: 12px;
+  background-color: #0e2236;
+  background-image: linear-gradient(160deg, #24486c, #10273f 38%, #071525 74%, #0d2238);
+  box-shadow: var(--sd-key-depth);
+  color: #f2f7ff;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.tile.tile:hover:enabled, .tile.tile:focus-visible {
+  border-color: #86daff;
+  box-shadow: var(--sd-key-depth), 0 0 16px #2b97ff73;
+  transform: translateY(-1px);
+}
+.tile.tile:hover:enabled .artWell > img { transform: scale(1.08) rotate(-2deg); }
+.tile.tile:active:enabled { transform: translateY(1px); filter: brightness(.92); }
+.tile.tile:disabled { cursor: default; filter: saturate(.6) brightness(.8); }
+.tileName { display: block; font-family: var(--sd-type); font-size: 1.2rem; font-weight: 700; line-height: 1.12; letter-spacing: .01em; }
+.tileDesc { display: block; margin-top: .15rem; color: var(--sd-silver); font-size: .82rem; line-height: 1.25; }
+.tileGo {
+  display: grid;
+  place-items: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border: 1px solid #5d9be0;
+  border-radius: 50%;
+  background-image: var(--sd-cobalt);
+  box-shadow: var(--sd-key-depth);
+  color: #fff;
+}
+
+.rows { display: grid; gap: .45rem; }
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .5rem .8rem;
+  padding: .55rem .7rem .55rem .55rem;
+  border: 1px solid #2f4962;
+  border-radius: 11px;
+  background: linear-gradient(99deg, #17334f, #0a1b2e 46%, #050f1c);
+  box-shadow: var(--sd-row-depth);
+}
+.rowName { margin: 0; color: #fff; font-family: var(--sd-type); font-size: 1.08rem; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
+.rowMeta { margin: .1rem 0 0; color: var(--sd-silver); font-size: .8rem; overflow-wrap: anywhere; }
+.rowNote { margin: .15rem 0 0; font-size: .78rem; font-weight: 600; overflow-wrap: anywhere; }
+.rowActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .45rem; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.6rem;
+  padding: .1rem .65rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: #040d18;
+  box-shadow: inset 0 1px 2px #000c;
+  font-size: .75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.empty {
+  padding: 1.5rem 1rem;
+  border: 1px dashed #36506b;
+  border-radius: 11px;
+  background: #040d18;
+  box-shadow: var(--sd-field-depth);
+  color: var(--sd-silver);
+  font-size: .95rem;
+  text-align: center;
+}
+
+/* Export options sheet. */
+.sheetHead { display: flex; align-items: center; gap: .8rem; padding: .9rem 1rem; border-bottom: 1px solid #36506b; }
+.sheetTitle { margin: 0; flex: 1; min-width: 0; color: #fff; font-size: 1.35rem; font-weight: 700; line-height: 1.1; }
+.field { display: grid; gap: .4rem; }
+.fieldLabel { color: #dbe8f5; font-family: var(--sd-type); font-size: .95rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.choices { display: flex; flex-wrap: wrap; gap: .4rem; }
+.choice.choice {
+  min-height: 44px;
+  padding: .4rem .85rem;
+  border: 1px solid #46627d;
+  border-radius: 9px;
+  background-color: #0e2236;
+  background-image: var(--sd-control);
+  box-shadow: var(--sd-key-depth);
+  color: var(--sd-silver);
+  font-size: .88rem;
+  font-weight: 700;
+}
+.choice.choice[aria-pressed="true"] { color: #fff; background-image: var(--sd-cobalt); border-color: #5d9be0; }
+.summary {
+  margin: 0;
+  padding: .6rem .75rem;
+  border: 1px solid #2f4962;
+  border-radius: 9px;
+  background: #040d18;
+  box-shadow: var(--sd-field-depth);
+  color: #dbe8f5;
+  font-size: .88rem;
+}
+
+@media (max-width: 34rem) {
+  .row { grid-template-columns: auto minmax(0, 1fr); }
+  .rowActions { grid-column: 1 / -1; justify-content: stretch; }
+  .rowActions > :is(button, a) { flex: 1; justify-content: center; }
+  .tile.tile { min-height: 76px; }
+  .artWell { --well: 56px; }
+  .artSmall { --well: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile.tile, .artWell > img { transition: none; }
+  .tile.tile:hover:enabled, .tile.tile:hover:enabled .artWell > img { transform: none; }
+}

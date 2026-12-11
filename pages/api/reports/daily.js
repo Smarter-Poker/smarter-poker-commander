@@ -69,8 +69,11 @@ export default async function handler(req, res) {
         .from('commander_games')
         .select('id, game_type, stakes, status, table_id, current_players, max_players, started_at, closed_at, created_at')
         .eq('venue_id', venueId)
-        .gte('created_at', startOfDay)
+        // Every game open at some point in the day, not only the ones created
+        // in it: a table opened before the rollover and still dealing was
+        // missing from the day's peak tables and stakes list.
         .lte('created_at', endOfDay)
+        .or(`closed_at.is.null,closed_at.gte.${startOfDay}`)
         .limit(5000),
       getSupabase()
         .from('commander_player_sessions')
@@ -95,10 +98,9 @@ export default async function handler(req, res) {
         .limit(5000),
       getSupabase()
         .from('commander_waitlist')
-        .select('id, status, created_at')
+        .select('id, status, created_at, seated_at, player_id, player_name')
         .eq('venue_id', venueId)
-        .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay)
+        .or(`and(created_at.gte.${startOfDay},created_at.lte.${endOfDay}),and(seated_at.gte.${startOfDay},seated_at.lte.${endOfDay})`)
         .limit(5000),
       getSupabase()
         .from('commander_member_comp_log')
@@ -116,7 +118,10 @@ export default async function handler(req, res) {
     if (waitlistRes.error) throw waitlistRes.error;
     if (compsRes.error) throw compsRes.error;
 
-    const games = gamesRes.data || [];
+    // A game marked closed with no closed_at has no knowable end; it is left
+    // out instead of counting as open on every later day (same rule as
+    // gamesAsTableIntervals in periodMetrics.js).
+    const games = (gamesRes.data || []).filter((g) => g && !(g.status === 'closed' && !g.closed_at));
     const playerSessions = playerSessionsRes.data || [];
     const tableSessions = tableSessionsRes.data || [];
     const tournaments = tournamentsRes.data || [];
@@ -133,7 +138,10 @@ export default async function handler(req, res) {
       tournamentEntryRows = entryRows || [];
     }
     const tm = tournamentMoney(tournaments, tournamentEntryRows);
-    const waitlistEntries = waitlistRes.data || [];
+    const inDay = (stamp) => Boolean(stamp) && stamp >= startOfDay && stamp <= endOfDay;
+    const waitlistRows = waitlistRes.data || [];
+    const waitlistEntries = waitlistRows.filter((w) => inDay(new Date(w.created_at).toISOString()));
+    const deskSeatings = waitlistRows.filter((w) => w.seated_at && inDay(new Date(w.seated_at).toISOString()));
     const compTxns = Array.isArray(compsRes.data) ? compsRes.data : [];
 
     // Combine unique player counts across player_sessions and table_sessions
@@ -142,10 +150,19 @@ export default async function handler(req, res) {
       if (s.player_id) playerKeys.add(`p:${s.player_id}`);
       else playerKeys.add(`ps:${s.id}`);
     });
+    // Keyed by name first, as the Reports summary does, so a timed seat and a
+    // desk seating of the same player count once.
     tableSessions.forEach((s) => {
-      if (s.member_id) playerKeys.add(`m:${s.member_id}`);
-      else if (s.player_name) playerKeys.add(`n:${String(s.player_name).toLowerCase()}`);
+      if (s.player_name) playerKeys.add(`n:${String(s.player_name).toLowerCase()}`);
+      else if (s.member_id) playerKeys.add(`m:${s.member_id}`);
       else playerKeys.add(`ts:${s.id}`);
+    });
+    // A rake room seats from the waitlist desk with no timed session. Those
+    // players were missing here, so the Daily Summary read 0 players on a day
+    // the Reports Hub counted them (the hub was fixed on 2026-12-08).
+    deskSeatings.forEach((w) => {
+      if (w.player_name) playerKeys.add(`n:${String(w.player_name).toLowerCase()}`);
+      else if (w.player_id) playerKeys.add(`u:${w.player_id}`);
     });
 
     // Total play hours (prefer tableSessions if playerSessions is empty)
@@ -227,6 +244,7 @@ export default async function handler(req, res) {
         peak_tables: peakTables,
         active_games: games.filter((g) => g.status === 'running').length,
         tournaments_run: tm.events_run,
+        tournaments_scheduled: tm.events,
         tournament_fees: tournamentFeesEstimate,
         waitlist_joins: waitlistEntries.length,
         waitlist_seated: waitlistEntries.filter((w) => w.status === 'seated').length,
@@ -239,14 +257,20 @@ export default async function handler(req, res) {
         tables_run: Math.max(g.tables.size, g.count),
         sessions: g.count,
       })),
-      tournaments: tournaments.map((t) => ({
+      // Cancelled events carry no money and are not part of the day.
+      tournaments: tournaments.filter((t) => tm.perEvent.has(String(t.id))).map((t) => ({
         id: t.id,
         name: t.name,
         buyin: Number(t.buyin_amount) || 0,
         fee: Number(t.buyin_fee) || 0,
         entries: tm.perEvent.get(String(t.id))?.entries ?? 0,
         fees_collected: tm.perEvent.get(String(t.id))?.fees ?? 0,
-        prizepool: Number(t.actual_prizepool || t.guaranteed_pool || 0),
+        // What the day's entries put in the pool, or the guarantee when it is
+        // larger. actual_prizepool is rarely set, so a non-guaranteed event
+        // printed "$0.00" beside its entries.
+        prizepool: Number(t.actual_prizepool) > 0
+          ? Number(t.actual_prizepool)
+          : Math.max(tm.perEvent.get(String(t.id))?.prize_pool ?? 0, Number(t.guaranteed_pool) || 0),
         status: t.status,
       })),
       comps: {

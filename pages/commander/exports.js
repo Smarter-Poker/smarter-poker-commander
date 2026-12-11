@@ -1,15 +1,15 @@
 /**
  * Exports Hub
  * /commander/exports
- * Create & stream CSV/JSON exports across all room datasets plus Hendon Mob tournament results.
+ * Pick a dataset, pick a range and format, and the file downloads. Recent
+ * exports stay for seven days. Accounting journals, the room snapshot and
+ * Hendon Mob tournament files sit below.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
-import Image from 'next/image';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Download, FileText, Loader2, RefreshCw, Trophy, X, FileSpreadsheet, RotateCcw, Search,
-  BookOpen, Database,
+  Download, Loader2, RefreshCw, X, RotateCcw, Search, ChevronRight,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -21,48 +21,77 @@ import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/comm
 import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { addDaysToKey, businessDateKey, formatDateKey } from '../../src/lib/commander/businessDate';
 import {
+  buildAccountingJournalLines,
   buildQuickBooksJournalCsv,
   buildXeroJournalCsv,
   triggerTextDownload,
 } from '../../src/lib/commander/accountingExport';
+import styles from '../../styles/CommanderExports.module.css';
+
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+/** Rendered Commander tool artwork (public/images/commander/poker-tools). */
+export const exportArtSrc = (art) => `${ASSET_PREFIX}/images/commander/poker-tools/${art}.webp`;
 
 export const EXPORT_TYPES = [
-  { value: 'players', label: 'Player Data', art: 'rp-player-activity', desc: 'Player Stats And Visit History' },
-  { value: 'member_roster', label: 'Member Roster', art: 'wl-player-maintenance', desc: 'Club Members, Tiers, Balances' },
-  { value: 'sessions', label: 'Player Sessions', art: 'mg-time-clock', desc: 'Check-Ins And Time Played' },
-  { value: 'tournaments', label: 'Tournaments', art: 'rp-tournament', desc: 'Results, Entries, Payouts' },
-  { value: 'analytics', label: 'Daily Analytics', art: 'rp-analytics-daily', desc: 'Daily Metrics And Revenue' },
-  { value: 'cashier_ledger', label: 'Cashier Ledger', art: 'mg-cashier', desc: 'Buy-Ins, Cash-Outs, Time Sales' },
-  { value: 'comps', label: 'Comp Transactions', art: 'mg-comps', desc: 'Comp Earn And Redeem Log' },
-  { value: 'promotions', label: 'Promotions', art: 'mg-promotions', desc: 'Room Promos And Payouts' },
-  { value: 'waitlist_history', label: 'Waitlist History', art: 'rp-waitlist', desc: 'Wait Times And Seating Rates' },
-  { value: 'tax_w2g', label: 'Tax & W-2G Forms', art: 'rp-tax', desc: 'Reportable Wins And Filings' },
-  { value: 'audit_logs', label: 'Audit Logs', art: 'rp-system', desc: 'Staff Actions And Security' },
+  { value: 'players', label: 'Player Data', art: 'reports-player-activity', desc: 'Player Stats And Visit History' },
+  { value: 'member_roster', label: 'Member Roster', art: 'members', desc: 'Club Members, Tiers, Balances' },
+  { value: 'sessions', label: 'Player Sessions', art: 'time-billing', desc: 'Check-Ins And Time Played' },
+  { value: 'tournaments', label: 'Tournaments', art: 'reports-tournament-results', desc: 'Results, Entries, Payouts' },
+  { value: 'analytics', label: 'Daily Analytics', art: 'reports-analytics-daily', desc: 'Daily Metrics And Revenue' },
+  { value: 'cashier_ledger', label: 'Cashier Ledger', art: 'cashier', desc: 'Buy-Ins, Cash-Outs, Time Sales' },
+  { value: 'comps', label: 'Comp Transactions', art: 'comps', desc: 'Comp Earn And Redeem Log' },
+  { value: 'promotions', label: 'Promotions', art: 'promotions', desc: 'Room Promos And Payouts' },
+  { value: 'waitlist_history', label: 'Waitlist History', art: 'reports-waitlist-metrics', desc: 'Wait Times And Seating Rates' },
+  { value: 'tax_w2g', label: 'Tax & W-2G Forms', art: 'reports-tax-compliance', desc: 'Reportable Wins And Filings' },
+  { value: 'audit_logs', label: 'Audit Logs', art: 'reports-staff-activity', desc: 'Staff Actions And Security' },
 ];
 
+/** The export processor stops at this many rows per source table. */
+export const EXPORT_ROW_CAP = 10000;
+
 const STATUS_STYLES = {
-  pending: { bg: 'bg-[#22D3EE]/15', text: 'text-[#22D3EE]', label: 'Pending' },
-  processing: { bg: 'bg-[#0C55C0]/15', text: 'text-[#86DAFF]', label: 'Processing' },
-  completed: { bg: 'bg-[#5AA9FF]/15', text: 'text-[#5AA9FF]', label: 'Ready' },
-  failed: { bg: 'bg-[#EF4444]/15', text: 'text-[#EF4444]', label: 'Failed' },
+  pending: { color: '#22D3EE', label: 'Pending' },
+  processing: { color: '#86DAFF', label: 'Processing' },
+  completed: { color: '#5AA9FF', label: 'Ready' },
+  empty: { color: '#BDD0E2', label: 'No Rows' },
+  expired: { color: '#BDD0E2', label: 'Expired' },
+  failed: { color: '#F87171', label: 'Failed' },
 };
+
+const DATE_PRESETS = [
+  { k: 'all', l: 'All Time' },
+  { k: 'today', l: 'Today' },
+  { k: '7d', l: 'Last 7 Days' },
+  { k: '30d', l: 'Last 30 Days' },
+  { k: 'ytd', l: 'Year To Date' },
+];
+
+const FORMAT_CHOICES = [
+  { k: 'csv', l: 'CSV (Spreadsheet)' },
+  { k: 'json', l: 'JSON (Raw Data)' },
+];
 
 /* Page Help tour (Dan, 2026-10-17: the header words moved behind the "?"). */
 const EXPORT_STEPS = [
   {
-    title: 'Create Export',
-    body: 'Pick What To Export, Then Choose CSV Or JSON And An Optional Date Range.',
+    title: 'Export A Dataset',
+    body: 'Pick What To Export, Then Choose A Date Range And CSV Or JSON. The File Downloads As Soon As It Is Ready.',
     target: '[data-tour="exp-create"]',
+  },
+  {
+    title: 'Recent Exports',
+    body: 'Every Export Is Kept Here For Seven Days, Ready To Download Again.',
+    target: '[data-tour="exp-recent"]',
+  },
+  {
+    title: 'Accounting And Room Snapshot',
+    body: 'Download Today\'s Balanced Journal For QuickBooks Online Or Xero, Or A JSON Snapshot Of The Room.',
+    target: '[data-tour="exp-accounting"]',
   },
   {
     title: 'Hendon Mob Export',
     body: 'Export Completed Tournament Results In Hendon Mob Format, Newest First.',
     target: '[data-tour="exp-hendon"]',
-  },
-  {
-    title: 'Recent Exports',
-    body: 'Every Export You Create Is Listed Here, Ready To Stream Download Again.',
-    target: '[data-tour="exp-recent"]',
   },
 ];
 
@@ -91,15 +120,47 @@ function formatBytes(bytes) {
   return `${(n / 1048576).toFixed(1)} MB`;
 }
 
+/**
+ * What a recent export row can do right now. A finished job whose seven days
+ * are up is 'expired' (the download route answers 410), and a finished job
+ * with no rows is 'empty' (its CSV is a zero-byte file).
+ */
+export function exportRowState(exp, nowMs = Date.now()) {
+  const status = String(exp?.status || 'pending');
+  if (status !== 'completed') return STATUS_STYLES[status] ? status : 'pending';
+  const expiresMs = exp?.expires_at ? new Date(exp.expires_at).getTime() : NaN;
+  if (Number.isFinite(expiresMs) && expiresMs < nowMs) return 'expired';
+  if (exp?.row_count === 0) return 'empty';
+  return 'completed';
+}
+
+/** The words for a job's date range: "All Time", one day, or "From - To". */
+export function exportRangeLabel(from, to) {
+  const fmt = (k) => formatDateKey(String(k).slice(0, 10), { month: 'short', day: 'numeric', year: 'numeric' });
+  if (!from && !to) return 'All Time';
+  if (from && to) return from === to ? fmt(from) : `${fmt(from)} To ${fmt(to)}`;
+  return from ? `From ${fmt(from)}` : `Through ${fmt(to)}`;
+}
+
+function ExportArt({ art, small = false }) {
+  return (
+    <span className={`${styles.artWell} ${small ? styles.artSmall : ''}`} aria-hidden="true">
+      <img src={exportArtSrc(art)} width={160} height={160} alt="" draggable={false} loading="lazy" />
+    </span>
+  );
+}
+
 export default function ExportsHub() {
   useEffect(() => { busEmit.sessionStart('commander-exports'); }, []);
   const router = useRouter();
   const [exportsList, setExportsList] = useState([]);
   const [tournaments, setTournaments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [tournamentError, setTournamentError] = useState('');
   const [creatingType, setCreatingType] = useState(null);
+  const [retryingId, setRetryingId] = useState(null);
   const [downloadingExportId, setDownloadingExportId] = useState(null);
   const [downloadingTournamentKey, setDownloadingTournamentKey] = useState(null);
   const [exportingAccounting, setExportingAccounting] = useState(null);
@@ -108,12 +169,18 @@ export default function ExportsHub() {
   const [venueName, setVenueName] = useState('Poker Room');
   const [message, setMessage] = useState(null);
   const [showOptions, setShowOptions] = useState(null);
+  const [preset, setPreset] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [format, setFormat] = useState('csv');
   const [modalError, setModalError] = useState('');
   const [hendonSearch, setHendonSearch] = useState('');
   const [showAllTournaments, setShowAllTournaments] = useState(false);
+  const [showAllExports, setShowAllExports] = useState(false);
+  const [nowMs, setNowMs] = useState(0);
+  const loadedOnce = useRef(false);
+  const optionsTrigger = useRef(null);
+  const sheetRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -133,7 +200,9 @@ export default function ExportsHub() {
 
   const fetchData = useCallback(async () => {
     if (!venueId) return;
-    setLoading(true);
+    // Only the first load blanks the page; a refresh keeps what is on screen.
+    if (loadedOnce.current) setRefreshing(true);
+    else setLoading(true);
     try {
       const [expRes, tRes] = await Promise.all([
         commanderFetch(`/api/commander/exports?venue_id=${venueId}&limit=50`).catch(() => null),
@@ -149,6 +218,8 @@ export default function ExportsHub() {
       }
 
       setLoadError('');
+      loadedOnce.current = true;
+      setNowMs(Date.now());
       const parsedExports = asArray(apiData(expJson).exports).length > 0
         ? asArray(apiData(expJson).exports)
         : asArray(expJson?.exports);
@@ -169,6 +240,7 @@ export default function ExportsHub() {
       setLoadError('Could Not Load Exports');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [venueId]);
 
@@ -178,13 +250,23 @@ export default function ExportsHub() {
 
   useCommanderSync(venueId || '', () => fetchData(), { entities: ['exports', 'tournaments'] });
 
+  // A failure stays up longer than a confirmation: it is the one to read.
   useEffect(() => {
-    if (!message) return;
-    const t = setTimeout(() => setMessage(null), 4000);
+    if (!message) return undefined;
+    const t = setTimeout(() => setMessage(null), message.type === 'error' ? 9000 : 4500);
     return () => clearTimeout(t);
   }, [message]);
 
-  const openOptionsModal = (exportType) => {
+  const closeOptions = useCallback(() => {
+    setShowOptions(null);
+    const trigger = optionsTrigger.current;
+    optionsTrigger.current = null;
+    if (trigger && typeof trigger.focus === 'function') trigger.focus();
+  }, []);
+
+  const openOptionsModal = (exportType, trigger) => {
+    optionsTrigger.current = trigger || null;
+    setPreset('all');
     setDateFrom('');
     setDateTo('');
     setFormat('csv');
@@ -192,31 +274,59 @@ export default function ExportsHub() {
     setShowOptions(exportType);
   };
 
-  const applyDatePreset = (preset) => {
+  useEffect(() => {
+    if (!showOptions) return undefined;
+    const first = sheetRef.current?.querySelector('[aria-pressed="true"]');
+    if (first) first.focus();
+    const onKey = (e) => { if (e.key === 'Escape') closeOptions(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [showOptions, closeOptions]);
+
+  const applyDatePreset = (key) => {
     const today = businessDateKey(new Date());
     setModalError('');
-    if (preset === 'all') {
+    setPreset(key);
+    if (key === 'all') {
       setDateFrom('');
       setDateTo('');
-    } else if (preset === 'today') {
+    } else if (key === 'today') {
       setDateFrom(today);
       setDateTo(today);
-    } else if (preset === '7d') {
+    } else if (key === '7d') {
       setDateFrom(addDaysToKey(today, -6));
       setDateTo(today);
-    } else if (preset === '30d') {
+    } else if (key === '30d') {
       setDateFrom(addDaysToKey(today, -29));
       setDateTo(today);
-    } else if (preset === 'ytd') {
+    } else if (key === 'ytd') {
       setDateFrom(`${today.slice(0, 4)}-01-01`);
       setDateTo(today);
     }
   };
 
+  const saveExportFile = async (exp) => {
+    const res = await commanderFetch(`/api/commander/exports/${exp.id}/download`);
+    if (!res.ok) {
+      const json = await readJson(res);
+      throw new Error(extractErrorMsg(json, `Download Failed (${res.status})`));
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateSlug = exp.created_at ? businessDateKey(new Date(exp.created_at)) : businessDateKey(new Date());
+    a.href = url;
+    a.download = `${exp.export_type || 'export'}_${dateSlug}.${exp.format || 'csv'}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const createExport = async (exportType, overrides = null) => {
+    if (creatingType || retryingId) return;
     const useFrom = overrides ? overrides.date_from : dateFrom;
     const useTo = overrides ? overrides.date_to : dateTo;
     const useFmt = overrides ? overrides.format : format;
+    const label = EXPORT_TYPES.find(et => et.value === exportType)?.label || 'Export';
 
     if (useFrom && useTo && useFrom > useTo) {
       setModalError('From Date Must Be On Or Before To Date');
@@ -224,7 +334,8 @@ export default function ExportsHub() {
     }
 
     setModalError('');
-    setCreatingType(exportType);
+    if (overrides?.retryId) setRetryingId(overrides.retryId);
+    else setCreatingType(exportType);
     try {
       const res = await commanderFetch('/api/commander/exports', {
         method: 'POST',
@@ -238,53 +349,69 @@ export default function ExportsHub() {
         }),
       });
       const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
-        setMessage({ type: 'error', text: extractErrorMsg(json, `Export Failed (${res.status})`) });
+      const createdJob = apiData(json).export || json?.export;
+
+      if (!res.ok || json?.success === false || createdJob?.status === 'failed') {
+        const text = createdJob?.status === 'failed'
+          ? (createdJob.error_message || 'Export Processing Failed')
+          : extractErrorMsg(json, `Export Failed (${res.status})`);
+        if (createdJob?.id) {
+          // The failed job is now in Recent Exports with its reason and a Retry.
+          setMessage({ type: 'error', text });
+          if (!overrides) closeOptions();
+          await fetchData();
+          broadcastChange('exports');
+        } else if (overrides) {
+          setMessage({ type: 'error', text });
+        } else {
+          // Nothing was created: keep the choices open beside the reason.
+          setModalError(text);
+        }
         return;
       }
 
-      const createdJob = apiData(json).export || json?.export;
-      if (createdJob?.status === 'failed') {
-        setMessage({ type: 'error', text: createdJob.error_message || 'Export Processing Failed' });
+      if (!overrides) closeOptions();
+      if (createdJob?.row_count === 0) {
+        setMessage({ type: 'error', text: `No ${label} Rows Found For That Range. Nothing To Download.` });
+      } else if (createdJob?.id && createdJob.status === 'completed') {
+        try {
+          await saveExportFile(createdJob);
+          const rows = createdJob.row_count != null ? ` (${Number(createdJob.row_count).toLocaleString()} Rows)` : '';
+          setMessage({ type: 'success', text: `${label} Export Downloaded${rows}` });
+        } catch (err) {
+          setMessage({ type: 'error', text: `${label} Export Is Ready, But The Download Did Not Start. Use Download In Recent Exports. ${err?.message || ''}`.trim() });
+        }
       } else {
-        setMessage({ type: 'success', text: 'Export Ready For Download' });
+        setMessage({ type: 'success', text: `${label} Export Is Ready In Recent Exports` });
       }
-      setShowOptions(null);
       await fetchData();
       broadcastChange('exports');
     } catch {
-      setMessage({ type: 'error', text: 'Network Error Creating Export' });
+      const text = 'Network Error Creating Export';
+      if (overrides) setMessage({ type: 'error', text });
+      else setModalError(text);
     } finally {
       setCreatingType(null);
+      setRetryingId(null);
     }
   };
 
   const downloadExport = async (exp) => {
-    if (!exp?.id) return;
+    if (!exp?.id || downloadingExportId) return;
     setDownloadingExportId(exp.id);
     try {
-      const res = await commanderFetch(`/api/commander/exports/${exp.id}/download`);
-      if (!res.ok) {
-        const json = await readJson(res);
-        setMessage({ type: 'error', text: extractErrorMsg(json, `Download Failed (${res.status})`) });
-        return;
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const dateSlug = exp.created_at ? businessDateKey(new Date(exp.created_at)) : businessDateKey(new Date());
-      a.href = url;
-      a.download = `${exp.export_type || 'export'}_${dateSlug}.${exp.format || 'csv'}`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch {
-      setMessage({ type: 'error', text: 'Network Error Downloading Export' });
+      await saveExportFile(exp);
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Network Error Downloading Export' });
+      // A 410 means the seven days ran out since the list loaded.
+      fetchData();
     } finally {
       setDownloadingExportId(null);
     }
   };
 
   const exportHendonMob = async (tournamentId, fmt = 'csv') => {
+    if (downloadingTournamentKey) return;
     const lockKey = `${tournamentId}:${fmt}`;
     setDownloadingTournamentKey(lockKey);
     try {
@@ -317,6 +444,11 @@ export default function ExportsHub() {
         `/api/commander/close-day?venue_id=${venueId}&limit=1&include_summary=1`
       );
       const payload = apiData(closeJson);
+      // No summary means no figures: a journal built from it would be an
+      // empty file that reads as "nothing happened today".
+      if (apiFailed(null, closeJson) || !payload.summary || typeof payload.summary !== 'object') {
+        throw new Error('Could Not Build The Journal. Today\'s Close Day Figures Are Unavailable.');
+      }
       const liveSummary = asObject(payload.summary);
       const cage = asObject(liveSummary.cage);
       const revenue = asObject(liveSummary.revenue);
@@ -339,6 +471,12 @@ export default function ExportsHub() {
         total_cash_out: asNumber(cage.total_cash_outs, 0),
       };
 
+      const dateWords = formatDateKey(dateKey, { month: 'short', day: 'numeric', year: 'numeric' });
+      if (buildAccountingJournalLines(summaryObj, { venueName }).length === 0) {
+        setMessage({ type: 'error', text: `No Money Activity To Journal For ${dateWords}. Nothing To Download.` });
+        return;
+      }
+
       const isQuickBooks = provider === 'quickbooks';
       const csv = isQuickBooks
         ? buildQuickBooksJournalCsv(summaryObj, { venueName })
@@ -350,8 +488,8 @@ export default function ExportsHub() {
       setMessage({
         type: 'success',
         text: isQuickBooks
-          ? 'QuickBooks Online GL Journal Downloaded'
-          : 'Xero Manual Journal Downloaded',
+          ? `QuickBooks Online GL Journal For ${dateWords} Downloaded`
+          : `Xero Manual Journal For ${dateWords} Downloaded`,
       });
     } catch (err) {
       setMessage({
@@ -458,15 +596,23 @@ export default function ExportsHub() {
     }
   };
 
-  const filteredTournaments = useMemo(() => {
+  // A search looks through every completed tournament, not only the six shown.
+  const searching = hendonSearch.trim().length > 0;
+  const matchingTournaments = useMemo(() => {
     const q = hendonSearch.trim().toLowerCase();
-    const list = q
-      ? tournaments.filter(t => String(t.name || '').toLowerCase().includes(q))
-      : tournaments;
-    return showAllTournaments ? list : list.slice(0, 6);
-  }, [tournaments, hendonSearch, showAllTournaments]);
+    return q ? tournaments.filter(t => String(t.name || '').toLowerCase().includes(q)) : tournaments;
+  }, [tournaments, hendonSearch]);
+  const filteredTournaments = searching || showAllTournaments ? matchingTournaments : matchingTournaments.slice(0, 6);
+
+  const visibleExports = showAllExports ? exportsList : exportsList.slice(0, 6);
+  const readyCount = useMemo(
+    () => exportsList.filter(exp => exportRowState(exp, nowMs) === 'completed').length,
+    [exportsList, nowMs]
+  );
 
   const activeExportMeta = EXPORT_TYPES.find(et => et.value === showOptions);
+  const busyCreating = Boolean(creatingType);
+  const todayKey = showOptions ? businessDateKey(new Date()) : '';
 
   return (
     <CommanderLayout title="Data Exports" backHref="/commander/reports">
@@ -480,29 +626,37 @@ export default function ExportsHub() {
           title="Data Exports"
           summary="Download Venue Data As CSV Or JSON, Stream Completed Exports, Or Generate Hendon Mob Tournament Files."
           steps={EXPORT_STEPS}
+          status={loading || loadError
+            ? ''
+            : `${readyCount} Ready To Download${exportsList.length > 0 ? ' - Kept For 7 Days' : ''}`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <button
             type="button"
             onClick={() => fetchData()}
-            className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center active:bg-[#1B3753]"
+            disabled={loading || refreshing}
+            className="min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center gap-1.5 text-xs font-semibold text-[#F2F7FF] disabled:opacity-60"
             aria-label="Refresh Exports"
           >
-            <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading || refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+            Refresh
           </button>
         </PageBar>
 
-        {message && (
-          <div className="px-4 pt-3">
-            <div className={`px-4 py-2.5 rounded-xl text-sm font-medium ${
-              message.type === 'success'
-                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
-                : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
-            }`}>
+        <div className="fixed inset-x-0 bottom-4 z-[60] flex justify-center px-4 pointer-events-none" role="status" aria-live="polite">
+          {message && (
+            <div
+              data-export-message={message.type}
+              className={`pointer-events-auto max-w-xl px-4 py-3 rounded-xl text-sm font-semibold shadow-[0_10px_26px_#000c] border ${
+                message.type === 'success'
+                  ? 'bg-[#0B2A4A] text-[#BFE6FF] border-[#5AA9FF]'
+                  : 'bg-[#3A1016] text-[#FECACA] border-[#EF4444]'
+              }`}
+            >
               {message.text}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
@@ -513,103 +667,198 @@ export default function ExportsHub() {
             <LoadError message={loadError} onRetry={() => fetchData()} />
           </div>
         ) : (
-          <div className="px-4 py-4 space-y-4">
-            {/* Export Catalog */}
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4" data-tour="exp-create">
-              <h2 className="text-base font-bold text-white">Create Export</h2>
-              <p className="mb-4 mt-1 text-sm text-[#BDD0E2]">Choose A Dataset, Then Select The File Format And Date Range.</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {EXPORT_TYPES.map(et => (
-                  <button
-                    key={et.value}
-                    type="button"
-                    onClick={() => openOptionsModal(et.value)}
-                    className="group flex min-h-[68px] items-center gap-3 rounded-xl border border-[#445E77]/60 bg-[#132A42]/40 p-3 text-left transition-colors hover:border-[#86DAFF]/60 hover:bg-[#132A42]/70"
-                  >
-                    <Image src={`/images/commander/icons/${et.art}.png`} width={44} height={44} alt="" className="h-11 w-11 shrink-0 object-contain motion-safe:transition-transform motion-safe:group-hover:scale-110" />
-                    <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-white">{et.label}</span>
-                      <span className="block text-xs text-[#BDD0E2]">{et.desc}</span>
-                    </span>
-                  </button>
-                ))}
+          <div className={styles.page}>
+            {/* 1. Pick a dataset */}
+            <section className={styles.panel} data-tour="exp-create" aria-label="Export A Dataset">
+              <h2 className={styles.title}>Export A Dataset</h2>
+              <div className={styles.tileGrid}>
+                {EXPORT_TYPES.map(et => {
+                  const busy = creatingType === et.value;
+                  return (
+                    <button
+                      key={et.value}
+                      type="button"
+                      onClick={(e) => openOptionsModal(et.value, e.currentTarget)}
+                      disabled={busyCreating}
+                      data-export-type={et.value}
+                      className={styles.tile}
+                    >
+                      <ExportArt art={et.art} />
+                      <span className="min-w-0">
+                        <span className={styles.tileName}>{et.label}</span>
+                        <span className={styles.tileDesc}>{et.desc}</span>
+                      </span>
+                      <span className={styles.tileGo} aria-hidden="true">
+                        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ChevronRight className="w-4 h-4" />}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-            </div>
+            </section>
 
-            {/* Accounting Exports & Daily Room Snapshot */}
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                  <BookOpen className="w-4 h-4 text-[#22D3EE]" />
-                  Accounting Journals &amp; Room Snapshot
+            {/* 2. Recent exports: download again, or retry a failure */}
+            <section className={styles.panel} data-tour="exp-recent" aria-label="Recent Exports">
+              <div className={styles.head}>
+                <h2 className={styles.title}>
+                  Recent Exports
+                  {exportsList.length > 0 && <span className={styles.count}>{exportsList.length}</span>}
                 </h2>
+              </div>
+              {exportsList.length > 0 ? (
+                <div className={styles.rows}>
+                  {visibleExports.map(exp => {
+                    const state = exportRowState(exp, nowMs);
+                    const st = STATUS_STYLES[state] || STATUS_STYLES.pending;
+                    const meta = EXPORT_TYPES.find(e => e.value === exp.export_type);
+                    const name = meta?.label || String(exp.export_type || 'Export').replace(/_/g, ' ');
+                    const isDownloading = downloadingExportId === exp.id;
+                    const isRetrying = retryingId === exp.id;
+                    const createdKey = exp.created_at ? businessDateKey(new Date(exp.created_at)) : '';
+                    const capped = Number(exp.row_count) >= EXPORT_ROW_CAP;
+                    return (
+                      <div key={exp.id} className={styles.row} data-export-row={state}>
+                        <ExportArt art={meta?.art || 'exports'} small />
+                        <div className="min-w-0">
+                          <p className={styles.rowName}>{name}</p>
+                          <p className={styles.rowMeta}>
+                            {String(exp.format || 'csv').toUpperCase()}
+                            {exp.row_count != null ? ` • ${Number(exp.row_count).toLocaleString()} Rows` : ''}
+                            {exp.file_size ? ` • ${formatBytes(exp.file_size)}` : ''}
+                            {` • ${exportRangeLabel(exp.date_from, exp.date_to)}`}
+                            {createdKey ? ` • Created ${formatDateKey(createdKey, { month: 'short', day: 'numeric', year: 'numeric' })}` : ''}
+                          </p>
+                          {state === 'failed' && exp.error_message && (
+                            <p className={`${styles.rowNote} text-[#FCA5A5]`}>{exp.error_message}</p>
+                          )}
+                          {state === 'completed' && capped && (
+                            <p className={`${styles.rowNote} text-[#67E8F9]`}>
+                              Row Limit Reached ({EXPORT_ROW_CAP.toLocaleString()}). Export A Shorter Date Range To Get The Rest.
+                            </p>
+                          )}
+                        </div>
+                        <div className={styles.rowActions}>
+                          <span className={styles.pill} style={{ color: st.color }}>{st.label}</span>
+                          {state === 'completed' && (
+                            <button
+                              type="button"
+                              onClick={() => downloadExport(exp)}
+                              disabled={Boolean(downloadingExportId)}
+                              aria-label={`Download ${name}`}
+                              className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                              {isDownloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                              Download
+                            </button>
+                          )}
+                          {(state === 'failed' || state === 'expired') && (
+                            <button
+                              type="button"
+                              onClick={() => createExport(exp.export_type, {
+                                retryId: exp.id,
+                                date_from: exp.date_from ? String(exp.date_from).slice(0, 10) : '',
+                                date_to: exp.date_to ? String(exp.date_to).slice(0, 10) : '',
+                                format: exp.format || 'csv',
+                              })}
+                              disabled={busyCreating || Boolean(retryingId)}
+                              aria-label={`${state === 'expired' ? 'Export Again' : 'Retry'} ${name}`}
+                              className="min-h-[44px] px-4 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-sm font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                              {isRetrying ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
+                              {state === 'expired' ? 'Export Again' : 'Retry'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className={styles.empty}>No Exports Yet</p>
+              )}
+              {exportsList.length > 6 && (
                 <button
                   type="button"
-                  onClick={handleDownloadRoomSnapshot}
-                  disabled={downloadingSnapshot}
-                  className="px-3.5 py-2 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                  onClick={() => setShowAllExports(prev => !prev)}
+                  className="justify-self-start min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-semibold text-[#F2F7FF]"
                 >
-                  {downloadingSnapshot ? <Loader2 className="w-4 h-4 animate-spin" /> : <Database className="w-4 h-4" />}
-                  {downloadingSnapshot ? 'Building Snapshot...' : 'Download Daily Room Snapshot (JSON)'}
+                  {showAllExports ? 'Show Latest 6 Exports' : `Show All ${exportsList.length} Exports`}
                 </button>
-              </div>
+              )}
+            </section>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {/* 3. Accounting journals and the room snapshot */}
+            <section className={styles.panel} data-tour="exp-accounting" aria-label="Accounting And Room Snapshot">
+              <h2 className={styles.title}>Accounting &amp; Room Snapshot</h2>
+              <div className={styles.tileGrid}>
                 <button
                   type="button"
                   onClick={() => handleAccountingExport('quickbooks')}
                   disabled={Boolean(exportingAccounting)}
-                  className="bg-[#132A42]/40 rounded-xl p-3.5 text-left hover:bg-[#132A42]/70 border border-[#445E77]/60 hover:border-[#86DAFF]/60 transition-colors disabled:opacity-50"
+                  className={styles.tile}
                 >
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <div className="flex items-center gap-2">
-                      <FileSpreadsheet className="w-4 h-4 shrink-0 text-[#5AA9FF]" />
-                      <span className="text-sm font-semibold text-white">QuickBooks Online GL Journal</span>
-                    </div>
-                    {exportingAccounting === 'quickbooks'
-                      ? <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" />
-                      : <Download className="w-4 h-4 text-[#86DAFF]" />}
-                  </div>
-                  <p className="text-xs text-[#BDD0E2]">Balanced Double-Entry Journal CSV For QuickBooks Online</p>
+                  <ExportArt art="reports-revenue" />
+                  <span className="min-w-0">
+                    <span className={styles.tileName}>QuickBooks Online GL Journal</span>
+                    <span className={styles.tileDesc}>Today&apos;s Balanced Double-Entry Journal (CSV)</span>
+                  </span>
+                  <span className={styles.tileGo} aria-hidden="true">
+                    {exportingAccounting === 'quickbooks' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                  </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleAccountingExport('xero')}
                   disabled={Boolean(exportingAccounting)}
-                  className="bg-[#132A42]/40 rounded-xl p-3.5 text-left hover:bg-[#132A42]/70 border border-[#445E77]/60 hover:border-[#86DAFF]/60 transition-colors disabled:opacity-50"
+                  className={styles.tile}
                 >
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <div className="flex items-center gap-2">
-                      <FileSpreadsheet className="w-4 h-4 shrink-0 text-[#22D3EE]" />
-                      <span className="text-sm font-semibold text-white">Xero Manual Journal</span>
-                    </div>
-                    {exportingAccounting === 'xero'
-                      ? <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" />
-                      : <Download className="w-4 h-4 text-[#86DAFF]" />}
-                  </div>
-                  <p className="text-xs text-[#BDD0E2]">Balanced Double-Entry Manual Journal CSV For Xero</p>
+                  <ExportArt art="reports-daily-summary" />
+                  <span className="min-w-0">
+                    <span className={styles.tileName}>Xero Manual Journal</span>
+                    <span className={styles.tileDesc}>Today&apos;s Balanced Double-Entry Journal (CSV)</span>
+                  </span>
+                  <span className={styles.tileGo} aria-hidden="true">
+                    {exportingAccounting === 'xero' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadRoomSnapshot}
+                  disabled={downloadingSnapshot}
+                  aria-label="Download Daily Room Snapshot (JSON)"
+                  className={styles.tile}
+                >
+                  <ExportArt art="poker-room" />
+                  <span className="min-w-0">
+                    <span className={styles.tileName}>{downloadingSnapshot ? 'Building Snapshot...' : 'Daily Room Snapshot'}</span>
+                    <span className={styles.tileDesc}>Tables, Members, Settings And Recent Closes (JSON)</span>
+                  </span>
+                  <span className={styles.tileGo} aria-hidden="true">
+                    {downloadingSnapshot ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                  </span>
                 </button>
               </div>
-            </div>
+            </section>
 
-            {/* Hendon Mob Section (Newest First + Search + Show All) */}
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4" data-tour="exp-hendon">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Trophy className="w-4 h-4 text-[#22D3EE]" />
-                  Hendon Mob Export ({tournaments.length})
+            {/* 4. Hendon Mob (newest first, search across all) */}
+            <section className={styles.panel} data-tour="exp-hendon" aria-label="Hendon Mob Export">
+              <div className={styles.head}>
+                <h2 className={styles.title}>
+                  Hendon Mob Export
+                  {!tournamentError && <span className={styles.count}>{tournaments.length}</span>}
                 </h2>
                 {tournaments.length > 0 && (
-                  <div className="relative min-w-[200px]">
-                    <Search className="w-4 h-4 text-[#93A9C0] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <div className="relative w-full sm:w-72">
+                    <Search className="w-4 h-4 text-[#93A9C0] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                     <input
-                      type="text"
+                      type="search"
                       value={hendonSearch}
                       onChange={e => setHendonSearch(e.target.value)}
                       placeholder="Filter Tournaments..."
                       aria-label="Filter Completed Tournaments"
-                      className="w-full pl-9 pr-3 py-1.5 bg-[#132A42] border border-[#445E77] rounded-lg text-xs text-white placeholder-[#93A9C0] focus:border-[#1981EC] focus:outline-none"
+                      className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-[#132A42] border border-[#445E77] rounded-lg text-sm text-white placeholder-[#93A9C0] focus:border-[#1981EC] focus:outline-none"
                     />
                   </div>
                 )}
@@ -618,9 +867,11 @@ export default function ExportsHub() {
               {tournamentError ? (
                 <LoadError message={tournamentError} onRetry={fetchData} />
               ) : filteredTournaments.length === 0 ? (
-                <p className="text-sm text-[#BDD0E2] py-4 text-center">No Completed Tournaments Found</p>
+                <p className={styles.empty}>
+                  {searching ? 'No Completed Tournaments Match That Filter' : 'No Completed Tournaments Found'}
+                </p>
               ) : (
-                <div className="space-y-2">
+                <div className={styles.rows}>
                   {filteredTournaments.map(t => {
                     const eventDate = t.scheduled_start || t.actual_start || t.ended_at || t.created_at;
                     const eventDateKey = eventDate ? businessDateKey(new Date(eventDate)) : '';
@@ -628,32 +879,35 @@ export default function ExportsHub() {
                     const csvBusy = downloadingTournamentKey === `${t.id}:csv`;
                     const jsonBusy = downloadingTournamentKey === `${t.id}:json`;
                     return (
-                      <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 bg-[#132A42]/40 border border-[#445E77]/40 rounded-xl">
+                      <div key={t.id} className={styles.row} data-hendon-row={t.id}>
+                        <ExportArt art="tournaments" small />
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-white truncate">{t.name}</p>
-                          <p className="text-xs text-[#BDD0E2]">
+                          <p className={styles.rowName}>{t.name}</p>
+                          <p className={styles.rowMeta}>
                             {eventDateKey ? formatDateKey(eventDateKey, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Completed'}
                             {t.current_entries ? ` • ${t.current_entries} Entries` : ''}
                             {prizePool > 0 ? ` • $${prizePool.toLocaleString()} Pool` : ''}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className={styles.rowActions}>
                           <button
                             type="button"
                             onClick={() => exportHendonMob(t.id, 'csv')}
-                            disabled={csvBusy}
-                            className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold disabled:opacity-50 flex items-center gap-1"
+                            disabled={Boolean(downloadingTournamentKey)}
+                            aria-label={`Download ${t.name} Hendon Mob CSV`}
+                            className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold disabled:opacity-50 flex items-center gap-1.5"
                           >
-                            {csvBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                            {csvBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                             CSV
                           </button>
                           <button
                             type="button"
                             onClick={() => exportHendonMob(t.id, 'json')}
-                            disabled={jsonBusy}
-                            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-xs font-semibold disabled:opacity-50 flex items-center gap-1"
+                            disabled={Boolean(downloadingTournamentKey)}
+                            aria-label={`Download ${t.name} Hendon Mob JSON`}
+                            className="min-h-[44px] px-4 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-sm font-semibold disabled:opacity-50 flex items-center gap-1.5"
                           >
-                            {jsonBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                            {jsonBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                             JSON
                           </button>
                         </div>
@@ -663,122 +917,55 @@ export default function ExportsHub() {
                 </div>
               )}
 
-              {tournaments.length > 6 && !hendonSearch.trim() && (
+              {!tournamentError && tournaments.length > 6 && !searching && (
                 <button
                   type="button"
                   onClick={() => setShowAllTournaments(prev => !prev)}
-                  className="mt-3 text-xs font-semibold text-[#86DAFF] hover:underline"
+                  className="justify-self-start min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-semibold text-[#F2F7FF]"
                 >
                   {showAllTournaments ? 'Show Recent 6 Tournaments' : `Show All ${tournaments.length} Tournaments`}
                 </button>
               )}
-            </div>
-
-            {/* Recent Exports (Streaming Download + Failed Retry) */}
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden" data-tour="exp-recent">
-              <div className="px-4 py-3 border-b border-[#445E77]">
-                <h2 className="text-sm font-bold text-white">Recent Exports</h2>
-              </div>
-              {exportsList.length > 0 ? (
-                <div className="divide-y divide-[#445E77]/60">
-                  {exportsList.map(exp => {
-                    const st = STATUS_STYLES[exp.status] || STATUS_STYLES.pending;
-                    const meta = EXPORT_TYPES.find(e => e.value === exp.export_type);
-                    const isDownloading = downloadingExportId === exp.id;
-                    const isRetrying = creatingType === exp.export_type;
-                    const createdKey = exp.created_at ? businessDateKey(new Date(exp.created_at)) : '';
-                    return (
-                      <div key={exp.id} className="px-4 py-3 flex items-center gap-3">
-                        <FileText className="w-5 h-5 text-[#86DAFF] shrink-0" />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-white">
-                            {meta?.label || String(exp.export_type || 'Export').replace(/_/g, ' ')}
-                          </p>
-                          <p className="text-xs text-[#BDD0E2]">
-                            {String(exp.format || 'csv').toUpperCase()}
-                            {exp.row_count != null ? ` • ${exp.row_count} Rows` : ''}
-                            {exp.file_size ? ` • ${formatBytes(exp.file_size)}` : ''}
-                            {createdKey ? ` • ${formatDateKey(createdKey, { month: 'short', day: 'numeric', year: 'numeric' })}` : ''}
-                          </p>
-                          {exp.status === 'failed' && exp.error_message && (
-                            <p className="text-xs text-[#EF4444] mt-0.5">{exp.error_message}</p>
-                          )}
-                        </div>
-                        <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${st.bg} ${st.text}`}>
-                          {st.label}
-                        </span>
-                        {exp.status === 'completed' && (
-                          <button
-                            type="button"
-                            onClick={() => downloadExport(exp)}
-                            disabled={isDownloading}
-                            aria-label={`Download ${meta?.label || exp.export_type}`}
-                            className="px-3 py-1.5 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-                          >
-                            {isDownloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                            Download
-                          </button>
-                        )}
-                        {exp.status === 'failed' && (
-                          <button
-                            type="button"
-                            onClick={() => createExport(exp.export_type, {
-                              date_from: exp.date_from || '',
-                              date_to: exp.date_to || '',
-                              format: exp.format || 'csv',
-                            })}
-                            disabled={isRetrying}
-                            className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-                          >
-                            {isRetrying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
-                            Retry
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="py-10 text-center text-[#BDD0E2] text-sm">No Exports Yet</div>
-              )}
-            </div>
+            </section>
           </div>
         )}
 
-        {/* Export Options Modal */}
+        {/* Export options: range, format, go */}
         {showOptions && (
-          <div className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Export Options">
-            <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-lg rounded-t-3xl sm:rounded-2xl overflow-hidden">
-              <div className="px-4 py-4 border-b border-[#445E77] flex items-center justify-between">
-                <h2 className="text-lg font-bold text-white">
+          <div
+            className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Export ${activeExportMeta?.label || 'Dataset'}`}
+            onMouseDown={(e) => { if (e.target === e.currentTarget && !busyCreating) closeOptions(); }}
+          >
+            <div ref={sheetRef} className="bg-[#0A1829] border border-[#445E77] w-full max-w-lg rounded-t-3xl sm:rounded-2xl overflow-hidden">
+              <div className={styles.sheetHead}>
+                <ExportArt art={activeExportMeta?.art || 'exports'} small />
+                <h2 className={styles.sheetTitle}>
                   Export {activeExportMeta?.label || showOptions.replace(/_/g, ' ')}
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setShowOptions(null)}
-                  className="p-2 rounded-lg active:bg-[#132A42]"
-                  aria-label="Close Modal"
+                  onClick={closeOptions}
+                  disabled={busyCreating}
+                  className="w-11 h-11 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center disabled:opacity-50"
+                  aria-label="Close Export Options"
                 >
-                  <X className="w-5 h-5 text-[#BDD0E2]" />
+                  <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
                 </button>
               </div>
               <div className="p-4 space-y-4">
-                {/* Date Presets */}
-                <div>
-                  <label className="text-xs text-[#BDD0E2] mb-1.5 block">Quick Date Presets</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {[
-                      { k: 'today', l: 'Today' },
-                      { k: '7d', l: 'Last 7 Days' },
-                      { k: '30d', l: 'Last 30 Days' },
-                      { k: 'ytd', l: 'Year To Date' },
-                      { k: 'all', l: 'All Time' },
-                    ].map(pr => (
+                <div className={styles.field}>
+                  <span className={styles.fieldLabel} id="exp-range-label">Date Range</span>
+                  <div className={styles.choices} role="group" aria-labelledby="exp-range-label">
+                    {DATE_PRESETS.map(pr => (
                       <button
                         key={pr.k}
                         type="button"
                         onClick={() => applyDatePreset(pr.k)}
-                        className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#86DAFF]"
+                        aria-pressed={preset === pr.k}
+                        className={styles.choice}
                       >
                         {pr.l}
                       </button>
@@ -787,56 +974,62 @@ export default function ExportsHub() {
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs text-[#BDD0E2] mb-1.5 block">From Date</label>
+                  <label className={styles.field}>
+                    <span className="text-xs text-[#BDD0E2]">From Date</span>
                     <input
                       type="date"
                       value={dateFrom}
-                      onChange={e => { setDateFrom(e.target.value); setModalError(''); }}
-                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1981EC] focus:outline-none"
+                      max={dateTo || todayKey || undefined}
+                      onChange={e => { setDateFrom(e.target.value); setPreset('custom'); setModalError(''); }}
+                      className="w-full min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1981EC] focus:outline-none"
                     />
-                  </div>
-                  <div>
-                    <label className="text-xs text-[#BDD0E2] mb-1.5 block">To Date</label>
+                  </label>
+                  <label className={styles.field}>
+                    <span className="text-xs text-[#BDD0E2]">To Date</span>
                     <input
                       type="date"
                       value={dateTo}
-                      onChange={e => { setDateTo(e.target.value); setModalError(''); }}
-                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1981EC] focus:outline-none"
+                      min={dateFrom || undefined}
+                      max={todayKey || undefined}
+                      onChange={e => { setDateTo(e.target.value); setPreset('custom'); setModalError(''); }}
+                      className="w-full min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1981EC] focus:outline-none"
                     />
-                  </div>
+                  </label>
                 </div>
 
-                {modalError && (
-                  <p className="text-xs font-medium text-[#EF4444]">{modalError}</p>
-                )}
-
-                <div>
-                  <label className="text-xs text-[#BDD0E2] mb-1.5 block">Format</label>
-                  <div className="flex gap-2">
-                    {['csv', 'json'].map(f => (
+                <div className={styles.field}>
+                  <span className={styles.fieldLabel} id="exp-format-label">File Format</span>
+                  <div className={styles.choices} role="group" aria-labelledby="exp-format-label">
+                    {FORMAT_CHOICES.map(f => (
                       <button
-                        key={f}
+                        key={f.k}
                         type="button"
-                        onClick={() => setFormat(f)}
-                        className={`flex-1 py-2.5 rounded-xl text-sm font-semibold uppercase ${
-                          format === f ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                        }`}
+                        onClick={() => setFormat(f.k)}
+                        aria-pressed={format === f.k}
+                        className={`${styles.choice} flex-1`}
                       >
-                        {f}
+                        {f.l}
                       </button>
                     ))}
                   </div>
                 </div>
 
+                <p className={styles.summary} data-export-summary="">
+                  {activeExportMeta?.label || 'Export'} • {exportRangeLabel(dateFrom, dateTo)} • {format.toUpperCase()}
+                </p>
+
+                {modalError && (
+                  <p className="text-sm font-semibold text-[#FCA5A5]" role="alert">{modalError}</p>
+                )}
+
                 <button
                   type="button"
                   onClick={() => createExport(showOptions)}
-                  disabled={Boolean(creatingType)}
-                  className="w-full py-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white font-bold text-base flex items-center justify-center gap-2 disabled:opacity-50"
+                  disabled={busyCreating}
+                  className="w-full min-h-[56px] py-3.5 rounded-xl bg-[#0C55C0] text-white font-bold text-lg flex items-center justify-center gap-2 disabled:opacity-60"
                 >
-                  {creatingType ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
-                  Create Export
+                  {busyCreating ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
+                  {busyCreating ? 'Building Export...' : 'Export And Download'}
                 </button>
               </div>
             </div>

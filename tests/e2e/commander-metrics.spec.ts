@@ -288,7 +288,7 @@ test('Settings switch exposes its state and prevents a second write while saving
     }
     return route.fulfill({ json: { success: true, data: { security_gate_enabled: true } } });
   });
-  await page.goto('/commander/settings');
+  await page.goto('/commander/settings#security');
   const pin = page.getByPlaceholder('• • • •');
   await pin.fill('0000');
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();

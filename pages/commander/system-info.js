@@ -69,6 +69,8 @@ function normaliseInfo(json) {
   };
 }
 
+const HEALTH_LABELS = { api: 'API', database: 'Database', displays: 'Displays', print_queue: 'Print Queue' };
+
 function safeFormatDateTime(raw, options) {
   if (!raw) return 'Unavailable';
   const d = new Date(raw);
@@ -108,6 +110,7 @@ export default function SystemInfoPage() {
   const [loadError, setLoadError] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [copiedDiag, setCopiedDiag] = useState(false);
+  const [diagNotice, setDiagNotice] = useState('');
   const [reloadingFleet, setReloadingFleet] = useState(false);
   const [fleetNotice, setFleetNotice] = useState(null);
 
@@ -373,8 +376,10 @@ export default function SystemInfoPage() {
       setCopiedDiag(true);
       setTimeout(() => setCopiedDiag(false), 2500);
     } catch {
-      // Fallback download if clipboard denied
+      // Clipboard refused (permission, insecure frame): hand over the file and say so.
       handleDownloadDiagnostics();
+      setDiagNotice('Copy Was Blocked By This Browser, So The File Was Downloaded Instead.');
+      setTimeout(() => setDiagNotice(''), 6000);
     }
   }
 
@@ -466,6 +471,7 @@ export default function SystemInfoPage() {
               <button
                 type="button"
                 onClick={() => setAutoRefresh((v) => !v)}
+                aria-pressed={autoRefresh}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                   autoRefresh
                     ? 'bg-[#0C55C0] border-[#38BDF8] text-white'
@@ -490,8 +496,6 @@ export default function SystemInfoPage() {
           </PageBar>
 
           <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-            {staff?.role === 'owner' && <TestBatchReview key={'batch-' + staff.venue_id} staff={staff} />}
-            {staff && <DeviceActions key={staff.venue_id} venueName={venueName} />}
             {loading ? (
               <div className="py-16 text-center">
                 <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF] mx-auto" />
@@ -513,6 +517,7 @@ export default function SystemInfoPage() {
                     <p className="text-xs text-[#BDD0E2]">
                       Redacted JSON Snapshot Of Version, SHA, Health Checks, And Hardware Fleet
                     </p>
+                    {diagNotice && <p role="status" className="mt-1 text-xs font-semibold text-[#22D3EE]">{diagNotice}</p>}
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -762,7 +767,7 @@ export default function SystemInfoPage() {
                             <Shield className="w-5 h-5 text-[#BDD0E2]" />
                           )}
                           <div>
-                            <p className="font-medium text-white capitalize">{key.replace(/_/g, ' ')}</p>
+                            <p className="font-medium text-white capitalize">{HEALTH_LABELS[key] || key.replace(/_/g, ' ')}</p>
                             {check?.latency_ms > 0 && (
                               <p className="text-xs text-[#BDD0E2]">{check.latency_ms}ms Latency</p>
                             )}
@@ -998,26 +1003,22 @@ export default function SystemInfoPage() {
                       href="mailto:support@smarter.poker"
                       className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors"
                     >
-                      <span className="text-sm text-white">Support Center</span>
-                      <ExternalLink className="w-4 h-4 text-[#BDD0E2]" />
-                    </a>
-                    <a
-                      href="mailto:support@smarter.poker"
-                      className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors"
-                    >
                       <span className="text-sm text-white">Email Support</span>
                       <span className="text-xs text-[#BDD0E2]">support@smarter.poker</span>
                     </a>
                     <div className="p-4 flex items-center justify-between">
                       <span className="text-sm text-white">Staff User</span>
                       <span className="text-xs text-[#BDD0E2]">
-                        {staff?.display_name || staff?.name || 'Unknown'} ({staff?.role || 'Staff'})
+                        {staff?.display_name || staff?.name || 'Unknown'} (<span className="capitalize">{String(staff?.role || 'Staff').replace(/_/g, ' ')}</span>)
                       </span>
                     </div>
                   </div>
                 </section>
               </>
             )}
+            {/* Device and owner tools sit below the room's health, and still show when it cannot load. */}
+            {staff && <DeviceActions key={staff.venue_id} venueName={venueName} />}
+            {staff?.role === 'owner' && <TestBatchReview key={'batch-' + staff.venue_id} staff={staff} />}
           </main>
         </div>
       </>

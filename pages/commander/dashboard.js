@@ -212,7 +212,7 @@ export const CARDS = [
     image: 'reports',
     featuredHrefs: ['/commander/reports', '/commander/reports/daily-summary'],
     title: 'Reports & System',
-    subtitle: 'Analytics, Configuration, Data',
+    subtitle: 'Analytics, Settings, Data',
     seal: '/images/smarterdesign/headers/reports-seal.webp',
     features: [
       { label: 'Reports Hub', href: '/commander/reports', art: 'reports' },
@@ -234,7 +234,6 @@ export const CARDS = [
       { label: 'Exports', href: '/commander/exports', art: 'exports' },
       { label: 'Downloads', href: '/commander/downloads', art: 'downloads' },
       { label: 'Responsible Gaming', href: '/commander/responsible-gaming', art: 'responsible-gaming' },
-      { label: 'Marketplace', href: '/commander/marketplace', art: 'marketplace' },
       { label: 'Reputation', href: '/commander/reputation', art: 'reputation' },
     ] },
 ];

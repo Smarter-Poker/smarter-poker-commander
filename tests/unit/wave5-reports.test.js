@@ -182,7 +182,10 @@ describe('Systemic Auth, Multi-Tenant & Schema P0 Regression Checks (API Routes)
     const src = readCode('pages/api/reports/table-utilization.js');
     const sessionsBlock = src.match(/\.from\('commander_table_sessions'\)[\s\S]*?\.lte\([^)]+\)/);
     expect(sessionsBlock).toBeTruthy();
-    expect(sessionsBlock[0]).toContain(".gte('started_at'");
+    // 2026-12-11: the read is every session that OVERLAPS the window (started
+    // on or before its end, still open or ended on or after its start).
+    expect(sessionsBlock[0]).toContain(".lte('started_at'");
+    expect(src).toContain('ended_at.is.null,ended_at.gte.');
     expect(sessionsBlock[0]).not.toContain("'created_at'");
     expect(src).not.toContain('commander_tournament_entries');
     expect(src).toMatch(/\bzonedParts\s*\(/);

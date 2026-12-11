@@ -97,6 +97,10 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Table Utilization Report')) return;
 
+    if (range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd) || customStart > customEnd)) {
+      return res.status(400).json({ success: false, error: 'Enter A Valid Start And End Date' });
+    }
+
     const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
     const { start, end } = getDateRange(range, customStart, customEnd, timeZone);
     const windowStartMs = new Date(start).getTime();
@@ -114,8 +118,12 @@ export default async function handler(req, res) {
         .from('commander_table_sessions')
         .select('id, table_number, started_at, ended_at, status')
         .eq('venue_id', venueId)
-        .gte('started_at', start)
+        // Every session that OVERLAPS the window: one seated before the window
+        // opened and still playing inside it (an overnight seat on "Today") used
+        // to be left out, so its seat hours vanished. Its time is clamped to the
+        // window below; the heatmaps still count only starts inside the window.
         .lte('started_at', end)
+        .or(`ended_at.is.null,ended_at.gte.${start}`)
         .limit(5000),
       getSupabase()
         .from('commander_cash_transactions')
@@ -182,6 +190,10 @@ export default async function handler(req, res) {
       if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || eMs <= sMs) return null;
       return [sMs, eMs];
     };
+    const startedInWindow = (s) => {
+      const ms = s?.started_at ? new Date(s.started_at).getTime() : NaN;
+      return Number.isFinite(ms) && ms >= windowStartMs && ms <= windowEndMs;
+    };
 
     const tableStats = tables.map((table) => {
       const tSessions = allSessions.filter((s) => s.table_number === table.table_number);
@@ -195,7 +207,7 @@ export default async function handler(req, res) {
           intervals.push(iv);
           rawSeatMs += iv[1] - iv[0];
         }
-        if (s.started_at) {
+        if (startedInWindow(s)) {
           const parts = zonedParts(new Date(s.started_at), timeZone);
           if (parts && parts.hour >= 0 && parts.hour < 24) {
             hourBuckets[parts.hour]++;
@@ -209,7 +221,7 @@ export default async function handler(req, res) {
       const mergedTableMs = mergeTimeIntervals(intervals);
       const tableHours = round1(mergedTableMs / 3600000);
       const seatHours = round1(rawSeatMs / 3600000);
-      const sessionCount = tSessions.length;
+      const sessionCount = tSessions.filter(startedInWindow).length;
       const maxSeats = Math.max(1, Number(table.max_seats) || 9);
 
       const hoursPerDay = round1(tableHours / rangeDays);
@@ -272,7 +284,7 @@ export default async function handler(req, res) {
     const weeklyHeatmap = Array.from({ length: 7 }, () => new Array(24).fill(0));
 
     allSessions.forEach((s) => {
-      if (!s.started_at) return;
+      if (!startedInWindow(s)) return;
       const d = new Date(s.started_at);
       const parts = zonedParts(d, timeZone);
       const dateKey = businessDateKey(d, timeZone);
@@ -295,6 +307,7 @@ export default async function handler(req, res) {
           total_table_hours: totalTableHours,
           total_seat_hours: totalSeatHours,
           total_sessions: totalSessions,
+          sessions_truncated: (sessionsRes.data || []).length >= 5000,
           avg_uptime_percent: avgUptime,
           avg_seat_occupancy_percent: avgSeatOccupancy,
           revenue_per_table_hour: overallRevenuePerTableHour,

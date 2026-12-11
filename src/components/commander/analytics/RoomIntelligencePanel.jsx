@@ -75,7 +75,7 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
           <CommanderMetricCard
             className="p-3.5 text-xl"
             label="Waitlist Abandonment"
-            value={<>{intel.waitlist?.abandonment_rate_pct ?? 0}%</>}
+            value={(intel.waitlist?.total_resolved ?? 0) > 0 ? <>{intel.waitlist?.abandonment_rate_pct ?? 0}%</> : 'No Data'}
             labelFirst
             footer={<p className="text-xs text-[#BDD0E2] mt-1">{intel.waitlist?.seated_count ?? 0} Seated · {intel.waitlist?.abandoned_count ?? 0} Abandoned ({intel.waitlist?.conversion_rate_pct ?? 0}% Conv.)</p>}
           />
@@ -83,7 +83,7 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
           <CommanderMetricCard
             className="p-3.5 text-xl"
             label="Active Seat Utilization"
-            value={<>{intel.utilization?.active_seat_utilization_pct ?? 0}%</>}
+            value={(intel.utilization?.active_seat_capacity ?? 0) > 0 ? <>{intel.utilization?.active_seat_utilization_pct ?? 0}%</> : 'No Open Tables'}
             labelFirst
             footer={<p className="text-xs text-[#BDD0E2] mt-1">{intel.utilization?.occupied_seats ?? 0} / {intel.utilization?.active_seat_capacity ?? 0} Active Seats ({intel.utilization?.active_tables ?? 0} Tables)</p>}
           />
@@ -93,7 +93,7 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
             label="Table-Open Velocity"
             value={<>{intel.velocity?.tables_opened_per_day ?? 0}/Day</>}
             labelFirst
-            footer={<p className="text-xs text-[#BDD0E2] mt-1">Avg {intel.velocity?.avg_minutes_to_open ?? 0}m To Launch ({intel.velocity?.games_opened_in_period ?? 0} Games)</p>}
+            footer={<p className="text-xs text-[#BDD0E2] mt-1">{intel.velocity?.games_opened_in_period ?? 0} Games Opened In {intel.period_days ?? days} Days</p>}
           />
         </div>
       )}

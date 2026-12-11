@@ -73,6 +73,7 @@ export default function TaxCompliance() {
   const [payerEin, setPayerEin] = useState('');
   const [payerAddress, setPayerAddress] = useState('');
   const [showPayerConfig, setShowPayerConfig] = useState(false);
+  const [savingPayer, setSavingPayer] = useState(false);
 
   // Per-row actions
   const [expandedId, setExpandedId] = useState(null);
@@ -146,12 +147,14 @@ export default function TaxCompliance() {
 
     setLoading(true);
     try {
+      // The whole tax year is loaded once. All / Pending / Generated only
+      // narrows the list on screen, so the summary cards, the YTD table and the
+      // annual 1096 export keep describing the full year.
       const params = new URLSearchParams({
         venue_id: String(staff.venue_id),
         year: String(year),
+        limit: '5000',
       });
-      if (filter === 'pending') params.set('w2g_generated', 'false');
-      if (filter === 'generated') params.set('w2g_generated', 'true');
 
       const res = await commanderFetch(`/api/commander/tax/w2g?${params.toString()}`, { signal });
       const json = await readJson(res);
@@ -188,7 +191,7 @@ export default function TaxCompliance() {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [staffChecked, staff, year, filter]);
+  }, [staffChecked, staff, year]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -202,7 +205,7 @@ export default function TaxCompliance() {
 
   const printW2G = (w2g) => {
     const win = window.open('', '_blank', 'width=820,height=1000');
-    if (!win) return;
+    if (!win) return false;
     win.document.open();
     win.document.write(buildW2GPrintHtml(w2g));
     win.document.close();
@@ -210,6 +213,37 @@ export default function TaxCompliance() {
     setTimeout(() => {
       try { win.print(); } catch { /* ignore */ }
     }, 300);
+    return true;
+  };
+
+  const handleSavePayer = async () => {
+    if (!staff?.venue_id || savingPayer) return;
+    setSavingPayer(true);
+    try {
+      const res = await commanderFetch('/api/commander/tax/w2g', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save_payer',
+          venue_id: staff.venue_id,
+          payer_name: payerName.trim(),
+          payer_ein: payerEin.trim(),
+          payer_address: payerAddress.trim(),
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', msg: extractErrorMessage(json, 'Failed To Save Payer Details') });
+        return;
+      }
+      const saved = asObject(apiData(json).venue);
+      if (saved.payer_ein) saveLocalEin(saved.payer_ein);
+      setToast({ type: 'success', msg: 'Payer Details Saved' });
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Save Payer Details' });
+    } finally {
+      setSavingPayer(false);
+    }
   };
 
   const saveLocalEin = (val) => {
@@ -238,8 +272,12 @@ export default function TaxCompliance() {
         setToast({ type: 'error', msg: extractErrorMessage(json, `Failed To Generate W-2G (${res.status})`) });
         return;
       }
-      setToast({ type: 'success', msg: 'W-2G Generated Successfully' });
-      printW2G(apiData(json).w2g);
+      // The print window opens after the server answers; a browser that blocks
+      // it used to leave the operator with a success message and no form.
+      const opened = printW2G(apiData(json).w2g);
+      setToast(opened
+        ? { type: 'success', msg: 'W-2G Generated Successfully' }
+        : { type: 'error', msg: 'W-2G Generated. Allow Pop-Ups For This Site, Then Use Reprint W-2G.' });
       fetchEvents();
     } catch {
       setToast({ type: 'error', msg: 'Could Not Connect To Server' });
@@ -296,6 +334,11 @@ export default function TaxCompliance() {
       }
       setToast({ type: 'success', msg: 'Reportable Tax Event Recorded' });
       setShowAddModal(false);
+      // An event dated in another tax year is saved there; switch to that year
+      // so the new record is on screen instead of seeming to vanish.
+      const savedYear = yearOfKey(newEvent.event_date || today);
+      const switchingYear = Number.isFinite(savedYear) && savedYear !== year && yearOptions.includes(savedYear);
+      if (switchingYear) setYear(savedYear);
       setNewEvent({
         player_name: '',
         event_type: 'high_hand',
@@ -305,7 +348,9 @@ export default function TaxCompliance() {
         withholding_required: false,
         notes: '',
       });
-      fetchEvents();
+      // A year switch reloads through the year effect; a second read for the
+      // old year could land last and put the wrong year back on screen.
+      if (!switchingYear) fetchEvents();
     } catch {
       setToast({ type: 'error', msg: 'Failed To Record Tax Event' });
     } finally {
@@ -320,7 +365,7 @@ export default function TaxCompliance() {
       ? gross - wager
       : asNumber(evt.net_amount, 0);
     const wagerLabel = EVENT_TYPE_OPTIONS.find((o) => o.value === evt.event_type)?.label || 'Poker Tournament';
-    printW2G({
+    const opened = printW2G({
       box1_gross_winnings: net,
       box1_reportable_winnings: net,
       box2_date_won: evt.event_date,
@@ -334,17 +379,23 @@ export default function TaxCompliance() {
       winner_name: evt.player_name || 'Unknown Player',
       tax_year: yearOfKey(evt.event_date),
     });
+    if (!opened) setToast({ type: 'error', msg: 'Allow Pop-Ups For This Site To Print The W-2G' });
   };
 
   const filteredEvents = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return events;
-    return events.filter((e) =>
+    const byStatus = filter === 'pending'
+      ? events.filter((e) => !e.w2g_generated)
+      : filter === 'generated'
+        ? events.filter((e) => e.w2g_generated)
+        : events;
+    if (!q) return byStatus;
+    return byStatus.filter((e) =>
       String(e.player_name || '').toLowerCase().includes(q)
       || String(e.event_type || '').toLowerCase().includes(q)
       || String(e.notes || '').toLowerCase().includes(q)
     );
-  }, [events, search]);
+  }, [events, search, filter]);
 
   const filteredYtd = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -374,7 +425,7 @@ export default function TaxCompliance() {
         {
           title: 'Individual W-2G Events',
           headers: ['Date Won', 'Winner Name', 'Event Type', 'Gross Proceeds', 'Buy-In / Wager', 'Box 1 Net Reportable', 'Box 4 Federal Withheld', 'W-2G Status', 'Player Acknowledged', 'Notes'],
-          rows: filteredEvents.map((e) => [
+          rows: events.map((e) => [
             e.event_date,
             e.player_name,
             e.event_type,
@@ -390,7 +441,7 @@ export default function TaxCompliance() {
         {
           title: 'YTD Per-Player Summary',
           headers: ['Winner Name', 'Events', 'Total Gross', 'Total Buy-In', 'Total Net Reportable', 'Total Withheld', 'Generated', 'Pending'],
-          rows: filteredYtd.map((p) => [
+          rows: ytdPlayers.map((p) => [
             p.player_name,
             p.events_count,
             formatMoney(p.total_gross),
@@ -514,7 +565,8 @@ export default function TaxCompliance() {
         setAuditPackReceipt({
           checksum: headerChecksum,
           chainHead: headerChainHead,
-          chainValid: true,
+          chainValid: res.headers.get('x-audit-chain-valid') === 'true',
+          truncated: res.headers.get('x-audit-pack-truncated') === 'true',
           format: 'CSV',
           year: targetYear,
         });
@@ -546,7 +598,8 @@ export default function TaxCompliance() {
         setAuditPackReceipt({
           checksum: payload.pack_checksum_sha256 || '',
           chainHead: payload.chain_head_hash || 'GENESIS',
-          chainValid: payload.chain_valid !== false,
+          chainValid: payload.chain_valid === true,
+          truncated: Boolean(payload.summary?.audit_logs_truncated || payload.summary?.tax_events_truncated || payload.summary?.cash_transactions_truncated),
           auditCount: asNumber(payload.summary?.audit_log_count, 0),
           format: 'JSON',
           year: targetYear,
@@ -563,7 +616,7 @@ export default function TaxCompliance() {
   const handlePrintLedger = () => {
     openPrintReport({
       title: `Annual W-2G / 1096 Tax Ledger - ${year}`,
-      subtitle: `Payer EIN: ${payerEin || 'Not Set'}`,
+      subtitle: `Payer EIN: ${payerEin || 'Not Set'}${filter !== 'all' || search.trim() ? ` - Showing ${filteredEvents.length} Of ${events.length} Events (Filtered)` : ''}`,
       venueName: payerName || staff?.venue_name || '',
       orientation: 'landscape',
       summaryPairs: [
@@ -728,9 +781,20 @@ export default function TaxCompliance() {
                   <input value={payerAddress} onChange={(e) => setPayerAddress(e.target.value)} placeholder="Street, City, State ZIP" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
                 </label>
               </div>
-              <p className="text-xs text-[#93A9C0]">
-                Saved Automatically When Generating Any W-2G Form And Applied To All Reprints.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-[#93A9C0]">
+                  Printed On Every W-2G Form And Reprint, And Used In The 1096 Export.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleSavePayer}
+                  disabled={savingPayer}
+                  className="cmd-btn min-h-[40px] px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {savingPayer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                  Save Payer Details
+                </button>
+              </div>
             </div>
           )}
 
@@ -848,6 +912,11 @@ export default function TaxCompliance() {
                     <ShieldCheck className="w-3.5 h-3.5" />
                     {auditPackReceipt.chainValid ? 'Tamper-Evident Chain Verified' : 'Chain Verification Warning'}
                   </span>
+                  {auditPackReceipt.truncated && (
+                    <span className="text-[#FCA5A5] font-semibold">
+                      Incomplete: A Source Reached 5,000 Rows. Export A Shorter Window.
+                    </span>
+                  )}
                   <span className="text-[#BDD0E2]">
                     Format: <strong className="text-[#FFFFFF]">{auditPackReceipt.format}</strong>
                   </span>
@@ -918,8 +987,10 @@ export default function TaxCompliance() {
               </div>
             </div>
           ) : filteredEvents.length === 0 ? (
-            <div className="text-center py-16 text-[#BDD0E2] bg-[#0A1829] border border-[#445E77] rounded-xl text-sm">
-              No Taxable Events For {year}
+            <div className="cmd-panel text-center py-16 text-[#BDD0E2] text-sm">
+              {events.length === 0
+                ? `No Taxable Events For ${year}`
+                : 'No Taxable Events Match This Filter Or Search'}
             </div>
           ) : (
             <div className="space-y-2.5">

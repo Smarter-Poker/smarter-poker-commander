@@ -96,7 +96,11 @@ export default function TableUtilization() {
       setLoadError('Missing Venue Context. Please Sign In Again.');
       return;
     }
-    if (range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd))) {
+    if (range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd) || customStart > customEnd)) {
+      // Stale figures under a new range label are worse than a plain message.
+      setData(null);
+      setLoading(false);
+      setLoadError('Enter A Valid Start And End Date');
       return;
     }
 
@@ -341,6 +345,12 @@ export default function TableUtilization() {
               ))}
             </div>
 
+            {summary.sessions_truncated === true && (
+              <p role="status" className="cmd-panel px-4 py-3 text-xs text-[#BDD0E2]">
+                This Range Holds More Than 5,000 Seat Sessions. Figures Cover The First 5,000. Choose A Shorter Range For Exact Totals.
+              </p>
+            )}
+
             {/* 7x24 Venue-Timezone Heatmap */}
             <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -385,7 +395,11 @@ export default function TableUtilization() {
                   </div>
                 </div>
               ) : (
-                <p className="text-xs text-[#93A9C0] text-center py-6">No Sessions Recorded In This Date Window</p>
+                <p className="text-xs text-[#93A9C0] text-center py-6">
+                  {asNumber(summary.total_table_hours) > 0
+                    ? 'Tables Were Open, But No Timed Seat Sessions Started In This Date Window. Seat Hours And This Heatmap Count Timed Seats Only.'
+                    : 'No Sessions Recorded In This Date Window'}
+                </p>
               )}
             </div>
 
@@ -394,7 +408,7 @@ export default function TableUtilization() {
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
                 <h2 className="text-sm font-bold text-white mb-3">24-Hour Session Starts (All Days Combined)</h2>
                 <div className="overflow-x-auto">
-                  <div className="min-w-[680px] grid grid-cols-12 sm:grid-cols-24 gap-1" style={{ gridTemplateColumns: 'repeat(24, minmax(0, 1fr))' }}>
+                  <div className="min-w-[680px] grid gap-1" style={{ gridTemplateColumns: 'repeat(24, minmax(0, 1fr))' }}>
                     {hourlyHeatmap.map((count, hour) => {
                       const v = asNumber(count);
                       const intensity = v / maxHourHeat;

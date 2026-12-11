@@ -71,6 +71,9 @@ function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, venue, pe
   lines.push(`# Audit Chain Integrity Verified: ${chainValid ? 'TRUE' : 'FALSE'}`);
   lines.push(`# Venue: ${String(venue?.name || 'Venue').replace(/[\r\n]+/g, ' ')}`);
   lines.push(`# Reporting Window: ${period.start_date} To ${period.end_date} (${period.timezone})`);
+  if (summary.audit_logs_truncated || summary.tax_events_truncated || summary.cash_transactions_truncated) {
+    lines.push('# INCOMPLETE: At Least One Source Reached The 5000-Row Limit. Export A Shorter Window For A Complete Pack.');
+  }
   lines.push('');
 
   lines.push('Regulatory Summary');
@@ -295,6 +298,11 @@ export default async function handler(req, res) {
       cash_transaction_count: safeCashTxns.length,
       cash_total_volume_usd: cashVolume,
       voided_transaction_count: voidedCashCount,
+      // Each source is read to a 5,000-row ceiling. A pack that hit it does not
+      // hold the whole window and says so, instead of passing as complete.
+      audit_logs_truncated: safeAuditLogs.length >= 5000,
+      tax_events_truncated: safeTaxEvents.length >= 5000,
+      cash_transactions_truncated: safeCashTxns.length >= 5000,
     };
 
     const venueInfo = {
@@ -333,6 +341,8 @@ export default async function handler(req, res) {
 
     res.setHeader('X-Audit-Pack-SHA256', packChecksum);
     res.setHeader('X-Audit-Chain-Head', chainResult.head_hash);
+    res.setHeader('X-Audit-Chain-Valid', verification.valid ? 'true' : 'false');
+    res.setHeader('X-Audit-Pack-Truncated', (summary.audit_logs_truncated || summary.tax_events_truncated || summary.cash_transactions_truncated) ? 'true' : 'false');
 
     if (format === 'csv') {
       const csv = buildRegulatoryCsv({

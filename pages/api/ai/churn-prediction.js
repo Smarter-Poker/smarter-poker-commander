@@ -30,7 +30,31 @@ function getSupabase() {
 }
 
 /**
- * Pure risk scoring engine for a single player's 90-day sessions.
+ * How far back a player's history is read. It was 90 days until 2026-12-11,
+ * which hid exactly the players this screen exists for: a regular whose last
+ * visit was four months ago had no session inside the window, so the room
+ * read "No Player Data To Analyze" while its roster showed members with 190
+ * visits. The frequency comparison below still uses the last 90 days only.
+ */
+export const CHURN_HISTORY_DAYS = 365;
+const SESSION_PAGE = 1000;
+const SESSION_CAP = 20000;
+
+/** Reads every row of a newest-first query in pages; one request is capped by the API's row limit. */
+async function readAllRows(build) {
+  const rows = [];
+  for (let from = 0; from < SESSION_CAP; from += SESSION_PAGE) {
+    const { data, error } = await build().range(from, from + SESSION_PAGE - 1);
+    if (error) return { data: null, error };
+    const page = Array.isArray(data) ? data : [];
+    rows.push(...page);
+    if (page.length < SESSION_PAGE) break;
+  }
+  return { data: rows, error: null };
+}
+
+/**
+ * Pure risk scoring engine for a single player's session history.
  * Does NOT mutate `playerSessions` in place and always evaluates Factor 4
  * against the MOST RECENT (last) session, never the oldest session.
  */
@@ -40,6 +64,7 @@ export function computePlayerChurnRisk(playerSessions, now = new Date()) {
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
   const thirtyDaysAgoMs = nowMs - 30 * 86400000;
   const sixtyDaysAgoMs = nowMs - 60 * 86400000;
+  const ninetyDaysAgoMs = nowMs - 90 * 86400000;
 
   // Non-mutating ascending chronological copy: oldest -> newest
   const sortedSessions = [...playerSessions]
@@ -52,11 +77,15 @@ export function computePlayerChurnRisk(playerSessions, now = new Date()) {
   let last30 = 0;
   let prev30 = 0;
   let prev60 = 0;
+  let older = 0;
   for (const s of sortedSessions) {
     const ts = new Date(s.check_in_at).getTime();
     if (ts >= thirtyDaysAgoMs) last30++;
     else if (ts >= sixtyDaysAgoMs) prev30++;
-    else prev60++;
+    else if (ts >= ninetyDaysAgoMs) prev60++;
+    // Older history sets the player's normal gap; it is not part of the
+    // 30-day frequency comparison, or a steady regular reads as declining.
+    else older++;
   }
 
   // Most recent (LAST) visit is the final element of ascending sortedSessions
@@ -101,10 +130,14 @@ export function computePlayerChurnRisk(playerSessions, now = new Date()) {
   } else if (prevAvg > 0 && last30 < prevAvg * 0.75) {
     riskScore += 15;
     factors.push('Visit Frequency Declining');
+  } else if (last30 + prev30 + prev60 === 0 && older > 0) {
+    // Nothing at all in 90 days is the full drop, not "no comparison".
+    riskScore += 30;
+    factors.push('No Visits In 90 Days');
   }
 
   // Factor 3: Zero visits in last 30 days (0-20 points)
-  if (last30 === 0 && (prev30 > 0 || prev60 > 0)) {
+  if (last30 === 0 && (prev30 > 0 || prev60 > 0 || older > 0)) {
     riskScore += 20;
     factors.push('No Visits In 30 Days');
   }
@@ -129,7 +162,9 @@ export function computePlayerChurnRisk(playerSessions, now = new Date()) {
     avg_gap_days: Math.round(avgGapDays),
     visits_last_30: last30,
     visits_prev_30: prev30,
-    total_sessions_90d: totalSessions,
+    total_sessions_90d: last30 + prev30 + prev60,
+    total_sessions: totalSessions,
+    history_days: CHURN_HISTORY_DAYS,
     avg_session_minutes: Math.round(avgDuration),
     last_session_minutes: Math.round(lastDuration),
     last_visit_at: latestSession.check_in_at,
@@ -167,25 +202,24 @@ export default async function handler(req, res) {
       const sb = getSupabase();
       const now = new Date();
       const ninetyDaysAgo = new Date(now.getTime() - 90 * 86400000).toISOString();
+      const historyStart = new Date(now.getTime() - CHURN_HISTORY_DAYS * 86400000).toISOString();
 
       // Fetch BOTH app player sessions AND card-scanned club member table sessions
       const [playerSessionsRes, tableSessionsRes, membersRes, outreachRes] = await Promise.all([
-        sb.from('commander_player_sessions')
+        readAllRows(() => sb.from('commander_player_sessions')
           .select('player_id, check_in_at, total_time_minutes, total_buyin')
           .eq('venue_id', venue_id)
-          .gte('check_in_at', ninetyDaysAgo)
-          .order('check_in_at', { ascending: false })
-          .limit(5000),
-        sb.from('commander_table_sessions')
+          .gte('check_in_at', historyStart)
+          .order('check_in_at', { ascending: false })),
+        readAllRows(() => sb.from('commander_table_sessions')
           .select('member_id, player_name, started_at, ended_at, time_allocated_minutes, time_added_minutes')
           .eq('venue_id', venue_id)
-          .gte('started_at', ninetyDaysAgo)
-          .order('started_at', { ascending: false })
-          .limit(5000),
-        sb.from('commander_members')
+          .gte('started_at', historyStart)
+          .order('started_at', { ascending: false })),
+        readAllRows(() => sb.from('commander_members')
           .select('id, first_name, last_name, phone, email, membership_tier')
           .eq('venue_id', venue_id)
-          .limit(5000),
+          .order('id', { ascending: true })),
         sb.from('commander_activity_log')
           .select('member_id, event_type, created_at, metadata')
           .eq('venue_id', venue_id)
@@ -361,6 +395,7 @@ export default async function handler(req, res) {
         data: {
           predictions: predictions.slice(0, parsedLimit),
           summary,
+          history_days: CHURN_HISTORY_DAYS,
           generated_at: now.toISOString(),
         },
       });

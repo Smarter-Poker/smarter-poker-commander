@@ -24,6 +24,107 @@ function getSupabase() {
   return _supabase;
 }
 
+/**
+ * Room events the log itself never receives: table opens and closes (the game
+ * rows), member check-ins (last_visit, newest first) and staff clock punches.
+ * Until 2026-12-11 the feed page asked the member list for its 25 most
+ * frequent visitors and printed each as a check-in, so a room with three
+ * tables open showed 25 "Checked In" rows from months ago and nothing under
+ * Tables or Staff. Each source fails on its own: a missing one sets `partial`
+ * and never fails the log read.
+ */
+export async function loadRoomEvents(sb, venueId) {
+  let partial = false;
+  const settle = async (label, run) => {
+    try {
+      const { data, error } = await run();
+      if (error) throw error;
+      return Array.isArray(data) ? data : [];
+    } catch (err) {
+      partial = true;
+      console.warn(`[activity] room source ${label} unavailable:`, err?.message || err);
+      return [];
+    }
+  };
+
+  const [games, members, punches] = await Promise.all([
+    settle('games', () => sb.from('commander_games')
+      .select('id, table_id, game_type, stakes, status, started_at, closed_at')
+      .eq('venue_id', venueId)
+      .order('started_at', { ascending: false })
+      .limit(40)),
+    settle('members', () => sb.from('commander_members')
+      .select('id, first_name, last_name, membership_tier, last_visit')
+      .eq('venue_id', venueId)
+      .not('last_visit', 'is', null)
+      .order('last_visit', { ascending: false })
+      .limit(25)),
+    settle('time_clock', () => sb.from('commander_time_clock')
+      .select('id, staff_id, clock_in, clock_out')
+      .eq('venue_id', venueId)
+      .order('clock_in', { ascending: false })
+      .limit(20)),
+  ]);
+
+  const tableIds = [...new Set(games.map(g => g.table_id).filter(Boolean))];
+  const staffIds = [...new Set(punches.map(p => p.staff_id).filter(Boolean))];
+  const [tables, staffRows] = await Promise.all([
+    tableIds.length
+      ? settle('tables', () => sb.from('commander_tables').select('id, table_number, table_name').in('id', tableIds))
+      : [],
+    staffIds.length
+      ? settle('staff', () => sb.from('commander_staff').select('id, display_name').in('id', staffIds))
+      : [],
+  ]);
+  const tableById = new Map(tables.map(t => [String(t.id), t]));
+  const staffById = new Map(staffRows.map(s => [String(s.id), s]));
+
+  const events = [];
+  for (const g of games) {
+    const table = g.table_id ? tableById.get(String(g.table_id)) : null;
+    const tableNumber = table?.table_number ?? null;
+    const where = tableNumber !== null ? `Table ${tableNumber}` : (table?.table_name || 'Table');
+    const game = [String(g.game_type || '').toUpperCase(), g.stakes].filter(Boolean).join(' ');
+    if (g.started_at) {
+      events.push({
+        id: `game-open-${g.id}`, event_type: 'table_opened', message: `${where} Opened`,
+        detail: game, table_number: tableNumber, created_at: g.started_at, actor_name: null,
+      });
+    }
+    if (g.closed_at) {
+      events.push({
+        id: `game-close-${g.id}`, event_type: 'table_closed', message: `${where} Closed`,
+        detail: game, table_number: tableNumber, created_at: g.closed_at, actor_name: null,
+      });
+    }
+  }
+  for (const m of members) {
+    const name = [m.first_name, m.last_name].filter(Boolean).join(' ').trim() || 'Member';
+    events.push({
+      id: `visit-${m.id}`, event_type: 'check_in', message: `${name} Checked In`,
+      detail: m.membership_tier ? `${m.membership_tier} Member` : '',
+      table_number: null, created_at: m.last_visit, actor_name: null,
+    });
+  }
+  for (const p of punches) {
+    const name = staffById.get(String(p.staff_id))?.display_name || 'Staff Member';
+    if (p.clock_in) {
+      events.push({
+        id: `clock-in-${p.id}`, event_type: 'clock_in', message: `${name} Clocked In`,
+        detail: '', table_number: null, created_at: p.clock_in, actor_name: null,
+      });
+    }
+    if (p.clock_out) {
+      events.push({
+        id: `clock-out-${p.id}`, event_type: 'clock_out', message: `${name} Clocked Out`,
+        detail: '', table_number: null, created_at: p.clock_out, actor_name: null,
+      });
+    }
+  }
+  events.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  return { events: events.slice(0, 120), partial };
+}
+
 // Auth: STAFF (PIN terminal staff, linked staff, or owner session)
 export default async function handler(req, res) {
   try {
@@ -43,7 +144,7 @@ export default async function handler(req, res) {
         // Reading the room's activity log is for owner and manager; any staff
         // session may still write to it.
         if (denyUnlessRole(res, staff, MANAGER_ROLES, 'The Activity Log')) return;
-        const { venue_id, event_type, table_number, search, limit: lim } = req.query;
+        const { venue_id, event_type, table_number, search, limit: lim, include_room } = req.query;
         if (venue_id && denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
 
         const parsedLimit = Math.min(Math.max(parseInt(lim, 10) || 100, 1), 500);
@@ -77,6 +178,17 @@ export default async function handler(req, res) {
         if (error) throw error;
 
         const events = Array.isArray(data) ? data : [];
+
+        if (String(include_room || '') === '1') {
+          const room = await loadRoomEvents(getSupabase(), staff.venue_id);
+          return res.status(200).json({
+            success: true,
+            data: events,
+            events,
+            room_events: room.events,
+            room_events_partial: room.partial,
+          });
+        }
 
         return res.status(200).json({
           success: true,

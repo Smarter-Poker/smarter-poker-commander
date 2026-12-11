@@ -3,6 +3,7 @@
  * Lazy-loaded inside /commander/analytics via next/dynamic({ ssr: false }).
  */
 import { useState, useEffect, useCallback } from 'react';
+import CommanderMetricCard from '../shared/CommanderMetricCard';
 import {
   Building2, RefreshCw, Loader2,
 } from 'lucide-react';
@@ -46,6 +47,16 @@ export default function MultiVenueRollupPanel() {
     ctr_flags: 0,
   };
   const venues = Array.isArray(rollup?.venues) ? rollup.venues : [];
+  const unavailable = Array.isArray(rollup?.unavailable) ? rollup.unavailable : [];
+  const truncated = Array.isArray(rollup?.truncated) ? rollup.truncated : [];
+  const missing = (source) => unavailable.includes(source);
+  const shown = (source, value) => (missing(source) ? 'Unavailable' : value);
+  // A compliance count needs both the cashier and the tax read.
+  const flagsMissing = missing('cash') || missing('tax');
+  const notice = [
+    unavailable.length > 0 ? 'Some Figures Could Not Be Read And Are Marked Unavailable.' : '',
+    truncated.length > 0 ? 'Some Totals Reached The Row Limit And May Be Understated.' : '',
+  ].filter(Boolean).join(' ');
 
   return (
     <section className="cmd-panel p-5 space-y-4">
@@ -78,42 +89,26 @@ export default function MultiVenueRollupPanel() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
-          <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
-            Open Tables
-          </div>
-          <p className="text-xl font-bold text-white mt-1">{totals.open_tables}</p>
-        </div>
-        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
-          <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
-            Active Waitlist
-          </div>
-          <p className="text-xl font-bold text-white mt-1">{totals.active_waitlist}</p>
-        </div>
-        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
-          <div className="text-xs text-[#9FB3C8]">Shift Dealer Downs</div>
-          <p className="text-xl font-bold text-white mt-1">{totals.shift_dealer_downs}</p>
-        </div>
-        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
-          <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
-            24h Payouts
-          </div>
-          <p className="text-xl font-bold text-white mt-1">
-            ${Math.round(totals.recent_payouts_total || 0).toLocaleString()}
-          </p>
-        </div>
-        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
-          <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
-            W-2G / CTR Flags
-          </div>
-          <p className="text-xl font-bold text-white mt-1">
-            {(totals.w2g_pending_flags || 0) + (totals.ctr_flags || 0)}
-          </p>
-        </div>
-      </div>
+      {rollup && notice && (
+        <p role="status" className="rounded-xl px-3.5 py-2.5 bg-[#0A1829] border border-[#22D3EE]/40 text-xs text-[#BDD0E2]">{notice}</p>
+      )}
 
-      {venues.length > 0 && (
+      {rollup && (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <CommanderMetricCard className="p-3 text-xl" labelFirst label="Open Tables" value={shown('tables', totals.open_tables)} />
+          <CommanderMetricCard className="p-3 text-xl" labelFirst label="Active Waitlist" value={shown('waitlist', totals.active_waitlist)} />
+          <CommanderMetricCard className="p-3 text-xl" labelFirst label="Shift Dealer Downs" value={shown('dealer_downs', totals.shift_dealer_downs)} />
+          <CommanderMetricCard className="p-3 text-xl" labelFirst label="24h Payouts" value={shown('cash', `$${Math.round(totals.recent_payouts_total || 0).toLocaleString()}`)} />
+          <CommanderMetricCard
+            className="p-3 text-xl"
+            labelFirst
+            label="W-2G / CTR Flags"
+            value={flagsMissing ? 'Unavailable' : (totals.w2g_pending_flags || 0) + (totals.ctr_flags || 0)}
+          />
+        </div>
+      )}
+
+      {rollup && venues.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -139,19 +134,21 @@ export default function MultiVenueRollupPanel() {
                         </span>
                       ) : null}
                     </td>
-                    <td className="py-2.5 px-3">{v.open_tables} / {v.total_tables}</td>
-                    <td className="py-2.5 px-3">{v.active_waitlist}</td>
-                    <td className="py-2.5 px-3">{v.shift_dealer_downs}</td>
-                    <td className="py-2.5 px-3">${Math.round(v.recent_payouts_total || 0).toLocaleString()}</td>
+                    <td className="py-2.5 px-3">{shown('tables', `${v.open_tables} / ${v.total_tables}`)}</td>
+                    <td className="py-2.5 px-3">{shown('waitlist', v.active_waitlist)}</td>
+                    <td className="py-2.5 px-3">{shown('dealer_downs', v.shift_dealer_downs)}</td>
+                    <td className="py-2.5 px-3">{shown('cash', `$${Math.round(v.recent_payouts_total || 0).toLocaleString()}`)}</td>
                     <td className="py-2.5 pl-3">
                       <span
                         className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                           flags > 0
                             ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
-                            : 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
+                            : flagsMissing
+                              ? 'bg-[#132A42] text-[#BDD0E2] border border-[#445E77]'
+                              : 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
                         }`}
                       >
-                        {flags > 0 ? `${flags} Pending` : 'Clear'}
+                        {flags > 0 ? `${flags} Pending` : flagsMissing ? 'Unavailable' : 'Clear'}
                       </span>
                     </td>
                   </tr>

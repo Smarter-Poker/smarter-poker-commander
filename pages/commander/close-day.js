@@ -9,7 +9,7 @@
  * 4. Confirmed daily lock, printable Z-Report, and 14-day close history
  */
 import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 
 const CloseDayTokePoolCard = dynamic(
@@ -57,6 +57,9 @@ const CageVaultMarkersDrawer = dynamic(
   () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
   { ssr: false }
 );
+
+const TOURNAMENT_STATE = { registration: 'Registration', running: 'Running', paused: 'Paused', final_table: 'Final Table' };
+const CLOSE_STEP_NAMES = ['Readiness', 'Z-Report', 'Sign-Off', 'Closed'];
 
 const CLOSE_DAY_STEPS = [
   {
@@ -121,6 +124,10 @@ export default function CloseDay() {
   const [venueId, setVenueId] = useState(null);
   const [step, setStep] = useState(1); // 1: checklist, 2: Z-report, 3: PIN sign-off, 4: done
   const [loading, setLoading] = useState(true);
+  // Only the first read blanks the page. A later read (Refresh, a change on
+  // another device) keeps the step, the drawer and the PIN pad on screen.
+  const [refreshing, setRefreshing] = useState(false);
+  const hasLoadedOnce = useRef(false);
   const [loadError, setLoadError] = useState('');
 
   // Room readiness state
@@ -207,7 +214,8 @@ export default function CloseDay() {
 
   const fetchStatus = useCallback(async (signal) => {
     if (!venueId) return;
-    setLoading(true);
+    if (hasLoadedOnce.current) setRefreshing(true);
+    else setLoading(true);
     try {
       const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
       const [tablesRes, waitlistRes, sessionsRes, reportRes, closeSummaryRes] = await Promise.all([
@@ -318,7 +326,9 @@ export default function CloseDay() {
       console.warn('[CloseDay] Fetch error:', err);
       setLoadError('Could Not Load Close Day Status');
     } finally {
+      if (!(signal instanceof AbortSignal && signal.aborted)) hasLoadedOnce.current = true;
       setLoading(false);
+      setRefreshing(false);
     }
   }, [venueId]);
 
@@ -753,6 +763,16 @@ export default function CloseDay() {
     blindMode, blindManagerCoSign, fetchStatus
   ]);
 
+  // A table opened, a player checked in or a name joined the list after the
+  // checklist passed: sign-off returns to the checklist instead of closing over it.
+  useEffect(() => {
+    if ((step === 2 || step === 3) && !loading && !loadError && !allClear) {
+      setStep(1);
+      setPin('');
+      setToast({ type: 'error', text: 'Room Activity Changed. Recheck Readiness Before Closing.' });
+    }
+  }, [step, loading, loadError, allClear]);
+
   // Physical keyboard support for Step 3 PIN Entry
   useEffect(() => {
     if (step !== 3) return undefined;
@@ -1011,16 +1031,28 @@ export default function CloseDay() {
               <Vault className="w-3.5 h-3.5" aria-hidden="true" /> Vault &amp; Markers
             </button>
             <button
+              type="button"
               onClick={() => fetchStatus()}
+              disabled={refreshing}
               aria-label="Refresh Room Status"
               className="p-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] hover:text-white"
             >
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
-            <div className="flex gap-1.5" aria-label={`Step ${step} Of 4`}>
-              {[1, 2, 3, 4].map((s) => (
-                <div key={s} className={`w-2.5 h-2.5 rounded-full ${s <= step ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`} />
-              ))}
+            {/* The progress marker used to be four bare dots, three of them the
+                colour of the bar: it read as one stray blue dot. */}
+            <div className="flex items-center gap-2" role="group" aria-label={`Step ${step} Of 4: ${CLOSE_STEP_NAMES[step - 1]}`} data-close-day-progress>
+              <span className="text-xs font-semibold text-[#F2F7FF] whitespace-nowrap">
+                Step {step} Of 4<span className="hidden sm:inline text-[#BDD0E2]"> · {CLOSE_STEP_NAMES[step - 1]}</span>
+              </span>
+              <span className="flex gap-1" aria-hidden="true">
+                {[1, 2, 3, 4].map((n) => (
+                  <span
+                    key={n}
+                    className={`h-2 w-5 rounded-full border ${n <= step ? 'bg-[#1981EC] border-[#86DAFF]' : 'bg-[#040D18] border-[#5A7590]'}`}
+                  />
+                ))}
+              </span>
             </div>
           </div>
         </PageBar>
@@ -1136,8 +1168,8 @@ export default function CloseDay() {
                   icon={Trophy}
                   label="Active Tournaments"
                   detail={activeTournaments.length === 0
-                    ? 'No Running Tournaments'
-                    : `${activeTournaments.length} Running: ${activeTournaments.slice(0, 3).map((t) => t.name).join(', ')}`}
+                    ? 'No Open Or Running Tournaments'
+                    : `${activeTournaments.length} Not Finished: ${activeTournaments.slice(0, 3).map((t) => `${t.name} (${TOURNAMENT_STATE[t.status] || 'Open'})`).join(', ')}`}
                   ok={activeTournaments.length === 0}
                   actionLabel={activeTournaments.length > 0 ? 'Manage' : null}
                   onAction={() => router.push('/commander/tournament-controls')}

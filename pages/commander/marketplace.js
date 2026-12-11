@@ -1123,6 +1123,7 @@ export default function MarketplacePage() {
           summary="Book Verified Freelance Dealers, Rent Poker Equipment, Track Venue Orders, And List Spare Room Gear."
           steps={HELP_STEPS}
           status={`${dealers.length} Dealers | ${equipment.length} Listings | ${activeRequestsCount} Active Requests`}
+          className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <button
             type="button"
@@ -1320,11 +1321,13 @@ export default function MarketplacePage() {
             ) : filteredDealers.length === 0 ? (
               <div className="cmd-panel p-8 text-center border border-[#2A4560]">
                 <Users className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
-                <p className="text-[#BDD0E2] font-semibold">No Dealers Found</p>
+                <p className="text-[#BDD0E2] font-semibold">
+                  {searchTerm || gameFilter !== 'all' || verifiedOnly ? 'No Dealers Match' : 'No Freelance Dealers Listed Yet'}
+                </p>
                 <p className="text-sm text-[#93A9C0] mt-1">
                   {searchTerm || gameFilter !== 'all' || verifiedOnly
                     ? 'Try Clearing Your Search Or Filter Chips.'
-                    : 'No Active Freelance Dealers Are Listed Right Now.'}
+                    : 'Dealer Listings Are Not Open Yet, So There Is Nobody To Book. Equipment Listings Work Today.'}
                 </p>
               </div>
             ) : (
@@ -1350,11 +1353,13 @@ export default function MarketplacePage() {
             ) : filteredEquipment.length === 0 ? (
               <div className="cmd-panel p-8 text-center border border-[#2A4560]">
                 <Package className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
-                <p className="text-[#BDD0E2] font-semibold">No Equipment Found</p>
+                <p className="text-[#BDD0E2] font-semibold">
+                  {searchTerm || categoryFilter !== 'all' || maxDailyRate ? 'No Equipment Matches' : 'No Equipment Listed Yet'}
+                </p>
                 <p className="text-sm text-[#93A9C0] mt-1">
                   {searchTerm || categoryFilter !== 'all' || maxDailyRate
                     ? 'Try Clearing Your Search Or Category Filters.'
-                    : 'List Your Room Spare Equipment Using The Button Above.'}
+                    : 'No Room Has Listed Gear Yet. Use List Equipment Above To Offer Your Spare Tables, Chips, Or Cards To Other Rooms.'}
                 </p>
               </div>
             ) : (

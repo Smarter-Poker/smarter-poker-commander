@@ -284,6 +284,18 @@ export default async function handler(req, res) {
     if (cashRes.error) console.warn('[analytics/multi-venue-rollup] Cash tx warning:', cashRes.error.message);
     if (taxRes.error) console.warn('[analytics/multi-venue-rollup] Tax events warning:', taxRes.error.message);
 
+    // A source that failed, or came back at its row cap, is named. Until
+    // 2026-12-11 a failed tax or cashier read was logged and then counted as
+    // zero rows, so the panel printed "Clear" for compliance it never read.
+    const sources = [
+      ['tables', tablesRes, 500], ['waitlist', waitlistRes, 500], ['dealer_downs', rotationsRes, 500],
+      ['cash', cashRes, 500], ['tax', taxRes, 200],
+    ];
+    const unavailable = sources.filter(([, r]) => r.error).map(([name]) => name);
+    const truncated = sources
+      .filter(([, r, cap]) => !r.error && Array.isArray(r.data) && r.data.length >= cap)
+      .map(([name]) => name);
+
     const rollup = aggregateMultiVenueRollup({
       venues: venuesRes.data || [],
       tables: tablesRes.data || [],
@@ -299,6 +311,8 @@ export default async function handler(req, res) {
       data: {
         generated_at: new Date().toISOString(),
         ...rollup,
+        unavailable,
+        truncated,
       },
     });
   } catch (err) {
