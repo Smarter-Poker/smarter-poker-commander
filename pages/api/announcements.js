@@ -79,18 +79,26 @@ export default async function handler(req, res) {
       const venueId = staff.venue_id;
 
       try {
-        const { data, error } = await getSupabase()
+        const now = new Date();
+        const includeScheduled = req.query.include_scheduled === '1';
+        const includeExpired = req.query.include_expired === '1';
+        let listQuery = getSupabase()
           .from('commander_club_announcements')
           .select('*')
-          .eq('venue_id', venueId)
+          .eq('venue_id', venueId);
+        // Expired rows are left out by the database, not after the 100-row
+        // cut: every Splash Pot flash and short alert leaves an expired row,
+        // and once 100 of them were newer than a standing announcement it
+        // fell out of the page and off the TVs.
+        if (!includeExpired) {
+          listQuery = listQuery.or(`expires_at.is.null,expires_at.gt.${now.toISOString()}`);
+        }
+        const { data, error } = await listQuery
           .order('created_at', { ascending: false })
           .limit(100);
         if (error) throw error;
 
         // Filter expired and not-yet-started
-        const now = new Date();
-        const includeScheduled = req.query.include_scheduled === '1';
-        const includeExpired = req.query.include_expired === '1';
         const filtered = (data || []).filter(a => {
           if (!includeExpired && a.expires_at && new Date(a.expires_at) < now) return false;
           if (!includeScheduled && a.starts_at && new Date(a.starts_at) > now) return false;

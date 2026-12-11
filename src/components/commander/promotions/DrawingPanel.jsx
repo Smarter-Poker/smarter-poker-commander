@@ -9,6 +9,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Ticket, Shuffle, Trash2, Loader2, Plus, Clock, DollarSign } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { useConfirmAction } from '../shared/ConfirmModal';
 
 function errText(json, fallback) {
   const e = json?.error;
@@ -33,6 +34,16 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
   const [walkInName, setWalkInName] = useState('');
   const [tickets, setTickets] = useState('1');
   const [awards, setAwards] = useState([]);
+  const [rulesDraft, setRulesDraft] = useState({ hours: '1', excludeWinners: true });
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+
+  // The rules form follows what the server last returned for this drawing.
+  const serverHours = state?.hours_per_ticket;
+  const serverExclude = state?.exclude_previous_winners;
+  useEffect(() => {
+    if (serverHours === undefined) return;
+    setRulesDraft({ hours: String(serverHours), excludeWinners: serverExclude !== false });
+  }, [serverHours, serverExclude]);
 
   useEffect(() => {
     if (!selectedId && drawings.length > 0) setSelectedId(drawings[0].id);
@@ -96,7 +107,32 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
     }
   };
 
-  const payAward = async (awardId) => {
+  const drawWinner = async () => {
+    const ok = await requestConfirm({
+      title: 'Draw A Winner',
+      message: `Draw One Winner From ${state?.total_tickets || 0} ${state?.total_tickets === 1 ? 'Ticket' : 'Tickets'} Now? The Draw Is Recorded And Cannot Be Undone.`,
+      confirmLabel: 'Draw Winner',
+    });
+    if (!ok) return;
+    await act('draw', {}, 'draw');
+  };
+
+  const saveRules = async () => {
+    const hours = Number(rulesDraft.hours);
+    if (!Number.isFinite(hours) || hours <= 0 || hours > 24) {
+      setMsg({ ok: false, text: 'Hours Per Ticket Must Be More Than 0 And At Most 24' });
+      return;
+    }
+    await act('set_rules', { hours_per_ticket: hours, exclude_previous_winners: rulesDraft.excludeWinners }, 'rules');
+  };
+
+  const payAward = async (awardId, winnerName, prizeValue) => {
+    const ok = await requestConfirm({
+      title: 'Pay Winner',
+      message: `Pay ${money(prizeValue)} To ${winnerName || 'The Winner'}? This Records A Cage Payout.`,
+      confirmLabel: 'Pay Winner',
+    });
+    if (!ok) return;
     setBusy(`pay-${awardId}`);
     setMsg(null);
     try {
@@ -225,6 +261,45 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
             </div>
           </div>
 
+          {canDraw && (
+            <div className="cmd-panel p-4 space-y-3">
+              <h3 className="text-sm font-bold text-[#F2F7FF]">Drawing Rules</h3>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="text-xs text-[#BDD0E2]">
+                  <span className="block mb-1">Hours Played Per Ticket</span>
+                  <input
+                    aria-label="Hours Played Per Ticket"
+                    type="number"
+                    min="0.25"
+                    max="24"
+                    step="0.25"
+                    value={rulesDraft.hours}
+                    onChange={(e) => setRulesDraft((r) => ({ ...r, hours: e.target.value }))}
+                    className="w-28 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm"
+                  />
+                </label>
+                <label className="flex items-center gap-2 min-h-[44px] text-sm text-[#F2F7FF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rulesDraft.excludeWinners}
+                    onChange={(e) => setRulesDraft((r) => ({ ...r, excludeWinners: e.target.checked }))}
+                    className="w-4 h-4"
+                  />
+                  A Previous Winner Cannot Win Again
+                </label>
+                <button
+                  type="button"
+                  disabled={!!busy}
+                  onClick={saveRules}
+                  className="cmd-btn cmd-btn-secondary min-h-[44px] px-4 text-sm inline-flex items-center gap-2 disabled:opacity-50"
+                >
+                  {busy === 'rules' ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  Save Rules
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="cmd-panel p-4">
             <h3 className="text-sm font-bold text-[#F2F7FF] mb-2">Entries</h3>
             {state.entries.length === 0 ? (
@@ -258,7 +333,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
               <button
                 type="button"
                 disabled={!!busy || !canDraw || state.total_tickets === 0}
-                onClick={() => act('draw', {}, 'draw')}
+                onClick={drawWinner}
                 className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0] text-[#F2F7FF] text-sm font-bold inline-flex items-center gap-2 disabled:opacity-50"
               >
                 {busy === 'draw' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shuffle className="w-4 h-4" aria-hidden="true" />}
@@ -266,6 +341,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
               </button>
             </div>
             {!canDraw && <p className="text-xs text-[#9FB3C8]">An Owner Or Manager Draws The Winner.</p>}
+            {canDraw && state.total_tickets === 0 && <p className="text-xs text-[#9FB3C8]">Add At Least One Ticket To Draw A Winner.</p>}
             {lastDraw && (
               <div className="rounded-xl border border-[#5AA9FF]/40 bg-[#0C55C0]/10 p-4 text-center">
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Latest Winner</p>
@@ -294,7 +370,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                         <button
                           type="button"
                           disabled={!!busy}
-                          onClick={() => payAward(award.id)}
+                          onClick={() => payAward(award.id, d.winner?.player_name, d.prize_value)}
                           className="min-h-[44px] px-3 rounded-xl bg-[#1981EC] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                         >
                           <DollarSign className="w-4 h-4" aria-hidden="true" /> Pay Winner
@@ -308,6 +384,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
           </div>
         </>
       )}
+      <ConfirmDialog />
     </div>
   );
 }

@@ -23,6 +23,9 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { clockScreenStatus } from '../../../src/lib/commander/clockScreenStatus';
 import { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
+import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
+import { takeoverMsLeft } from '../../../src/lib/commander/takeoverExpiry';
+import { DISPLAY_MODE_OPTIONS as DISPLAY_MODES, ROTATION_SCREEN_OPTIONS, displayModeOptions } from '../../../src/lib/commander/displayHubOptions';
 
 const DISPLAY_STEPS = [
   {
@@ -44,23 +47,6 @@ const DISPLAY_STEPS = [
   },
 ];
 
-const DISPLAY_MODES = [
-  { value: 'rotation', label: 'Auto-Rotate Playlist' },
-  { value: 'waitlist', label: 'Waitlist Board' },
-  { value: 'high_hand', label: 'High Hand Board' },
-  { value: 'promotions', label: 'Promotions Board' },
-  { value: 'clock', label: 'Tournament Clock' },
-  { value: 'leaderboard', label: 'Leaderboard' },
-];
-
-const ROTATION_SCREEN_OPTIONS = [
-  { value: 'waitlist', label: 'Waitlist' },
-  { value: 'high_hand', label: 'High Hand' },
-  { value: 'promotions', label: 'Promotions' },
-  { value: 'clock', label: 'Clock' },
-  { value: 'leaderboard', label: 'Leaderboard' },
-];
-
 function extractError(json, fallback) {
   if (typeof json?.error === 'string' && json.error.trim()) return json.error;
   if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message;
@@ -73,6 +59,7 @@ export function buildPreviewPath(path) {
 
 export default function DisplayManagement() {
   const clockOnly = useRouter().query.filter === 'clock';
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
   useEffect(() => { busEmit.sessionStart('commander-displays-index'); }, []);
 
   const [venueId, setVenueId] = useState(null);
@@ -122,6 +109,16 @@ export default function DisplayManagement() {
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Drop the "Takeover Active" labels the moment the takeover ends, not at
+  // the next 30 second poll.
+  useEffect(() => {
+    const left = takeoverMsLeft(activeTakeover);
+    if (!activeTakeover) return undefined;
+    if (left <= 0) { setActiveTakeover(null); return undefined; }
+    const t = setTimeout(() => setActiveTakeover(null), left + 250);
+    return () => clearTimeout(t);
+  }, [activeTakeover]);
 
   const nextRead = useRef(0);
   const appliedRead = useRef(0);
@@ -393,6 +390,13 @@ export default function DisplayManagement() {
   };
 
   const handleRemoveDevice = async (deviceId, deviceName) => {
+    const ok = await requestConfirm({
+      title: 'Remove TV Device',
+      message: `Remove ${deviceName || deviceId}? Its Playlist And Assignment Are Deleted. The TV Keeps Showing Its Current Screen Until It Is Paired Again.`,
+      confirmLabel: 'Remove Device',
+      destructive: true,
+    });
+    if (!ok) return;
     setUpdatingDeviceId(deviceId);
     try {
       const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
@@ -464,11 +468,11 @@ export default function DisplayManagement() {
           ))}
         </nav>}
         {toast && (
-          <div className="px-4 pb-3">
-            <div className={`rounded-xl px-4 py-3 text-sm font-semibold border ${
+          <div className="fixed bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-[9999]">
+            <div role={toast.type === 'success' ? 'status' : 'alert'} className={`rounded-xl px-4 py-3 text-sm font-semibold border bg-[#0A1829] shadow-2xl ${
               toast.type === 'success'
-                ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
-                : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                ? 'border-[#5AA9FF]/60 text-[#5AA9FF]'
+                : 'border-[#EF4444]/60 text-[#EF4444]'
             }`}>
               {toast.text}
             </div>
@@ -840,7 +844,7 @@ export default function DisplayManagement() {
                           onChange={e => handleUpdateDeviceConfig(dev.device_id, { display_mode: e.target.value })}
                           className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white"
                         >
-                          {DISPLAY_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+                          {displayModeOptions(dev.display_mode).map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
                         </select>
                         <select
                           aria-label={`Rotation Interval For ${dev.device_name || dev.device_id}`}
@@ -857,7 +861,7 @@ export default function DisplayManagement() {
                         <button
                           onClick={() => handleRemoveDevice(dev.device_id, dev.device_name)}
                           disabled={isBusy}
-                          className="p-2 rounded-lg bg-[#EF4444]/15 text-[#EF4444] active:bg-[#EF4444]/25"
+                          className="p-2 rounded-lg bg-[#EF4444]/15 text-[#EF4444] active:bg-[#EF4444]/25 disabled:opacity-50"
                           aria-label={`Remove ${dev.device_name || dev.device_id}`}
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1257,6 +1261,7 @@ export default function DisplayManagement() {
         </div>
         </>}
       </div>
+      <ConfirmDialog />
     </CommanderLayout>
   );
 }

@@ -15,6 +15,7 @@ import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone'
 import { comparableHandScore } from '../../../../src/lib/commander/handScore';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { entryIdentity, profileKey, memberKey, parsePlayerKey } from '../../../../src/lib/commander/playerIdentity';
+import { aggregateHighHands } from '../../../../src/lib/commander/leaderboardHighHands';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -479,7 +480,7 @@ async function calculateAllEntries(req, res, leaderboard) {
       // Aggregate verified high hands in the venue business period
       let hhQuery = getSupabase()
         .from('commander_high_hands')
-        .select('player_id, hand_rank, prize_amount, verified_at, created_at')
+        .select('player_id, player_name, hand_rank, prize_amount, verified_at, created_at')
         .eq('venue_id', leaderboard.venue_id)
         .not('verified_at', 'is', null);
       if (periodStart) hhQuery = hhQuery.gte('created_at', periodStart);
@@ -488,13 +489,13 @@ async function calculateAllEntries(req, res, leaderboard) {
       const { data: hands, error: hhErr } = await hhQuery;
       if (hhErr) throw hhErr;
 
-      (hands || []).forEach(h => {
-        if (!h.player_id) return;
-        const p = ensureIdentity({ player_key: profileKey(h.player_id), player_id: h.player_id, member_id: null, player_name: null });
-        p.qualifying_events += 1;
-        p.points_earned += Number(h.prize_amount || 0) > 0 ? Number(h.prize_amount) : 100;
-        const rankNum = comparableHandScore(h.hand_rank);
-        if (rankNum > p.best_rank) p.best_rank = rankNum;
+      // A hand counts for the account it names, or for the name staff typed
+      // (leaderboardHighHands.js): most hands are recorded by name only.
+      Object.values(aggregateHighHands(hands, comparableHandScore)).forEach(row => {
+        const p = ensureIdentity(row.who);
+        p.qualifying_events += row.qualifying_events;
+        p.points_earned += row.points_earned;
+        if (row.best_rank > p.best_rank) p.best_rank = row.best_rank;
       });
     } else if (type === 'tournament_points') {
       // Aggregate tournament finishes for this venue in the leaderboard period
