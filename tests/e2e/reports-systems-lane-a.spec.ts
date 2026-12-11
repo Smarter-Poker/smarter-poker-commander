@@ -96,6 +96,9 @@ async function fixture(page: Page, baseURL: string | undefined): Promise<Room> {
     }));
     localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: 990001, tier: 'enterprise', status: 'active', created_at: new Date(now).toISOString() }));
     localStorage.setItem('commander_venue', JSON.stringify({ id: 990001, name: 'Club JAQK QA', timezone: 'America/Chicago' }));
+    // The zone the pages read (src/hooks/useVenueTimeZone.js). Without it they fall back to the
+    // browser's zone, and the venue-time assertions below only held on a Chicago machine.
+    localStorage.setItem('commander_venue_timezone', JSON.stringify({ venue_id: 990001, time_zone: 'America/Chicago' }));
   });
   const room: Room = { revenue, cashierFails: false, entriesFailOnce: false, requests: [] };
   await page.route('**/*', async (route) => {
