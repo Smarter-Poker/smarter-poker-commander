@@ -60,11 +60,16 @@ describe('Data Exports page', () => {
     expect(exportsSrc).toMatch(/Number\(exp\.row_count\) >= EXPORT_ROW_CAP/);
   });
 
-  it('the row cap it warns about is the one the processor applies', () => {
+  it('the row cap it warns about is the one the processor applies', async () => {
     const api = read('pages/api/exports/index.js');
+    const { EXPORT_ROW_LIMIT } = await import('../../src/lib/commander/pagedRead.js');
     const cap = Number(exportsSrc.match(/export const EXPORT_ROW_CAP = (\d+);/)[1]);
-    expect(cap).toBeGreaterThan(0);
-    expect(api.match(/\.limit\((\d+)\)/g).filter((l) => l === `.limit(${cap})`).length).toBeGreaterThanOrEqual(2);
+    expect(cap).toBe(EXPORT_ROW_LIMIT);
+    expect(cap).toBe(250000);
+    // Every source is read in pages to that ceiling; no single capped request remains.
+    expect(api.match(/readAllPages\([^)]*\{ maxRows: EXPORT_ROW_LIMIT \}\)/g).length).toBeGreaterThanOrEqual(2);
+    expect(api).not.toMatch(/\.limit\(10000\)/);
+    expect(exportsSrc).toMatch(/exp\.row_limit_reached === true/);
   });
 
   it('refuses to build a journal or a snapshot from a missing source', () => {
