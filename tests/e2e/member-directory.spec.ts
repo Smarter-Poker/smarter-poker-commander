@@ -103,7 +103,13 @@ for (const width of [320, 390, 1440]) {
     await profile.scrollIntoViewIfNeeded();
     const profileOffset = await clickAndReadScroll(profile);
     await expect(page).toHaveURL(/\/commander\/members\/13$/);
-    await page.goBack();
+    if (width === 320) {
+      await page.goBack();
+    } else {
+      const header = page.locator('[data-cobalt-global-header]');
+      if (width < 768) await header.locator('summary[aria-label="Account Tools"]').click();
+      await header.getByRole('button', { name: 'Go Back', exact: true }).click();
+    }
     await expect(search).toHaveValue('Alexandria');
     await expect(active).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByLabel('Filter Test Data')).toHaveValue('hide');
