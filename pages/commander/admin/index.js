@@ -11,6 +11,7 @@
  *  - Uses useConfirmAction modal confirmation, scoped API key permissions/expiry, Venue Detail drawer,
  *    loading/error guard in VenueSettingsModal, and real-time useCommanderSync.
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -1100,67 +1101,44 @@ export default function AdminDashboard() {
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                        <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
-                          <p className="text-xs font-semibold text-[#9FB3C8]">System Health Score</p>
-                          <div className="flex items-baseline justify-between mt-1.5">
-                            <span
-                              className="text-2xl font-bold"
-                              style={{
-                                color: Number(telemetry.system_health_score ?? 100) >= 85
+                        <CommanderMetricCard
+                          className="p-3.5 text-xl"
+                          label="System Health Score"
+                          value={<>{Number(telemetry.system_health_score ?? 100)} / 100</>}
+                          color={Number(telemetry.system_health_score ?? 100) >= 85
                                   ? '#5AA9FF'
                                   : Number(telemetry.system_health_score ?? 100) >= 60
                                     ? '#22D3EE'
-                                    : '#EF4444',
-                              }}
-                            >
-                              {Number(telemetry.system_health_score ?? 100)} / 100
-                            </span>
-                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#132240] text-[#86DAFF]">
-                              {telemetry.health_status || 'Healthy'}
-                            </span>
-                          </div>
-                        </div>
+                                    : '#EF4444'}
+                          labelFirst
+                          footer={<span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#132240] text-[#86DAFF]">{telemetry.health_status || 'Healthy'}</span>}
+                        />
 
-                        <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
-                          <p className="text-xs font-semibold text-[#9FB3C8]">Active Rooms</p>
-                          <div className="flex items-baseline justify-between mt-1.5">
-                            <span className="text-2xl font-bold text-[#86DAFF]">
-                              {Number(telemetry.open_rooms || 0)} / {Number(telemetry.active_venues || 0)}
-                            </span>
-                            <span className="text-xs font-semibold text-[#22D3EE]">
-                              {Number(telemetry.fleet_uptime_pct ?? 100)}% Fleet Uptime
-                            </span>
-                          </div>
-                        </div>
+                        <CommanderMetricCard
+                          className="p-3.5 text-xl"
+                          label="Active Rooms"
+                          value={<>{Number(telemetry.open_rooms || 0)} / {Number(telemetry.active_venues || 0)}</>}
+                          color="#86DAFF"
+                          labelFirst
+                          footer={<span className="text-xs font-semibold text-[#22D3EE]">{Number(telemetry.fleet_uptime_pct ?? 100)}% Fleet Uptime</span>}
+                        />
 
-                        <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
-                          <p className="text-xs font-semibold text-[#9FB3C8]">Audit Throughput</p>
-                          <div className="flex items-baseline justify-between mt-1.5">
-                            <span className="text-2xl font-bold text-white">
-                              {Number(telemetry.audit_event_count || 0).toLocaleString()}
-                            </span>
-                            <span className="text-xs font-semibold text-[#A9BDD1]">
-                              Events Logged
-                            </span>
-                          </div>
-                        </div>
+                        <CommanderMetricCard
+                          className="p-3.5 text-xl"
+                          label="Audit Throughput"
+                          value={Number(telemetry.audit_event_count || 0).toLocaleString()}
+                          labelFirst
+                          footer={<span className="text-xs font-semibold text-[#A9BDD1]">Events Logged</span>}
+                        />
 
-                        <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
-                          <p className="text-xs font-semibold text-[#9FB3C8]">Errors & Security Events</p>
-                          <div className="flex items-baseline justify-between mt-1.5">
-                            <span
-                              className="text-2xl font-bold"
-                              style={{
-                                color: Number(telemetry.error_event_count || 0) > 0 ? '#EF4444' : '#5AA9FF',
-                              }}
-                            >
-                              {Number(telemetry.error_event_count || 0)}
-                            </span>
-                            <span className="text-xs font-semibold text-[#A9BDD1]">
-                              {Number(telemetry.security_event_count || 0)} Security Alerts
-                            </span>
-                          </div>
-                        </div>
+                        <CommanderMetricCard
+                          className="p-3.5 text-xl"
+                          label="Errors & Security Events"
+                          value={Number(telemetry.error_event_count || 0)}
+                          color={Number(telemetry.error_event_count || 0) > 0 ? '#EF4444' : '#5AA9FF'}
+                          labelFirst
+                          footer={<span className="text-xs font-semibold text-[#A9BDD1]">{Number(telemetry.security_event_count || 0)} Security Alerts</span>}
+                        />
                       </div>
                     </section>
                   )}

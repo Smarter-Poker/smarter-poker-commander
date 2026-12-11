@@ -1687,6 +1687,18 @@ test('cashier customer display ignores snapshots and clears from other clubs', a
   await dashboard.open();
   await page.goto('/commander/displays/cashier-customer?venue_id=990001');
   await expect(page.getByText('Welcome To The Poker Cage')).toBeVisible();
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+    const title = await page.getByRole('heading', { level: 1 }).boundingBox();
+    const status = await page.getByText(/^(Local Mirror|Cross-Device Live)$/).boundingBox();
+    const fullscreen = await page.getByRole('button', { name: 'Toggle Fullscreen' }).boundingBox();
+    expect(title?.width).toBeGreaterThan(80);
+    expect(fullscreen!.x + fullscreen!.width).toBeLessThanOrEqual(width);
+    expect(fullscreen!.width).toBeGreaterThanOrEqual(44);
+    if (width < 640) expect(status!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
+    await expect(page.locator('[data-public-commander-header]')).toHaveCount(1);
+    await expect(page.getByText('Please Verify Your Receipt Before Leaving The Cage')).toBeInViewport();
+  }
   async function broadcast(snapshot: object) {
     await page.evaluate(payload => {
       const channel = new BroadcastChannel('commander_cashier_customer_display');
@@ -1950,4 +1962,45 @@ test('an occupied cash table keeps the room open during closeout', async ({ page
   await expect(page.getByText(/Room Remains Open/)).toBeVisible();
   expect(roomWrites).toBe(0);
   expect(releaseRequests).toBe(1);
+});
+
+test('cashier totals and game and leaderboard actions fit the phone and desktop', async ({ page, dashboard }, info) => {
+  await dashboard.open();
+  const game = 'No Limit Hold’em Championship';
+  const board = 'Weekly Tournament Points';
+  await page.route('**/api/commander/game-types?include_inactive=true', route => route.fulfill({ json: {
+    success: true, data: [{ id: 'game-fit', name: game, short_code: 'NLH', stakes: '1/2', is_active: true, min_buyin: 100, max_buyin: 300, max_players: 9 },
+      { id: 'second-game', name: 'Pot Limit Omaha', short_code: 'PLO', is_active: true, min_buyin: 100, max_buyin: 400, max_players: 8 }],
+  } }));
+  await page.route('**/api/commander/leaderboards?status=all*', route => route.fulfill({ json: {
+    success: true, data: { leaderboards: [{ id: 'board-fit', name: board, status: 'completed', leaderboard_type: 'custom', period_type: 'monthly' }] },
+  } }));
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.goto('/commander/cashier');
+    const drawer = page.getByRole('region', { name: 'Daily Cage Drawer Reconciliation' });
+    const metrics = drawer.locator('.cmd-metric-card');
+    await expect(metrics).toHaveCount(6);
+    for (const card of await metrics.all()) {
+      const size = await card.locator('.cmd-metric-value').evaluate(el => getComputedStyle(el).fontSize);
+      await expect(card.locator('.cmd-metric-label')).toHaveCSS('font-size', size);
+      await expect(card).toHaveCSS('text-align', 'center');
+    }
+    await drawer.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('cage-metrics-' + width + '.jpg') });
+    for (const [route, title] of [['game-types', game], ['leaderboard-builder', board]]) {
+      await page.goto('/commander/' + route);
+      const heading = page.getByRole('heading', { name: title });
+      const edit = page.getByRole('button', { name: 'Edit ' + title, exact: true });
+      await expect(heading).toBeVisible();
+      await expect(edit).toBeVisible();
+      await heading.scrollIntoViewIfNeeded();
+      const textBox = (await heading.boundingBox())!, editBox = (await edit.boundingBox())!;
+      expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(editBox.width).toBeGreaterThanOrEqual(44);
+      expect(editBox.x + editBox.width).toBeLessThanOrEqual(width);
+      if (width === 390) expect(editBox.y).toBeGreaterThanOrEqual(textBox.y + textBox.height);
+      await page.screenshot({ path: info.outputPath(route + '-' + width + '.jpg') });
+    }
+  }
 });

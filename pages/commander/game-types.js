@@ -715,7 +715,7 @@ export default function GameTypesPage() {
                           onClick={() => handleMoveOrder(idx, -1)}
                           disabled={idx === 0 || reordering}
                           aria-label={`Move ${gt.name} Up`}
-                          className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753] disabled:opacity-30"
+                          className="min-h-[44px] min-w-[44px] grid place-items-center rounded-lg bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753] disabled:opacity-30"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
                         </button>
@@ -724,7 +724,7 @@ export default function GameTypesPage() {
                           onClick={() => handleMoveOrder(idx, 1)}
                           disabled={idx === gameTypes.length - 1 || reordering}
                           aria-label={`Move ${gt.name} Down`}
-                          className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753] disabled:opacity-30"
+                          className="min-h-[44px] min-w-[44px] grid place-items-center rounded-lg bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753] disabled:opacity-30"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
@@ -734,7 +734,7 @@ export default function GameTypesPage() {
                     {/* Color Badge */}
                     <div
                       className="w-12 h-12 rounded-xl flex items-center justify-center text-xs font-bold flex-shrink-0"
-                      style={{ backgroundColor: `${gt.color || '#1981EC'}20`, color: gt.color || '#1981EC' }}
+                      style={{ backgroundColor: `${gt.color || '#1981EC'}20`, color: '#C7E8FF' }}
                     >
                       {gt.short_code}
                     </div>
@@ -742,7 +742,7 @@ export default function GameTypesPage() {
                     {/* Info */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="font-semibold text-white truncate">{gt.name}</h3>
+                        <h3 className="font-semibold text-white break-words">{gt.name}</h3>
                         <span className="text-lg font-bold" style={{ color: gt.color || '#1981EC' }}>
                           {gt.stakes}
                         </span>
@@ -763,11 +763,11 @@ export default function GameTypesPage() {
 
                     {/* Actions */}
                     {canManage && (
-                      <div className="flex items-center gap-1.5 ml-auto">
+                      <div className="flex basis-full flex-wrap items-center justify-end gap-1.5 border-t border-[#445E77]/40 pt-2 sm:basis-auto sm:flex-nowrap sm:border-0 sm:pt-0 sm:ml-auto">
                         <button
                           type="button"
                           onClick={() => handleToggleActive(gt)}
-                          className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-[#132A42] rounded-lg"
+                          className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg"
                           aria-label={gt.is_active ? `Archive ${gt.name}` : `Restore ${gt.name}`}
                           title={gt.is_active ? 'Archive Game Type' : 'Restore Game Type'}
                         >
@@ -778,7 +778,7 @@ export default function GameTypesPage() {
                         <button
                           type="button"
                           onClick={() => startEdit(gt)}
-                          className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-[#132A42] rounded-lg"
+                          className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg"
                           aria-label={`Edit ${gt.name}`}
                           title="Edit Game Type"
                         >
@@ -788,7 +788,7 @@ export default function GameTypesPage() {
                           <button
                             type="button"
                             onClick={() => handleArchiveOrDelete(gt, false)}
-                            className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-[#22D3EE]/10 rounded-lg"
+                            className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#22D3EE]/10 rounded-lg"
                             aria-label={`Archive ${gt.name} ${gt.stakes}`}
                             title="Archive Game Type"
                           >
@@ -798,7 +798,7 @@ export default function GameTypesPage() {
                           <button
                             type="button"
                             onClick={() => handleToggleActive(gt)}
-                            className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-[#5AA9FF]/10 rounded-lg"
+                            className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#5AA9FF]/10 rounded-lg"
                             aria-label={`Restore ${gt.name} ${gt.stakes}`}
                             title="Restore Game Type"
                           >
@@ -808,7 +808,7 @@ export default function GameTypesPage() {
                         <button
                           type="button"
                           onClick={() => handleArchiveOrDelete(gt, true)}
-                          className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-[#EF4444]/10 rounded-lg"
+                          className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#EF4444]/10 rounded-lg"
                           aria-label={`Delete ${gt.name} ${gt.stakes} Permanently`}
                           title="Delete Permanently"
                         >

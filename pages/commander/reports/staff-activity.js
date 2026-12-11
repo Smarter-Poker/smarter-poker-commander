@@ -7,6 +7,7 @@
  *     with real staff names, working category/search/date filters, and Load More pagination
  *  3. Staff Shifts & Cashier Activity (hours clocked, transactions/volume/voids, incidents resolved)
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -118,6 +119,7 @@ export default function StaffActivity() {
   // Staff And Floor SLA Scorecards state
   const [slaScorecards, setSlaScorecards] = useState([]);
   const [slaSummary, setSlaSummary] = useState(null);
+  const venueSlaGrade = SLA_GRADE_STYLES[slaSummary?.venue_sla_grade] || SLA_GRADE_STYLES['N/A'];
   const [slaWindowDays, setSlaWindowDays] = useState(30);
   const [slaLoading, setSlaLoading] = useState(false);
   const [slaError, setSlaError] = useState('');
@@ -660,31 +662,38 @@ export default function StaffActivity() {
               ) : (
                 <>
                   <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-                      <Users className="w-4 h-4 text-[#86DAFF] mx-auto mb-1" />
-                      <p className="text-xl font-bold text-white">{asNumber(shiftTotals.staff_count)}</p>
-                      <p className="text-xs text-[#BDD0E2]">Staff Roster</p>
-                    </div>
-                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-                      <Clock className="w-4 h-4 text-[#22D3EE] mx-auto mb-1" />
-                      <p className="text-xl font-bold text-white">{asNumber(shiftTotals.total_hours)}h</p>
-                      <p className="text-xs text-[#BDD0E2]">Hours Clocked</p>
-                    </div>
-                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-                      <Activity className="w-4 h-4 text-[#5AA9FF] mx-auto mb-1" />
-                      <p className="text-xl font-bold text-white">{asNumber(shiftTotals.total_transactions)}</p>
-                      <p className="text-xs text-[#BDD0E2]">Cashier Txns</p>
-                    </div>
-                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-                      <Shield className="w-4 h-4 text-[#5AA9FF] mx-auto mb-1" />
-                      <p className="text-xl font-bold text-[#5AA9FF]">{fmtMoney(shiftTotals.total_volume)}</p>
-                      <p className="text-xs text-[#BDD0E2]">Volume Processed</p>
-                    </div>
-                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-                      <Shield className="w-4 h-4 text-[#EF4444] mx-auto mb-1" />
-                      <p className="text-xl font-bold text-[#EF4444]">{asNumber(shiftTotals.total_voids)}</p>
-                      <p className="text-xs text-[#BDD0E2]">Voids Processed</p>
-                    </div>
+                    <CommanderMetricCard
+                      className="p-3.5 text-xl"
+                      label="Staff Roster"
+                      value={asNumber(shiftTotals.staff_count)}
+                      header={<Users className="w-4 h-4 text-[#86DAFF] mx-auto mb-1" />}
+                    />
+                    <CommanderMetricCard
+                      className="p-3.5 text-xl"
+                      label="Hours Clocked"
+                      value={<>{asNumber(shiftTotals.total_hours)}h</>}
+                      header={<Clock className="w-4 h-4 text-[#22D3EE] mx-auto mb-1" />}
+                    />
+                    <CommanderMetricCard
+                      className="p-3.5 text-xl"
+                      label="Cashier Txns"
+                      value={asNumber(shiftTotals.total_transactions)}
+                      header={<Activity className="w-4 h-4 text-[#5AA9FF] mx-auto mb-1" />}
+                    />
+                    <CommanderMetricCard
+                      className="p-3.5 text-xl"
+                      label="Volume Processed"
+                      value={fmtMoney(shiftTotals.total_volume)}
+                      color="#5AA9FF"
+                      header={<Shield className="w-4 h-4 text-[#5AA9FF] mx-auto mb-1" />}
+                    />
+                    <CommanderMetricCard
+                      className="p-3.5 text-xl"
+                      label="Voids Processed"
+                      value={asNumber(shiftTotals.total_voids)}
+                      color="#EF4444"
+                      header={<Shield className="w-4 h-4 text-[#EF4444] mx-auto mb-1" />}
+                    />
                   </div>
 
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
@@ -774,40 +783,34 @@ export default function StaffActivity() {
               ) : (
                 <>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                    <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 text-center">
-                      <p className="text-xs text-[#9FB3C8]">Avg Response Time</p>
-                      <p className="text-lg font-bold text-[#22D3EE] mt-0.5">
-                        {fmtSlaDuration(slaSummary?.avg_floor_call_sla_sec)}
-                      </p>
-                    </div>
-                    <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 text-center">
-                      <p className="text-xs text-[#9FB3C8]">Venue SLA Grade</p>
-                      <div className="mt-1 flex justify-center">
-                        {(() => {
-                          const g = SLA_GRADE_STYLES[slaSummary?.venue_sla_grade] || SLA_GRADE_STYLES['N/A'];
-                          return (
-                            <span
-                              className="px-2.5 py-0.5 rounded-full text-xs font-bold"
-                              style={{ background: g.bg, border: `1px solid ${g.border}`, color: g.color }}
-                            >
-                              {g.label}
-                            </span>
-                          );
-                        })()}
-                      </div>
-                    </div>
-                    <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 text-center">
-                      <p className="text-xs text-[#9FB3C8]">Total Downs Dealt</p>
-                      <p className="text-lg font-bold text-[#86DAFF] mt-0.5">
-                        {asNumber(slaSummary?.total_downs_dealt, 0)}
-                      </p>
-                    </div>
-                    <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 text-center">
-                      <p className="text-xs text-[#9FB3C8]">Avg Cage Accuracy</p>
-                      <p className="text-lg font-bold text-[#5AA9FF] mt-0.5">
-                        {asNumber(slaSummary?.avg_cage_accuracy_pct, 100)}%
-                      </p>
-                    </div>
+                    <CommanderMetricCard
+                      className="p-3.5 text-xl"
+                      label="Avg Response Time"
+                      value={fmtSlaDuration(slaSummary?.avg_floor_call_sla_sec)}
+                      color="#22D3EE"
+                      labelFirst
+                    />
+                    <CommanderMetricCard
+                      className="p-3.5 text-xl"
+                      label="Venue SLA Grade"
+                      value={venueSlaGrade.label}
+                      color={venueSlaGrade.color}
+                      labelFirst
+                    />
+                    <CommanderMetricCard
+                      className="p-3.5 text-xl"
+                      label="Total Downs Dealt"
+                      value={asNumber(slaSummary?.total_downs_dealt, 0)}
+                      color="#86DAFF"
+                      labelFirst
+                    />
+                    <CommanderMetricCard
+                      className="p-3.5 text-xl"
+                      label="Avg Cage Accuracy"
+                      value={`${asNumber(slaSummary?.avg_cage_accuracy_pct, 100)}%`}
+                      color="#5AA9FF"
+                      labelFirst
+                    />
                   </div>
 
                   <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl overflow-hidden">

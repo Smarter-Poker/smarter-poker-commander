@@ -194,7 +194,9 @@ async function verifyMemberReturn(page: Page, path: string, width: number) {
     profile.click(),
   ]);
   await expect(page).toHaveURL(/\/commander\/members\/[^/?#]+/);
-  await page.getByRole('button', { name: 'Go Back', exact: true }).click();
+  const header = page.locator('[data-cobalt-global-header]');
+  if (width < 768) await header.locator('summary[aria-label="Account Tools"]').click({ timeout: 10_000 });
+  await header.getByRole('button', { name: 'Go Back', exact: true }).click({ timeout: 10_000 });
   await expect(search).toHaveValue(term);
   await expect(active).toHaveAttribute('aria-pressed', 'true');
   await expect(profile).toBeVisible();
@@ -210,6 +212,8 @@ test.describe('signed-in staff pages', () => {
   test.describe.configure({ timeout: 25 * 60_000, retries: 0 });
 
   test('every staff page shows its approved header and exactly one help control (and all PIN/admin routes render cleanly)', async ({ page }, info) => {
+    page.setDefaultTimeout(20_000);
+    page.setDefaultNavigationTimeout(45_000);
     mkdirSync(SHOTS, { recursive: true });
     await page.setViewportSize({ width: 1280, height: 900 });
     await signIn(page);
@@ -424,7 +428,7 @@ test.describe('signed-in staff pages', () => {
           }
           await masthead.locator('button[data-page-help]').click();
           const sheet = page.locator('.cmd-tutorial-panel[role="dialog"]');
-          await expect(sheet).toBeVisible();
+          await expect(sheet.getByRole('button', { name: 'Got It', exact: true })).toBeVisible();
           await expect(sheet).toHaveCSS('border-image-source', 'none');
           await expect(sheet).toHaveCSS('box-shadow', /inset/);
           await page.screenshot({ path: shotFile(path + '-help') });

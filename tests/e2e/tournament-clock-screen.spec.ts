@@ -230,3 +230,24 @@ test('a cold paired clock automatically recovers after the clock feed returns', 
   await expect.poll(() => observedEvents).toContain(a);
   expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
 });
+
+test('TD clock mirror fits the whole broadcast board at phone and desktop widths', async ({ page, context, baseURL }) => {
+  const { writes } = await screens(context, baseURL);
+  await page.goto('/commander/td/' + a + '/clock');
+  const mirror = page.getByTitle('Clock Mirror');
+  const countdown = page.frameLocator('iframe[title="Clock Mirror"]').getByRole('timer', { name: 'Tournament Countdown' });
+  await expect(countdown).toBeVisible();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await expect.poll(() => mirror.evaluate(frame => {
+      const bounds = frame.getBoundingClientRect(), parent = frame.parentElement!.getBoundingClientRect();
+      return bounds.width > 0 && bounds.left >= parent.left - 1 && bounds.right <= parent.right + 1 &&
+        bounds.top >= parent.top - 1 && bounds.bottom <= parent.bottom + 1;
+    })).toBe(true);
+    expect(await countdown.evaluate(timer => {
+      const r = timer.getBoundingClientRect();
+      return r.width > 0 && r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight + 1;
+    })).toBe(true);
+  }
+  expect(writes.filter(path => path.endsWith('/clock') || path.includes('/displays/heartbeat'))).toEqual([]);
+});

@@ -1,15 +1,16 @@
 /** Summary values and captions inherit one type size and wrap inside the same frame. */
 export default function CommanderMetricCard({
   label, value, className = '', color, labelFirst = false, header, footer,
+  as: Element = 'div', ...elementProps
 }) {
-  const caption = <div className="cmd-metric-label">{label}</div>;
+  const caption = <span className="cmd-metric-label">{label}</span>;
   return (
-    <div className={`cmd-panel cmd-metric-card ${className}`}>
+    <Element className={`cmd-panel cmd-metric-card ${className}`} {...elementProps}>
       {header}
       {labelFirst && caption}
-      <div className="cmd-metric-value font-bold" style={{ color }}>{value}</div>
+      <span className="cmd-metric-value font-bold" style={{ color }}>{value}</span>
       {!labelFirst && caption}
       {footer}
-    </div>
+    </Element>
   );
 }
