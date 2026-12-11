@@ -194,7 +194,9 @@ async function verifyMemberReturn(page: Page, path: string, width: number) {
     profile.click(),
   ]);
   await expect(page).toHaveURL(/\/commander\/members\/[^/?#]+/);
-  await page.getByRole('button', { name: 'Go Back', exact: true }).click();
+  const header = page.locator('[data-cobalt-global-header]');
+  if (width < 768) await header.locator('summary[aria-label="Account Tools"]').click({ timeout: 10_000 });
+  await header.getByRole('button', { name: 'Go Back', exact: true }).click({ timeout: 10_000 });
   await expect(search).toHaveValue(term);
   await expect(active).toHaveAttribute('aria-pressed', 'true');
   await expect(profile).toBeVisible();
