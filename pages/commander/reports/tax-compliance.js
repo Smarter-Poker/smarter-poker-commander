@@ -1081,7 +1081,7 @@ export default function TaxCompliance() {
                                 onClick={() => handlePatchEvent(evt.id, { tin_status: opt.value }, opt.toast)}
                                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
                                   evt.tin_status === opt.value
-                                    ? (opt.value === 'refused' ? 'bg-[#EF4444]/20 text-[#EF4444] border-[#EF4444]/40' : 'bg-[#0C55C0] text-white border-[#5AA9FF]')
+                                    ? (opt.value === 'refused' ? 'bg-[#EF4444]/20 text-[#EF4444] border-[#EF4444]/40' : 'bg-[#0C55C0] text-white border-[#2D53D3]')
                                     : 'bg-[#132A42] text-[#BDD0E2] border-[#5A7590]'
                                 }`}
                               >
