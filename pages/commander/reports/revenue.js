@@ -4,6 +4,7 @@
  * Breakdown: Time Billing, Membership Sales, Tournament Fees & Add-Ons, Payment Split, Comps,
  * Stacked Daily Revenue Chart (venue timezone), Custom Date Range, CSV & Print.
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -344,17 +345,21 @@ export default function RevenueReport() {
                 { label: 'Prize Pools (Pass-Through)', value: totals.tournament_prize_pools, sub: `${asNumber(tn.addons)} Add-Ons Included`, sub2: 'Paid To Players', icon: DollarSign, color: '#5AA9FF' },
                 { label: 'Comps (Net)', value: totals.comps_net, sub: `${fmt(totals.comps_issued)} Issued`, sub2: `${fmt(totals.comps_voided)} Voided`, icon: Gift, color: '#EF4444', neg: true },
               ].map((c) => (
-                <div key={c.label} className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
-                  <div className="flex items-center gap-2 mb-2">
-                    <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0" style={{ background: `${c.color}18` }}>
-                      <c.icon className="w-4 h-4" style={{ color: c.color }} />
-                    </div>
-                    <span className="text-xs text-[#BDD0E2] font-medium">{c.label}</span>
-                  </div>
-                  <p className="text-lg font-bold" style={{ color: c.color }}>{c.neg ? '-' : ''}{fmt(c.value)}</p>
-                  <p className="text-xs text-[#BDD0E2] mt-1">{c.sub}</p>
-                  <p className="text-xs text-[#93A9C0]">{c.sub2}</p>
-                </div>
+                <CommanderMetricCard
+                  key={c.label}
+                  className="p-3.5 text-xl"
+                  label={c.label}
+                  value={<>{c.neg ? '-' : ''}{fmt(c.value)}</>}
+                  color={c.color}
+                  labelFirst
+                  header={<c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />}
+                  footer={
+                    <>
+                      <p className="text-xs text-[#BDD0E2] mt-1">{c.sub}</p>
+                      <p className="text-xs text-[#93A9C0]">{c.sub2}</p>
+                    </>
+                  }
+                />
               ))}
             </div>
 
@@ -368,10 +373,13 @@ export default function RevenueReport() {
                   {Object.entries(paymentSplit)
                     .sort((a, b) => b[1] - a[1])
                     .map(([method, amount]) => (
-                      <div key={method} className="bg-[#040D18] border border-[#445E77]/60 rounded-xl p-3">
-                        <p className="text-xs text-[#BDD0E2]">{cashTxPaymentMethodLabel(method)}</p>
-                        <p className="text-base font-bold text-white mt-0.5">{fmt(amount)}</p>
-                      </div>
+                      <CommanderMetricCard
+                        key={method}
+                        className="p-3.5 text-xl"
+                        label={cashTxPaymentMethodLabel(method)}
+                        value={fmt(amount)}
+                        labelFirst
+                      />
                     ))}
                 </div>
               </div>

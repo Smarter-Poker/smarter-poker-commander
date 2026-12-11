@@ -1,45 +1,4 @@
-/**
- * Cash-game table break (QA wave 2 A22, 2026-12-07).
- *
- * Closing a cash table used to empty every seat: the players simply vanished
- * from the floor. A floor person breaking a table moves those players to open
- * seats in the same game, and anyone who cannot be seated goes to the TOP of
- * that game's list. planTableBreak is the pure part (who goes where).
- */
-export function normalizeStakesKey(stakes) {
-  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
-}
-
-/**
- * players:      [{ seat_number, player_name, timed }] at the breaking table
- * destinations: [{ table_number, game_id, open_seats: [n, ...] }] same game elsewhere
- * Each player, in seat order, goes to the destination with the most open
- * seats left (keeps the remaining tables balanced), lowest seat first.
- * Returns { moves: [{ from_seat, player_name, to_table, to_seat, game_id }],
- *           waitlist: [{ from_seat, player_name, timed }] }.
- */
-export function planTableBreak(players, destinations) {
-  const pools = (destinations || []).map((d) => ({
-    table_number: d.table_number,
-    game_id: d.game_id,
-    open: [...(d.open_seats || [])].sort((a, b) => a - b),
-  }));
-  const moves = [];
-  const waitlist = [];
-  const ordered = [...(players || [])].sort((a, b) => a.seat_number - b.seat_number);
-  for (const p of ordered) {
-    const best = pools
-      .filter((d) => d.open.length > 0)
-      .sort((a, b) => b.open.length - a.open.length || a.table_number - b.table_number)[0];
-    if (!best) {
-      waitlist.push({ from_seat: p.seat_number, player_name: p.player_name, timed: Boolean(p.timed) });
-      continue;
-    }
-    const seat = best.open.shift();
-    moves.push({ from_seat: p.seat_number, player_name: p.player_name, to_table: best.table_number, to_seat: seat, game_id: best.game_id });
-  }
-  return { moves, waitlist };
-}
+import { floorOperationKey, finishFloorOperation } from './floorOperationKey';
 
 /** One line for the floor's confirm dialog. */
 export function describeBreakPlan(plan) {
@@ -51,53 +10,39 @@ export function describeBreakPlan(plan) {
   return parts.join('; ');
 }
 
-/**
- * Close a cash table the way a floor person breaks one: ask the server for
- * the plan, confirm it, move/list the players, then run the normal close.
- * fetcher: commanderFetch. confirm(message, onYes, opts). close(): the
- * existing close. onError(msg).
- */
-export async function breakTableThenClose({ fetcher, gameId, tableNumber, confirm, close, onError, closeConfirmMessage }) {
+/** Review the server's seat plan, then apply that exact plan and close the game together. */
+export async function breakTableThenClose({ fetcher, venueId, gameId, tableNumber, confirm, close, onClosed, onError, closeConfirmMessage }) {
   if (!gameId) return confirm(closeConfirmMessage, close, { confirmLabel: 'Close Table', variant: 'danger' });
-  let plan;
-  try {
+  const action = `break-${gameId}`;
+  const key = floorOperationKey(venueId, action, gameId);
+  const request = async (body) => {
     const res = await fetcher(`/api/commander/games/${gameId}/break`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dry_run: true }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, request_id: key }),
     });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok || json.success === false) {
-      onError(json?.error?.message || 'Failed To Plan The Table Break');
-      return undefined;
-    }
-    plan = json.data || {};
-  } catch {
-    onError('Network Error Planning The Table Break');
-    return undefined;
-  }
-  const seated = (plan.moves || []).length + (plan.waitlist || []).length;
-  if (seated === 0) return confirm(closeConfirmMessage, close, { confirmLabel: 'Close Table', variant: 'danger' });
-  return confirm(
-    `Break Table ${tableNumber}: ${describeBreakPlan(plan)}. Then Close The Table?`,
-    async () => {
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.success !== true || !json.data) throw new Error(json?.error?.message || 'Could Not Confirm The Table Break.');
+    return json.data;
+  };
+  const acknowledge = async () => {
+    finishFloorOperation(venueId, action);
+    await onClosed();
+  };
+  try {
+    const plan = await request({ dry_run: true });
+    if (plan.closed === true && plan.game_id === gameId) return await acknowledge();
+    if (!plan.preview || !Array.isArray(plan.moves) || !Array.isArray(plan.waitlist)) throw new Error('Could Not Verify The Table Break Preview.');
+    const seated = plan.moves.length + plan.waitlist.length;
+    return confirm(seated ? `Break Table ${tableNumber}: ${describeBreakPlan(plan)}. Then Close The Table?` : closeConfirmMessage, async () => {
       try {
-        const res = await fetcher(`/api/commander/games/${gameId}/break`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
-        });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok || json.success === false) {
-          onError(json?.error?.message || 'Failed To Break Table');
-          return;
-        }
-      } catch {
-        onError('Network Error Breaking Table');
-        return;
+        const result = await request({ expected: plan.preview });
+        if (result.closed !== true || result.game_id !== gameId) throw new Error('Could Not Confirm Table Closure.');
+        await acknowledge();
+      } catch (err) {
+        onError(err.message || 'Could Not Confirm The Break. Review The Table Before Retrying.');
       }
-      await close();
-    },
-    { confirmLabel: 'Break And Close', variant: 'danger' }
-  );
+    }, { confirmLabel: seated ? 'Break And Close' : 'Close Table', variant: 'danger' });
+  } catch (err) {
+    onError(err.message || 'Network Error Planning The Table Break');
+  }
 }

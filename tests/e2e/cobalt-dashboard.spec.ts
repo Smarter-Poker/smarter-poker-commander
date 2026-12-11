@@ -1687,6 +1687,18 @@ test('cashier customer display ignores snapshots and clears from other clubs', a
   await dashboard.open();
   await page.goto('/commander/displays/cashier-customer?venue_id=990001');
   await expect(page.getByText('Welcome To The Poker Cage')).toBeVisible();
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+    const title = await page.getByRole('heading', { level: 1 }).boundingBox();
+    const status = await page.getByText(/^(Local Mirror|Cross-Device Live)$/).boundingBox();
+    const fullscreen = await page.getByRole('button', { name: 'Toggle Fullscreen' }).boundingBox();
+    expect(title?.width).toBeGreaterThan(80);
+    expect(fullscreen!.x + fullscreen!.width).toBeLessThanOrEqual(width);
+    expect(fullscreen!.width).toBeGreaterThanOrEqual(44);
+    if (width < 640) expect(status!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
+    await expect(page.locator('[data-public-commander-header]')).toHaveCount(1);
+    await expect(page.getByText('Please Verify Your Receipt Before Leaving The Cage')).toBeInViewport();
+  }
   async function broadcast(snapshot: object) {
     await page.evaluate(payload => {
       const channel = new BroadcastChannel('commander_cashier_customer_display');
@@ -1950,4 +1962,99 @@ test('an occupied cash table keeps the room open during closeout', async ({ page
   await expect(page.getByText(/Room Remains Open/)).toBeVisible();
   expect(roomWrites).toBe(0);
   expect(releaseRequests).toBe(1);
+});
+
+for (const entry of ['Floor Map', 'Tables'] as const) {
+  test(`${entry} cash break previews, confirms, and refreshes the closed room without a separate delete`, async ({ page, dashboard }) => {
+    await dashboard.open();
+    let closed = false;
+    let closedReads = 0;
+    let deletes = 0;
+    const requests: Array<{ request_id: string; dry_run?: boolean; expected?: string }> = [];
+    const game = { id: 'break-game-7', table_id: 'break-table-7', game_type: 'NLH', stakes: '1/2', status: 'running', current_players: 1 };
+    await page.route('**/api/commander/tables?**', route => {
+      if (closed) closedReads++;
+      return route.fulfill({ json: { success: true, data: { tables: [
+        { id: game.table_id, table_number: 7, max_seats: 9, status: closed ? 'available' : 'in_use',
+          mode: closed ? 'inactive' : 'cash', current_game_id: closed ? null : game.id, commander_games: closed ? [] : [game] },
+      ] } } });
+    });
+    await page.route('**/api/commander/games/venue/**', route => route.fulfill({ json: { success: true, data: { games: closed ? [] : [game] } } }));
+    await page.route('**/api/commander/games/break-game-7', route => {
+      if (route.request().method() === 'DELETE') deletes++;
+      return route.fulfill({ status: 409, json: { success: false } });
+    });
+    await page.route('**/api/commander/games/break-game-7/break', route => {
+      const body = route.request().postDataJSON();
+      requests.push(body);
+      if (body.dry_run) return route.fulfill({ json: { success: true, data: {
+        dry_run: true, preview: 'reviewed-seats', table_number: 7, moves: [{ player_name: 'Casey', to_table: 9, to_seat: 2 }], waitlist: [],
+      } } });
+      expect(body.expected).toBe('reviewed-seats');
+      expect(body.request_id).toBe(requests[0].request_id);
+      closed = true;
+      return route.fulfill({ json: { success: true, data: { game_id: game.id, closed: true, moved: 1, listed: 0 } } });
+    });
+    if (entry === 'Floor Map') {
+      await page.goto('/commander/floor?tableId=break-table-7');
+      await page.getByRole('button', { name: 'Close Table', exact: true }).click();
+    } else {
+      await page.goto('/commander/tables');
+      await page.getByRole('button', { name: 'Tools For Table 7', exact: true }).click();
+      await page.getByRole('button', { name: 'Close Game', exact: true }).click();
+    }
+    await expect(page.getByText(/Casey To Table 9 Seat 2/)).toBeVisible();
+    expect(requests).toHaveLength(1);
+    await page.getByRole('button', { name: 'Break And Close', exact: true }).click();
+    await expect.poll(() => closedReads).toBeGreaterThan(0);
+    if (entry === 'Floor Map') {
+      await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveAttribute('aria-expanded', 'false');
+    } else {
+      await expect(page.getByRole('button', { name: 'Close Game', exact: true })).toHaveCount(0);
+      await expect(page.getByText('Game Closed Successfully')).toBeVisible();
+    }
+    expect(requests).toHaveLength(2);
+    expect(deletes).toBe(0);
+  });
+}
+
+test('cashier totals and game and leaderboard actions fit the phone and desktop', async ({ page, dashboard }, info) => {
+  await dashboard.open();
+  const game = 'No Limit Hold’em Championship';
+  const board = 'Weekly Tournament Points';
+  await page.route('**/api/commander/game-types?include_inactive=true', route => route.fulfill({ json: {
+    success: true, data: [{ id: 'game-fit', name: game, short_code: 'NLH', stakes: '1/2', is_active: true, min_buyin: 100, max_buyin: 300, max_players: 9 },
+      { id: 'second-game', name: 'Pot Limit Omaha', short_code: 'PLO', is_active: true, min_buyin: 100, max_buyin: 400, max_players: 8 }],
+  } }));
+  await page.route('**/api/commander/leaderboards?status=all*', route => route.fulfill({ json: {
+    success: true, data: { leaderboards: [{ id: 'board-fit', name: board, status: 'completed', leaderboard_type: 'custom', period_type: 'monthly' }] },
+  } }));
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.goto('/commander/cashier');
+    const drawer = page.getByRole('region', { name: 'Daily Cage Drawer Reconciliation' });
+    const metrics = drawer.locator('.cmd-metric-card');
+    await expect(metrics).toHaveCount(6);
+    for (const card of await metrics.all()) {
+      const size = await card.locator('.cmd-metric-value').evaluate(el => getComputedStyle(el).fontSize);
+      await expect(card.locator('.cmd-metric-label')).toHaveCSS('font-size', size);
+      await expect(card).toHaveCSS('text-align', 'center');
+    }
+    await drawer.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('cage-metrics-' + width + '.jpg') });
+    for (const [route, title] of [['game-types', game], ['leaderboard-builder', board]]) {
+      await page.goto('/commander/' + route);
+      const heading = page.getByRole('heading', { name: title });
+      const edit = page.getByRole('button', { name: 'Edit ' + title, exact: true });
+      await expect(heading).toBeVisible();
+      await expect(edit).toBeVisible();
+      await heading.scrollIntoViewIfNeeded();
+      const textBox = (await heading.boundingBox())!, editBox = (await edit.boundingBox())!;
+      expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(editBox.width).toBeGreaterThanOrEqual(44);
+      expect(editBox.x + editBox.width).toBeLessThanOrEqual(width);
+      if (width === 390) expect(editBox.y).toBeGreaterThanOrEqual(textBox.y + textBox.height);
+      await page.screenshot({ path: info.outputPath(route + '-' + width + '.jpg') });
+    }
+  }
 });

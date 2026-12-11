@@ -49,8 +49,13 @@ export function checkFreshness({ manifest, liveSchemaTs = null, migrationsDir = 
     issues.push('Manifest is empty or missing tables');
     return issues;
   }
+  if (manifest.tableCount !== Object.keys(manifest.tables).length) {
+    issues.push('STALE MANIFEST: tableCount does not match the number of tables');
+  }
   if (!manifest.rpcs || Object.keys(manifest.rpcs).length < 30) {
     issues.push('Manifest is missing verified RPC definitions');
+  } else if (manifest.rpcCount !== Object.keys(manifest.rpcs).length) {
+    issues.push('STALE MANIFEST: rpcCount does not match the number of RPCs');
   }
 
   if (liveSchemaTs) {

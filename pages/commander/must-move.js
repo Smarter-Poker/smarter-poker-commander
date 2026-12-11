@@ -227,6 +227,7 @@ export default function MustMoveManager() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
+              request_id: floorOperationKey(venueId, 'promote', [newMainGame.id, oldMainGame.id]),
               action: 'promote_main',
               new_main_game_id: newMainGame.id,
               old_main_game_id: oldMainGame.id
@@ -237,6 +238,7 @@ export default function MustMoveManager() {
             setMessage({ type: 'error', text: extractApiError(json, 'Failed To Promote Main Table') });
             return;
           }
+          finishFloorOperation(venueId, 'promote');
           setMessage({ type: 'success', text: `Table ${newMainGame.table_number} Is Now Main Game` });
           await fetchData(undefined, true);
           broadcastChange('games');

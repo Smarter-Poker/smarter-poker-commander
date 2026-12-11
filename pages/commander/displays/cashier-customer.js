@@ -282,8 +282,8 @@ export default function CashierCustomerDisplay() {
         className="min-h-screen h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col overflow-hidden select-none"
       >
         {/* Top Header Bar */}
-        <header className="cmd-device-band bg-[#0A1829] border-b border-[#2A4560] px-8 py-4 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-4 min-w-0">
+        <header className="cmd-device-band bg-[#0A1829] border-b border-[#2A4560] px-4 py-3 sm:px-8 sm:py-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 shrink-0">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
             <div className="w-12 h-12 rounded-2xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center shrink-0">
               <Receipt className="w-6 h-6 text-[#22D3EE]" />
             </div>
@@ -297,7 +297,7 @@ export default function CashierCustomerDisplay() {
             </div>
           </div>
 
-          <div className="flex items-center gap-5 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-5 sm:shrink-0">
             <div
               role="status"
               className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold border ${
@@ -310,7 +310,7 @@ export default function CashierCustomerDisplay() {
               <span>{realtimeConnected ? 'Cross-Device Live' : 'Local Mirror'}</span>
             </div>
             <div className="text-right">
-              <p className="text-2xl font-mono font-bold tabular-nums text-[#F2F7FF]">
+              <p className="text-base sm:text-2xl font-mono font-bold tabular-nums text-[#F2F7FF]">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
               </p>
               <p className="text-xs text-[#9FB3C8]">
@@ -330,10 +330,10 @@ export default function CashierCustomerDisplay() {
         </header>
 
         {/* Main Display Surface */}
-        <main className="flex-1 min-h-0 flex items-center justify-center p-8 overflow-y-auto">
+        <main className="flex-1 min-h-0 flex flex-col p-4 sm:p-8 overflow-y-auto">
           {!snapshot ? (
             /* Idle Welcome State */
-            <div className="w-full max-w-3xl bg-[#0A1829] border border-[#2A4560] rounded-3xl p-12 text-center shadow-2xl">
+            <div className="w-full max-w-3xl m-auto shrink-0 bg-[#0A1829] border border-[#2A4560] rounded-3xl p-5 sm:p-12 text-center shadow-2xl">
               <div className="w-20 h-20 rounded-3xl bg-[#132A42] border border-[#22D3EE]/40 flex items-center justify-center mx-auto mb-6">
                 <Sparkles className="w-10 h-10 text-[#22D3EE]" />
               </div>
@@ -353,7 +353,7 @@ export default function CashierCustomerDisplay() {
             </div>
           ) : (
             /* Live Itemized Cage Snapshot */
-            <div className="w-full max-w-4xl bg-[#0A1829] border border-[#2A4560] rounded-3xl overflow-hidden shadow-2xl flex flex-col">
+            <div className="w-full max-w-4xl m-auto shrink-0 bg-[#0A1829] border border-[#2A4560] rounded-3xl overflow-hidden shadow-2xl flex flex-col">
               {/* Transaction Header */}
               <div className="cmd-device-band px-8 py-6 bg-[#132A42] border-b border-[#2A4560] flex flex-wrap items-center justify-between gap-4">
                 <div>
@@ -463,7 +463,7 @@ export default function CashierCustomerDisplay() {
         </main>
 
         {/* Footer Bar */}
-        <footer className="cmd-device-band bg-[#0A1829] border-t border-[#2A4560] px-8 py-3 flex items-center justify-between shrink-0">
+        <footer className="cmd-device-band bg-[#0A1829] border-t border-[#2A4560] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 shrink-0">
           <p className="text-sm text-[#9FB3C8]">
             Please Verify Your Receipt Before Leaving The Cage
           </p>

@@ -71,17 +71,20 @@ body {
   cursor: not-allowed;
 }
 
-.cmd-input {
-  width: 100%;
-  background: var(--cmd-surface-2);
-  border: 1px solid var(--cmd-border-2);
-  border-radius: 0.5rem;
-  padding: 0.75rem 1rem;
-  color: var(--cmd-text);
-  font-size: 0.875rem;
-  transition: border-color 0.15s ease;
-  -webkit-appearance: none;
-  appearance: none;
+/* Keep the input default below Tailwind padding utilities used by icon fields. */
+@layer components {
+  .cmd-input {
+    width: 100%;
+    background: var(--cmd-surface-2);
+    border: 1px solid var(--cmd-border-2);
+    border-radius: 0.5rem;
+    padding: 0.75rem 1rem;
+    color: var(--cmd-text);
+    font-size: 0.875rem;
+    transition: border-color 0.15s ease;
+    -webkit-appearance: none;
+    appearance: none;
+  }
 }
 
 .cmd-input:focus {

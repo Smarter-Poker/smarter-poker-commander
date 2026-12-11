@@ -1,0 +1,31 @@
+.director {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: .6rem 1rem;
+  width: 100%;
+  padding: 1rem;
+  text-align: left;
+}
+.directorArt { width: 3.25rem; height: 3.25rem; border-radius: 50%; }
+.directorCopy { display: grid; gap: .25rem; min-width: 0; }
+.directorCopy strong { font-size: 1.1rem; color: var(--sd-text); }
+.directorCopy span { color: var(--sd-silver); font-size: .875rem; }
+.openDirector {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .55rem .8rem;
+  border: 1px solid #4c91df;
+  border-radius: .5rem;
+  background: var(--sd-cobalt);
+  box-shadow: var(--sd-key-depth);
+  color: #fff;
+  font-weight: 700;
+}
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(6rem, 100%), 1fr)); gap: .625rem; }
+.metric { align-items: center; gap: .25rem; padding: .75rem .35rem; font-size: clamp(1rem, 1.6vw, 1.5rem); }
+@media (max-width: 34rem) {
+  .director { grid-template-columns: auto 1fr; }
+  .openDirector { grid-column: 2; justify-self: start; }
+}
