@@ -5,18 +5,23 @@ export async function withCalledTables(db, venueId, entries) {
   if (!called.length) return entries;
 
   const times = [...new Set(called.map(entry => new Date(entry.last_called_at).toISOString()))];
-  const { data, error } = await db.from('commander_audit_logs')
+  // Keep the PostgREST URL bounded when the display reads the full board.
+  const batchSize = 100;
+  const batches = [];
+  for (let offset = 0; offset < times.length; offset += batchSize) {
+    batches.push(times.slice(offset, offset + batchSize));
+  }
+  const results = await Promise.all(batches.map(batch => db.from('commander_audit_logs')
     .select('target_id, metadata')
     .eq('venue_id', venueId)
     .eq('action_category', 'waitlist')
     .eq('action', 'call')
     .eq('target_type', 'commander_waitlist')
-    .in('metadata->>called_at', times);
-
-  if (error) {
-    console.warn('Waitlist call table lookup failed:', error.code);
-    return entries;
-  }
+    .in('metadata->>called_at', batch)));
+  const data = results.flatMap(result => {
+    if (result.error) console.warn('Waitlist call table lookup failed:', result.error.code);
+    return result.error ? [] : result.data || [];
+  });
 
   const byId = new Map(called.map(entry => [String(entry.id), entry]));
   const tables = new Map();

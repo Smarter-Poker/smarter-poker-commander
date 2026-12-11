@@ -1,3 +1,4 @@
+import { liveWaitlistPosition } from '../../../src/lib/commander/activeDeskWaitlist';
 import { withCalledTables } from '../../../src/lib/commander/waitlistCalledTables';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 /**
@@ -15,7 +16,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { expireSeatCalls, notifyWaitlistTimeout } from '../../../src/lib/commander/waitlistTimeout';
 import { deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../../src/lib/commander/waitlistDeadline';
-import { estimateWaitMinutes, venueMinutesPerPosition, normalizeWaitStakes } from '../../../src/lib/commander/waitEstimate';
+import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
 import { HOLD_EXPIRED_NOTE, expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHoldMinutes, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { publicAlias } from '../../../src/lib/commander/publicAlias';
@@ -44,9 +45,6 @@ export function storedWaitlistStatus(status) {
   const s = String(status || '').toLowerCase();
   return WAITLIST_STATUS_STORAGE[s] || s;
 }
-
-// The same rule as the list's live waits (waitEstimate.withLiveWaits).
-const normalizeStakes = normalizeWaitStakes;
 
 export default async function handler(req, res) {
   try {
@@ -140,22 +138,10 @@ export default async function handler(req, res) {
         // Place in line among players still waiting for the same game + stakes
         let queuePosition = null;
         if (data.status === 'waiting') {
-          const { data: queue, error: queueErr } = await getSupabase()
-            .from('commander_waitlist')
-            .select('id, stakes, position, created_at, status, hold_expires_at')
-            .eq('venue_id', data.venue_id)
-            .ilike('game_type', data.game_type || '')
-            .eq('status', 'waiting')
-            .order('position', { ascending: true })
-            .order('created_at', { ascending: true })
-            .limit(500);
-          if (queueErr) {
+          try {
+            queuePosition = await liveWaitlistPosition(getSupabase(), data);
+          } catch (queueErr) {
             console.warn('Waitlist queue position lookup warning:', queueErr?.message || queueErr);
-          } else {
-            const targetStakes = normalizeStakes(data.stakes);
-            const sameGameQueue = (queue || []).filter(w => !deadlineElapsed(w) && normalizeStakes(w.stakes) === targetStakes);
-            const idx = sameGameQueue.findIndex(w => String(w.id) === String(data.id));
-            if (idx >= 0) queuePosition = idx + 1;
           }
         }
 
