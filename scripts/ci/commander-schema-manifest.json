@@ -106,12 +106,15 @@
       "action_category": "string",
       "actor_name": "string | null",
       "actor_type": "string",
+      "chain_seq": "number | null",
       "changes": "Json | null",
       "created_at": "string | null",
+      "entry_hash": "string | null",
       "error_message": "string | null",
       "id": "string",
       "ip_address": "unknown",
       "metadata": "Json | null",
+      "prev_hash": "string | null",
       "request_id": "string | null",
       "staff_id": "string | null",
       "status": "string | null",
@@ -2528,6 +2531,14 @@
     "commander_member_play_rewards": {
       "params": ["p_member", "p_venue"],
       "sourceMigration": "20261211190000_commander_rewards_session_cap_and_expired_play.sql"
+    },
+    "commander_purge_expired_exports": {
+      "params": [],
+      "sourceMigration": "20261211203049_commander_purge_expired_exports.sql"
+    },
+    "commander_verify_audit_chain": {
+      "params": ["p_venue_id"],
+      "sourceMigration": "20261211203040_commander_audit_hash_chain.sql"
     },
     "commander_end_table_session": {
       "params": [

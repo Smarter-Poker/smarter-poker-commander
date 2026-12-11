@@ -2,7 +2,8 @@
  * THE 2026-12-10 SECURITY SWEEPS ARE PERMANENT GATES (law).
  *
  * That night's secret sweep (gitleaks 8.30.1 over the tree and history) was
- * run by hand. The required `build` job now runs scripts/ci/gitleaks-pr-scan.sh
+ * run by hand. The `verify` job (which the required `build` check waits on,
+ * see the JOB LAYOUT note in ci.yml) now runs scripts/ci/gitleaks-pr-scan.sh
  * over every commit a pull request adds, with a pinned, checksum-verified
  * gitleaks and .gitleaks.toml (both byte-identical in World Hub and Club
  * Arena). The script proves at run time that it refuses a generated key
@@ -17,11 +18,13 @@ const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 
 describe('pull request secret gate', () => {
-  it('runs inside the required build job on pull requests', () => {
+  it('runs inside the verify job the required build check waits on, on pull requests', () => {
     const ci = read('.github/workflows/ci.yml');
-    const build = ci.slice(ci.indexOf('\n  build:'), ci.indexOf('\n  notify-failure:'));
-    expect(build).toContain('bash scripts/ci/gitleaks-pr-scan.sh "$PR_BASE_SHA" "$PR_HEAD_SHA"');
-    expect(build).toContain('fetch-depth: 0');
+    const verify = ci.slice(ci.indexOf('\n  verify:'), ci.indexOf('\n  postgres:'));
+    expect(verify).toContain('bash scripts/ci/gitleaks-pr-scan.sh "$PR_BASE_SHA" "$PR_HEAD_SHA"');
+    expect(verify).toContain('fetch-depth: 0');
+    const gate = ci.slice(ci.indexOf('\n  build:'), ci.indexOf('\n  notify-failure:'));
+    expect(gate).toMatch(/needs: \[verify, postgres, browser\]/);
   });
 
   it('pins and checksum-verifies gitleaks, proves it can fail, never prints a value', () => {
