@@ -375,10 +375,15 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
 
   it('rejects malformed dates instead of returning an unbounded ledger', async () => {
     const { default: handler } = await import('../../pages/api/cashier.js');
-    const res = makeRes();
-    await handler({ method: 'GET', query: { venue_id: '101', date: 'bad-date' } }, res);
-    expect(res.statusCode).toBe(400);
-    expect(res.body).toMatchObject({ error: 'Invalid Business Date' });
+    const { default: compliance } = await import('../../pages/api/cashier/title31.js');
+    for (const date of ['bad-date', '2026-02-30', '2026-02-30T12:00:00Z']) {
+      for (const route of [handler, compliance]) {
+        const res = makeRes();
+        await route({ method: 'GET', query: { venue_id: '101', date } }, res);
+        expect(res.statusCode).toBe(400);
+        expect(res.body).toMatchObject({ error: 'Invalid Business Date' });
+      }
+    }
   });
 
   it('resolves today on the server using the configured rollover', async () => {
@@ -422,6 +427,12 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     await handler(req, ledger);
     await compliance(req, title31);
     expect(ledger.body.data).toHaveLength(5);
+    const report = makeRes();
+    await handler({ ...req, query: { ...req.query, report: 'daily' } }, report);
+    expect(report.body.data).toHaveLength(1001);
+    const noDay = makeRes();
+    await handler({ ...req, query: { report: 'daily', limit: '5' } }, noDay);
+    expect(noDay.body.data).toHaveLength(5);
     expect(ledger.body.total_count).toBe(1001);
     expect(ledger.body.summary.expected_cash_drawer).toBe(2050);
     expect(title31.body.data.players[0]).toMatchObject({ cash_in: 2050, transaction_count: 1001, tier: 'watch' });

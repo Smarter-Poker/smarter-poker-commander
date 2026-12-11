@@ -1,6 +1,7 @@
 // A private Unix socket permits real concurrent transactions without a network listener.
 import assert from 'node:assert/strict';
 import { qualifyPrepaidSettlement } from './prepaid-settlement.mjs';
+import { qualifyMembershipSettlement } from './membership-settlement.mjs';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -59,6 +60,7 @@ try {
   assert.equal(await sql(`select count(*) from commander_card_time_receipts where venue_id=2`),'0');
   console.log('Card receipt database checks passed: retry, conflicting key, concurrent grants, scoped reversal, concurrent reversal, paid-sale reversal refusal, spent minutes, system audit and permissions.');
   await qualifyPrepaidSettlement(sql,{member,other,actor});
+  await qualifyMembershipSettlement(sql,{member,other,actor});
 } finally {
   if (started) await run(join(pg,'pg_ctl'),['-D',data,'-m','fast','-w','stop']);
   await rm(socket,{recursive:true,force:true});

@@ -88,10 +88,14 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id }, 'Title 31 Compliance')) return;
 
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
-    const rawDate = req.query?.date ? String(req.query.date).trim() : '';
-    const businessDate = rawDate && isDateKey(rawDate)
-      ? rawDate
-      : businessDateKey(rawDate ? new Date(rawDate) : new Date(), timeZone, rolloverHour);
+    const suppliedDate = req.query?.date;
+    const rawDate = typeof suppliedDate === 'string' ? suppliedDate.trim() : '';
+    let businessDate = null;
+    if (suppliedDate === undefined || rawDate === 'today') businessDate = businessDateKey(new Date(), timeZone, rolloverHour);
+    else if (isDateKey(rawDate)) businessDate = rawDate;
+    else if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(rawDate) && isDateKey(rawDate.slice(0,10))) {
+      businessDate = businessDateKey(new Date(rawDate), timeZone, rolloverHour);
+    }
 
     if (!businessDate) {
       return res.status(400).json({ success: false, error: 'Invalid Business Date' });

@@ -699,7 +699,7 @@ export function CashierMembershipModal({
   onLockPin,
   onRequestPin,
 }) {
-  const activeTier = selectedTier ? membershipTiers.find((t) => t.tier === selectedTier) : null;
+  const activeTier = selectedTier ? membershipTiers.find((t) => t.planId === selectedTier) : null;
   return (
     <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
       <div className="bg-[#040D18] w-full h-full overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
@@ -740,24 +740,24 @@ export function CashierMembershipModal({
             expires.setDate(expires.getDate() + t.duration);
             return (
               <button
-                key={t.tier}
+                key={t.planId}
                 type="button"
-                onClick={() => setSelectedTier(t.tier)}
+                onClick={() => setSelectedTier(t.planId)}
                 className={`w-full rounded-xl p-3 flex items-center gap-3 text-left border-2 ${
-                  selectedTier === t.tier ? 'border-[#1981EC] bg-[#0C55C0]/10' : 'border-[#445E77] bg-[#132A42]/30'
+                  selectedTier === t.planId ? 'border-[#1981EC] bg-[#0C55C0]/10' : 'border-[#445E77] bg-[#132A42]/30'
                 }`}
               >
                 <div className="w-3 h-3 rounded-full" style={{ backgroundColor: t.color }} />
                 <div className="flex-1">
                   <div className="flex items-center justify-between">
                     <p className="text-sm font-bold text-[#F2F7FF]">{t.label}</p>
-                    <span className={`text-sm font-bold ${selectedTier === t.tier ? 'text-[#86DAFF]' : 'text-[#BDD0E2]'}`}>
+                    <span className={`text-sm font-bold ${selectedTier === t.planId ? 'text-[#86DAFF]' : 'text-[#BDD0E2]'}`}>
                       {membershipPricingUnavailable ? 'Unavailable' : (t.price > 0 ? formatCurrency(t.price) : 'Free')}
                     </span>
                   </div>
                   <p className="text-xs text-[#BDD0E2]">Expires {expires.toLocaleDateString()}</p>
                 </div>
-                {selectedTier === t.tier && <CheckCircle2 className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />}
+                {selectedTier === t.planId && <CheckCircle2 className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />}
               </button>
             );
           })}

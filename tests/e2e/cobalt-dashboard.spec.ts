@@ -1144,3 +1144,89 @@ test('cashier customer display ignores snapshots and clears from other clubs', a
   await broadcast({ venueId: '990001', clear: true });
   await expect(page.getByText('Welcome To The Poker Cage')).toBeVisible();
 });
+
+test('cashier membership retries the same receipt intent after a lost response and reload', async ({ page, dashboard }) => {
+  const member = { id: '11111111-1111-4111-8111-111111111111', name: 'Membership Fixture Player' };
+  const plan = { id: '22222222-2222-4222-8222-222222222222', name: 'Fixture Week Pass', tier: 'weekly', price_weekly: 25, is_active: true };
+  const requests: { key: string | undefined; body: Record<string, unknown> }[] = [];
+  const legacy: string[] = [];
+  await page.route(/\/api\/commander\/cashier(?:\?|$)/, async route => {
+    if (route.request().method() !== 'GET') legacy.push(route.request().method());
+    await route.fulfill({ json: { success: true, data: [], summary: {} } });
+  });
+  await page.route(/\/api\/commander\/members\/search\?/, route => route.fulfill({ json: { success: true, data: [member] } }));
+  await page.route(/\/api\/commander\/membership-plans\?/, route => route.fulfill({ json: { success: true, data: { plans: [plan] } } }));
+  await page.route(/\/api\/commander\/staff\/verify-pin$/, route => route.fulfill({
+    json: { success: true, data: { valid: true, staff: { id: 'fixture-cashier', role: 'cashier', display_name: 'Fixture Cashier' } } },
+  }));
+  await page.route(/\/api\/commander\/cashier\/membership$/, async route => {
+    const body = route.request().postDataJSON();
+    requests.push({ key: route.request().headers()['x-idempotency-key'], body });
+    if (requests.length === 1) return route.abort('failed');
+    return route.fulfill({ json: {
+      success: true, membership_settled: true, membership_member_id: member.id,
+      membership: { membership_tier: 'weekly', membership_status: 'active', membership_expires: '2026-12-16T18:00:00Z' },
+      membership_plan_name: plan.name, membership_expires_at: '2026-12-16T18:00:00Z',
+      data: { id: 'verified-receipt', type: 'membership', player_name: member.name, amount: 25, payment_method: 'cash' },
+      replayed: true,
+    } });
+  });
+  await page.route(/\/api\/commander\/members\/11111111-1111-4111-8111-111111111111(?:\?|$)/, async route => {
+    legacy.push(route.request().method());
+    await route.fulfill({ status: 500, json: { success: false } });
+  });
+
+  async function submit() {
+    await page.getByRole('button', { name: 'Update Membership', exact: true }).click();
+    await page.getByRole('button', { name: 'Scan Or Search For Player' }).click();
+    await page.getByRole('button', { name: new RegExp(member.name) }).click();
+    await page.getByRole('button', { name: new RegExp(plan.name) }).click();
+    await page.getByRole('button', { name: /Collect.*Fixture Week Pass/ }).click();
+    for (const digit of ['1', '2', '3', '4']) await page.getByRole('button', { name: digit, exact: true }).click();
+  }
+
+  await dashboard.open();
+  await page.goto('/commander/cashier');
+  await submit();
+  await expect.poll(() => requests.length).toBe(1);
+  await expect(page.getByRole('heading', { name: 'Membership Updated' })).toHaveCount(0);
+  await page.reload();
+  await submit();
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[0].key).toMatch(/^membership_/);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(requests[1].body).toMatchObject({ member_id: member.id, plan_id: plan.id, amount: 25 });
+  expect(legacy).toEqual([]);
+  await expect(page.getByText('Membership Updated', { exact: true }).first()).toBeVisible();
+});
+
+test('daily summary uses the full business-day ledger and labels shift cash movement', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const ledger: string[] = [];
+  const businessDate = '2026-12-08';
+  await page.route(/\/api\/commander\/cashier\?/, route => {
+    const query = new URL(route.request().url()).searchParams;
+    ledger.push(`${query.get('date')}:${query.get('report')}`);
+    const rows = Array.from({ length: 501 }, (_, i) => ({
+      id: String(i), type: 'buy_in', payment_method: 'cash', amount: 2, created_at: '2026-12-08T17:00:00.000Z',
+    }));
+    return route.fulfill({ json: {
+      success: true, data: rows, business_date: businessDate, business_today: businessDate,
+      summary: { opening_bank: 1000 },
+    } });
+  });
+  await page.route(/\/api\/commander\/staff\/verify-pin$/, route => route.fulfill({
+    json: { success: true, data: { valid: true, staff: { id: 'fixture-owner', role: 'owner' } } },
+  }));
+  await page.goto('/commander/reports/daily-summary');
+  await page.getByPlaceholder('• • • •').fill('1234');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await expect.poll(() => ledger).toContain('today:daily');
+  await expect(page.locator('input[type=date]')).toHaveValue(businessDate);
+  await expect(page.getByText('Transactions (501)', { exact: true })).toBeVisible();
+  await expect(page.getByText('Expected Cash Drawer', { exact: true })).toBeVisible();
+  await expect(page.getByText('$2,002.00', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Day (6 AM - 2 PM)', exact: true }).click();
+  await expect(page.getByText('Net Cash Movement', { exact: true })).toBeVisible();
+  await expect(page.getByText('Expected Cash Drawer', { exact: true })).toHaveCount(0);
+});

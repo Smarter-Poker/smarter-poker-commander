@@ -877,6 +877,7 @@
       "venue_id": "number"
     },
     "commander_members": {
+      "cashier_membership_revision": "string | null",
       "test_batch": "string | null",
       "address": "Json | null",
       "comp_balance": "number | null",
@@ -2494,6 +2495,21 @@
         "p_day"
       ]
     },
+    "commander_purchase_membership": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_plan",
+        "p_price",
+        "p_method",
+        "p_actor",
+        "p_actor_name",
+        "p_operation",
+        "p_day",
+        "p_timezone"
+      ],
+      "sourceMigration": "20261211010000_commander_membership_cash_settlement.sql"
+    },
     "commander_seat_waitlist_atomic": {
       "params": [
         "p_buyin",
@@ -2583,6 +2599,18 @@
         "p_today",
         "p_original_day"
       ]
+    },
+    "commander_void_membership_purchase": {
+      "params": [
+        "p_venue",
+        "p_sale",
+        "p_actor",
+        "p_actor_name",
+        "p_reason",
+        "p_today",
+        "p_original_day"
+      ],
+      "sourceMigration": "20261211010000_commander_membership_cash_settlement.sql"
     },
     "complete_stripe_webhook_event": {
       "params": [

@@ -21,8 +21,9 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { addDaysToKey, formatDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
-import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
 import { cashTxPaymentMethodLabel } from '../../../src/lib/commander/paymentMethods';
+import { buildCageZReport } from '../../../src/lib/commander/cageReport';
 import { displayTxNotes } from '../../../src/components/commander/cashier/cashierUtils';
 import {
   computeZReportCashier,
@@ -57,13 +58,16 @@ function matchesShift(tx, shift, timeZone) {
 export default function DailySummaryReport() {
   useEffect(() => { busEmit.sessionStart('commander-reports-daily-summary'); }, []);
   const venueTimeZone = useVenueTimeZone();
-  const today = useBusinessToday();
 
-  const [date, setDate] = useState('');
+  const [requestedDate, setDate] = useState('today');
+  const [resolvedDate, setResolvedDate] = useState('');
+  const [today, setToday] = useState('');
+  const date = requestedDate === 'today' ? resolvedDate : requestedDate;
   const [shift, setShift] = useState('all');
   const [venueId, setVenueId] = useState('');
   const [venueName, setVenueName] = useState('');
   const [rawTransactions, setRawTransactions] = useState([]);
+  const [openingBank, setOpeningBank] = useState(null);
   const [dailyReport, setDailyReport] = useState(null);
   const [summaryData, setSummaryData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -79,12 +83,7 @@ export default function DailySummaryReport() {
     } catch { /* ignore */ }
   }, []);
 
-  useEffect(() => {
-    if (today) setDate((prev) => prev || today);
-  }, [today]);
-
   const fetchAll = useCallback(async (signal) => {
-    if (!date) return;
     const venueId = getVenueId();
     if (!venueId) {
       setLoading(false);
@@ -97,9 +96,9 @@ export default function DailySummaryReport() {
     try {
       // Independent requests so a single failure never wipes out valid cashier or floor data
       const [summaryRes, cashierRes, dailyRes] = await Promise.all([
-        commanderFetch(`/api/commander/reports/summary?range=today&date=${date}&venue_id=${venueId}`, { signal }).catch(() => null),
-        commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=${date}&limit=500`, { signal }).catch(() => null),
-        commanderFetch(`/api/commander/reports/daily?venue_id=${venueId}&date=${date}`, { signal }).catch(() => null),
+        commanderFetch(`/api/commander/reports/summary?range=today&date=${requestedDate}&venue_id=${venueId}`, { signal }).catch(() => null),
+        commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=${requestedDate}&report=daily`, { signal }).catch(() => null),
+        commanderFetch(`/api/commander/reports/daily?venue_id=${venueId}&date=${requestedDate}`, { signal }).catch(() => null),
       ]);
       if (signal?.aborted) return;
 
@@ -112,6 +111,12 @@ export default function DailySummaryReport() {
       const summaryOk = summaryRes && !apiFailed(summaryRes, summaryJson);
       const cashierOk = cashierRes && !apiFailed(cashierRes, cashierJson);
       const dailyOk = dailyRes && !apiFailed(dailyRes, dailyJson);
+      if (cashierOk && cashierJson.business_today) setToday(cashierJson.business_today);
+      if (requestedDate === 'today') {
+        setResolvedDate((cashierOk && cashierJson.business_date) || (dailyOk && apiData(dailyJson).report?.date) || '');
+      }
+      setOpeningBank(cashierOk && Number.isFinite(cashierJson?.summary?.opening_bank)
+        ? cashierJson.summary.opening_bank : null);
 
       if (!summaryOk && !cashierOk && !dailyOk) {
         setLoadError(apiError(cashierRes || summaryRes, cashierJson || summaryJson, 'Daily Summary'));
@@ -151,7 +156,7 @@ export default function DailySummaryReport() {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [date]);
+  }, [requestedDate]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -169,6 +174,10 @@ export default function DailySummaryReport() {
   );
 
   const cashier = useMemo(() => computeZReportCashier(filteredTxns), [filteredTxns]);
+  const hasBank = shift === 'all' && openingBank !== null;
+  const drawerLabel = hasBank ? 'Expected Cash Drawer' : 'Net Cash Movement';
+  const drawerAmount = useMemo(() => buildCageZReport(filteredTxns, hasBank ? openingBank : 0).expected_cash_drawer,
+    [filteredTxns, hasBank, openingBank]);
   const floorSummary = asObject(dailyReport?.summary);
   const gamesByStakes = asArray(dailyReport?.gamesByStakes);
   const dailyTournaments = asArray(dailyReport?.tournaments);
@@ -178,7 +187,7 @@ export default function DailySummaryReport() {
   const handleStepDay = (delta) => {
     if (!date) return;
     const next = addDaysToKey(date, delta);
-    if (next) setDate(next);
+    if (next) setDate(next === today ? 'today' : next);
   };
 
   const handleExportCsv = () => {
@@ -191,7 +200,7 @@ export default function DailySummaryReport() {
           ['House Revenue (Time + Memberships)', fmtMoney(cashier.houseRevenue)],
           ['Cash-Outs Paid', fmtMoney(cashier.totalCashOuts)],
           ['Net Drop', fmtMoney(cashier.netDrop)],
-          ['Expected Cash Drawer', fmtMoney(cashier.expectedCashDrawer)],
+          [drawerLabel, fmtMoney(drawerAmount)],
           ['Cash Collected', fmtMoney(cashier.cashTotal)],
           ['Card Collected', fmtMoney(cashier.cardTotal)],
           ['Other Payment Methods', fmtMoney(cashier.otherTotal)],
@@ -231,7 +240,7 @@ export default function DailySummaryReport() {
       venueName,
       summaryPairs: [
         { label: 'Net Drop', value: fmtMoney(cashier.netDrop) },
-        { label: 'Expected Cash Drawer', value: fmtMoney(cashier.expectedCashDrawer) },
+        { label: drawerLabel, value: fmtMoney(drawerAmount) },
         { label: 'House Revenue', value: fmtMoney(cashier.houseRevenue) },
         { label: 'Active Players', value: String(asNumber(floorSummary.total_players || summaryData?.total_players)) },
       ],
@@ -255,7 +264,7 @@ export default function DailySummaryReport() {
             ['Cash Collected', fmtMoney(cashier.cashTotal)],
             ['Card / Credit Collected', fmtMoney(cashier.cardTotal)],
             ['Other Methods', fmtMoney(cashier.otherTotal)],
-            { className: 'total', cells: ['Expected Cash In Drawer', fmtMoney(cashier.expectedCashDrawer)] },
+            { className: 'total', cells: [drawerLabel, fmtMoney(drawerAmount)] },
           ],
         },
         {
@@ -387,7 +396,7 @@ export default function DailySummaryReport() {
             {/* Top Z-Report KPIs */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <StatCard icon={DollarSign} label="Net Drop" value={fmtMoney(cashier.netDrop)} sub={`In ${fmtMoney(cashier.grossMoneyIn)} / Out ${fmtMoney(cashier.totalCashOuts)}`} color="#31A24C" />
-              <StatCard icon={Banknote} label="Expected Cash Drawer" value={fmtMoney(cashier.expectedCashDrawer)} sub={`${cashier.activeCount} Active Txns`} color="#22D3EE" />
+              <StatCard icon={Banknote} label={drawerLabel} value={fmtMoney(drawerAmount)} sub={`${cashier.activeCount} Active Txns`} color="#22D3EE" />
               <StatCard icon={BarChart3} label="House Revenue" value={fmtMoney(cashier.houseRevenue)} sub="Time + Memberships" color="#1981EC" />
               <StatCard icon={Users} label="Active Players" value={asNumber(floorSummary.total_players || summaryData?.total_players)} sub={`${asNumber(floorSummary.peak_tables)} Peak Tables`} color="#5AA9FF" />
             </div>
