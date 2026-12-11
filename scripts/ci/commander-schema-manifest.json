@@ -2481,6 +2481,14 @@
       ],
       "sourceMigration": "20261210235510_commander_freeroll_attendance.sql"
     },
+    "commander_merge_day2_stacks": {
+      "params": [
+        "p_tournament_id",
+        "p_updates",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261211012500_commander_merge_day2_stacks.sql"
+    },
     "commander_purchase_card_time": {
       "params": [
         "p_venue",
@@ -2493,6 +2501,18 @@
         "p_operation",
         "p_day"
       ]
+    },
+    "commander_record_clock_correction": {
+      "params": [
+        "p_tournament_id",
+        "p_clock_state",
+        "p_updates",
+        "p_expected",
+        "p_actor_id",
+        "p_actor_name",
+        "p_action"
+      ],
+      "sourceMigration": "20261211013000_commander_record_clock_correction.sql"
     },
     "commander_seat_waitlist_atomic": {
       "params": [
@@ -2767,5 +2787,5 @@
       ]
     }
   },
-  "rpcCount": 49
+  "rpcCount": 50
 }

@@ -227,6 +227,7 @@ export default function FlightMergeModal({
   venueId: propVenueId,
   onMerged,
   onToast,
+  write = commanderFetch,
 }) {
   const [activeTab, setActiveTab] = useState('merge'); // 'merge' | 'online' | 'satellites'
   const [venueTournaments, setVenueTournaments] = useState([]);
@@ -300,7 +301,7 @@ export default function FlightMergeModal({
               (t) => String(t.id) !== String(tournamentId)
             );
             const multiDay = others.filter((t) => t.is_multi_day);
-            const list = (multiDay.length > 0 ? multiDay : others).sort((a, b) => {
+            const list = multiDay.filter(t => !t.parent_tournament_id || String(t.parent_tournament_id) === String(tournamentId)).sort((a, b) => {
               const aLinked = String(a.parent_tournament_id || '') === String(tournamentId) ? 0 : 1;
               const bLinked = String(b.parent_tournament_id || '') === String(tournamentId) ? 0 : 1;
               return aLinked - bLinked;
@@ -348,7 +349,7 @@ export default function FlightMergeModal({
         .map((s) => Number(s.trim()))
         .filter((n) => Number.isInteger(n) && n > 0);
 
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/merge-flights`, {
+      const res = await write(`/api/commander/tournaments/${tournamentId}/merge-flights`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -370,7 +371,7 @@ export default function FlightMergeModal({
       setMergeResult(data);
       onToast?.({
         type: 'success',
-        text: `Merged ${data.merged_count || 0} Players Across ${asArray(data.tables_used).length} Tables.`,
+        text: `Merged ${data.merged_count || 0} Players Across ${asArray(data.tables_used).length} Tables. Updated ${data.updated_stacks || 0} Existing Stacks.`,
       });
       if (onMerged) {
         await onMerged();
@@ -449,7 +450,7 @@ export default function FlightMergeModal({
       );
       const selectedTarget = venueTournaments.find((t) => String(t.id) === String(targetEventId));
 
-      const res = await commanderFetch(
+      const res = await write(
         `/api/commander/tournaments/${tournamentId}/satellite-tickets`,
         {
           method: 'POST',
@@ -576,7 +577,7 @@ export default function FlightMergeModal({
         .map((s) => Number(s.trim()))
         .filter((n) => Number.isInteger(n) && n > 0);
 
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/merge-flights`, {
+      const res = await write(`/api/commander/tournaments/${tournamentId}/merge-flights`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -852,7 +853,7 @@ export default function FlightMergeModal({
                     type="text"
                     value={tableNumbersInput}
                     onChange={(e) => setTableNumbersInput(e.target.value)}
-                    placeholder="Auto (1, 2, 3...)"
+                    placeholder="Available Room Tables"
                     aria-label="Table Numbers"
                     className="w-full h-11 px-3 rounded-xl bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#22D3EE] focus:outline-none"
                   />
@@ -890,7 +891,7 @@ export default function FlightMergeModal({
                     <div className="flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
                       <span className="text-sm font-bold text-[#F2F7FF]">
-                        Day 2 Redraw Complete ({mergeResult.merged_count || 0} Seated)
+                        Day 2 Redraw Complete ({mergeResult.merged_count || 0} Seated, {mergeResult.updated_stacks || 0} Stacks Updated)
                       </span>
                     </div>
                     <button
@@ -1076,7 +1077,7 @@ export default function FlightMergeModal({
                       type="text"
                       value={tableNumbersInput}
                       onChange={(e) => setTableNumbersInput(e.target.value)}
-                      placeholder="Auto (1, 2, 3...)"
+                      placeholder="Available Room Tables"
                       aria-label="Online Import Table Numbers"
                       className="w-full h-11 px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#22D3EE] focus:outline-none"
                     />

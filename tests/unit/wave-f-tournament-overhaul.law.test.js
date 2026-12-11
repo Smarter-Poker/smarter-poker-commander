@@ -159,7 +159,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
     },
     rpc: vi.fn(async (name, params) => {
       mockRpcCalls.push({ name, params });
-      if (name === 'commander_clock_write') {
+      if (name === 'commander_record_clock_correction') {
         const updated = {
           ...mockTournament,
           ...(params.p_updates || {}),
@@ -510,7 +510,7 @@ describe('Wave F.3 — pages/api/tournaments/[id]/clock.js Contract & Helpers', 
     expect(res.body.data.is_bba).toBe(true);
     expect(res.body.data.next_color_up).toBeNull();
 
-    const write = mockRpcCalls.find((c) => c.name === 'commander_clock_write');
+    const write = mockRpcCalls.find((c) => c.name === 'commander_record_clock_correction');
     expect(write).toBeTruthy();
     expect(write.params.p_updates.current_level).toBe(SAMPLE_STRUCTURE.length - 1);
     expect(write.params.p_clock_state.hand_for_hand).toBe(true);
@@ -538,7 +538,7 @@ describe('Wave F.3 — pages/api/tournaments/[id]/clock.js Contract & Helpers', 
     expect(Number.isFinite(res.body.data.server_now_ms)).toBe(true);
     expect(res.body.data.next_color_up).toMatchObject({ break_index: 4, color_up: 100 });
 
-    const write = mockRpcCalls.find((c) => c.name === 'commander_clock_write');
+    const write = mockRpcCalls.find((c) => c.name === 'commander_record_clock_correction');
     expect(write).toBeTruthy();
     expect(write.params.p_clock_state.hand_for_hand).toBe(true);
     expect(write.params.p_clock_state.current_message).toEqual({ text: 'Registration Closes After Level 8' });

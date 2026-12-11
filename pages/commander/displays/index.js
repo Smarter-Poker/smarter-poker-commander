@@ -6,7 +6,7 @@
  */
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
   Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
@@ -20,6 +20,7 @@ import { getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { clockScreenStatus } from '../../../src/lib/commander/clockScreenStatus';
 import { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 
@@ -78,6 +79,7 @@ export default function DisplayManagement() {
   const [tournaments, setTournaments] = useState([]);
   const [tables, setTables] = useState([]);
   const [devices, setDevices] = useState([]);
+  const [screenFeed, setScreenFeed] = useState({ updatedAt: null, unavailable: false });
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(null);
   const [toast, setToast] = useState(null);
@@ -121,7 +123,10 @@ export default function DisplayManagement() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const nextRead = useRef(0);
+  const appliedRead = useRef(0);
   const fetchData = useCallback(async (signal) => {
+    const read = ++nextRead.current;
     const vid = venueId || getVenueId();
     if (!vid) {
       setLoading(false);
@@ -137,6 +142,8 @@ export default function DisplayManagement() {
         commanderFetchJSON(`/api/commander/displays/takeover?venue_id=${vid}`, opts).catch(() => null),
       ]);
 
+      if (signal?.aborted || read < appliedRead.current) return;
+      appliedRead.current = read;
       if (takeoverJson?.success) {
         const td = apiData(takeoverJson);
         setActiveTakeover(td.active_takeover || null);
@@ -155,22 +162,17 @@ export default function DisplayManagement() {
         setTables(sorted);
       }
 
+      if (displaysJson?.success || statusJson?.success) {
+        setScreenFeed({ updatedAt: Date.now(), unavailable: false });
+      } else {
+        setScreenFeed(previous => ({ ...previous, unavailable: true }));
+      }
       const statusList = statusJson?.success ? asArray(statusJson.data) : [];
-      const statusMap = new Map(statusList.map(s => [s.device_id, s]));
-
       if (displaysJson?.success) {
         const d = apiData(displaysJson);
-        const rawDevices = asArray(d.displays).length > 0 ? asArray(d.displays) : asArray(displaysJson.data);
-        const merged = rawDevices.map(dev => {
-          const st = statusMap.get(dev.device_id);
-          return {
-            ...dev,
-            is_online: st ? Boolean(st.is_online) : Boolean(dev.is_online),
-            last_heartbeat: st?.last_heartbeat || dev.last_heartbeat || null,
-          };
-        });
-        setDevices(merged);
-      } else if (statusList.length > 0) {
+        const rawDevices = Array.isArray(d.displays) ? d.displays : asArray(displaysJson.data);
+        setDevices(rawDevices);
+      } else if (statusJson?.success) {
         setDevices(statusList);
       }
     } catch (err) {
@@ -887,7 +889,9 @@ export default function DisplayManagement() {
         {clockOnly && (
           <section className="px-4 pb-4" aria-label="Paired Clock Screens">
             <h2 className="text-sm font-semibold mb-2">Paired Clock Screens</h2>
-            {!loading && !devices.some(d => ['tv', 'monitor', 'projector'].includes(d.device_type)) && (
+            {screenFeed.updatedAt && <p className="text-sm">Last Successful Update {new Date(screenFeed.updatedAt).toLocaleString()}</p>}
+            {screenFeed.unavailable && <div role="alert">Screen Status Unavailable <button type="button" onClick={() => fetchData()}>Retry Status</button></div>}
+            {!loading && !screenFeed.unavailable && !devices.some(d => ['tv', 'monitor', 'projector'].includes(d.device_type)) && (
               <p className="text-sm text-[#BDD0E2]">Pair A TV In <Link href="/commander/displays">All Displays</Link> to assign its tournament.</p>
             )}
             {devices.filter(d => ['tv', 'monitor', 'projector'].includes(d.device_type)).map(d => {
@@ -895,15 +899,14 @@ export default function DisplayManagement() {
               const assignedName = d.assigned_event?.name || tournaments.find(t => t.id === d.clock_tournament_id)?.name;
               const reportedName = d.reported_event?.name || tournaments.find(t => t.id === d.reported_tournament_id)?.name;
               const reported = d.reported_screen === 'clock' ? (reportedName || 'Tournament Clock') : d.reported_screen;
-              const recent = d.reported_at && Date.now() - Date.parse(d.reported_at) < 120000;
-              const confirmed = recent && d.is_online && d.reported_screen === 'clock' && d.reported_tournament_id === d.clock_tournament_id;
+              const status = clockScreenStatus(d, Date.now());
               const path = buildScreenUrl('clock', d.device_id, venueId, d.clock_tournament_id);
               return (
                 <article key={d.device_id} className="rounded-xl border border-[#445E77] p-3 mb-2 space-y-2">
-                  <h3 className="font-semibold">{name} · {d.is_online ? 'Online' : 'Offline'}</h3>
+                  <h3 className="font-semibold">{name} · {screenFeed.unavailable ? 'Last Known Status' : status === 'Screen Offline' ? 'Offline' : 'Online'}</h3>
                   <p className="text-sm">Last Connected {d.last_heartbeat ? new Date(d.last_heartbeat).toLocaleString() : 'never'}</p>
-                  <p className="text-sm">Last Reported Screen: {reported || 'No Screen Reported'}{d.reported_at ? ' · ' + new Date(d.reported_at).toLocaleTimeString() : ''}</p>
-                  {d.display_mode === 'clock' && d.clock_tournament_id && <p role="status" className="text-sm">{!d.is_online ? 'Screen Offline' : confirmed ? 'Showing Assigned Event' : 'Assigned Event Is Unconfirmed'} · {assignedName || 'Assigned Tournament'}</p>}
+                  <p className="text-sm">Last Reported Screen: {reported || 'No Screen Reported'}{d.reported_at ? ' · ' + new Date(d.reported_at).toLocaleString() : ''}</p>
+                  {d.display_mode === 'clock' && d.clock_tournament_id && <p role="status" className="text-sm">{screenFeed.unavailable ? 'Event Could Not Be Verified' : status} · {assignedName || 'Assigned Tournament'}</p>}
                   <div className="flex flex-wrap items-center gap-3">
                     <label>Assigned Event <select aria-label={`Assigned Event For ${name}`} className="bg-[#0A1829] text-white p-2" value={d.display_mode === 'clock' ? d.clock_tournament_id || '' : ''} disabled={Boolean(updatingDeviceId)}
                       onChange={e => handleUpdateDeviceConfig(d.device_id, { display_mode: e.target.value ? 'clock' : 'rotation', clock_tournament_id: e.target.value || null })}>
