@@ -1675,3 +1675,44 @@ test('an occupied cash table keeps the room open during closeout', async ({ page
   expect(roomWrites).toBe(0);
   expect(releaseRequests).toBe(1);
 });
+
+test('floor table break previews, confirms, and refreshes the closed room without a separate delete', async ({ page, dashboard }) => {
+  await dashboard.open();
+  let closed = false;
+  let closedReads = 0;
+  let deletes = 0;
+  const requests: Array<{ request_id: string; dry_run?: boolean; expected?: string }> = [];
+  const game = { id: 'break-game-7', table_id: 'break-table-7', game_type: 'NLH', stakes: '1/2', status: 'running', current_players: 1 };
+  await page.route('**/api/commander/tables?**', route => {
+    if (closed) closedReads++;
+    return route.fulfill({ json: { success: true, data: { tables: [
+      { id: game.table_id, table_number: 7, max_seats: 9, status: closed ? 'available' : 'in_use',
+        mode: closed ? 'inactive' : 'cash', current_game_id: closed ? null : game.id, commander_games: closed ? [] : [game] },
+    ] } } });
+  });
+  await page.route('**/api/commander/games/venue/**', route => route.fulfill({ json: { success: true, data: { games: closed ? [] : [game] } } }));
+  await page.route('**/api/commander/games/break-game-7', route => {
+    if (route.request().method() === 'DELETE') deletes++;
+    return route.fulfill({ status: 409, json: { success: false } });
+  });
+  await page.route('**/api/commander/games/break-game-7/break', route => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    if (body.dry_run) return route.fulfill({ json: { success: true, data: {
+      dry_run: true, preview: 'reviewed-seats', table_number: 7, moves: [{ player_name: 'Casey', to_table: 9, to_seat: 2 }], waitlist: [],
+    } } });
+    expect(body.expected).toBe('reviewed-seats');
+    expect(body.request_id).toBe(requests[0].request_id);
+    closed = true;
+    return route.fulfill({ json: { success: true, data: { game_id: game.id, closed: true, moved: 1, listed: 0 } } });
+  });
+  await page.goto('/commander/floor?tableId=break-table-7');
+  await page.getByRole('button', { name: 'Close Table', exact: true }).click();
+  await expect(page.getByText(/Casey To Table 9 Seat 2/)).toBeVisible();
+  expect(requests).toHaveLength(1);
+  await page.getByRole('button', { name: 'Break And Close', exact: true }).click();
+  await expect.poll(() => closedReads).toBeGreaterThan(0);
+  await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveAttribute('aria-expanded', 'false');
+  expect(requests).toHaveLength(2);
+  expect(deletes).toBe(0);
+});

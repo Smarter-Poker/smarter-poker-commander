@@ -18,7 +18,7 @@ create table commander_seats(id uuid primary key default gen_random_uuid(),game_
   unique(game_id,seat_number));
 create table commander_table_seats(venue_id bigint,table_number int,seat_number int,status text,member_id uuid,player_name text,
   seated_at timestamptz,away_since timestamptz,away_status text,missed_blinds int,primary key(venue_id,table_number,seat_number));
-create table commander_table_sessions(venue_id bigint,table_number int,seat_number int,status text,updated_at timestamptz,id uuid primary key default gen_random_uuid(),member_id uuid,player_name text);
+create table commander_table_sessions(venue_id bigint,table_number int,seat_number int,status text,time_allocated_minutes integer,amount_paid numeric,updated_at timestamptz,id uuid primary key default gen_random_uuid(),member_id uuid,player_name text);
 create table commander_dealers(id uuid primary key,venue_id int,is_active boolean,current_status text,name text,break_started_at timestamptz);
 create table commander_dealer_rotations(id uuid primary key default gen_random_uuid(),venue_id int,dealer_id uuid,dealer_name text,
   table_id uuid,table_number int,started_at timestamptz,ended_at timestamptz);
@@ -26,4 +26,4 @@ create unique index one_open_dealer on commander_dealer_rotations(dealer_id) whe
 create table commander_activity_log(venue_id int,event_type text,message text,metadata jsonb,actor_id uuid);
 create table commander_tournaments(id uuid,venue_id int,status text);
 create table commander_tournament_entries(tournament_id uuid,table_number int,status text);
-create table commander_waitlist(id uuid primary key default gen_random_uuid(),venue_id int,status text,game_type text,stakes text,notes text,created_at timestamptz default now(),last_called_at timestamptz,call_count int,player_name text,player_phone text);
+create table commander_waitlist(id uuid primary key default gen_random_uuid(),position int,player_id uuid,game_id uuid,signup_method text,seated_at timestamptz,venue_id int,status text,game_type text,stakes text,notes text,created_at timestamptz default now(),last_called_at timestamptz,call_count int,player_name text,player_phone text);

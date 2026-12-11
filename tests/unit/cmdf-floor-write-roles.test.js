@@ -112,6 +112,7 @@ function seed() {
 beforeEach(() => {
   pushes.length = 0;
   const db = resetWithExtras(seed());
+  db.rpcHandlers.commander_floor_break = vi.fn(() => ({ data: { closed: true }, error: null }));
   db.rpcHandlers.commander_floor_push = () => ({ data: { rotated_count: 1 }, error: null });
   db.rpcHandlers.commander_floor_move = vi.fn(args => ({ data: { to_table: 1, player_name: 'Ada Lovelace' }, error: null }));
   db.rpcHandlers.commander_adjust_session_added_minutes = (a) => ({ data: a.p_delta, error: null });
@@ -121,7 +122,7 @@ beforeEach(() => {
 const post = async (route, row, body, query = {}) => call(route, { method: 'POST', query, body, headers: await staffHeader(row) });
 const SENDERS = {
   'POST /games/interest-trigger': (row) => post(R.interest, row, { game_type: 'plo', stakes: '2/5', table_id: 'tb-3' }),
-  'POST /games/[id]/break': (row) => post(R.breakTable, row, { dry_run: true }, { id: 'g-feed' }),
+  'POST /games/[id]/break': (row) => post(R.breakTable, row, { dry_run: true }, { id: '00000000-0000-4000-8000-000000000007' }),
   'POST /games/[id]/must-move': (row) => post(R.mustMove, row, { parent_game_id: 'g-feed' }, { id: 'g-main' }),
   'DELETE /games/[id]/must-move': async (row) => call(R.mustMove, { method: 'DELETE', query: { id: 'g-feed' }, headers: await staffHeader(row) }),
   'POST /games/[id]/must-move-decline': (row) => post(R.decline, row, { seat_number: 4, policy: 'cash_out' }, { id: 'g-feed' }),
@@ -182,6 +183,25 @@ describe('writes the waitlist desk also sends', () => {
       const res = await call(route, { method: 'GET', query: { venue_id: '12' }, headers: await staffHeader(S.dealer) });
       expect(res.statusCode).toBe(200);
     }
+  });
+});
+
+describe('the authenticated break plan', () => {
+  it('requires a reviewed plan and takes room and game scope from the signed session and URL', async () => {
+    const game = '00000000-0000-4000-8000-000000000007';
+    const hash = '0123456789abcdef0123456789abcdef';
+    const bare = await post(R.breakTable, S.floor, {}, { id: game });
+    expect(bare.statusCode).toBe(409);
+    expect(harness.db.rpcHandlers.commander_floor_break).not.toHaveBeenCalled();
+    const key = '11111111-1111-4111-8111-111111111111';
+    for (const [id, expected] of [['invalid', hash], [game, 'wrong']]) {
+      expect((await post(R.breakTable, S.floor, { expected, request_id: key }, { id })).statusCode).toBe(400);
+    }
+    expect(harness.db.rpcHandlers.commander_floor_break).not.toHaveBeenCalled();
+    const result = await post(R.breakTable, S.floor, { request_id: key, venue_id: 99, game_id: 'other', expected: hash }, { id: game });
+    expect(result.statusCode).toBe(200);
+    expect(harness.db.rpcHandlers.commander_floor_break).toHaveBeenCalledWith({ p_venue: 12, p_key: key,
+      p_plan: { game_id: game, expected: hash, dry_run: false } });
   });
 });
 

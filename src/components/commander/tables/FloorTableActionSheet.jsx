@@ -129,32 +129,23 @@ export default function FloorTableActionSheet({
   const executeCloseTable = async () => {
     setBusy(true);
     try {
-      if (activeGameId) {
-        const res1 = await commanderFetch(`/api/commander/games/${activeGameId}`, { method: 'DELETE' });
-        const json1 = await res1.json().catch(() => ({}));
-        if (!res1.ok || json1.success === false) {
-          onError(extractErr(json1, 'Failed To Close Game'));
-          return;
-        }
-      } else {
-        const body = {
-          table_id: table.id,
-          expected: { status: table.status, mode: table.mode ?? null, game: table.current_game_id ?? null,
-            tournament: table.tournament_id ?? null, game_type: table.game_type ?? null, stakes: table.stakes ?? null },
-        };
-        const response = await commanderFetch('/api/commander/table-assignments', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...body, request_id: floorOperationKey(venueId, 'close-from-map', body) }),
-        });
-        const json = await response.json().catch(() => ({}));
-        if (!response.ok || !json.success) {
-          if (response.status < 500) finishFloorOperation(venueId, 'close-from-map');
-          onError(extractErr(json, 'Failed To Close Table'));
-          return;
-        }
-        finishFloorOperation(venueId, 'close-from-map');
+      const body = {
+        table_id: table.id,
+        expected: { status: table.status, mode: table.mode ?? null, game: table.current_game_id ?? null,
+          tournament: table.tournament_id ?? null, game_type: table.game_type ?? null, stakes: table.stakes ?? null },
+      };
+      const response = await commanderFetch('/api/commander/table-assignments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, request_id: floorOperationKey(venueId, 'close-from-map', body) }),
+      });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok || !json.success) {
+        if (response.status < 500) finishFloorOperation(venueId, 'close-from-map');
+        onError(extractErr(json, 'Failed To Close Table'));
+        return;
       }
+      finishFloorOperation(venueId, 'close-from-map');
       broadcastChange('games');
       broadcastChange('tables');
       onSuccess(`Closed Table ${tNum}`);
@@ -167,21 +158,19 @@ export default function FloorTableActionSheet({
   };
 
   const handleCloseTable = () => {
-    if (typeof requestConfirm === 'function') {
-      // Break the table first (QA wave 2 A22): seated players move to open
-      // seats in the same game or go to the top of its list, then it closes.
-      breakTableThenClose({
-        fetcher: commanderFetch,
-        gameId: activeGameId,
-        tableNumber: tNum,
-        confirm: requestConfirm,
-        close: executeCloseTable,
-        onError,
-        closeConfirmMessage: `Close Table ${tNum}?`,
-      });
-    } else {
-      executeCloseTable();
-    }
+    if (typeof requestConfirm !== 'function') return;
+    breakTableThenClose({
+      fetcher: commanderFetch, venueId, gameId: activeGameId, tableNumber: tNum,
+      confirm: requestConfirm, close: executeCloseTable, onError,
+      onClosed: () => {
+        broadcastChange('games');
+        broadcastChange('tables');
+        broadcastChange('waitlist');
+        onSuccess(`Closed Table ${tNum}`);
+        onClose();
+      },
+      closeConfirmMessage: `Close Table ${tNum}?`,
+    });
   };
 
   return (

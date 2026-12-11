@@ -2488,6 +2488,10 @@
       ],
       "sourceMigration": "20261211000100_commander_floor_operations.sql"
     },
+    "commander_floor_break": {
+      "params": ["p_key", "p_plan", "p_venue"],
+      "sourceMigration": "20261211033000_commander_atomic_table_break.sql"
+    },
     "commander_floor_close_cash": {
       "params": ["p_game", "p_settings", "p_venue"],
       "sourceMigration": "20261211022100_commander_safe_cash_close.sql"
@@ -2865,5 +2869,5 @@
       ]
     }
   },
-  "rpcCount": 60
+  "rpcCount": 61
 }
