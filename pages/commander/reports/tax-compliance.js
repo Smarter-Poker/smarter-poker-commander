@@ -566,6 +566,7 @@ export default function TaxCompliance() {
           checksum: headerChecksum,
           chainHead: headerChainHead,
           chainValid: res.headers.get('x-audit-chain-valid') === 'true',
+          chainBreak: res.headers.get('x-audit-chain-break') || '',
           truncated: res.headers.get('x-audit-pack-truncated') === 'true',
           format: 'CSV',
           year: targetYear,
@@ -599,6 +600,7 @@ export default function TaxCompliance() {
           checksum: payload.pack_checksum_sha256 || '',
           chainHead: payload.chain_head_hash || 'GENESIS',
           chainValid: payload.chain_valid === true,
+          chainBreak: payload.chain_break?.reason || '',
           truncated: Boolean(payload.summary?.audit_logs_truncated || payload.summary?.tax_events_truncated || payload.summary?.cash_transactions_truncated),
           auditCount: asNumber(payload.summary?.audit_log_count, 0),
           format: 'JSON',
@@ -912,6 +914,9 @@ export default function TaxCompliance() {
                     <ShieldCheck className="w-3.5 h-3.5" />
                     {auditPackReceipt.chainValid ? 'Tamper-Evident Chain Verified' : 'Chain Verification Warning'}
                   </span>
+                  {!auditPackReceipt.chainValid && auditPackReceipt.chainBreak && (
+                    <span className="text-[#FCA5A5] font-semibold">{auditPackReceipt.chainBreak}</span>
+                  )}
                   {auditPackReceipt.truncated && (
                     <span className="text-[#FCA5A5] font-semibold">
                       Incomplete: A Source Reached 5,000 Rows. Export A Shorter Window.
