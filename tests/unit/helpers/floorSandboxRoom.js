@@ -1,0 +1,234 @@
+/**
+ * An in-memory Commander room that answers the staff routes the floor sandbox
+ * workflow sends (src/lib/probe/floorSandboxWorkflow.mjs), with the same
+ * rules the production functions enforce where the workflow depends on them:
+ * one game per table, a closed game frees its table, close refuses seated
+ * players, the must-move feeder chain, the dealer string, floor call states
+ * and the venue scope of the signed staff session. Used by the unit tests and
+ * by the spec's local fixture mode (FLOOR_SANDBOX_FAKE=1). No network.
+ */
+import { randomUUID } from 'node:crypto';
+
+const ACTIVE_CALL = ['pending', 'acknowledged', 'en_route'];
+
+export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, isSandbox = true, tables = 2, dealers = 2,
+  members = 2, activity = {}, realTable = false, realDealer = false, realMember = false, failOn = null } = {}) {
+  const s = {
+    venue: { id: venueId, is_sandbox: isSandbox, commander_enabled: true, name: 'Commander Floor Sandbox (Never A Real Room)' },
+    tables: Array.from({ length: tables }, (_, i) => ({ id: randomUUID(), venue_id: venueId, table_number: i + 1,
+      table_name: `Sandbox Table ${i + 1}`, max_seats: 9, status: 'available', mode: 'inactive', current_game_id: null,
+      tournament_id: null, is_sandbox: !(realTable && i === 0) })),
+    dealers: Array.from({ length: dealers }, (_, i) => ({ id: randomUUID(), venue_id: venueId,
+      name: `Sandbox Dealer ${['One', 'Two', 'Three'][i] || i + 1}`, is_active: true, current_status: 'available',
+      is_sandbox: !(realDealer && i === 0) })),
+    members: Array.from({ length: members }, (_, i) => ({ id: randomUUID(), venue_id: venueId, first_name: 'Sandbox',
+      last_name: `Seat ${['One', 'Two'][i] || i + 1}`, test_batch: realMember && i === 0 ? null : 'floor-sandbox',
+      time_balance_minutes: 0, comp_balance: 0 })),
+    games: [], seats: [], tableSeats: [], rotations: [], calls: [], waitlist: [],
+    activity: { cash_transactions: 0, comp_transactions: 0, time_purchases: 0, card_time_receipts: 0, jackpot_ledger: 0,
+      subscriptions: 0, tournaments: 0, timed_sessions: 0, ...activity },
+    writes: [],
+  };
+
+  const ok = (status, data) => ({ status, body: { success: true, data } });
+  const fail = (status, message) => ({ status, body: { success: false, error: { message } } });
+  const table = (id) => s.tables.find((t) => t.id === id);
+  const tableByNum = (n) => s.tables.find((t) => t.table_number === Number(n));
+  const game = (id) => s.games.find((g) => g.id === id);
+  const seatsOf = (gameId) => s.seats.filter((x) => x.game_id === gameId);
+  const occupied = (x) => x.status && x.status !== 'empty';
+  const openRotation = (pred) => s.rotations.find((r) => !r.ended_at && pred(r));
+  const recount = (g) => { g.current_players = seatsOf(g.id).filter(occupied).length; };
+
+  function audit() {
+    const count = (arr, pred) => arr.filter(pred).length;
+    return {
+      venue_id: venueId, venue_found: true, venue_is_sandbox: s.venue.is_sandbox, commander_enabled: true, venue_name: s.venue.name,
+      tables_total: s.tables.length, tables_not_sandbox: count(s.tables, (t) => !t.is_sandbox),
+      dealers_total: s.dealers.length, dealers_not_sandbox: count(s.dealers, (d) => !d.is_sandbox),
+      members_total: s.members.length, members_not_sandbox: count(s.members, (m) => m.test_batch !== 'floor-sandbox'),
+      members_with_balance: count(s.members, (m) => m.time_balance_minutes || m.comp_balance),
+      ...s.activity,
+      seats_with_buyin: count(s.seats, (x) => x.buyin_amount),
+      open_games: count(s.games, (g) => g.status !== 'closed'),
+      tables_not_available: count(s.tables, (t) => t.status !== 'available' || t.current_game_id || t.tournament_id),
+      open_rotations: count(s.rotations, (r) => !r.ended_at),
+      dealers_not_available: count(s.dealers, (d) => !d.is_active || d.current_status !== 'available'),
+      open_floor_calls: count(s.calls, (c) => ACTIVE_CALL.includes(c.status)),
+      active_waitlist: count(s.waitlist, (w) => ['waiting', 'called'].includes(w.status)),
+      occupied_table_seats: count(s.tableSeats, occupied),
+      occupied_game_seats: count(s.seats, (x) => occupied(x) && game(x.game_id)?.status !== 'closed'),
+    };
+  }
+
+  function occupy(g, seatNumber, name) {
+    const seat = seatsOf(g.id).find((x) => x.seat_number === seatNumber);
+    seat.status = 'occupied'; seat.player_name = name; seat.seated_at = new Date().toISOString();
+    const num = table(g.table_id).table_number;
+    s.tableSeats = s.tableSeats.filter((x) => !(x.table_number === num && x.seat_number === seatNumber));
+    s.tableSeats.push({ table_number: num, seat_number: seatNumber, status: 'occupied', player_name: name });
+    recount(g);
+  }
+
+  function release(num, seatNumber) {
+    const physical = s.tableSeats.find((x) => x.table_number === num && x.seat_number === seatNumber && occupied(x));
+    if (!physical) return false;
+    physical.status = 'empty'; physical.player_name = null;
+    const t = tableByNum(num);
+    for (const g of s.games.filter((x) => x.table_id === t?.id && x.status !== 'closed')) {
+      const seat = seatsOf(g.id).find((x) => x.seat_number === seatNumber);
+      if (seat) { seat.status = 'empty'; seat.player_name = null; }
+      recount(g);
+    }
+    return true;
+  }
+
+  function pushString(body) {
+    const inUse = s.tables.filter((t) => t.status === 'in_use').sort((a, b) => a.table_number - b.table_number);
+    if (!inUse.length) return fail(409, 'Open A Table Before Advancing The String.');
+    const incoming = s.dealers.find((d) => d.id === body.incoming_dealer_id && d.is_active && d.current_status !== 'off_duty'
+      && !openRotation((r) => r.dealer_id === d.id));
+    const slots = inUse.map((t) => ({ t, dealer: openRotation((r) => r.table_id === t.id)?.dealer_id || null }));
+    const tick = new Date().toISOString();
+    for (const slot of slots) { const r = openRotation((x) => x.table_id === slot.t.id); if (r) r.ended_at = tick; }
+    let next = incoming?.id || null;
+    let rotated = 0;
+    for (const slot of slots) {
+      if (next) {
+        s.rotations.push({ id: randomUUID(), venue_id: venueId, dealer_id: next, table_id: slot.t.id, table_number: slot.t.table_number, started_at: tick, ended_at: null });
+        s.dealers.find((d) => d.id === next).current_status = 'dealing';
+        rotated += 1;
+      }
+      next = slot.dealer;
+    }
+    if (next) Object.assign(s.dealers.find((d) => d.id === next), { current_status: 'on_break' });
+    return ok(200, { rotated_count: rotated });
+  }
+
+  function dealerChange(body) {
+    const dealer = s.dealers.find((d) => d.id === body.dealer_id && d.is_active);
+    if (!dealer) return fail(404, 'Dealer Not Found In This Room.');
+    const mine = openRotation((r) => r.dealer_id === dealer.id);
+    const tick = new Date().toISOString();
+    if (['assign', 'push'].includes(body.action) && body.table_id) {
+      const t = table(body.table_id);
+      if (!t) return fail(404, 'Table Not Found In This Room.');
+      for (const r of s.rotations.filter((x) => !x.ended_at && (x.dealer_id === dealer.id || x.table_id === t.id))) {
+        r.ended_at = tick;
+        if (r.dealer_id !== dealer.id) s.dealers.find((d) => d.id === r.dealer_id).current_status = 'available';
+      }
+      s.rotations.push({ id: randomUUID(), venue_id: venueId, dealer_id: dealer.id, table_id: t.id, table_number: t.table_number, started_at: tick, ended_at: null });
+      dealer.current_status = 'dealing';
+      return ok(201, { message: 'assigned' });
+    }
+    if (body.action === 'return' && mine) return fail(409, 'The Dealer Is At A Table.');
+    if (mine) mine.ended_at = tick;
+    dealer.current_status = body.action === 'break' ? 'on_break' : body.action === 'clock_off' ? 'off_duty' : 'available';
+    return ok(200, { message: 'changed' });
+  }
+
+  const routes = [
+    ['GET', /^\/api\/commander\/floor\/sandbox-status$/, () => ok(200, audit())],
+    ['GET', /^\/api\/commander\/games\/venue\/(\d+)$/, () => ok(200, { games: s.games.filter((g) => g.status !== 'closed'), tables: s.tables })],
+    ['POST', /^\/api\/commander\/games\/must-move-status$/, (b) => {
+      const src = game(b.must_move_game_id); const dst = game(b.target_game_id);
+      if (!src || !dst || src.parent_game_id !== dst.id || !src.is_must_move) return fail(409, 'The Feeder Chain Changed.');
+      const from = seatsOf(src.id).find((x) => occupied(x) && (b.source_seat_number == null || x.seat_number === b.source_seat_number));
+      if (!from) return fail(409, 'The Selected Player Changed.');
+      const to = seatsOf(dst.id).find((x) => !occupied(x));
+      const name = from.player_name;
+      release(table(src.table_id).table_number, from.seat_number);
+      occupy(dst, to.seat_number, name);
+      return ok(200, { to_table: table(dst.table_id).table_number, to_seat: to.seat_number, from_table: table(src.table_id).table_number });
+    }],
+    ['GET', /^\/api\/commander\/games\/([0-9a-f-]{36})$/, (_b, m) => {
+      const g = game(m[1]);
+      return g ? ok(200, { game: { ...g, commander_tables: { table_number: table(g.table_id).table_number }, commander_seats: seatsOf(g.id) } }) : fail(404, 'Game Not Found');
+    }],
+    ['POST', /^\/api\/commander\/games$/, (b) => {
+      const t = table(b.table_id);
+      if (!t) return fail(404, 'Table Not Found In This Room.');
+      if (t.status !== 'available' || t.current_game_id) return fail(409, 'This Table Is Already In Use.');
+      if (b.parent_game_id && !game(b.parent_game_id)) return fail(409, 'The Feeder Needs A Live Parent.');
+      const g = { id: randomUUID(), venue_id: venueId, table_id: t.id, game_type: b.game_type, stakes: b.stakes, status: 'waiting',
+        is_must_move: !!b.parent_game_id, parent_game_id: b.parent_game_id || null, current_players: 0, settings: b.settings };
+      s.games.push(g);
+      for (let n = 1; n <= 9; n += 1) s.seats.push({ id: randomUUID(), game_id: g.id, seat_number: n, status: 'empty', buyin_amount: null });
+      Object.assign(t, { status: 'in_use', mode: 'cash', current_game_id: g.id });
+      return ok(201, { game: g });
+    }],
+    ['PATCH', /^\/api\/commander\/games\/([0-9a-f-]{36})$/, (b, m) => {
+      const g = game(m[1]);
+      if (!g) return fail(404, 'Game Not Found');
+      if (b.status !== 'closed') return fail(400, 'Unsupported');
+      const t = table(g.table_id);
+      if (seatsOf(g.id).some(occupied) || s.tableSeats.some((x) => x.table_number === t.table_number && occupied(x))) {
+        return fail(409, 'The Game Still Has Players Or Live Sessions.');
+      }
+      g.status = 'closed';
+      if (t.current_game_id === g.id) Object.assign(t, { status: 'available', mode: 'inactive', current_game_id: null });
+      return ok(200, { game: g });
+    }],
+    ['GET', /^\/api\/commander\/dealers\/rotations$/, () => ok(200, { rotations: s.rotations.filter((r) => !r.ended_at) })],
+    ['POST', /^\/api\/commander\/dealers\/rotations$/, (b) => (b.action === 'push_string' ? pushString(b) : dealerChange(b))],
+    ['GET', /^\/api\/commander\/dealers$/, () => ok(200, { dealers: s.dealers })],
+    ['GET', /^\/api\/commander\/members$/, () => ok(200, { members: s.members.filter((x) => x.test_batch) })],
+    ['GET', /^\/api\/commander\/floor-calls$/, (_b, _m, q) => {
+      const statuses = (q.get('status') || ACTIVE_CALL.join(',')).split(',');
+      return ok(200, s.calls.filter((c) => statuses.includes(c.status) && (!q.get('id') || c.id === q.get('id'))));
+    }],
+    ['POST', /^\/api\/commander\/floor-calls$/, (b) => {
+      const call = { id: randomUUID(), venue_id: venueId, table_number: b.table_number, reason: b.reason, description: b.description, status: 'pending', responded_by: null };
+      s.calls.push(call);
+      return ok(201, call);
+    }],
+    ['PUT', /^\/api\/commander\/floor-calls$/, (b) => {
+      const call = s.calls.find((c) => c.id === b.id);
+      if (!call) return fail(404, 'Floor Call Not Found');
+      call.status = b.status;
+      if (b.status === 'acknowledged' || (b.status === 'resolved' && !call.responded_by)) call.responded_by = 'probe';
+      return ok(200, call);
+    }],
+    ['GET', /^\/api\/commander\/waitlist$/, () => ok(200, s.waitlist.filter((w) => ['waiting', 'called'].includes(w.status)))],
+    ['POST', /^\/api\/commander\/waitlist$/, (b) => {
+      const entry = { id: randomUUID(), venue_id: venueId, player_name: b.player_name, status: 'waiting', game_type: b.game_type, stakes: b.stakes };
+      s.waitlist.push(entry);
+      return ok(201, { entry });
+    }],
+    ['POST', /^\/api\/commander\/waitlist\/seat$/, (b) => {
+      const entry = s.waitlist.find((w) => w.id === b.waitlist_id);
+      const t = table(b.table_id);
+      const g = s.games.find((x) => x.table_id === t?.id && x.status !== 'closed');
+      if (!entry || !g) return fail(400, 'No Active Game');
+      if (b.buyin_amount) seatsOf(g.id).find((x) => x.seat_number === b.seat_number).buyin_amount = b.buyin_amount;
+      occupy(g, b.seat_number, entry.player_name);
+      entry.status = 'seated';
+      return ok(200, { seated: true });
+    }],
+    ['PATCH', /^\/api\/commander\/waitlist\/([0-9a-f-]{36})$/, (b, m) => {
+      const entry = s.waitlist.find((w) => w.id === m[1]);
+      if (!entry) return fail(404, 'Not Found');
+      entry.status = b.status === 'cancelled' ? 'removed' : b.status;
+      return ok(200, entry);
+    }],
+    ['POST', /^\/api\/commander\/dealer\/player-unseat$/, (b) => (release(Number(b.table_number), Number(b.seat_number))
+      ? ok(200, { unused_minutes_returned: 0 }) : fail(404, 'No Active Session Found'))],
+  ];
+
+  async function api(method, path, body = {}) {
+    const url = new URL(path, 'http://room.invalid');
+    const route = routes.find(([m, re]) => m === method && re.test(url.pathname));
+    if (!route) return fail(404, `No route ${method} ${url.pathname}`);
+    const venueParam = url.searchParams.get('venue_id') ?? body?.venue_id ?? url.pathname.match(/venue\/(\d+)$/)?.[1];
+    // The signed staff session decides the venue; any other venue is refused.
+    if (venueParam != null && String(venueParam) !== String(sessionVenueId)) return fail(403, 'You Are Not Staff At This Venue');
+    if (String(sessionVenueId) !== String(venueId)) return fail(403, 'You Are Not Staff At This Venue');
+    if (method !== 'GET') {
+      if (failOn && failOn.method === method && failOn.path.test(url.pathname)) return fail(500, 'Injected Failure');
+      s.writes.push(`${method} ${url.pathname}`);
+    }
+    return route[2](body || {}, url.pathname.match(route[1]), url.searchParams);
+  }
+
+  return { api, state: s, audit };
+}

@@ -10,7 +10,7 @@ import { useRouter } from 'next/router';
 import {
   BarChart3, Users, Trophy, Clock, DollarSign, FileText, Activity,
   ChevronRight, TrendingUp, RefreshCw, Download, Printer, ShieldAlert,
-  Radio, Database, LayoutGrid, Loader2
+  Radio, Database, LayoutGrid, Loader2, ClipboardList
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -94,6 +94,16 @@ const CORE_REPORTS = [
     title: 'Staff Activity & Audit Log',
     description: 'Incidents, Venue Audit Trail, Shifts & Cashier Accountability',
     color: '#5AA9FF',
+    supportsRange: false,
+  },
+  {
+    // A tab of Staff Activity (2026-12-11): it opens on the Floor Shift Report.
+    id: 'floor-shift',
+    href: '/commander/reports/staff-activity?tab=floor',
+    icon: ClipboardList,
+    title: 'End-Of-Shift Floor Report',
+    description: 'Floor Call Claim Times, Dealer Pushes On Time, Must-Move Fills, Occupancy By Hour',
+    color: '#22D3EE',
     supportsRange: false,
   },
   {

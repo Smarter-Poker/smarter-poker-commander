@@ -12,9 +12,11 @@
 export const ROOM_NOT_CLEAR = 'ROOM_NOT_CLEAR';
 export const ROOM_STATE_UNAVAILABLE = 'ROOM_STATE_UNAVAILABLE';
 
-const OPEN_TABLE_STATUSES = ['in_use', 'reserved'];
-const LIVE_SESSION_STATUSES = ['active', 'paused', 'meal_break'];
-const LIVE_WAITLIST_STATUSES = ['waiting', 'called'];
+// Exported for the Close Day checklist (src/lib/commander/floorRecords.js),
+// so the screen lists exactly what this test refuses.
+export const OPEN_TABLE_STATUSES = ['in_use', 'reserved'];
+export const LIVE_SESSION_STATUSES = ['active', 'paused', 'meal_break'];
+export const LIVE_WAITLIST_STATUSES = ['waiting', 'called'];
 const READ_LIMIT = 500;
 
 export async function readRoomBlockers(supabase, venueId) {

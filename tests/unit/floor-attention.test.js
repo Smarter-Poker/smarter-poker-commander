@@ -13,9 +13,9 @@ describe('floor attention and handoff', () => {
   });
   it('links to active uncovered tables and move-ready games only', () => {
     expect(floorAttentionRows(dealers, { string_slots: [{ table_id: 'a', dealer_id: 'b' }, { table_id: 'c', table_number: 3 }] }, false, now))
-      .toEqual([expect.objectContaining({ href: '/commander/dealer-rotation?tableId=c' })]);
+      .toEqual([expect.objectContaining({ href: '/commander/dealer-rotation?tableId=c&focus=assign-dealer' })]);
     expect(floorAttentionRows(moves, { move_alerts: [{ must_move_game_id: 'g', from_table: 1, to_table: 2 }] }, false, now))
-      .toEqual([expect.objectContaining({ href: '/commander/must-move?gameId=g' })]);
+      .toEqual([expect.objectContaining({ href: '/commander/must-move?gameId=g&focus=move-g' })]);
   });
   it('distinguishes an unavailable feed from an empty one', () => {
     expect(() => floorAttentionRows(moves, {}, false, now)).toThrow();

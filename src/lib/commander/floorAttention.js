@@ -1,3 +1,6 @@
+import { canRoleAccessRoute } from './roleAccess';
+import { canAccessRoute } from './tierConfig';
+
 // A paired tablet on an open table that has not checked in for this long is
 // shown in Needs Attention. Tablets heartbeat well inside it while their page
 // is open, and the registry already calls them Offline after two minutes.
@@ -6,6 +9,26 @@ export const TABLET_STALE_MS = 5 * 60 * 1000;
 // A dealer still on the same table this long is due a push. Dealer Rotation
 // marks the card Push Due at the same point, so both screens agree.
 export const DEALER_PUSH_DUE_MINUTES = 30;
+
+// A timed seat whose clock has run longer than the room's longest sitting
+// (Settings, Rewards: Longest Sitting Counted) was most likely left running.
+export const DEFAULT_MAX_SESSION_HOURS = 24;
+const CLOCK_STATUSES = ['active', 'paused', 'meal_break'];
+const CLOCK_STATUS_NOTES = { paused: ' · Paused', meal_break: ' · Meal Break' };
+
+// Per-room switches (Settings, Waitlist & Floor). A switch that was never
+// saved is ON. Floor Calls, Dealer Coverage and Must-Move are always on.
+export const FLOOR_ALERT_SWITCHES = [
+  { key: 'floor_alert_push_due', label: 'Push Due', description: 'Show Dealers Past The Push Point In Needs Attention And Shift Handoff' },
+  { key: 'floor_alert_tablets', label: 'Table Tablets', description: 'Show Paired Tablets On Open Tables That Stopped Checking In' },
+  { key: 'floor_alert_clocks', label: 'Clocks Running', description: 'Show Timed Seats Running Past The Longest Sitting Counted' },
+];
+
+export function floorAlertSwitches(settings) {
+  const out = {};
+  for (const item of FLOOR_ALERT_SWITCHES) out[item.key] = settings?.[item.key] !== false;
+  return out;
+}
 
 export const floorFeeds = [
   { key: 'calls', label: 'Floor Calls', route: '/commander/floor-calls', endpoint: 'floor-calls', field: null },
@@ -16,7 +39,9 @@ export const floorFeeds = [
   // Tablet health is floor-lead work and needs the table list, so this feed also
   // requires Tables access. A dealer can open Table Tablets to use a tablet but
   // does not get this feed (it would only show as Unavailable for them).
-  { key: 'tablets', label: 'Table Tablets', route: '/commander/table-tablets', alsoRequires: ['/commander/tables'], endpoint: 'displays/status', tablesEndpoint: 'tables', field: null },
+  { key: 'tablets', label: 'Table Tablets', route: '/commander/table-tablets', alsoRequires: ['/commander/tables'], endpoint: 'displays/status', tablesEndpoint: 'tables', field: null, switch: 'floor_alert_tablets' },
+  // Timed seats left running. Staff end a seat's clock from its seat on Tables.
+  { key: 'clocks', label: 'Clocks Running', route: '/commander/tables', endpoint: 'floor/clocks', field: null, switch: 'floor_alert_clocks' },
 ];
 
 const PRIORITY_LABELS = { urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' };
@@ -98,8 +123,44 @@ function tabletRows(feed, data, now) {
   return rows;
 }
 
-export function floorAttentionRows(feed, data, handoff, now) {
+export function maxSessionHours(value) {
+  const hours = Number(value);
+  return Number.isInteger(hours) && hours >= 1 && hours <= 72 ? hours : DEFAULT_MAX_SESSION_HOURS;
+}
+
+// data = { sessions, tables, max_session_hours }. A live timed session is
+// flagged once its clock has run longer than the room's longest sitting.
+function clockRows(feed, data, now) {
+  const sessions = data?.sessions;
+  const tables = data?.tables;
+  if (!Array.isArray(sessions) || !Array.isArray(tables)) throw new Error('Incomplete Floor Response');
+  const limitMs = maxSessionHours(data.max_session_hours) * 3600000;
+  const byNumber = new Map(tables.filter(t => t?.id).map(t => [String(t.table_number), t]));
+  return sessions.filter(s => s?.id && CLOCK_STATUSES.includes(s.status)).flatMap(session => {
+    const since = Date.parse(session.started_at);
+    if (!Number.isFinite(since) || now - since < limitMs) return [];
+    const table = byNumber.get(String(session.table_number));
+    const params = new URLSearchParams();
+    if (table) params.set('tableId', table.id);
+    if (session.seat_number != null) params.set('seat', String(session.seat_number));
+    params.set('sessionId', session.id);
+    params.set('focus', 'end-session');
+    const seat = session.seat_number != null ? ' · Seat ' + session.seat_number : '';
+    return [{
+      href: feed.route + '?' + params,
+      label: 'Table ' + session.table_number + ' Clock Running ' + Math.floor((now - since) / 3600000) + ' Hr',
+      detail: (session.player_name || 'Player') + seat + (CLOCK_STATUS_NOTES[session.status] || ''),
+      rank: 2,
+      since,
+    }];
+  });
+}
+
+// switches: floorAlertSwitches(room settings). Only Push Due is applied here;
+// a feed that is switched off is not read at all.
+export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
   if (feed.key === 'tablets') return tabletRows(feed, data, now);
+  if (feed.key === 'clocks') return clockRows(feed, data, now);
   const rows = feed.field ? data?.[feed.field] : data;
   if (!Array.isArray(rows)) throw new Error('Incomplete Floor Response');
   if (feed.key === 'calls') {
@@ -118,16 +179,16 @@ export function floorAttentionRows(feed, data, handoff, now) {
   }
   if (feed.key === 'dealers') {
     const uncovered = rows.filter(slot => slot?.table_id && !slot.dealer_id).map(slot => ({
-      href: feed.route + '?tableId=' + encodeURIComponent(slot.table_id),
+      href: feed.route + '?tableId=' + encodeURIComponent(slot.table_id) + '&focus=assign-dealer',
       label: 'Table ' + slot.table_number + ' Needs A Dealer', detail: slot.game_label, rank: 1,
     }));
     // A dealer who has been down longer than the push point is waiting on relief.
-    const dueRelief = rows.filter(slot => slot?.table_id && slot.dealer_id && slot.started_at).flatMap(slot => {
+    const dueRelief = switches.floor_alert_push_due === false ? [] : rows.filter(slot => slot?.table_id && slot.dealer_id && slot.started_at).flatMap(slot => {
       const since = Date.parse(slot.started_at);
       const minutes = Math.floor((now - since) / 60000);
       if (!Number.isFinite(minutes) || minutes < DEALER_PUSH_DUE_MINUTES) return [];
       return [{
-        href: feed.route + '?tableId=' + encodeURIComponent(slot.table_id),
+        href: feed.route + '?tableId=' + encodeURIComponent(slot.table_id) + '&focus=push',
         label: 'Table ' + slot.table_number + ' Dealer Push Due',
         detail: (slot.dealer_name || 'Dealer') + ' · ' + minutes + ' Min On Table',
         rank: 1,
@@ -137,7 +198,7 @@ export function floorAttentionRows(feed, data, handoff, now) {
     return [...uncovered, ...dueRelief];
   }
   return rows.filter(move => move?.must_move_game_id).map(move => ({
-    href: feed.route + '?gameId=' + encodeURIComponent(move.must_move_game_id),
+    href: feed.route + '?gameId=' + encodeURIComponent(move.must_move_game_id) + '&focus=' + encodeURIComponent('move-' + move.must_move_game_id),
     label: 'Table ' + move.from_table + ' to Table ' + move.to_table,
     detail: 'Seat Available For ' + (move.player_name || 'Next Player'), rank: 3,
   }));
@@ -145,7 +206,7 @@ export function floorAttentionRows(feed, data, handoff, now) {
 
 // Read one feed through load(endpoint, URLSearchParams) -> data. Any failed
 // read or incomplete answer is reported as unavailable, never as zero rows.
-export async function readFloorFeed(feed, load, venue, handoff, now) {
+export async function readFloorFeed(feed, load, venue, handoff, now, switches = {}) {
   try {
     const params = new URLSearchParams({ venue_id: venue });
     if (feed.key === 'moves') params.set('view', 'attention');
@@ -163,11 +224,56 @@ export async function readFloorFeed(feed, load, venue, handoff, now) {
       const tables = Array.isArray(tablesData) ? tablesData : tablesData?.tables;
       return { rows: floorAttentionRows(feed, { devices, tables }, handoff, now) };
     }
-    return { rows: floorAttentionRows(feed, await load(feed.endpoint, params), handoff, now) };
+    return { rows: floorAttentionRows(feed, await load(feed.endpoint, params), handoff, now, switches) };
   } catch { return { unavailable: feed.label }; }
 }
 
 // Routes a staff member needs for a feed: its own page plus any data it reads.
 export function feedRoutes(feed) {
   return [feed.route, ...(feed.alsoRequires || [])];
+}
+
+// The feeds a role may see on a plan: every route the feed needs must be open
+// to both. The combined endpoint applies the same filter on the server.
+export function allowedFloorFeeds(role, tier) {
+  return floorFeeds.filter(feed => feedRoutes(feed).every(route => canRoleAccessRoute(role, route) && canAccessRoute(tier, route)));
+}
+
+// The combined endpoint's feeds, in the order this screen shows them, as
+// { rows } or { unavailable: label }. A feed the server left out (switched
+// off for the room, or not open to this role or plan) is not shown at all;
+// with no answer at all every feed the screen expected is unavailable.
+export function floorAttentionItems(expected, feeds) {
+  if (!feeds || typeof feeds !== 'object') return expected.map(feed => ({ unavailable: feed.label }));
+  return floorFeeds.filter(feed => feeds[feed.key]).map(feed => {
+    const entry = feeds[feed.key];
+    return !entry.unavailable && Array.isArray(entry.rows) ? { rows: entry.rows } : { unavailable: feed.label };
+  });
+}
+
+// Device registry events arrive in bursts; refetch for them at most once per
+// windowMs, with one trailing refetch for the last burst. Other entities pass
+// straight through.
+export function createEntityThrottle(refresh, entity, windowMs, { now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let last = -Infinity;
+  let timer = null;
+  const fire = () => {
+    timer = null;
+    last = now();
+    refresh();
+  };
+  return {
+    onChange(changed) {
+      if (changed !== entity) return refresh();
+      if (timer) return undefined;
+      const wait = last + windowMs - now();
+      if (wait <= 0) return fire();
+      timer = setTimer(fire, wait);
+      return undefined;
+    },
+    stop() {
+      if (timer) clearTimer(timer);
+      timer = null;
+    },
+  };
 }
