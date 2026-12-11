@@ -1794,6 +1794,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
       { ...session, id: 101, status: 'active' }, { ...session, id: 102, status: 'completed', amount_paid: 12 },
     ] } }));
     await page.goto('/commander/time-billing');
+    const stop = page.getByRole('button', { name: 'Stop', exact: true });
+    await expect(stop).toHaveCSS('background-image', /satin-weave.*linear-gradient/);
+    await expect(stop).not.toHaveCSS('box-shadow', 'none');
     await page.getByRole('button', { name: /^(Collect Payment|Pay)$/ }).first().click();
     await expect(page.getByRole('dialog', { name: 'Record Payment' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('staged-payment.png') });
@@ -1835,6 +1838,15 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await relief.click();
     const confirm = page.getByRole('alertdialog', { name: 'The Clock Is On Break' });
     await expect(confirm).toBeVisible();
+    const push = confirm.getByRole('button', { name: 'Push Anyway' });
+    const wait = confirm.getByRole('button', { name: 'Wait' });
+    for (const action of [push, wait]) {
+      await expect(action).toHaveCSS('background-image', /linear-gradient/);
+      await expect(action).not.toHaveCSS('box-shadow', 'none');
+    }
+    expect(await push.evaluate(button => getComputedStyle(button).backgroundImage)).not.toBe(
+      await wait.evaluate(button => getComputedStyle(button).backgroundImage)
+    );
     await page.screenshot({ path: info.outputPath('staged-dealer-confirmation.png') });
     await confirm.getByRole('button', { name: 'Wait' }).click();
     await expect(confirm).toBeHidden();
@@ -1842,8 +1854,22 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await page.route('**/api/commander/marketplace/equipment?limit=50', route => route.fulfill({ json: { success: true, data: {
       equipment: [{ id: 9, name: 'Sample Table', category: 'tables', available: true, daily_rate: 25 }],
     } } }));
+    await page.route('**/api/commander/marketplace/equipment?my_rentals=*', route => route.fulfill({ json: { success: true, data: {
+      rentals: [{ id: 12, equipment_name: 'Sample Table', status: 'confirmed' }],
+    } } }));
     await page.goto('/commander/marketplace');
-    await page.getByRole('button', { name: 'Equipment', exact: true }).click();
+    const views = page.getByRole('group', { name: 'Marketplace Views' });
+    const requests = views.getByRole('button', { name: /My Bookings & Rentals/ });
+    await expect(requests).toContainText('1');
+    for (const tab of [requests, views.getByRole('button', { name: 'Dealers' }), views.getByRole('button', { name: 'Equipment' })]) {
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-pressed', 'true');
+      expect(await views.getByRole('button').evaluateAll(buttons => buttons.every(button => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= 0 && bounds.right <= innerWidth;
+      }))).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    }
     await page.getByRole('button', { name: 'Request Rental' }).click();
     await expect(page.getByRole('heading', { name: 'Request Equipment Rental' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('staged-rental.png') });
