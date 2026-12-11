@@ -15,6 +15,10 @@ import { normalizePromotionFields } from '../../../src/lib/commander/promotionFi
 import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
 import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { annotateRunningNow, onlyRunningWindowed } from '../../../src/lib/commander/promotionSchedule';
+import { canDo, reasonFor } from '../../../src/lib/commander/promotionRoles';
+import { announceBigWin, readBigWinsEnabled, BIG_WIN_SETTING_PATH } from '../../../src/lib/commander/bigWinTakeover';
+import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 
 let _supabase = null;
 function getSupabase() {
@@ -38,6 +42,9 @@ export default async function handler(req, res) {
     const _g = await guardStaff(req, res); if (!_g) return;
 
     if (req.method === 'GET') {
+      if (req.query.resource === 'settings') {
+        return readPromotionSettings(req, res, _g);
+      }
       if (req.query.resource === 'jackpots') {
         return listJackpots(req, res, _g);
       }
@@ -45,6 +52,9 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
+      if (req.body && req.body.resource === 'settings') {
+        return savePromotionSettings(req, res, _g);
+      }
       if (req.body && req.body.resource === 'jackpot') {
         return handleJackpotMutation(req, res, _g);
       }
@@ -58,6 +68,48 @@ export default async function handler(req, res) {
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
+}
+
+/**
+ * Room settings for Promotions, kept in commander_venue_settings
+ * .desk_customization.promotions (existing JSON, no new column).
+ *   tv_big_wins: show Bad Beat Jackpot payouts and high-hand period winners
+ *                on the room TVs (default on).
+ */
+async function readPromotionSettings(req, res, staff) {
+  const venueId = req.query.venue_id || (staff && staff !== true ? staff.venue_id : null);
+  if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Required' });
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotion Settings')) return undefined;
+  const tvBigWins = await readBigWinsEnabled(getSupabase(), venueId);
+  return res.status(200).json({ success: true, data: { tv_big_wins: tvBigWins } });
+}
+
+async function savePromotionSettings(req, res, staff) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const venueId = body.venue_id || (staff && staff !== true ? staff.venue_id : null);
+  if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Required' });
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotion Settings')) return undefined;
+  if (!canDo(staff, 'promotion.settings')) {
+    return res.status(403).json({ success: false, code: 'FORBIDDEN', error: reasonFor('promotion.settings') });
+  }
+  if (typeof body.tv_big_wins !== 'boolean') {
+    return res.status(400).json({ success: false, error: 'TV Big Wins Must Be On Or Off' });
+  }
+  const { error } = await setDeskKey(getSupabase(), {
+    venueId,
+    path: BIG_WIN_SETTING_PATH,
+    value: body.tv_big_wins,
+    updatedBy: staff && staff !== true ? staff.id || null : null,
+  });
+  if (error) {
+    console.warn('[promotions] settings save failed:', error.message || error);
+    return res.status(500).json({ success: false, error: 'Could Not Save The Setting' });
+  }
+  return res.status(200).json({
+    success: true,
+    data: { tv_big_wins: body.tv_big_wins },
+    message: body.tv_big_wins ? 'Big Wins Will Show On The TVs' : 'Big Wins Will Not Show On The TVs',
+  });
 }
 
 async function listJackpots(req, res, staff) {
@@ -125,7 +177,7 @@ async function handleJackpotMutation(req, res, staff) {
 
     if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Jackpot')) return;
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'jackpot.manage')) {
       return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required' });
     }
 
@@ -383,12 +435,22 @@ async function handleJackpotMutation(req, res, staff) {
         reset_amount: resetAmount,
       };
 
+      // The room's TVs show the hit (bigWinTakeover.js; per room, on by default).
+      const tvTakeover = await announceBigWin(req, getSupabase(), {
+        venueId: existing.venue_id,
+        kind: 'bbj',
+        winnerName: String(body.loser_name || body.winner_name || '').trim(),
+        amount: totalPayout,
+        detail: body.table_number ? `Table ${body.table_number}` : '',
+      });
+
       return res.status(200).json({
         success: true,
         jackpot: updated,
         split,
         cage_recorded: cagePayout.recorded,
-        data: { jackpot: updated, split, cage_recorded: cagePayout.recorded },
+        tv_takeover: tvTakeover,
+        data: { jackpot: updated, split, cage_recorded: cagePayout.recorded, tv_takeover: tvTakeover },
         message: `Jackpot Paid Out ($${totalPayout.toLocaleString()}) And Reset To $${resetAmount.toLocaleString()}`,
       });
     }
@@ -472,10 +534,19 @@ async function listPromotions(req, res, staff) {
       });
     }
 
+    // Hours and weekdays are evaluated on read (promotionSchedule.js): every
+    // row says whether it is running now, and a list asked for with
+    // status=active (the room TVs) leaves out a windowed promotion outside
+    // its hours. Nothing is written.
+    const annotated = annotateRunningNow(data || [], now, (p) => venueTimeZone(p.poker_venues));
+    const promotions = status === 'active' && String(req.query.include_off_hours || '') !== '1'
+      ? onlyRunningWindowed(annotated)
+      : annotated;
+
     return res.status(200).json({
       success: true,
       data: {
-        promotions: data || [],
+        promotions,
         total: count ?? (data || []).length,
         limit,
         offset,
@@ -507,7 +578,7 @@ async function createPromotion(req, res, staff) {
       });
     }
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'promotion.create')) {
       return res.status(403).json({
         success: false,
         error: 'Owner Or Manager Role Required To Create Promotions',

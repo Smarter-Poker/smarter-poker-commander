@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizePromotionFields } from '../../../src/lib/commander/promotionFields';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { canDo } from '../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -124,7 +125,7 @@ async function updatePromotion(req, res, id, staff) {
 
     if (denyCrossVenue(res, staff, existing, 'Promotion')) return;
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'promotion.edit')) {
       return res.status(403).json({
         success: false,
         error: 'Owner Or Manager Role Required To Update Promotions',
@@ -206,7 +207,7 @@ async function deletePromotion(req, res, id, staff) {
 
     if (denyCrossVenue(res, staff, existing, 'Promotion')) return;
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'promotion.delete')) {
       return res.status(403).json({
         success: false,
         error: 'Only Owners And Managers Can Delete Promotions',

@@ -37,6 +37,7 @@ import { businessDateKey } from '../../../lib/commander/businessDate';
 import { useBusinessDate } from '../../../hooks/useVenueTimeZone';
 import { formatClientDateTime } from '../../../hooks/useClientNow';
 import LoadError from '../shared/LoadError';
+import { canDo } from '../../../lib/commander/promotionRoles';
 
 export const JACKPOT_POOL_DEFS = [
   { key: 'primary_bbj', label: 'Primary Bad Beat', accent: '#22D3EE' },
@@ -172,7 +173,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
   const [feedback, setFeedback] = useState(null);
 
   const normalizedRole = String(staffRole || '').toLowerCase();
-  const isManagerRole = !normalizedRole || ['owner', 'manager', 'admin'].includes(normalizedRole);
+  const isManagerRole = !normalizedRole || canDo(normalizedRole, 'jackpot.ledger_post');
 
   const fetchLedger = useCallback(async (signal) => {
     if (!venueId) return;
