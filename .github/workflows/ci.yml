@@ -224,7 +224,27 @@ jobs:
         run: |
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
           if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for entry recovery"; exit 1; fi
-          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/login-bridge.spec.ts --project=chromium --grep 'SSO recovery from a rejected one-time link|entry dialogs on a short screen' --reporter=line
+          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/login-bridge.spec.ts --project=chromium --grep 'SSO recovery from a rejected one-time link|entry dialogs on a short screen' --reporter=line,html
+      # 2026-12-11: a red browser pass keeps its evidence. The post-merge run
+      # once failed on an admin-metric timeout and kept nothing to read, so the
+      # flake could not be told from a regression. On failure this uploads the
+      # Playwright HTML report (line,html reporters above), test-results/ with
+      # the traces, screenshots and videos playwright.config.ts retains on
+      # failure, and the `next start` server log. Same pinned action as
+      # login-bridge-probe.yml (scripts/ci/check-actions-pinned.mjs).
+      - name: Keep the browser evidence when a check fails
+        if: failure()
+        run: mkdir -p test-results && cp /tmp/next-start.log test-results/next-start.log 2>/dev/null || true
+      - name: Upload browser report, traces and screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-browser-evidence-verify-${{ github.run_attempt }}
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
       # 2026-12-08: scan yourself before someone else does. The first OWASP
       # ZAP scan of production found the shipped Next.js runtime inside a
       # published advisory range (rule 10003, Vulnerable JS Library, High).
@@ -272,6 +292,7 @@ jobs:
           bash scripts/ci/test-floor-operations.sh
           bash scripts/ci/test-venue-membership-rewards.sh
           bash scripts/ci/test-audit-chain-and-export-purge.sh
+          bash scripts/ci/test-tax-event-tin-status.sh
           bash scripts/ci/test-tournament-operations.sh
           node scripts/ci/test-tournament-schedule.mjs
           node scripts/qualification/card-time-receipts.mjs
@@ -324,7 +345,7 @@ jobs:
         run: |
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
           if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the Cobalt dashboard check"; exit 1; fi
-          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-director-operations.spec.ts tests/e2e/tournament-operations-review.spec.ts tests/e2e/tournament-setup.spec.ts tests/e2e/tournament-clock-screen.spec.ts tests/e2e/tournament-schedule.spec.ts tests/e2e/member-directory.spec.ts tests/e2e/commander-forms.spec.ts tests/e2e/commander-metrics.spec.ts tests/e2e/reports-systems-lane-a.spec.ts tests/e2e/reports-systems-lane-b.spec.ts tests/e2e/reports-systems-lane-c.spec.ts tests/e2e/reports-systems-lane-d.spec.ts tests/e2e/reports-systems-lane-e.spec.ts tests/e2e/reports-systems-lane-f.spec.ts --project=chromium --reporter=line --shard=${{ matrix.shard }}/6
+          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-director-operations.spec.ts tests/e2e/tournament-operations-review.spec.ts tests/e2e/tournament-setup.spec.ts tests/e2e/tournament-clock-screen.spec.ts tests/e2e/tournament-schedule.spec.ts tests/e2e/member-directory.spec.ts tests/e2e/commander-forms.spec.ts tests/e2e/commander-metrics.spec.ts tests/e2e/reports-systems-lane-a.spec.ts tests/e2e/reports-systems-lane-b.spec.ts tests/e2e/reports-systems-lane-c.spec.ts tests/e2e/reports-systems-lane-d.spec.ts tests/e2e/reports-systems-lane-e.spec.ts tests/e2e/reports-systems-lane-f.spec.ts --project=chromium --reporter=line,html --shard=${{ matrix.shard }}/6
       # 2026-11-28: no staff page white-screens on a bad API answer. The same
       # `next start` build (started in this shard above) opens every
       # route in the header registry with every /api answer replaced by an
@@ -353,6 +374,26 @@ jobs:
             echo "Prioritizing PR-changed Commander routes first: $PRIORITY_ROUTES"
           fi
           RESILIENCE_PRIORITY_ROUTES="$PRIORITY_ROUTES" CHROME_PATH="$CHROME_PATH" node scripts/check-api-resilience.mjs
+      # 2026-12-11: a red browser pass keeps its evidence. The post-merge run
+      # once failed on an admin-metric timeout and kept nothing to read, so the
+      # flake could not be told from a regression. On failure this uploads the
+      # Playwright HTML report (line,html reporters above), test-results/ with
+      # the traces, screenshots and videos playwright.config.ts retains on
+      # failure, and the `next start` server log. Same pinned action as
+      # login-bridge-probe.yml (scripts/ci/check-actions-pinned.mjs).
+      - name: Keep the browser evidence when a check fails
+        if: failure()
+        run: mkdir -p test-results && cp /tmp/next-start.log test-results/next-start.log 2>/dev/null || true
+      - name: Upload browser report, traces and screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-browser-evidence-shard${{ matrix.shard }}-${{ github.run_attempt }}
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
 
   # THE REQUIRED CHECK. Branch protection on main requires `build`; this job
   # is it. if: always() makes it run (and report) whatever happened above, so
