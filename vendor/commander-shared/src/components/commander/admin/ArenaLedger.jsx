@@ -5,14 +5,14 @@ import { supabase } from '../../../lib/supabase';
 // Map actions to visual branding
 const ACTION_MAP = {
   chat_message: { icon: MessageSquare, color: '#3B82F6', label: 'Chat Message' },
-  sit_down: { icon: User, color: '#10B981', label: 'Seated' },
+  sit_down: { icon: User, color: '#86DAFF', label: 'Seated' },
   stand_up: { icon: User, color: '#EF4444', label: 'Stood Up' },
   buy_in: { icon: PlusCircle, color: '#22D3EE', label: 'Buy In' },
   cash_out: { icon: ArrowUpCircle, color: '#3B82F6', label: 'Cash Out' },
   fold: { icon: ArrowDownCircle, color: '#6B7280', label: 'Fold' },
   bet: { icon: PlusCircle, color: '#5AA9FF', label: 'Bet/Raise' },
   check: { icon: Pause, color: '#9CA3AF', label: 'Check' },
-  call: { icon: Play, color: '#34D399', label: 'Call' },
+  call: { icon: Play, color: '#86DAFF', label: 'Call' },
   hand_complete: { icon: Shield, color: '#22D3EE', label: 'Hand Complete' }
 };
 
@@ -246,7 +246,7 @@ export default function ArenaLedger({ clubId, help = null }) {
                     {/* Payload / Amount */}
                     <div className="col-span-4 text-sm text-[#A9BDD1]">
                       {log.amount != null && (
-                        <span className="text-[#10B981] font-mono font-bold mr-3">
+                        <span className="text-[#86DAFF] font-mono font-bold mr-3">
                           {Number(log.amount) > 0 ? '+' : ''}{Number(log.amount)} chips
                         </span>
                       )}

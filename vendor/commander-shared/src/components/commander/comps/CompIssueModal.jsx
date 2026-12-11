@@ -78,7 +78,7 @@ export default function CompIssueModal({
               className={`flex-1 flex items-center justify-center gap-2 py-2.5 text-sm font-medium transition-colors ${
                 mode === 'add' ? 'text-white' : 'text-[#9FB3C8]'
               }`}
-              style={{ backgroundColor: mode === 'add' ? '#22C55E' : 'transparent' }}
+              style={{ backgroundColor: mode === 'add' ? '#86DAFF' : 'transparent' }}
             >
               <Plus size={16} />
               Issue Comps
@@ -147,7 +147,7 @@ export default function CompIssueModal({
             <div className={`text-2xl font-bold ${
               mode === 'adjust'
                 ? 'text-red-400'
-                : 'text-green-400'
+                : 'text-[#86DAFF]'
             }`}>
               ${(currentBalance + (mode === 'add' ? parseFloat(amount || 0) : -parseFloat(amount || 0))).toFixed(2)}
             </div>
@@ -168,7 +168,7 @@ export default function CompIssueModal({
               disabled={isLoading || !amount || parseFloat(amount) <= 0}
               className="flex-1 py-2.5 rounded-lg font-medium transition-colors disabled:opacity-50"
               style={{
-                backgroundColor: mode === 'add' ? '#22C55E' : '#EF4444',
+                backgroundColor: mode === 'add' ? '#86DAFF' : '#EF4444',
                 color: '#FFFFFF'
               }}
             >

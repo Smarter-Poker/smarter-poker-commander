@@ -1406,7 +1406,7 @@ export default function Cashier() {
 
   const toastClasses =
     message?.type === 'success'
-      ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30'
+      ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
       : message?.type === 'warning'
         ? 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/30'
         : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30';
@@ -1482,7 +1482,7 @@ export default function Cashier() {
                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${
                               selectedMembershipInfo.isSuspended || selectedMembershipInfo.isExpired
                                 ? 'bg-[#EF4444]/15 text-[#EF4444]'
-                                : 'bg-[#31A24C]/15 text-[#31A24C]'
+                                : 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
                             }`}
                           >
                             {selectedMembershipInfo.isSuspended
@@ -1500,7 +1500,7 @@ export default function Cashier() {
                           </strong>
                         </span>
                         <span>
-                          Comps: <strong className="text-[#31A24C]">
+                          Comps: <strong className="text-[#5AA9FF]">
                             {formatCurrency(selectedPlayer.comp_balance || 0)}
                           </strong>
                         </span>
@@ -1593,7 +1593,7 @@ export default function Cashier() {
                 onClick={handleThermalToolbarPrint}
                 className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${
                   thermalConnected
-                    ? 'bg-[#31A24C]/15 border-[#31A24C]/50 text-[#31A24C]'
+                    ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/50 text-[#5AA9FF]'
                     : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
                 }`}
               >

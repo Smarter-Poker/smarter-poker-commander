@@ -104,7 +104,7 @@ export default function InterestTriggerBanner({ onGameLaunched }) {
         <div
           className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
             statusMsg.type === 'success'
-              ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
               : 'bg-[#2A0A0A] border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -120,7 +120,7 @@ export default function InterestTriggerBanner({ onGameLaunched }) {
               key={group.key}
               className={`rounded-xl p-3.5 bg-[#040D18] border flex flex-col justify-between gap-3 ${
                 group.ready_to_launch
-                  ? 'border-[#31A24C] shadow-lg shadow-[#31A24C]/10'
+                  ? 'border-[#5AA9FF] shadow-lg shadow-[#5AA9FF]/10'
                   : 'border-[#2A4560]'
               }`}
             >
@@ -135,7 +135,7 @@ export default function InterestTriggerBanner({ onGameLaunched }) {
                 <span
                   className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                     group.ready_to_launch
-                      ? 'bg-[#31A24C]/20 text-[#31A24C] border border-[#31A24C]/50 animate-pulse'
+                      ? 'bg-[#0C55C0]/20 text-[#5AA9FF] border border-[#5AA9FF]/50 animate-pulse'
                       : 'bg-[#1981EC]/15 text-[#86DAFF] border border-[#1981EC]/40'
                   }`}
                 >
@@ -147,7 +147,7 @@ export default function InterestTriggerBanner({ onGameLaunched }) {
                 type="button"
                 onClick={() => handleLaunch(group)}
                 disabled={isLaunching || idleTables.length === 0}
-                className="w-full py-2 px-3 rounded-lg bg-[#31A24C] hover:bg-[#28883F] text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="w-full py-2 px-3 rounded-lg bg-[#0C55C0] hover:bg-[#285681] text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 {isLaunching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                 {idleTables.length > 0 ? 'Launch & Notify Players' : 'No Open Cash Table'}

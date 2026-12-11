@@ -39,7 +39,7 @@ const PROMO_TYPE_STYLES = {
   referral: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#38BDF8', label: 'REFERRAL BONUS' },
   loyalty: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'LOYALTY REWARD' },
   drawing: { bg: 'from-sky-900/40 to-blue-800/20', accent: '#38BDF8', label: 'DRAWING' },
-  tournament_bonus: { bg: 'from-emerald-900/40 to-emerald-700/20', accent: '#10B981', label: 'TOURNAMENT BONUS' },
+  tournament_bonus: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#5AA9FF', label: 'TOURNAMENT BONUS' },
   cash_back: { bg: 'from-blue-900/40 to-sky-800/20', accent: '#3B82F6', label: 'CASH BACK' },
   custom: { bg: 'from-slate-900/60 to-slate-800/30', accent: '#86DAFF', label: 'PROMOTION' },
   default: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#1981EC', label: 'PROMOTION' },

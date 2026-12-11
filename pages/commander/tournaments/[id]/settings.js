@@ -996,7 +996,7 @@ export default function TournamentSettings() {
                   ? 'Acknowledge The Blind Structure Warnings First'
                   : 'Payout Percentages Must Total 100%')
               : 'Save'}
-            className={`ml-auto px-4 min-h-[44px] rounded-lg text-sm font-semibold flex items-center gap-2 ${saved ? 'bg-[#31A24C] text-white' : 'bg-[#0C55C0] text-white active:bg-[#0A4AA8]'
+            className={`ml-auto px-4 min-h-[44px] rounded-lg text-sm font-semibold flex items-center gap-2 ${saved ? 'bg-[#0C55C0] text-white' : 'bg-[#0C55C0] text-white active:bg-[#0A4AA8]'
               } disabled:opacity-50`}
           >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> :
@@ -1059,7 +1059,7 @@ export default function TournamentSettings() {
               role="status"
               className={`w-full mt-2 px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 ${
                 templateNotice.type === 'success'
-                  ? 'bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981]'
+                  ? 'bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF]'
                   : 'bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444]'
               }`}
             >
@@ -1182,7 +1182,7 @@ export default function TournamentSettings() {
                     type="button"
                     onClick={() => setAckedWarnings(warningsAcknowledged ? '' : warningSignature)}
                     className={`w-full min-h-[44px] rounded-lg text-sm font-semibold flex items-center justify-center gap-2 ${warningsAcknowledged
-                      ? 'bg-[#31A24C]/20 text-[#31A24C] border border-[#31A24C]/40'
+                      ? 'bg-[#5AA9FF]/20 text-[#5AA9FF] border border-[#5AA9FF]/40'
                       : 'bg-[#22D3EE] text-[#040D18]'}`}>
                     {warningsAcknowledged ? <ShieldCheck className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
                     {warningsAcknowledged ? 'Warnings Acknowledged' : 'Acknowledge Warnings And Allow Saving'}
@@ -1191,9 +1191,9 @@ export default function TournamentSettings() {
               )}
 
               {structureErrorList.length === 0 && structureWarningList.length === 0 && levels.length > 0 && (
-                <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl px-3 py-2 flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#31A24C]" />
-                  <p className="text-xs text-[#31A24C] font-medium">
+                <div className="bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl px-3 py-2 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#5AA9FF]" />
+                  <p className="text-xs text-[#5AA9FF] font-medium">
                     Structure Checks Passed, {structureCheck.summary.playing_levels.toLocaleString()} Level{structureCheck.summary.playing_levels === 1 ? '' : 's'}
                     {structureCheck.summary.first_break_after != null
                       ? `, First Break After Level ${structureCheck.summary.first_break_after.toLocaleString()}`
@@ -1400,7 +1400,7 @@ export default function TournamentSettings() {
                     {[
                       { key: 'navy', label: 'Navy', from: '#2C3E6B', to: '#1E2D52' },
                       { key: 'red', label: 'Red', from: '#6B2C2C', to: '#521E1E' },
-                      { key: 'green', label: 'Green', from: '#2C6B3E', to: '#1E522D' },
+                      { key: 'green', label: 'Steel Blue', from: '#22558D', to: '#122B46' },
                       { key: 'royal', label: 'Royal', from: '#17325A', to: '#10264A' },
                       { key: 'ice', label: 'Ice', from: '#2C4A66', to: '#1E3A52' },
                       { key: 'teal', label: 'Teal', from: '#2C5F6B', to: '#1E4852' },
@@ -1643,7 +1643,7 @@ export default function TournamentSettings() {
               <div className={`grid gap-2 ${poolMetrics.bountyPool > 0 ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-3'}`}>
                 <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                   <p className="text-xs text-[#BDD0E2]">Prize Pool</p>
-                  <p className="text-lg font-bold text-[#31A24C]">${totalPool.toLocaleString()}</p>
+                  <p className="text-lg font-bold text-[#5AA9FF]">${totalPool.toLocaleString()}</p>
                 </div>
                 {poolMetrics.bountyPool > 0 && (
                   <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
@@ -1676,11 +1676,11 @@ export default function TournamentSettings() {
 
               {/* Live Payout Sum-To-100% Validator */}
               <div className={`flex items-center justify-between gap-3 flex-wrap px-4 py-3 rounded-xl border ${payoutSumOk
-                ? 'bg-[#31A24C]/10 border-[#31A24C]/35'
+                ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/35'
                 : 'bg-[#EF4444]/10 border-[#EF4444]/40'}`}>
                 <div>
                   <span className="text-xs text-[#BDD0E2] uppercase tracking-wider block">Total Allocation Validator</span>
-                  <span className={`text-sm font-bold ${payoutSumOk ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
+                  <span className={`text-sm font-bold ${payoutSumOk ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
                     {payoutSum.toFixed(2)}%
                     {payoutSumOk
                       ? ' · Valid (Totals 100%)'
@@ -1719,7 +1719,7 @@ export default function TournamentSettings() {
                         className="w-20 px-2 py-1.5 bg-[#132A42] rounded text-sm text-white text-center" />
                       <span className="text-xs text-[#BDD0E2]">%</span>
                     </div>
-                    <span className="text-sm font-bold text-[#31A24C] text-right">${p.amount.toLocaleString()}</span>
+                    <span className="text-sm font-bold text-[#5AA9FF] text-right">${p.amount.toLocaleString()}</span>
                     <button type="button" aria-label={`Remove Place ${p.place}`} onClick={() => removePayoutPlace(i)} className="p-1 justify-self-end"><Trash2 className="w-3.5 h-3.5 text-[#EF4444]" /></button>
                   </div>
                 ))}
@@ -1770,7 +1770,7 @@ export default function TournamentSettings() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

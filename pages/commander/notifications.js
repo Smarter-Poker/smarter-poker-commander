@@ -51,15 +51,15 @@ import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow
 import useDebounce from '../../src/hooks/useDebounce';
 
 const TYPE_CONFIG = {
-  seat_available: { icon: Users, color: '#10B981', label: 'Seat Available' },
+  seat_available: { icon: Users, color: '#5AA9FF', label: 'Seat Available' },
   tournament_starting: { icon: Trophy, color: '#00D4FF', label: 'Tournament' },
   called_for_seat: { icon: Bell, color: '#1981EC', label: 'Seat Called' },
   promotion: { icon: Star, color: '#38BDF8', label: 'Promotion' },
-  comp_earned: { icon: DollarSign, color: '#10B981', label: 'Comp Earned' },
+  comp_earned: { icon: DollarSign, color: '#5AA9FF', label: 'Comp Earned' },
   announcement: { icon: MessageSquare, color: '#1981EC', label: 'Announcement' },
   alert: { icon: AlertTriangle, color: '#EF4444', label: 'Alert' },
   dealer_booking_request: { icon: Briefcase, color: '#38BDF8', label: 'Dealer Booking' },
-  equipment_rental_request: { icon: Package, color: '#10B981', label: 'Equipment Rental' },
+  equipment_rental_request: { icon: Package, color: '#5AA9FF', label: 'Equipment Rental' },
   custom: { icon: Bell, color: '#BDD0E2', label: 'Notification' }
 };
 
@@ -941,7 +941,7 @@ export default function NotificationCenter() {
                                   ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                   : n.status === 'pending'
                                     ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                                    : 'bg-[#10B981]/15 text-[#10B981]'
+                                    : 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
                               }`}
                             >
                               {n.status || 'Sent'}
@@ -1226,7 +1226,7 @@ export default function NotificationCenter() {
                       </div>
                     )}
                     {composerData.memberName && (
-                      <p className="text-xs text-[#10B981] font-semibold flex items-center gap-1.5">
+                      <p className="text-xs text-[#5AA9FF] font-semibold flex items-center gap-1.5">
                         <UserCheck className="w-3.5 h-3.5" />
                         Selected: {composerData.memberName}
                       </p>
@@ -1577,7 +1577,7 @@ export default function NotificationCenter() {
         <div
           role="status"
           className={`fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl text-white text-sm font-semibold shadow-xl flex items-center gap-2 max-w-sm ${
-            toast.type === 'success' ? 'bg-[#10B981]' : 'bg-[#EF4444]'
+            toast.type === 'success' ? 'bg-[#0C55C0]' : 'bg-[#EF4444]'
           }`}
         >
           <span>{toast.text}</span>

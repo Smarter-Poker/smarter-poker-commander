@@ -15,6 +15,7 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { Shield, Timer, Loader2, CheckCircle2, XCircle, RefreshCw, Users, DollarSign, Pause, UtensilsCrossed, Clock, ChevronRight } from 'lucide-react';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
@@ -37,7 +38,7 @@ function getTimeColor(seconds, status) {
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
   if (seconds <= 900) return '#22D3EE';
-  return '#31A24C';
+  return '#5AA9FF';
 }
 
 function formatGameLabel(gameType, stakes) {
@@ -338,13 +339,13 @@ export default function PlayerCheckIn() {
 
         {/* Membership Status */}
         <div className={`rounded-2xl p-4 mb-3 border ${membershipActive
-          ? 'bg-[#31A24C]/10 border-[#31A24C]/30'
+          ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/30'
           : 'bg-[#EF4444]/10 border-[#EF4444]/30'
           }`}>
           <div className="flex items-center gap-3">
-            <Shield className="w-6 h-6 flex-shrink-0" style={{ color: membershipActive ? '#31A24C' : '#EF4444' }} />
+            <Shield className="w-6 h-6 flex-shrink-0" style={{ color: membershipActive ? '#5AA9FF' : '#EF4444' }} />
             <div>
-              <p className="text-base font-semibold" style={{ color: membershipActive ? '#31A24C' : '#EF4444' }}>
+              <p className="text-base font-semibold" style={{ color: membershipActive ? '#5AA9FF' : '#EF4444' }}>
                 {membershipActive
                   ? translate(lang, 'membershipActive', 'Membership Active')
                   : translate(lang, 'membershipInactive', 'Membership Inactive')}
@@ -364,19 +365,18 @@ export default function PlayerCheckIn() {
         )}
         {!limitedView && (
         <div className="grid grid-cols-2 gap-3 mb-3">
-          <div className={`rounded-2xl p-4 border text-center ${timeBalance > 0
-            ? 'bg-[#0C55C0]/10 border-[#1981EC]/30'
-            : 'bg-[#22D3EE]/10 border-[#22D3EE]/30'
-            }`}>
-            <Timer className="w-6 h-6 mx-auto mb-1.5" style={{ color: timeBalance > 0 ? '#86DAFF' : '#22D3EE' }} />
-            <p className="text-2xl font-bold text-white">{timeBalance} Min</p>
-            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'timeBalance', 'Time Balance')}</p>
-          </div>
-          <div className="rounded-2xl p-4 border bg-[#0A1829] border-[#445E77] text-center">
-            <DollarSign className="w-6 h-6 mx-auto mb-1.5 text-[#31A24C]" />
-            <p className="text-2xl font-bold text-white">${compBalance.toFixed(2)}</p>
-            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'compBalance', 'Comp Balance')}</p>
-          </div>
+          <CommanderMetricCard
+            className="text-2xl p-4"
+            header={<Timer className="w-6 h-6 mx-auto mb-1.5" style={{ color: timeBalance > 0 ? '#86DAFF' : '#22D3EE' }} />}
+            value={`${timeBalance} Min`}
+            label={translate(lang, 'timeBalance', 'Time Balance')}
+          />
+          <CommanderMetricCard
+            className="text-2xl p-4"
+            header={<DollarSign className="w-6 h-6 mx-auto mb-1.5 text-[#5AA9FF]" />}
+            value={`$${compBalance.toFixed(2)}`}
+            label={translate(lang, 'compBalance', 'Comp Balance')}
+          />
         </div>
         )}
         {!limitedView && timeBalance === 0 && !activeSession && (
@@ -461,26 +461,24 @@ export default function PlayerCheckIn() {
         {/* Quick Stats */}
         {!limitedView && (
         <div className="grid grid-cols-2 gap-3 mb-3">
-          <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-            <p className="text-lg font-bold text-white">{member?.total_visits || 0}</p>
-            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'totalVisits', 'Total Visits')}</p>
-          </div>
-          <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-            <p className="text-lg font-bold text-white">
-              {member?.last_visit
-                ? new Date(member.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-                : '--'}
-            </p>
-            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'lastVisit', 'Last Visit')}</p>
-          </div>
+          <CommanderMetricCard
+            className="text-lg p-3"
+            value={member?.total_visits || 0}
+            label={translate(lang, 'totalVisits', 'Total Visits')}
+          />
+          <CommanderMetricCard
+            className="text-lg p-3"
+            value={member?.last_visit ? new Date(member.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}
+            label={translate(lang, 'lastVisit', 'Last Visit')}
+          />
         </div>
         )}
 
         {/* Ready Banner */}
         {!activeSession && timeBalance > 0 && membershipActive && (
-          <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl p-4 text-center mb-3">
-            <CheckCircle2 className="w-6 h-6 text-[#31A24C] mx-auto mb-2" />
-            <p className="text-sm text-[#31A24C] font-medium">
+          <div className="bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl p-4 text-center mb-3">
+            <CheckCircle2 className="w-6 h-6 text-[#5AA9FF] mx-auto mb-2" />
+            <p className="text-sm text-[#5AA9FF] font-medium">
               {translate(lang, 'readyToPlay', 'Ready To Play! Show This Screen To A Dealer To Be Seated.')}
             </p>
           </div>
@@ -500,7 +498,7 @@ export default function PlayerCheckIn() {
             {joinNotice && (
               <div className={`rounded-xl p-3 text-xs font-medium border ${
                 joinNotice.type === 'success'
-                  ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                   : joinNotice.type === 'error'
                     ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
                     : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'

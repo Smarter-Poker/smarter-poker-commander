@@ -33,7 +33,7 @@ const DEFAULT_THEME = {
 
 const DEFAULT_DISPLAY_OPTIONS = {
     chip_denominations: [
-        { value: 25, color: '#31A24C', label: '25' },
+        { value: 25, color: '#5AA9FF', label: '25' },
         { value: 100, color: '#000000', label: '100' },
         { value: 500, color: '#1981EC', label: '500' },
         { value: 1000, color: '#FFFFFF', label: '1,000' },
@@ -70,7 +70,7 @@ const SOUND_PACKS = [
 
 const STARTER_THEMES = [
     { name: 'Midnight Blue', theme: { background: '#0D192E', text: '#FFFFFF', accent: '#1981EC', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
-    { name: 'Classic Green', theme: { background: '#0A3D0A', text: '#FFFFFF', accent: '#31A24C', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
+    { name: 'Classic Navy', theme: { background: '#122B46', text: '#FFFFFF', accent: '#5AA9FF', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
     { name: 'Royal Blue', theme: { background: '#07377E', text: '#FFFFFF', accent: '#86DAFF', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
     { name: 'Crimson Red', theme: { background: '#2A0A0A', text: '#FFFFFF', accent: '#EF4444', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
     { name: 'Ice Elite', theme: { background: '#0A1829', text: '#FFFFFF', accent: '#86DAFF', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
@@ -846,7 +846,7 @@ export default function ClockSetup() {
                 <div style={{
                     position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
                     padding: '12px 20px', borderRadius: 12,
-                    background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+                    background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
                     color: '#fff', fontSize: 13, fontWeight: 600,
                     boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
                     display: 'flex', alignItems: 'center', gap: 8,

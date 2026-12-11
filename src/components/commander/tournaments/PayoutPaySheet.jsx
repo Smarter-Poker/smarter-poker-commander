@@ -203,9 +203,9 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#445E77] sticky top-0 bg-[#0A1829]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${isPaid ? 'bg-[#31A24C]/20' : 'bg-[#0C55C0]/20'}`}>
+            <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${isPaid ? 'bg-[#0C55C0]/20' : 'bg-[#0C55C0]/20'}`}>
               {isPaid
-                ? <CheckCircle2 className="w-5 h-5 text-[#31A24C]" />
+                ? <CheckCircle2 className="w-5 h-5 text-[#5AA9FF]" />
                 : <DollarSign className="w-5 h-5 text-[#86DAFF]" />}
             </div>
             <div className="min-w-0">
@@ -227,8 +227,8 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
         <div className="px-5 py-4 space-y-4">
           {isPaid ? (
             <>
-              <div className="rounded-xl border border-[#31A24C]/30 bg-[#31A24C]/10 px-4 py-3">
-                <p className="text-sm font-semibold text-[#31A24C]">Already Paid</p>
+              <div className="rounded-xl border border-[#5AA9FF]/30 bg-[#0C55C0]/10 px-4 py-3">
+                <p className="text-sm font-semibold text-[#5AA9FF]">Already Paid</p>
                 <p className="text-xs text-[#F2F7FF] mt-1">
                   {formatMoney(owed)} Handed Over On {formatWhen(row.paid_at)}.
                 </p>
@@ -367,7 +367,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
                 <button
                   onClick={() => runPay(false)}
                   disabled={busy || !(entered > 0)}
-                  className="w-full h-14 rounded-xl bg-[#31A24C] text-white text-base font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
+                  className="w-full h-14 rounded-xl bg-[#0C55C0] text-white text-base font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
                 >
                   {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <DollarSign className="w-5 h-5" />}
                   Confirm Pay {formatMoney(entered)}

@@ -414,7 +414,7 @@ export default function PlayerActivityReport() {
               <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
                 {[
                   { label: 'Total Members', value: players.length, icon: Users, color: '#1981EC' },
-                  { label: 'Active (Period)', value: metrics.activeInPeriod, icon: TrendingUp, color: '#31A24C' },
+                  { label: 'Active (Period)', value: metrics.activeInPeriod, icon: TrendingUp, color: '#5AA9FF' },
                   { label: 'Regulars (5+)', value: metrics.regulars, icon: Star, color: '#22D3EE' },
                   { label: 'VIP Cohort', value: metrics.vips, icon: Star, color: '#38BDF8' },
                   { label: 'New (30 Days)', value: metrics.newRecent, icon: Users, color: '#5AA9FF' },

@@ -83,7 +83,7 @@ function getTimerColor(seconds, status) {
     if (seconds <= 0) return '#EF4444';
     if (seconds <= 300) return '#EF4444';
     if (seconds <= 900) return '#22D3EE';
-    return '#31A24C';
+    return '#5AA9FF';
 }
 
 function extractErr(json, fallback) {
@@ -1108,7 +1108,7 @@ export default function TabletDisplay() {
                             )}
                             <div style={{ textAlign: 'center' }}>
                                 <div style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1.5 }}>Time Left</div>
-                                <div style={{ fontSize: 22, fontWeight: 900, color: '#31A24C', fontFamily: 'monospace' }}>
+                                <div style={{ fontSize: 22, fontWeight: 900, color: '#5AA9FF', fontFamily: 'monospace' }}>
                                     {levelRemaining === null ? '--:--' : formatTime(levelRemaining)}
                                 </div>
                             </div>
@@ -1141,9 +1141,9 @@ export default function TabletDisplay() {
                                 </div>
                                 <span style={{
                                     padding: '5px 12px', borderRadius: 999,
-                                    background: allTablesComplete ? 'rgba(49,162,76,0.2)' : '#132A42',
-                                    border: `1px solid ${allTablesComplete ? '#31A24C' : '#445E77'}`,
-                                    color: allTablesComplete ? '#31A24C' : '#86DAFF',
+                                    background: allTablesComplete ? 'rgba(90, 169, 255,0.2)' : '#132A42',
+                                    border: `1px solid ${allTablesComplete ? '#5AA9FF' : '#445E77'}`,
+                                    color: allTablesComplete ? '#5AA9FF' : '#86DAFF',
                                     fontSize: 13, fontWeight: 800
                                 }}>
                                     {completedCount} Of {totalTables} Tables Complete
@@ -1156,7 +1156,7 @@ export default function TabletDisplay() {
                                 style={{
                                     minHeight: 64, minWidth: 260, padding: '12px 24px',
                                     borderRadius: 16, cursor: h4hBusy ? 'wait' : 'pointer',
-                                    background: isThisTableComplete ? '#31A24C' : '#0C55C0',
+                                    background: isThisTableComplete ? '#5AA9FF' : '#0C55C0',
                                     border: `2px solid ${isThisTableComplete ? '#F2F7FF' : '#86DAFF'}`,
                                     color: '#FFFFFF', fontSize: 18, fontWeight: 900,
                                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
@@ -1504,7 +1504,7 @@ export default function TabletDisplay() {
                     <div style={{
                         position: 'absolute', top: toolsBarH + 64, left: '50%', transform: 'translateX(-50%)',
                         padding: '10px 20px', borderRadius: 12, zIndex: 30,
-                        background: toastMsg.type === 'success' ? '#31A24C' : '#EF4444',
+                        background: toastMsg.type === 'success' ? '#5AA9FF' : '#EF4444',
                         color: '#fff', fontSize: 14, fontWeight: 700, boxShadow: '0 8px 24px rgba(0,0,0,0.5)'
                     }}>
                         {toastMsg.text}
@@ -1531,7 +1531,7 @@ export default function TabletDisplay() {
                     const modalExpired = Boolean(modalTimer && modalRem !== null && modalRem <= 0);
                     return (
                         <div onClick={() => setActiveSeatModal(null)} style={{ position: 'fixed', inset: 0, zIndex: 42, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                            <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 22, width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                            <div className="cmd-device-sheet cmd-device-form-sheet" onClick={e => e.stopPropagation()} style={{ border: '1px solid #445E77', borderRadius: 18, padding: 22, width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 14 }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                     <div>
                                         <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>
@@ -1650,7 +1650,7 @@ export default function TabletDisplay() {
                 {/* ── Player Service Request Modal ──────────────────── */}
                 {serviceOpen && (
                     <div onClick={() => setServiceOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 40, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                        <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 400, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                        <div className="cmd-device-sheet cmd-device-form-sheet" onClick={e => e.stopPropagation()} style={{ border: '1px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 400, display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                 <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Table {tableNum} Service</h3>
                                 <button type="button" onClick={() => setServiceOpen(false)} aria-label="Close" style={{ background: '#132A42', border: 'none', borderRadius: 8, padding: 6, color: '#BDD0E2', cursor: 'pointer' }}>
@@ -1701,7 +1701,7 @@ export default function TabletDisplay() {
                             />
                             <button type="button" onClick={submitServiceRequest} disabled={serviceBusy || preview} style={{
                                 padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer',
-                                background: '#31A24C', color: '#fff', fontSize: 15, fontWeight: 700,
+                                background: '#5AA9FF', color: '#fff', fontSize: 15, fontWeight: 700,
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8
                             }}>
                                 {serviceBusy ? <Loader2 size={18} /> : <CheckCircle2 size={18} />} Send Request
@@ -1713,7 +1713,7 @@ export default function TabletDisplay() {
                 {/* ── PIN-Gated Dealer Mode Switch Modal ────────────── */}
                 {pinOpen && (
                     <div onClick={() => setPinOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 45, background: 'rgba(0,0,0,0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                        <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 320, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                        <div className="cmd-device-sheet cmd-device-form-sheet" onClick={e => e.stopPropagation()} style={{ border: '1px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 320, display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div style={{ textAlign: 'center' }}>
                                 <Lock size={28} color="#86DAFF" style={{ margin: '0 auto 8px' }} />
                                 <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>{pinPurpose === 'pair' ? 'Pair This Tablet' : 'Switch To Dealer Mode'}</h3>

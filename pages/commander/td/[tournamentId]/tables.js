@@ -52,7 +52,7 @@ const NAV_ITEMS = [
 ];
 
 const COLOR_MAP = {
-  green: { bg: 'bg-[#31A24C]/15', border: 'border-[#31A24C]/40', dot: 'bg-[#31A24C]', text: 'text-[#31A24C]' },
+  green: { bg: 'bg-[#5AA9FF]/15', border: 'border-[#5AA9FF]/40', dot: 'bg-[#0C55C0]', text: 'text-[#5AA9FF]' },
   yellow: { bg: 'bg-[#22D3EE]/15', border: 'border-[#22D3EE]/40', dot: 'bg-[#22D3EE]', text: 'text-[#22D3EE]' },
   red: { bg: 'bg-[#EF4444]/15', border: 'border-[#EF4444]/40', dot: 'bg-[#EF4444]', text: 'text-[#EF4444]' },
   blue: { bg: 'bg-[#0C55C0]/15', border: 'border-[#1981EC]/40', dot: 'bg-[#0C55C0]', text: 'text-[#86DAFF]' },
@@ -968,7 +968,7 @@ export default function TDTablesMap() {
               const pillTheme =
                 overlayRadar.status === 'covered'
                   ? {
-                      wrap: 'bg-[#31A24C]/15 border-[#31A24C]/45 text-[#31A24C]',
+                      wrap: 'bg-[#5AA9FF]/15 border-[#5AA9FF]/45 text-[#5AA9FF]',
                       label: 'Guarantee Covered',
                     }
                   : overlayRadar.status === 'on_track'
@@ -1021,7 +1021,7 @@ export default function TDTablesMap() {
                   type="button"
                   onClick={handleQuickSeatNextAlternate}
                   disabled={seatingAlternate}
-                  className="min-h-[40px] px-3 rounded-lg bg-[#31A24C] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
+                  className="min-h-[40px] px-3 rounded-lg bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
                 >
                   {seatingAlternate
                     ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1050,7 +1050,7 @@ export default function TDTablesMap() {
                   <span className="text-white flex-1 truncate">{a.player_name}</span>
                   <span className="text-[#BDD0E2] font-mono">T{a.from_table}-S{a.from_seat}</span>
                   <span className="text-[#22D3EE]">→</span>
-                  <span className="text-[#31A24C] font-bold font-mono">T{a.to_table}-S{a.to_seat}</span>
+                  <span className="text-[#5AA9FF] font-bold font-mono">T{a.to_table}-S{a.to_seat}</span>
                 </div>
               ))}
             </div>
@@ -1330,7 +1330,7 @@ export default function TDTablesMap() {
 
               {/* Seat layout visual */}
               <div className="px-5 py-4">
-                <div className="relative w-full aspect-[2/1] bg-[#31A24C]/10 rounded-[50%] border-2 border-[#31A24C]/30 mx-auto max-w-xs">
+                <div className="relative w-full aspect-[2/1] bg-[#5AA9FF]/10 rounded-[50%] border-2 border-[#5AA9FF]/30 mx-auto max-w-xs">
                   {getSeatPositions(selectedTable.max_seats || 9).map(pos => {
                     const player = selectedTable.players.find(p => p.seat_number === pos.seat);
                     const posConflicted = conflictSeatKeys.has(`${selectedTable.table_number}:${pos.seat}`);
@@ -1591,7 +1591,7 @@ export default function TDTablesMap() {
                           const badgeClass = isBreak || delta < 0
                             ? 'bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444]'
                             : delta > 0
-                              ? 'bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981]'
+                              ? 'bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF]'
                               : 'bg-[#132240] border border-[#1E3A5F] text-[#9FB3C8]';
                           return (
                             <span key={tn} className={`px-2.5 py-1 rounded-lg text-xs font-bold font-mono ${badgeClass}`}>
@@ -1624,7 +1624,7 @@ export default function TDTablesMap() {
                         T{m.from_table}-S{m.from_seat ?? '-'} (-1)
                       </span>
                       <ArrowRightLeft className="w-3.5 h-3.5 text-[#22D3EE] flex-shrink-0" />
-                      <span className="px-2 py-0.5 rounded bg-[#10B981]/15 text-[#10B981] text-xs font-bold font-mono flex-shrink-0">
+                      <span className="px-2 py-0.5 rounded bg-[#5AA9FF]/15 text-[#5AA9FF] text-xs font-bold font-mono flex-shrink-0">
                         T{m.to_table}-S{m.to_seat} (+1)
                       </span>
                     </div>
@@ -1675,9 +1675,9 @@ export default function TDTablesMap() {
             <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col"
               onClick={e => e.stopPropagation()}>
               <div className="px-5 py-4 border-b border-[#445E77] flex items-start gap-3">
-                <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${conflictResult ? 'bg-[#31A24C]/20' : 'bg-[#EF4444]/20'}`}>
+                <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${conflictResult ? 'bg-[#5AA9FF]/20' : 'bg-[#EF4444]/20'}`}>
                   {conflictResult
-                    ? <CheckCircle2 className="w-5 h-5 text-[#31A24C]" />
+                    ? <CheckCircle2 className="w-5 h-5 text-[#5AA9FF]" />
                     : <Wrench className="w-5 h-5 text-[#EF4444]" />
                   }
                 </div>
@@ -1714,11 +1714,11 @@ export default function TDTablesMap() {
                       </span>
                     </div>
                     <div className="px-3 py-2 flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-[#31A24C] flex-shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
                       <span className="flex-1 min-w-0 text-sm font-medium text-[#F2F7FF] truncate">
                         {c.keeps_seat?.player_name || 'Player'}
                       </span>
-                      <span className="text-xs text-[#31A24C] font-bold flex-shrink-0">Keeps The Seat</span>
+                      <span className="text-xs text-[#5AA9FF] font-bold flex-shrink-0">Keeps The Seat</span>
                     </div>
                     {(c.must_move || []).map(m => (
                       <div key={m.entry_id} className="px-3 py-2 flex items-center gap-2 border-t border-[#445E77]/60">
@@ -1747,7 +1747,7 @@ export default function TDTablesMap() {
                           T{r.from_table}-S{r.from_seat ?? '-'}
                         </span>
                         <ArrowRightLeft className="w-3.5 h-3.5 text-[#86DAFF] flex-shrink-0" />
-                        <span className="text-xs font-bold text-[#31A24C] font-mono flex-shrink-0">
+                        <span className="text-xs font-bold text-[#5AA9FF] font-mono flex-shrink-0">
                           T{r.to_table}-S{r.to_seat}
                         </span>
                       </div>
@@ -1821,8 +1821,8 @@ export default function TDTablesMap() {
               onClick={e => e.stopPropagation()}>
               <div className="px-5 py-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[#31A24C]/20 flex items-center justify-center flex-shrink-0">
-                    <Shuffle className="w-5 h-5 text-[#31A24C]" />
+                  <div className="w-10 h-10 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center flex-shrink-0">
+                    <Shuffle className="w-5 h-5 text-[#5AA9FF]" />
                   </div>
                   <div>
                     <h3 className="text-lg font-bold text-white">Seat Draw Complete</h3>
@@ -1896,7 +1896,7 @@ export default function TDTablesMap() {
                     <span className="flex-1 min-w-0 text-sm font-medium text-[#F2F7FF] truncate">{r.player_name || 'Player'}</span>
                     <span className="text-xs text-[#BDD0E2] font-mono">T{r.from_table ?? '-'}-S{r.from_seat ?? '-'}</span>
                     <ArrowRightLeft className="w-3.5 h-3.5 text-[#86DAFF]" />
-                    <span className="text-xs font-bold text-[#31A24C] font-mono">T{r.to_table}-S{r.to_seat}</span>
+                    <span className="text-xs font-bold text-[#5AA9FF] font-mono">T{r.to_table}-S{r.to_seat}</span>
                   </div>
                 ))}
               </div>
@@ -1965,7 +1965,7 @@ export default function TDTablesMap() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

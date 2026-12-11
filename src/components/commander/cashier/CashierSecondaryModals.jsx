@@ -17,7 +17,7 @@ import { resolveTxType, getTxDisplayMeta, displayTxNotes } from './cashierUtils'
 export function CashierPinSubmitButton({
   action,
   label,
-  color = '#31A24C',
+  color = '#5AA9FF',
   disabled = false,
   pinCached,
   verifiedStaff,
@@ -30,10 +30,10 @@ export function CashierPinSubmitButton({
     <>
       <p className="normal-case">{club.name}</p>
       {pinCached && (
-        <div className="flex items-center justify-between p-2 rounded-lg bg-[#31A24C]/10 mb-2">
+        <div className="flex items-center justify-between p-2 rounded-lg bg-[#0C55C0]/10 mb-2">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#31A24C]" aria-hidden="true" />
-            <span className="text-xs text-[#31A24C] font-medium">
+            <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
+            <span className="text-xs text-[#5AA9FF] font-medium">
               Verified As {verifiedStaff?.display_name || 'Staff'}
             </span>
           </div>
@@ -65,11 +65,11 @@ export function CashierSuccessOverlay({ successOverlay }) {
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90" style={{ animation: 'fadeIn 0.2s ease-out' }}>
       <div className="bg-[#0A1829] rounded-2xl px-10 py-8 text-center border border-[#445E77] shadow-2xl" style={{ animation: 'scaleIn 0.3s ease-out', minWidth: '320px' }}>
-        <div className="w-24 h-24 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-5">
-          <CheckCircle2 className="w-14 h-14 text-[#31A24C]" aria-hidden="true" />
+        <div className="w-24 h-24 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-5">
+          <CheckCircle2 className="w-14 h-14 text-[#5AA9FF]" aria-hidden="true" />
         </div>
         <h2 className="text-2xl font-bold text-[#F2F7FF] mb-2">{successOverlay.title}</h2>
-        <p className="text-4xl font-black text-[#31A24C] mb-3">{successOverlay.amount}</p>
+        <p className="text-4xl font-black text-[#5AA9FF] mb-3">{successOverlay.amount}</p>
         <p className="text-base text-[#BDD0E2] mb-1">{successOverlay.detail}</p>
         {successOverlay.balance && (
           <p className="text-sm font-semibold text-[#86DAFF] mt-2 bg-[#0C55C0]/10 px-4 py-2 rounded-xl inline-block">
@@ -119,12 +119,12 @@ export function CashierTransactionLogPanel({
               ? 'text-[#EF4444]'
               : txType === 'chip_fill' || txType === 'time_purchase'
                 ? 'text-[#22D3EE]'
-                : 'text-[#31A24C]';
+                : 'text-[#5AA9FF]';
 
             return (
               <div key={tx.id} className="px-4 py-2.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${isVoidTx || txType === 'cash_out' ? 'bg-[#EF4444]/15' : 'bg-[#31A24C]/15'}`}>
+                  <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${isVoidTx || txType === 'cash_out' ? 'bg-[#EF4444]/15' : 'bg-[#0C55C0]/15'}`}>
                     <DollarSign className={`w-3.5 h-3.5 ${amountColor}`} aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
@@ -286,7 +286,7 @@ export function CashierAddTimeModal({
                   className={`py-3 px-2 rounded-xl text-left ${selectedTime === opt.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'}`}
                 >
                   <span className="text-sm font-bold block">{opt.label}</span>
-                  <span className={`text-xs font-semibold ${selectedTime === opt.key ? 'text-white/80' : 'text-[#31A24C]'}`}>
+                  <span className={`text-xs font-semibold ${selectedTime === opt.key ? 'text-white/80' : 'text-[#5AA9FF]'}`}>
                     {formatCurrency(opt.price)}
                   </span>
                 </button>

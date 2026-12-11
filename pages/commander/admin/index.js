@@ -244,8 +244,8 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
           </p>
 
           {newFullKey && (
-            <div className="p-3 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-lg">
-              <p className="text-sm text-[#31A24C] font-medium mb-1">
+            <div className="p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-lg">
+              <p className="text-sm text-[#5AA9FF] font-medium mb-1">
                 Copy Your New API Key Now. It Will Not Be Shown Again.
               </p>
               <code className="text-xs text-white font-mono break-all">{newFullKey.key}</code>
@@ -361,7 +361,7 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
                         aria-label="Copy API Key"
                         className="p-2 text-[#BDD0E2] hover:text-white rounded"
                       >
-                        {copiedKey === key.id ? <Check className="w-4 h-4 text-[#31A24C]" /> : <Copy className="w-4 h-4" />}
+                        {copiedKey === key.id ? <Check className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4" />}
                       </button>
                     )}
                     <button
@@ -1083,7 +1083,7 @@ export default function AdminDashboard() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold">
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold">
                             <ShieldCheck className="w-3.5 h-3.5" />
                             Zero-External-SDK Compliance
                           </span>
@@ -1107,7 +1107,7 @@ export default function AdminDashboard() {
                               className="text-2xl font-bold"
                               style={{
                                 color: Number(telemetry.system_health_score ?? 100) >= 85
-                                  ? '#10B981'
+                                  ? '#5AA9FF'
                                   : Number(telemetry.system_health_score ?? 100) >= 60
                                     ? '#22D3EE'
                                     : '#EF4444',
@@ -1151,7 +1151,7 @@ export default function AdminDashboard() {
                             <span
                               className="text-2xl font-bold"
                               style={{
-                                color: Number(telemetry.error_event_count || 0) > 0 ? '#EF4444' : '#31A24C',
+                                color: Number(telemetry.error_event_count || 0) > 0 ? '#EF4444' : '#5AA9FF',
                               }}
                             >
                               {Number(telemetry.error_event_count || 0)}
@@ -1369,7 +1369,7 @@ export default function AdminDashboard() {
                 <p className="text-xs text-[#BDD0E2]">Waitlist</p>
               </div>
               <div className="p-3 rounded-lg bg-[#132A42]">
-                <p className="text-xl font-bold text-[#31A24C]">
+                <p className="text-xl font-bold text-[#5AA9FF]">
                   ${(detailVenue.stats?.today?.buyin ?? 0).toLocaleString()}
                 </p>
                 <p className="text-xs text-[#BDD0E2]">Today Buy-Ins</p>

@@ -177,7 +177,7 @@ export function evaluateFiveCardHand(cards) {
 function getSuitColor(suitCode, fourColor) {
   if (suitCode === 'H') return '#EF4444';
   if (suitCode === 'D') return fourColor ? '#38BDF8' : '#EF4444';
-  if (suitCode === 'C') return fourColor ? '#10B981' : '#F2F7FF';
+  if (suitCode === 'C') return fourColor ? '#5AA9FF' : '#F2F7FF';
   return '#F2F7FF';
 }
 
@@ -369,12 +369,12 @@ export default function VisualFiveCardPicker({
       {evaluation ? (
         <div
           role="status"
-          className="px-3.5 py-2.5 rounded-xl bg-[#10B981]/15 border border-[#10B981]/45 flex flex-wrap items-center justify-between gap-2"
+          className="px-3.5 py-2.5 rounded-xl bg-[#0C55C0]/15 border border-[#5AA9FF]/45 flex flex-wrap items-center justify-between gap-2"
         >
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-[#10B981] shrink-0" aria-hidden="true" />
+            <ShieldCheck className="w-5 h-5 text-[#5AA9FF] shrink-0" aria-hidden="true" />
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-[#10B981]">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#5AA9FF]">
                 Verified 5-Card Hand Rank
               </p>
               <p className="text-sm font-extrabold text-[#F2F7FF]">
@@ -382,7 +382,7 @@ export default function VisualFiveCardPicker({
               </p>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#10B981]/40 text-xs font-mono font-bold text-[#86DAFF]">
+          <span className="px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#5AA9FF]/40 text-xs font-mono font-bold text-[#86DAFF]">
             {evaluation.rankName}
           </span>
         </div>

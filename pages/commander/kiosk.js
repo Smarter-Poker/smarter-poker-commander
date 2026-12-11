@@ -1361,7 +1361,7 @@ export default function MembershipKiosk() {
               className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 ${
                 nfcListening
                   ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                  : 'bg-[#0A1829] border-[#31A24C]/60 text-[#31A24C]'
+                  : 'bg-[#0A1829] border-[#5AA9FF]/60 text-[#5AA9FF]'
               }`}
             >
               <Nfc className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1376,7 +1376,7 @@ export default function MembershipKiosk() {
               disabled={thermalBusy}
               className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 disabled:opacity-50 ${
                 thermalConnected
-                  ? 'bg-[#31A24C]/15 border-[#31A24C]/60 text-[#31A24C]'
+                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/60 text-[#5AA9FF]'
                   : 'bg-[#0A1829] border-[#445E77] text-[#86DAFF]'
               }`}
             >
@@ -1476,7 +1476,7 @@ export default function MembershipKiosk() {
                     className={`w-full py-3.5 px-4 rounded-xl text-sm font-bold border inline-flex items-center justify-center gap-2 transition-colors ${
                       nfcListening
                         ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                        : 'bg-[#0A1829] border-[#31A24C]/60 text-[#31A24C]'
+                        : 'bg-[#0A1829] border-[#5AA9FF]/60 text-[#5AA9FF]'
                     }`}
                   >
                     <Nfc className="w-5 h-5" aria-hidden="true" />
@@ -1511,23 +1511,23 @@ export default function MembershipKiosk() {
             }}
           >
             <div
+              className="cmd-device-sheet cmd-device-form-sheet"
               onClick={e => e.stopPropagation()}
               style={{
-                background: '#0A1829', border: '2px solid rgba(34,211,238,0.4)',
+                border: '1px solid #4b6983',
                 borderRadius: '20px', padding: '28px 22px', maxWidth: '460px',
                 width: '100%', textAlign: 'center', position: 'relative',
-                maxHeight: '92vh', overflowY: 'auto',
-                boxShadow: '0 0 40px rgba(34,211,238,0.15)'
+                scrollPaddingBlock: '1rem'
               }}
             >
               <button
                 type="button"
                 aria-label="Close"
                 onClick={() => setShowNewMemberPopup(false)}
+                className="cmd-device-close"
                 style={{
                   position: 'absolute', top: '16px', right: '16px',
-                  background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)',
-                  borderRadius: '50%', width: '40px', height: '40px',
+                  borderRadius: '50%',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                   cursor: 'pointer', color: '#BDD0E2'
                 }}
@@ -1658,7 +1658,7 @@ export default function MembershipKiosk() {
                         className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
                           nfcListening
                             ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                            : 'bg-[#0A1829] border-[#31A24C]/60 text-[#31A24C]'
+                            : 'bg-[#0A1829] border-[#5AA9FF]/60 text-[#5AA9FF]'
                         }`}
                       >
                         <Nfc className="w-4 h-4" />
@@ -1815,7 +1815,7 @@ export default function MembershipKiosk() {
                             fetchGames();
                             setMode('join_name');
                           }}
-                          className="flex-1 py-2.5 rounded-lg bg-[#31A24C] text-white text-sm font-semibold"
+                          className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold"
                         >
                           Join Waitlist Instead
                         </button>
@@ -1887,7 +1887,7 @@ export default function MembershipKiosk() {
                           fetchGames();
                           setMode('join_name');
                         }}
-                        className="w-full py-2.5 rounded-lg bg-[#31A24C] text-white text-sm font-semibold"
+                        className="w-full py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold"
                       >
                         Join Waitlist Instead
                       </button>
@@ -1949,7 +1949,7 @@ export default function MembershipKiosk() {
                         className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
                           nfcListening
                             ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                            : 'bg-[#0A1829] border-[#31A24C]/60 text-[#31A24C]'
+                            : 'bg-[#0A1829] border-[#5AA9FF]/60 text-[#5AA9FF]'
                         }`}
                       >
                         <Nfc className="w-4 h-4" />
@@ -2061,7 +2061,7 @@ export default function MembershipKiosk() {
                   type="button"
                   onClick={() => handleConfirmBuyTime({ useMemberCredit: false })}
                   disabled={submitting || buyTimeStaffPin.trim().length < 4}
-                  className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <CheckCircle2 className="w-6 h-6" />}
                   Confirm +{selectedMinutes} Min (${buyTimeCalculatedAmount.toFixed(2)})
@@ -2084,8 +2084,8 @@ export default function MembershipKiosk() {
             {mode === 'scan_join' && (
               <div className="w-full max-w-md space-y-4">
                 <div className="text-center mb-2">
-                  <div className="w-20 h-20 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-3">
-                    <QrCode className="w-10 h-10 text-[#31A24C]" />
+                  <div className="w-20 h-20 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center mx-auto mb-3">
+                    <QrCode className="w-10 h-10 text-[#5AA9FF]" />
                   </div>
                   <h2 className="text-2xl font-bold text-white mb-1">Scan Card To Join</h2>
                   <p className="text-[#BDD0E2] text-sm">Hold Your Card QR Code Up To The Scanner</p>
@@ -2093,7 +2093,7 @@ export default function MembershipKiosk() {
 
                 {cameraActive ? (
                   <div className="space-y-2">
-                    <div className="rounded-xl overflow-hidden border-2 border-[#31A24C] bg-black">
+                    <div className="rounded-xl overflow-hidden border-2 border-[#5AA9FF] bg-black">
                       <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
                     </div>
                     <button
@@ -2109,7 +2109,7 @@ export default function MembershipKiosk() {
                     <button
                       type="button"
                       onClick={() => startCameraScan((val) => handleScanJoinWaitlist(val))}
-                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#31A24C] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#5AA9FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
                     >
                       <Camera className="w-4 h-4" /> Use Front Camera Scanner
                     </button>
@@ -2124,7 +2124,7 @@ export default function MembershipKiosk() {
                         className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
                           nfcListening
                             ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                            : 'bg-[#0A1829] border-[#31A24C]/60 text-[#31A24C]'
+                            : 'bg-[#0A1829] border-[#5AA9FF]/60 text-[#5AA9FF]'
                         }`}
                       >
                         <Nfc className="w-4 h-4" />
@@ -2141,14 +2141,14 @@ export default function MembershipKiosk() {
                   onKeyDown={e => { if (e.key === 'Enter') handleScanJoinWaitlist(); }}
                   placeholder="Waiting For Scan..."
                   autoFocus
-                  className="w-full bg-[#132A42] border-2 border-[#31A24C]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#31A24C]"
+                  className="w-full bg-[#132A42] border-2 border-[#5AA9FF]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#5AA9FF]"
                 />
 
                 <button
                   type="button"
                   onClick={() => handleScanJoinWaitlist()}
                   disabled={!scanQR.trim() || submitting}
-                  className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Users className="w-6 h-6" />}
                   Continue To Game Select
@@ -2181,9 +2181,9 @@ export default function MembershipKiosk() {
                   <button
                     type="button"
                     onClick={() => { setScanQR(''); setScanError(''); setIdQuickFillOpen(false); setMode('scan_join'); }}
-                    className="py-3.5 px-3 rounded-2xl bg-[#0A1829] border-2 border-[#31A24C] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                    className="py-3.5 px-3 rounded-2xl bg-[#0A1829] border-2 border-[#5AA9FF] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
-                    <QrCode className="w-5 h-5 text-[#31A24C] flex-shrink-0" />
+                    <QrCode className="w-5 h-5 text-[#5AA9FF] flex-shrink-0" />
                     <span>{t(lang, 'scanPlayerCard', 'Scan Player Card')}</span>
                   </button>
                   <button
@@ -2260,7 +2260,7 @@ export default function MembershipKiosk() {
                     value={joinName}
                     onChange={e => setJoinName(e.target.value)}
                     placeholder="First And Last Name"
-                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#31A24C]"
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#5AA9FF]"
                   />
                   {idDob && (
                     <p className="text-xs text-[#22D3EE] mt-1.5 text-center font-semibold">
@@ -2277,7 +2277,7 @@ export default function MembershipKiosk() {
                     value={joinPhone}
                     onChange={e => setJoinPhone(liveFormatPhone(e.target.value))}
                     placeholder="555-123-4567"
-                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl font-mono text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#31A24C]"
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl font-mono text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#5AA9FF]"
                   />
                 </div>
 
@@ -2285,7 +2285,7 @@ export default function MembershipKiosk() {
                   type="button"
                   onClick={() => { if (joinName.trim()) { fetchGames(); setMode('join_game'); } }}
                   disabled={!joinName.trim()}
-                  className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   <ChevronRight className="w-6 h-6" />
                   {t(lang, 'nextSelectGame', 'Next - Select Game')}
@@ -2339,8 +2339,8 @@ export default function MembershipKiosk() {
                             }
                           }}
                           className={`py-4 px-3 rounded-2xl text-center border-2 ${isSelected
-                            ? 'bg-[#31A24C]/20 border-[#31A24C] text-white'
-                            : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] active:border-[#31A24C]'
+                            ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-white'
+                            : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] active:border-[#5AA9FF]'
                             }`}
                         >
                           <p className="text-lg font-bold">{g.label}</p>
@@ -2349,7 +2349,7 @@ export default function MembershipKiosk() {
                             {g.waiting_count > 0 ? ` · ${g.waiting_count} Waiting` : ''}
                           </p>
                           {isSelected && (
-                            <p className="text-xs font-bold text-[#31A24C] mt-1 flex items-center justify-center gap-1">
+                            <p className="text-xs font-bold text-[#5AA9FF] mt-1 flex items-center justify-center gap-1">
                               <CheckCircle2 className="w-3.5 h-3.5" /> Selected
                             </p>
                           )}
@@ -2364,7 +2364,7 @@ export default function MembershipKiosk() {
                     type="button"
                     onClick={submitJoinWaitlist}
                     disabled={submitting}
-                    className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
+                    className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                   >
                     {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <Plus className="w-6 h-6" />}
                     Join {selectedGames.length} Waitlist{selectedGames.length > 1 ? 's' : ''}
@@ -2384,8 +2384,8 @@ export default function MembershipKiosk() {
             {/* ===== SUCCESS ===== */}
             {mode === 'success' && (
               <div className="w-full max-w-md text-center space-y-5">
-                <div className="w-24 h-24 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-12 h-12 text-[#31A24C]" />
+                <div className="w-24 h-24 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-12 h-12 text-[#5AA9FF]" />
                 </div>
                 <h2 className="text-2xl font-bold text-white whitespace-pre-line">{successMsg}</h2>
 
@@ -2409,7 +2409,7 @@ export default function MembershipKiosk() {
                       </div>
                     )}
                     {successMeta.smsSent && (
-                      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/30 text-xs font-semibold text-[#31A24C]">
+                      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-xs font-semibold text-[#5AA9FF]">
                         <MessageSquare className="w-3.5 h-3.5" /> SMS Seat Alerts Enabled
                       </div>
                     )}
@@ -2483,7 +2483,7 @@ export default function MembershipKiosk() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360

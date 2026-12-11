@@ -391,7 +391,7 @@ export default function TournamentStreamOverlay() {
 
   const globalCss = `
     html, body, #__next {
-      background: ${isChroma ? 'lime' : 'transparent'} !important;
+      background: ${isChroma ? '#0000FF' : 'transparent'} !important;
       margin: 0 !important;
       padding: 0 !important;
       overflow: hidden !important;
@@ -411,7 +411,7 @@ export default function TournamentStreamOverlay() {
 
       <div
         className="relative w-screen h-screen overflow-hidden select-none font-['Inter']"
-        style={{ background: isChroma ? 'lime' : 'transparent' }}
+        style={{ background: isChroma ? '#0000FF' : 'transparent' }}
       >
         {/* Top-Right Compact Broadcast Bug (or Bottom-Right when ticker is pinned Top) */}
         <aside
@@ -431,7 +431,7 @@ export default function TournamentStreamOverlay() {
                   ? 'bg-[#22D3EE]/20 text-[#86DAFF]'
                   : isPaused
                     ? 'bg-[#445E77]/60 text-[#F2F7FF]'
-                    : 'bg-[#31A24C]/25 text-[#F2F7FF]'
+                    : 'bg-[#5AA9FF]/25 text-[#F2F7FF]'
               }`}
             >
               {statusLabel}

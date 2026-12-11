@@ -17,6 +17,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { migrate } from '../../scripts/smarterdesign-palette.mjs';
 import { PAGE_HEADERS } from '../../src/components/commander/shared/pageHeaders.js';
 
 const ROOT = join(__dirname, '..', '..');
@@ -52,6 +53,16 @@ const HEADERLESS = new Set([
 ]);
 
 describe('#SMARTERDESIGN colours', () => {
+  it('rewrites green paint in every supported colour notation and preserves chip identities', () => {
+    for (const paint of ['bg-emerald-500/20', 'hover:text-green-400', 'fill-lime-300', 'border-teal-700', 'style={{ color: "forestgreen" }}', 'background: #0f09', 'rgba(25, 205, 45, .4)', 'rgb(4% 80% 4% / 40%)', 'hsl(0.33turn 80% 40%)']) {
+      const out = migrate(paint);
+      expect(out, paint).not.toBe(paint);
+      expect(migrate(out)).toBe(out);
+    }
+    expect(migrate("let color = 'green';")).toBe("let color = 'green';");
+    expect(migrate("PR #192, colorName: 'Green'")).toBe("PR #192, colorName: 'Green'");
+  });
+
   it('the palette migration has nothing left to change', () => {
     const out = execFileSync(process.execPath, ['scripts/smarterdesign-palette.mjs', '--check', 'pages', 'src', 'vendor/commander-shared/src', 'styles'], { cwd: ROOT, encoding: 'utf8' });
     expect(out).toMatch(/would change 0 file/);
@@ -64,6 +75,18 @@ describe('#SMARTERDESIGN image headers', () => {
   it('every staff page has an image header entry', () => {
     const missing = staffRoutes.filter((r) => !PAGE_HEADERS[r]);
     expect(missing, `pages with no #SMARTERDESIGN header entry:\n  ${missing.join('\n  ')}`).toEqual([]);
+  });
+
+  it('resolves destination seals and preserves the approved Members and Cashier seals', () => {
+    for (const entry of Object.values(PAGE_HEADERS)) {
+      for (const name of [entry.toolSeal, ...Object.values(entry.toolSealByTitle || {})].filter(Boolean)) {
+        expect(existsSync(join(ROOT, 'public/images/commander/poker-tools', name + '.webp')), name).toBe(true);
+      }
+    }
+    expect(PAGE_HEADERS['/commander/table-assignments'].toolSeal).toBe('table-assignments');
+    expect(PAGE_HEADERS['/commander/displays'].toolSealByTitle['Tournament Clocks']).toBe('displays-filter-clock');
+    expect(PAGE_HEADERS['/commander/leagues'].toolSealByTitle['Free Rolls']).toBe('leagues-tab-freerolls');
+    for (const route of ['members', 'cashier']) expect(PAGE_HEADERS['/commander/' + route].toolSeal).toBeUndefined();
   });
 
   it('every entry names a real page and has both artwork files', () => {
@@ -159,6 +182,10 @@ describe('#SMARTERDESIGN skin', () => {
       expect(css).toContain('var(--sd-key-depth)');
     }
     expect(skin).toContain('var(--sd-field-depth)');
+    for (const material of ['satin-toolbar', 'satin-weave', 'satin-row']) {
+      expect(skin).toContain(`./materials/${material}.webp`);
+      expect(existsSync(join(ROOT, 'styles/materials', material + '.webp'))).toBe(true);
+    }
     expect(skin).toContain('[role="dialog"].inset-0 >');
   });
 });

@@ -313,7 +313,7 @@ export default function TableDemandAdvisorPanel({
                   key: 'occupancy',
                   label: 'Occupancy %',
                   value: `${occupancyPct}%`,
-                  accent: occupancyPct >= 85 ? '#22D3EE' : '#31A24C',
+                  accent: occupancyPct >= 85 ? '#22D3EE' : '#5AA9FF',
                   Icon: Activity,
                 },
                 {
@@ -327,7 +327,7 @@ export default function TableDemandAdvisorPanel({
                   key: 'idle',
                   label: 'Idle Tables',
                   value: String(idleTables),
-                  accent: idleTables > 0 ? '#31A24C' : '#7F97B0',
+                  accent: idleTables > 0 ? '#5AA9FF' : '#7F97B0',
                   Icon: Layers,
                 },
                 {
@@ -375,13 +375,13 @@ export default function TableDemandAdvisorPanel({
                     padding: 14,
                     borderRadius: 10,
                     background: '#040D18',
-                    border: '1px solid #31A24C',
+                    border: '1px solid #5AA9FF',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 10,
                   }}
                 >
-                  <Activity size={18} color="#31A24C" aria-hidden="true" />
+                  <Activity size={18} color="#5AA9FF" aria-hidden="true" />
                   <div>
                     <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: '#FFFFFF' }}>
                       Floor Capacity Is Balanced
@@ -471,8 +471,8 @@ export default function TableDemandAdvisorPanel({
                                   padding: '2px 8px',
                                   borderRadius: 999,
                                   background: '#0D192E',
-                                  border: '1px solid #31A24C',
-                                  color: '#31A24C',
+                                  border: '1px solid #5AA9FF',
+                                  color: '#5AA9FF',
                                 }}
                               >
                                 Table {rec.recommended_table_number}
@@ -613,7 +613,7 @@ export default function TableDemandAdvisorPanel({
                             <td style={{ padding: '8px 10px', color: '#BDD0E2' }}>
                               {row.seated_players} / {row.total_seats}
                             </td>
-                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.occupancy_pct >= 85 ? '#22D3EE' : '#31A24C' }}>
+                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.occupancy_pct >= 85 ? '#22D3EE' : '#5AA9FF' }}>
                               {row.occupancy_pct}%
                             </td>
                             <td style={{ padding: '8px 10px', fontWeight: 700, color: row.waitlist_count >= 7 ? '#22D3EE' : '#F2F7FF' }}>

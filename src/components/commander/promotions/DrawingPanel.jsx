@@ -151,7 +151,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
       </div>
 
       {msg && (
-        <div role={msg.ok ? 'status' : 'alert'} className={`rounded-xl p-3 text-sm border ${msg.ok ? 'bg-[#31A24C]/10 border-[#31A24C]/40 text-[#BBF7D0]' : 'bg-[#EF4444]/10 border-[#EF4444]/40 text-[#FCA5A5]'}`}>{msg.text}</div>
+        <div role={msg.ok ? 'status' : 'alert'} className={`rounded-xl p-3 text-sm border ${msg.ok ? 'bg-[#0C55C0]/10 border-[#5AA9FF]/40 text-[#86DAFF]' : 'bg-[#EF4444]/10 border-[#EF4444]/40 text-[#FCA5A5]'}`}>{msg.text}</div>
       )}
 
       {loading && !state ? (
@@ -259,7 +259,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                 type="button"
                 disabled={!!busy || !canDraw || state.total_tickets === 0}
                 onClick={() => act('draw', {}, 'draw')}
-                className="min-h-[44px] px-4 rounded-xl bg-[#10B981] text-[#040D18] text-sm font-bold inline-flex items-center gap-2 disabled:opacity-50"
+                className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0] text-[#F2F7FF] text-sm font-bold inline-flex items-center gap-2 disabled:opacity-50"
               >
                 {busy === 'draw' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shuffle className="w-4 h-4" aria-hidden="true" />}
                 Draw Winner
@@ -267,7 +267,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
             </div>
             {!canDraw && <p className="text-xs text-[#9FB3C8]">An Owner Or Manager Draws The Winner.</p>}
             {lastDraw && (
-              <div className="rounded-xl border border-[#10B981]/40 bg-[#10B981]/10 p-4 text-center">
+              <div className="rounded-xl border border-[#5AA9FF]/40 bg-[#0C55C0]/10 p-4 text-center">
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Latest Winner</p>
                 <p className="text-2xl font-bold text-[#F2F7FF] mt-1">{lastDraw.winner?.player_name}</p>
                 <p className="text-sm text-[#BDD0E2] mt-1">{`${money(lastDraw.prize_value)} - Ticket ${lastDraw.ticket_index + 1} Of ${lastDraw.total_tickets}`}</p>
@@ -287,7 +287,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                         </p>
                       </div>
                       {award && (paid ? (
-                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#31A24C]/15 text-[#31A24C] font-semibold">Paid</span>
+                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#0C55C0]/15 text-[#5AA9FF] font-semibold">Paid</span>
                       ) : award.status === 'void' ? (
                         <span className="text-xs px-2.5 py-1 rounded-full bg-[#132A42] text-[#9FB3C8] font-semibold">Voided</span>
                       ) : canDraw ? (

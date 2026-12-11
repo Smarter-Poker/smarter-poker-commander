@@ -17,7 +17,7 @@ module.exports = {
         'cmd-subtle': '#8A8D91',
         'cmd-accent': '#1877F2',
         'cmd-danger': '#F02849',
-        'cmd-success': '#42B72A',
+        'cmd-success': '#5AA9FF',
         'cmd-gold': '#F5A623',
         'cmd-cyan': '#22D3EE',
       },

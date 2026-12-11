@@ -81,8 +81,8 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
 
   if (receipt) {
     return (
-      <div className="max-w-lg mx-auto rounded-2xl bg-[#0A1829] border border-[#31A24C] p-6 text-center space-y-4">
-        <CheckCircle2 className="w-14 h-14 text-[#31A24C] mx-auto" />
+      <div className="max-w-lg mx-auto rounded-2xl bg-[#0A1829] border border-[#5AA9FF] p-6 text-center space-y-4">
+        <CheckCircle2 className="w-14 h-14 text-[#5AA9FF] mx-auto" />
         <h2 className="text-2xl font-bold text-[#F2F7FF]">Tournament Seat Reserved</h2>
         <p className="text-sm text-[#BDD0E2]">{receipt.tournament_name}</p>
         <div className="rounded-xl bg-[#040D18] border border-[#445E77] p-4">
@@ -155,7 +155,7 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
                   <div className="text-base font-bold text-[#F2F7FF]">{t.name}</div>
                   <div className="text-xs text-[#BDD0E2] mt-1 flex flex-wrap gap-3">
                     <span className="inline-flex items-center gap-1">
-                      <DollarSign className="w-3.5 h-3.5 text-[#10B981]" />
+                      <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" />
                       ${totalBuyin.toLocaleString()} Buy-In
                     </span>
                     <span className="inline-flex items-center gap-1">
@@ -219,7 +219,7 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
             <button
               type="submit"
               disabled={submitting || !playerName.trim()}
-              className="flex-1 py-3 rounded-xl bg-[#31A24C] hover:bg-[#2B8A3E] text-base font-bold text-white disabled:opacity-50 inline-flex items-center justify-center gap-2"
+              className="flex-1 py-3 rounded-xl bg-[#0C55C0] hover:bg-[#285681] text-base font-bold text-white disabled:opacity-50 inline-flex items-center justify-center gap-2"
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               Confirm Kiosk Registration

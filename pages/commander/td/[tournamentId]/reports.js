@@ -5,6 +5,7 @@
  * CSV export capability with full formula-injection-safe escaping.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
+import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -580,7 +581,7 @@ td.num, th.num { text-align: right; }
                                 <div className="space-y-4">
                                     <div className="grid grid-cols-2 gap-3">
                                         <SummaryCard label="Entries" value={reportData.summary?.total_entries || 0} />
-                                        <SummaryCard label="Prize Pool" value={formatMoney(reportData.summary?.prize_pool)} color="#31A24C" />
+                                        <SummaryCard label="Prize Pool" value={formatMoney(reportData.summary?.prize_pool)} color="#5AA9FF" />
                                         <SummaryCard label="House Fees" value={formatMoney(reportData.summary?.house_fees)} color="#22D3EE" />
                                         <SummaryCard label="Rebuys" value={reportData.summary?.total_rebuys || 0} />
                                     </div>
@@ -637,7 +638,7 @@ td.num, th.num { text-align: right; }
                                                     <div className={`w-2 h-2 rounded-full flex-shrink-0 ${e.status === 'eliminated' ? 'bg-[#EF4444]' :
                                                         e.status === 'winner' ? 'bg-[#22D3EE]' :
                                                             e.status === 'bagged' ? 'bg-[#22D3EE]' :
-                                                                ['active', 'seated'].includes(e.status) ? 'bg-[#31A24C]' : 'bg-[#0C55C0]'
+                                                                ['active', 'seated'].includes(e.status) ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'
                                                         }`} />
                                                     <div className="flex-1 min-w-0">
                                                         <p className="text-sm text-[#F2F7FF] truncate">{e.profiles?.display_name || e.player_name || 'Unknown'}</p>
@@ -648,7 +649,7 @@ td.num, th.num { text-align: right; }
                                                     </div>
                                                     <div className="text-right flex-shrink-0">
                                                         {e.payout_amount ? (
-                                                            <p className="text-sm font-bold text-[#31A24C]">{formatMoney(e.payout_amount)}</p>
+                                                            <p className="text-sm font-bold text-[#5AA9FF]">{formatMoney(e.payout_amount)}</p>
                                                         ) : null}
                                                         <p className="text-xs text-[#BDD0E2]">
                                                             {e.registered_at ? new Date(e.registered_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
@@ -668,7 +669,7 @@ td.num, th.num { text-align: right; }
                             {tab === 'cashier' && reportData && (
                                 <div className="space-y-4">
                                     <div className="grid grid-cols-2 gap-3">
-                                        <SummaryCard label="Entry Collected" value={formatMoney(reportData.total_collected)} color="#31A24C" />
+                                        <SummaryCard label="Entry Collected" value={formatMoney(reportData.total_collected)} color="#5AA9FF" />
                                         <SummaryCard label="House Fees" value={formatMoney(reportData.total_fees)} color="#22D3EE" />
                                         <SummaryCard label="Rebuy Cash" value={formatMoney(reportData.rebuy_collected)} />
                                         <SummaryCard label="Add-On Cash" value={formatMoney(reportData.addon_collected)} />
@@ -692,7 +693,7 @@ td.num, th.num { text-align: right; }
                                                     <div key={c.cashier_staff_id || `unattributed-${i}`} className="px-4 py-3">
                                                         <div className="flex items-center justify-between mb-1">
                                                             <p className="text-sm font-medium text-[#F2F7FF]">{label}</p>
-                                                            <p className="text-sm font-bold text-[#31A24C]">{formatMoney(c.collected)}</p>
+                                                            <p className="text-sm font-bold text-[#5AA9FF]">{formatMoney(c.collected)}</p>
                                                         </div>
                                                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#BDD0E2]">
                                                             <span>{Number(c.entries) || 0} Entr{Number(c.entries) === 1 ? 'y' : 'ies'}</span>
@@ -725,7 +726,7 @@ td.num, th.num { text-align: right; }
                                 <div className="space-y-4">
                                     <div className="grid grid-cols-3 gap-3">
                                         <SummaryCard label="Bounty Pool" value={formatMoney(reportData.summary?.bounty_pool)} color="#22D3EE" />
-                                        <SummaryCard label="Paid Out" value={formatMoney(reportData.summary?.total_bounty_winnings)} color="#31A24C" />
+                                        <SummaryCard label="Paid Out" value={formatMoney(reportData.summary?.total_bounty_winnings)} color="#5AA9FF" />
                                         <SummaryCard
                                             label="Remaining"
                                             value={formatMoney(Math.max(0, (Number(reportData.summary?.bounty_pool) || 0) - (Number(reportData.summary?.total_bounty_winnings) || 0)))}
@@ -795,7 +796,7 @@ td.num, th.num { text-align: right; }
                                             {filteredActivities.slice(0, activityLimit).map((a, i) => (
                                                 <div key={i} className="px-4 py-2.5 flex items-center gap-3">
                                                     <div className={`w-2 h-2 rounded-full flex-shrink-0 ${a.type === 'elimination' ? 'bg-[#EF4444]' :
-                                                        a.type === 'registration' ? 'bg-[#31A24C]' :
+                                                        a.type === 'registration' ? 'bg-[#0C55C0]' :
                                                             a.type === 'rebuy' ? 'bg-[#22D3EE]' : 'bg-[#0C55C0]'
                                                         }`} />
                                                     <div className="flex-1 min-w-0">
@@ -806,7 +807,7 @@ td.num, th.num { text-align: right; }
                                                     </div>
                                                     <div className="text-right flex-shrink-0">
                                                         <span className={`text-xs px-2 py-0.5 rounded uppercase font-medium ${a.type === 'elimination' ? 'bg-[#EF4444]/10 text-[#EF4444]' :
-                                                            a.type === 'registration' ? 'bg-[#31A24C]/10 text-[#31A24C]' :
+                                                            a.type === 'registration' ? 'bg-[#5AA9FF]/10 text-[#5AA9FF]' :
                                                                 'bg-[#22D3EE]/10 text-[#22D3EE]'
                                                             }`}>{a.type}</span>
                                                         <p className="text-xs text-[#BDD0E2] mt-0.5">
@@ -883,7 +884,7 @@ td.num, th.num { text-align: right; }
                 {/* Toast */}
                 {toast && (
                     <div className="fixed bottom-24 left-4 right-4 z-50 flex justify-center">
-                        <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#31A24C]'}`}>
+                        <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'}`}>
                             {toast.text}
                         </div>
                     </div>
@@ -912,10 +913,10 @@ td.num, th.num { text-align: right; }
 
 function SummaryCard({ label, value, color }) {
     return (
-        <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
-            <p className="text-lg text-[#BDD0E2] uppercase tracking-wider">{label}</p>
-            <p className="text-lg font-bold" style={{ color: color || '#F2F7FF' }}>{value}</p>
-        </div>
+        <CommanderMetricCard
+          label={label} value={value} color={color} labelFirst
+          className="p-3 text-lg"
+        />
     );
 }
 
@@ -1014,20 +1015,20 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
             <div
                 className="rounded-xl border p-5 text-center"
                 style={{
-                    background: balanced ? 'rgba(49,162,76,0.10)' : 'rgba(239,68,68,0.10)',
-                    borderColor: balanced ? 'rgba(49,162,76,0.35)' : 'rgba(239,68,68,0.35)'
+                    background: balanced ? 'rgba(90, 169, 255,0.10)' : 'rgba(239,68,68,0.10)',
+                    borderColor: balanced ? 'rgba(90, 169, 255,0.35)' : 'rgba(239,68,68,0.35)'
                 }}
             >
                 <div className="flex items-center justify-center gap-2 mb-1">
                     {balanced
-                        ? <CheckCircle2 className="w-5 h-5 text-[#31A24C]" />
+                        ? <CheckCircle2 className="w-5 h-5 text-[#5AA9FF]" />
                         : <AlertTriangle className="w-5 h-5 text-[#EF4444]" />}
                     <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">Cash Drawer</p>
                 </div>
-                <p className="text-3xl font-bold" style={{ color: balanced ? '#31A24C' : '#EF4444' }}>
+                <p className="text-3xl font-bold" style={{ color: balanced ? '#5AA9FF' : '#EF4444' }}>
                     {balanced ? 'Balanced' : formatSigned(overShort)}
                 </p>
-                <p className="text-xs mt-1" style={{ color: balanced ? '#31A24C' : '#EF4444' }}>
+                <p className="text-xs mt-1" style={{ color: balanced ? '#5AA9FF' : '#EF4444' }}>
                     {balanced
                         ? 'Expected And Actual Cash Agree'
                         : `Drawer Is ${v.over_short_label || (overShort > 0 ? 'Over' : 'Short')}`}
@@ -1094,7 +1095,7 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                 {Number(derivation.overlay) > 0 && (
                     <DerivationRow label="Overlay" value={formatMoney(derivation.overlay)} color="#EF4444" />
                 )}
-                <DerivationRow label="Effective Prize Pool" value={formatMoney(derivation.effective_prize_pool)} color="#31A24C" />
+                <DerivationRow label="Effective Prize Pool" value={formatMoney(derivation.effective_prize_pool)} color="#5AA9FF" />
             </div>
 
             {/* Cash out */}
@@ -1131,7 +1132,7 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                 </div>
                 <div className="divide-y divide-[#445E77]">
                     {discrepancies.length === 0 ? (
-                        <div className="px-4 py-6 text-center text-sm text-[#31A24C]">Nothing To Investigate</div>
+                        <div className="px-4 py-6 text-center text-sm text-[#5AA9FF]">Nothing To Investigate</div>
                     ) : discrepancies.map((d, i) => (
                         <div key={`${d.code}-${i}`} className="px-4 py-3 flex items-start gap-3">
                             <div

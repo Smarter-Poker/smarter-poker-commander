@@ -380,7 +380,7 @@ export default function TableChangeBoardPanel({
             disabled={submitting}
             style={{
               height: '36px', padding: '0 14px', borderRadius: '6px',
-              background: '#10B981', border: '1px solid #10B981', color: '#040D18',
+              background: '#5AA9FF', border: '1px solid #5AA9FF', color: '#040D18',
               fontSize: '12px', fontWeight: 800, cursor: submitting ? 'not-allowed' : 'pointer',
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px',
               opacity: submitting ? 0.65 : 1,
@@ -468,7 +468,7 @@ export default function TableChangeBoardPanel({
                     onClick={() => handleStatusChange(req, 'complete')}
                     style={{
                       flex: 1, height: '30px', borderRadius: '6px',
-                      background: '#31A24C', border: 'none', color: '#FFFFFF',
+                      background: '#0C55C0', border: 'none', color: '#FFFFFF',
                       fontSize: '11px', fontWeight: 700, cursor: isBusy ? 'not-allowed' : 'pointer',
                       display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px',
                       opacity: isBusy ? 0.6 : 1,

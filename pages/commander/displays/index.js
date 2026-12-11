@@ -451,7 +451,7 @@ export default function DisplayManagement() {
           <div className="px-4 pb-3">
             <div className={`rounded-xl px-4 py-3 text-sm font-semibold border ${
               toast.type === 'success'
-                ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                 : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
             }`}>
               {toast.text}
@@ -762,7 +762,7 @@ export default function DisplayManagement() {
                 <button
                   type="submit"
                   disabled={pairSubmitting}
-                  className="px-4 py-2 rounded-lg bg-[#31A24C] text-white text-xs font-semibold disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold disabled:opacity-50"
                 >
                   {pairSubmitting ? 'Pairing...' : 'Save And Pair TV'}
                 </button>
@@ -790,14 +790,14 @@ export default function DisplayManagement() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
                         <span
-                          className={`w-3 h-3 rounded-full shrink-0 ${dev.is_online ? 'bg-[#31A24C]' : 'bg-[#7F97B0]'}`}
+                          className={`w-3 h-3 rounded-full shrink-0 ${dev.is_online ? 'bg-[#0C55C0]' : 'bg-[#7F97B0]'}`}
                           aria-label={dev.is_online ? 'Online' : 'Offline'}
                         />
                         <div className="min-w-0">
                           <p className="text-sm font-bold text-white truncate">{dev.device_name || dev.device_id}</p>
                           <p className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
                             {dev.is_online
-                              ? <><Wifi className="w-3.5 h-3.5 text-[#31A24C]" /> Online</>
+                              ? <><Wifi className="w-3.5 h-3.5 text-[#5AA9FF]" /> Online</>
                               : <><WifiOff className="w-3.5 h-3.5 text-[#7F97B0]" /> Offline</>}
                             <span>&middot;</span>
                             <span className="font-mono">{dev.device_id}</span>
@@ -944,7 +944,7 @@ export default function DisplayManagement() {
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
-                  color="#31A24C"
+                  color="#5AA9FF"
                 />
               ))}
             </div>
@@ -995,7 +995,7 @@ export default function DisplayManagement() {
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
-              color="#31A24C"
+              color="#5AA9FF"
             />
           </div>
         </div>
@@ -1032,7 +1032,7 @@ export default function DisplayManagement() {
                     copied={copied}
                     onCopy={copyUrl}
                     onOpen={openDisplay}
-                    color="#31A24C"
+                    color="#5AA9FF"
                   />
                 );
               })}
@@ -1198,7 +1198,7 @@ export default function DisplayManagement() {
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
-                  color="#31A24C"
+                  color="#5AA9FF"
                 />
               </>
             )}
@@ -1259,7 +1259,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy
           className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]"
         >
           {copied === url
-            ? <CheckCircle2 className="w-4 h-4 text-[#31A24C]" />
+            ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
             : <Copy className="w-4 h-4 text-[#BDD0E2]" />}
         </button>
       </div>

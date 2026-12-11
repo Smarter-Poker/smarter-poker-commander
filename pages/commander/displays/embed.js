@@ -190,7 +190,7 @@ export default function PublicEmbedDisplayPage() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-xs font-bold text-[#10B981]">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-xs font-bold text-[#5AA9FF]">
                 <Activity className="w-3.5 h-3.5" />
                 Live Feed
               </span>
@@ -253,7 +253,7 @@ export default function PublicEmbedDisplayPage() {
                 </div>
                 <div className={`bg-[#0D192E] border border-[#1E3A5F] rounded-xl ${isCompact ? 'p-2.5' : 'p-3.5'} text-center`}>
                   <p className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">Open Seats</p>
-                  <p className={`${isCompact ? 'text-xl' : 'text-2xl'} font-black text-[#10B981] tabular-nums mt-0.5`}>
+                  <p className={`${isCompact ? 'text-xl' : 'text-2xl'} font-black text-[#5AA9FF] tabular-nums mt-0.5`}>
                     {openSeats}
                   </p>
                 </div>
@@ -304,7 +304,7 @@ export default function PublicEmbedDisplayPage() {
 
               {/* Live Cash Games & Waitlist Counts */}
               <section aria-label="Live Cash Games And Waitlist" className="bg-[#0D192E] border border-[#1E3A5F] rounded-2xl overflow-hidden">
-                <div className="px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center justify-between">
+                <div className="cmd-device-band px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Users className="w-4 h-4 text-[#86DAFF]" />
                     <h2 className="text-sm font-extrabold text-[#F2F7FF] uppercase tracking-wider">
@@ -356,7 +356,7 @@ export default function PublicEmbedDisplayPage() {
 
                         <div className="flex items-center gap-2 shrink-0">
                           {g.open_seats > 0 && (
-                            <span className="px-2.5 py-1 rounded-lg bg-[#10B981]/15 border border-[#10B981]/40 text-xs font-extrabold text-[#10B981] tabular-nums">
+                            <span className="px-2.5 py-1 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-xs font-extrabold text-[#5AA9FF] tabular-nums">
                               {g.open_seats} Open
                             </span>
                           )}
@@ -373,7 +373,7 @@ export default function PublicEmbedDisplayPage() {
 
               {/* Upcoming & Running Tournaments */}
               <section aria-label="Upcoming Tournaments" className="bg-[#0D192E] border border-[#1E3A5F] rounded-2xl overflow-hidden">
-                <div className="px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center justify-between">
+                <div className="cmd-device-band px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Trophy className="w-4 h-4 text-[#22D3EE]" />
                     <h2 className="text-sm font-extrabold text-[#F2F7FF] uppercase tracking-wider">
@@ -410,7 +410,7 @@ export default function PublicEmbedDisplayPage() {
                               <span
                                 className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-bold ${
                                   isLive
-                                    ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/40'
+                                    ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
                                     : 'bg-[#1981EC]/15 text-[#5AA9FF] border border-[#1981EC]/40'
                                 }`}
                               >

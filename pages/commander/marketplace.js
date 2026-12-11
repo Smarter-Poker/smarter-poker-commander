@@ -222,7 +222,7 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
 
         {success ? (
           <div className="p-8 text-center">
-            <CheckCircle className="w-12 h-12 text-[#10B981] mx-auto mb-3" />
+            <CheckCircle className="w-12 h-12 text-[#5AA9FF] mx-auto mb-3" />
             <p className="font-semibold text-white">Rental Request Sent</p>
             <p className="text-sm text-[#BDD0E2] mt-1">The Equipment Owner Will Be Notified.</p>
           </div>
@@ -236,8 +236,8 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
               )}
 
               <div className="flex items-center gap-3 p-3 bg-[#132A42] rounded-lg">
-                <div className="w-12 h-12 bg-[#10B981]/15 rounded-lg flex items-center justify-center shrink-0">
-                  <Package className="w-6 h-6 text-[#10B981]" />
+                <div className="w-12 h-12 bg-[#5AA9FF]/15 rounded-lg flex items-center justify-center shrink-0">
+                  <Package className="w-6 h-6 text-[#5AA9FF]" />
                 </div>
                 <div className="min-w-0">
                   <p className="font-semibold text-white truncate">{equipment.name}</p>
@@ -314,7 +314,7 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
                 type="button"
                 onClick={handleSubmit}
                 disabled={!quote.valid || submitting}
-                className="w-full min-h-[48px] bg-[#31A24C] text-white font-semibold rounded-lg hover:bg-[#10B981] transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] bg-[#0C55C0] text-white font-semibold rounded-lg hover:bg-[#0C55C0] transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Package className="w-5 h-5" />}
                 Send Rental Request
@@ -426,7 +426,7 @@ function BookDealerModal({ isOpen, onClose, dealer, venueId, onSuccess }) {
 
         {success ? (
           <div className="p-8 text-center">
-            <CheckCircle className="w-12 h-12 text-[#10B981] mx-auto mb-3" />
+            <CheckCircle className="w-12 h-12 text-[#5AA9FF] mx-auto mb-3" />
             <p className="font-semibold text-white">Booking Request Sent</p>
             <p className="text-sm text-[#BDD0E2] mt-1">{dealer.name} Will Be Notified.</p>
           </div>
@@ -743,7 +743,7 @@ function DealerCard({ dealer, onBook }) {
             <div>
               <div className="flex items-center gap-1.5">
                 <h3 className="font-semibold text-white">{dealer.name}</h3>
-                {dealer.verified && <CheckCircle className="w-4 h-4 text-[#10B981]" />}
+                {dealer.verified && <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />}
               </div>
               {numericRating && (
                 <div className="flex items-center gap-1 text-sm text-[#00D4FF]">
@@ -816,8 +816,8 @@ function EquipmentCard({ equipment, onRent }) {
     <div className="cmd-panel p-4 border border-[#2A4560] flex flex-col justify-between">
       <div>
         <div className="flex items-start gap-3 mb-3">
-          <div className="w-12 h-12 bg-[#10B981]/15 rounded-lg flex items-center justify-center shrink-0">
-            <Package className="w-6 h-6 text-[#10B981]" />
+          <div className="w-12 h-12 bg-[#5AA9FF]/15 rounded-lg flex items-center justify-center shrink-0">
+            <Package className="w-6 h-6 text-[#5AA9FF]" />
           </div>
           <div className="flex-1 min-w-0">
             <h3 className="font-semibold text-white truncate">{equipment.name}</h3>
@@ -842,7 +842,7 @@ function EquipmentCard({ equipment, onRent }) {
           </span>
           <span
             className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-              equipment.available ? 'bg-[#10B981]/15 text-[#10B981]' : 'bg-[#EF4444]/15 text-[#EF4444]'
+              equipment.available ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]' : 'bg-[#EF4444]/15 text-[#EF4444]'
             }`}
           >
             {equipment.available ? 'Available' : 'Rented'}
@@ -857,7 +857,7 @@ function EquipmentCard({ equipment, onRent }) {
         type="button"
         onClick={() => onRent(equipment)}
         disabled={!equipment.available}
-        className="w-full min-h-[44px] bg-[#31A24C] text-white font-semibold rounded-lg hover:bg-[#10B981] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+        className="w-full min-h-[44px] bg-[#0C55C0] text-white font-semibold rounded-lg hover:bg-[#0C55C0] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {equipment.available ? 'Request Rental' : 'Not Available'}
       </button>
@@ -1161,7 +1161,7 @@ export default function MarketplacePage() {
               onClick={() => setActiveTab('equipment')}
               className={`min-h-[48px] px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
                 activeTab === 'equipment'
-                  ? 'border-[#10B981] text-[#10B981]'
+                  ? 'border-[#5AA9FF] text-[#5AA9FF]'
                   : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
             >
@@ -1228,7 +1228,7 @@ export default function MarketplacePage() {
                     onClick={() => setVerifiedOnly(prev => !prev)}
                     className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
                       verifiedOnly
-                        ? 'bg-[#10B981]/20 border-[#10B981] text-[#10B981]'
+                        ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
                         : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                     }`}
                   >
@@ -1256,7 +1256,7 @@ export default function MarketplacePage() {
                     onClick={() => setCategoryFilter('all')}
                     className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold transition-colors ${
                       categoryFilter === 'all'
-                        ? 'bg-[#31A24C] border-[#10B981] text-white'
+                        ? 'bg-[#0C55C0] border-[#5AA9FF] text-white'
                         : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                     }`}
                   >
@@ -1270,7 +1270,7 @@ export default function MarketplacePage() {
                       onClick={() => setCategoryFilter(cat)}
                       className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold transition-colors ${
                         categoryFilter === cat
-                          ? 'bg-[#31A24C] border-[#10B981] text-white'
+                          ? 'bg-[#0C55C0] border-[#5AA9FF] text-white'
                           : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                       }`}
                     >
@@ -1386,7 +1386,7 @@ export default function MarketplacePage() {
                                   booking.status === 'cancelled'
                                     ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                     : booking.status === 'confirmed' || booking.status === 'completed'
-                                      ? 'bg-[#10B981]/15 text-[#10B981]'
+                                      ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
                                       : 'bg-[#38BDF8]/15 text-[#38BDF8]'
                                 }`}
                               >
@@ -1426,7 +1426,7 @@ export default function MarketplacePage() {
               {/* Equipment Rental Orders */}
               <section className="space-y-3">
                 <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
-                  <Package className="w-4 h-4 text-[#10B981]" />
+                  <Package className="w-4 h-4 text-[#5AA9FF]" />
                   Equipment Rental Orders ({myRentals.length})
                 </h2>
                 {myRentals.length === 0 ? (
@@ -1447,7 +1447,7 @@ export default function MarketplacePage() {
                                   order.status === 'cancelled'
                                     ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                     : order.status === 'confirmed' || order.status === 'completed'
-                                      ? 'bg-[#10B981]/15 text-[#10B981]'
+                                      ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
                                       : 'bg-[#38BDF8]/15 text-[#38BDF8]'
                                 }`}
                               >
@@ -1525,7 +1525,7 @@ export default function MarketplacePage() {
         <div
           role="status"
           className={`fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl text-white text-sm font-semibold shadow-xl flex items-center gap-2 max-w-sm ${
-            toast.type === 'success' ? 'bg-[#10B981]' : 'bg-[#EF4444]'
+            toast.type === 'success' ? 'bg-[#0C55C0]' : 'bg-[#EF4444]'
           }`}
         >
           <span>{toast.text}</span>

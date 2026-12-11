@@ -156,8 +156,8 @@ export function IdleTableActionPanel({
           onClick={onStartGame}
           style={{
             width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-            minHeight: 44, padding: '12px', background: 'rgba(49,162,76,0.15)', color: '#31A24C',
-            fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: '1px solid #31A24C40',
+            minHeight: 44, padding: '12px', background: 'rgba(90,169,255,0.15)', color: '#5AA9FF',
+            fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: '1px solid #5AA9FF40',
             cursor: 'pointer', marginBottom: '16px',
           }}
         >

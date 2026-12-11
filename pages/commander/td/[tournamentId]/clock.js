@@ -51,7 +51,7 @@ function computeLateRegRemainingMinutes(structure, currentIndex, remainingSecond
 function formatOverlayRadarLabel(status, overlayAmount) {
   const key = String(status || '').toLowerCase().trim();
   if (key === 'covered' || key === 'met' || overlayAmount <= 0) {
-    return { label: 'Guarantee Covered', colorClass: 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]' };
+    return { label: 'Guarantee Covered', colorClass: 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]' };
   }
   if (key.includes('pace') || key.includes('track') || key === 'projected_covered' || key === 'healthy') {
     return { label: 'On Pace To Cover', colorClass: 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]' };
@@ -168,7 +168,7 @@ const FLOOR_ANNOUNCEMENTS = [
     notifyType: 'final_table'
   },
   {
-    key: 'color_up', label: 'Color Up', icon: Coins, color: '#31A24C',
+    key: 'color_up', label: 'Color Up', icon: Coins, color: '#5AA9FF',
     message: 'Color Up', messageType: 'announcement', durationSeconds: 300,
     notifyType: 'custom',
     notifyMessage: 'Color Up In Progress. Please Stack Your Chips For The Race.'
@@ -1052,8 +1052,8 @@ export default function TDClock() {
                 tournament.late_registration_levels
               );
               return (
-                <div className="mb-4 px-4 py-2 rounded-xl bg-[#31A24C]/10 border border-[#31A24C]/30 text-center">
-                  <p className="text-xs font-bold text-[#31A24C] uppercase tracking-wider">Late Reg Open</p>
+                <div className="mb-4 px-4 py-2 rounded-xl bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 text-center">
+                  <p className="text-xs font-bold text-[#5AA9FF] uppercase tracking-wider">Late Reg Open</p>
                   {closeAt && (
                     <p className="text-[11px] text-[#BDD0E2] mt-0.5">
                       Late Reg Closes ~{closeAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
@@ -1149,7 +1149,7 @@ export default function TDClock() {
               ) : (
                 <button onClick={() => clockAction(isNotStarted ? 'start' : isPaused ? 'resume' : 'start')} disabled={!!actionLoading}
                   aria-label={isNotStarted ? 'Start Tournament' : 'Resume Clock'}
-                  className="w-24 h-24 rounded-3xl bg-[#31A24C] flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#31A24C]/20">
+                  className="w-24 h-24 rounded-3xl bg-[#0C55C0] flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#5AA9FF]/20">
                   {actionLoading === 'start' || actionLoading === 'resume'
                     ? <Loader2 className="w-10 h-10 text-white animate-spin" />
                     : <Play className="w-10 h-10 text-white ml-1" />}
@@ -1294,7 +1294,7 @@ export default function TDClock() {
                     onClick={handleH4HNextHand}
                     className={`min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${
                       h4hAllComplete
-                        ? 'bg-[#31A24C] text-white'
+                        ? 'bg-[#0C55C0] text-white'
                         : 'bg-[#0C55C0] text-white border border-[#86DAFF]/40'
                     }`}
                   >
@@ -1304,9 +1304,9 @@ export default function TDClock() {
                 </div>
 
                 {h4hAllComplete && (
-                  <div className="px-3 py-2 rounded-xl bg-[#31A24C]/15 border border-[#31A24C]/50 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-[#31A24C] flex-shrink-0" />
-                    <span className="text-xs font-bold text-[#31A24C]">
+                  <div className="px-3 py-2 rounded-xl bg-[#5AA9FF]/15 border border-[#5AA9FF]/50 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
+                    <span className="text-xs font-bold text-[#5AA9FF]">
                       All Tables Complete - Ready To Deal Next Hand
                     </span>
                   </div>
@@ -1325,7 +1325,7 @@ export default function TDClock() {
                           onClick={() => handleH4HTableToggle(tableNum, isComplete)}
                           className={`min-h-[44px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${
                             isComplete
-                              ? 'bg-[#31A24C]/15 border-[#31A24C] text-[#31A24C]'
+                              ? 'bg-[#5AA9FF]/15 border-[#5AA9FF] text-[#5AA9FF]'
                               : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                           }`}
                         >
@@ -1372,7 +1372,7 @@ export default function TDClock() {
                   <div className="flex gap-2">
                     <button
                       onClick={() => setShotClockRunning(r => !r)}
-                      className={`min-h-[44px] px-4 rounded-xl text-sm font-bold flex items-center gap-1.5 ${shotClockRunning ? 'bg-[#22D3EE] text-[#0A1829]' : 'bg-[#31A24C] text-white'}`}
+                      className={`min-h-[44px] px-4 rounded-xl text-sm font-bold flex items-center gap-1.5 ${shotClockRunning ? 'bg-[#22D3EE] text-[#0A1829]' : 'bg-[#0C55C0] text-white'}`}
                     >
                       {shotClockRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                       {shotClockRunning ? 'Pause' : 'Start'}
@@ -1509,7 +1509,7 @@ export default function TDClock() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#10B981' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

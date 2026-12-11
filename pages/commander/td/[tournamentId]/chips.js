@@ -490,7 +490,7 @@ ${unseatedBlock}
   const varianceColor = accounting.variance === null
     ? '#9FB3C8'
     : accounting.variance === 0
-      ? '#10B981'
+      ? '#5AA9FF'
       : accounting.variance > 0
         ? '#22D3EE'
         : '#EF4444';
@@ -532,7 +532,7 @@ ${unseatedBlock}
             <button
               onClick={handleSaveAllTables}
               disabled={savingAll || savingTable !== null}
-              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#31A24C] text-white text-sm font-bold shadow-lg flex items-center justify-center gap-2 active:scale-[0.99] transition-transform disabled:opacity-50"
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-bold shadow-lg flex items-center justify-center gap-2 active:scale-[0.99] transition-transform disabled:opacity-50"
             >
               {savingAll
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving All Changed Tables...</>
@@ -576,7 +576,7 @@ ${unseatedBlock}
                   <span className="text-xs font-semibold text-[#9FB3C8] uppercase tracking-wider">Chip Audit Variance</span>
                   <span
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${accounting.variance === 0
-                      ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#10B981]'
+                      ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                       : accounting.variance > 0
                         ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
                         : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'}`}
@@ -711,7 +711,7 @@ ${unseatedBlock}
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">
                           {state === 'saving' && <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" />}
-                          {state === 'saved' && <Check className="w-4 h-4 text-[#31A24C]" />}
+                          {state === 'saved' && <Check className="w-4 h-4 text-[#5AA9FF]" />}
                           {state === 'failed' && <AlertTriangle className="w-4 h-4 text-[#EF4444]" />}
                           <input
                             type="text"
@@ -842,7 +842,7 @@ ${unseatedBlock}
         <div style={{
           position: 'fixed', bottom: 88, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

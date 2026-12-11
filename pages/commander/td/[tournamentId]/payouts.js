@@ -428,7 +428,7 @@ export default function TDPayouts() {
     }
 
     const toastBg = toast?.type === 'success'
-        ? '#31A24C'
+        ? '#5AA9FF'
         : toast?.type === 'warning'
             ? '#0C55C0'
             : '#EF4444';
@@ -456,7 +456,7 @@ export default function TDPayouts() {
                             </span>
                         )}
                         <button onClick={handleSave} disabled={saving}
-                            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#31A24C] text-white text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
+                            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0C55C0] text-white text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
                             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                             {tournamentStatus === 'completed' ? 'Finalize' : 'Save'}
                         </button>
@@ -468,7 +468,7 @@ export default function TDPayouts() {
                     <div className="grid grid-cols-3 gap-3">
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
                             <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Prize Pool</p>
-                            <p className="text-xl font-bold text-[#31A24C]">{formatMoney(prizePool)}</p>
+                            <p className="text-xl font-bold text-[#5AA9FF]">{formatMoney(prizePool)}</p>
                         </div>
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
                             <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Entries</p>
@@ -530,7 +530,7 @@ export default function TDPayouts() {
                             <div className="grid grid-cols-3 gap-2 text-center">
                                 <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2.5">
                                     <p className="text-xs text-[#9FB3C8]">Regular Prize Pool</p>
-                                    <p className="text-base font-bold text-[#10B981] mt-0.5">{formatMoney(prizePool)}</p>
+                                    <p className="text-base font-bold text-[#5AA9FF] mt-0.5">{formatMoney(prizePool)}</p>
                                 </div>
                                 <div className="rounded-lg bg-[#0D192E] border border-[#22D3EE]/35 p-2.5">
                                     <p className="text-xs text-[#9FB3C8]">Bounty Pool</p>
@@ -674,7 +674,7 @@ export default function TDPayouts() {
                         <div className="px-4 py-3 border-t border-[#445E77] bg-[#0F2236]">
                             <div className="flex items-center justify-between">
                                 <span className="text-sm font-medium text-[#BDD0E2]">Total Payouts</span>
-                                <span className={`text-lg font-bold ${Math.abs(diff) > 0 ? (diff > 0 ? 'text-[#EF4444]' : 'text-[#22D3EE]') : 'text-[#31A24C]'
+                                <span className={`text-lg font-bold ${Math.abs(diff) > 0 ? (diff > 0 ? 'text-[#EF4444]' : 'text-[#22D3EE]') : 'text-[#5AA9FF]'
                                     }`}>
                                     {formatMoney(totalOverridden)}
                                 </span>
@@ -784,8 +784,8 @@ export default function TDPayouts() {
                             className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between active:bg-[#132240]"
                         >
                             <div className="flex items-center gap-3 text-left">
-                                <div className="w-9 h-9 rounded-full bg-[#10B981]/20 flex items-center justify-center flex-shrink-0">
-                                    <Handshake className="w-5 h-5 text-[#10B981]" />
+                                <div className="w-9 h-9 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center flex-shrink-0">
+                                    <Handshake className="w-5 h-5 text-[#5AA9FF]" />
                                 </div>
                                 <div>
                                     <span className="block text-sm font-bold text-[#F2F7FF]">ICM &amp; Chip-Chop Deal Calculator</span>
@@ -1115,8 +1115,8 @@ td.date { width: 14%; }
                 {/* Header */}
                 <div className="flex items-center justify-between px-5 py-4 border-b border-[#445E77]">
                     <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-[#31A24C]/20 flex items-center justify-center">
-                            <Handshake className="w-5 h-5 text-[#31A24C]" />
+                        <div className="w-10 h-10 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center">
+                            <Handshake className="w-5 h-5 text-[#5AA9FF]" />
                         </div>
                         <div>
                             <h3 className="text-lg font-bold text-white">Deal Calculator</h3>
@@ -1184,7 +1184,7 @@ td.date { width: 14%; }
                                                 </span>
                                             </div>
                                         </div>
-                                        <span className="text-base font-bold text-[#31A24C] flex-shrink-0">${(amounts[i] || 0).toLocaleString()}</span>
+                                        <span className="text-base font-bold text-[#5AA9FF] flex-shrink-0">${(amounts[i] || 0).toLocaleString()}</span>
                                     </div>
                                 ))}
                             </div>
@@ -1225,7 +1225,7 @@ td.date { width: 14%; }
                         <button onClick={onClose}
                             className="flex-1 min-h-[44px] py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Close</button>
                         <button onClick={applyDeal} disabled={!canApply}
-                            className="flex-1 min-h-[44px] py-3 rounded-xl bg-[#31A24C] text-white font-bold active:scale-[0.98] transition-transform disabled:opacity-50 flex items-center justify-center gap-2">
+                            className="flex-1 min-h-[44px] py-3 rounded-xl bg-[#0C55C0] text-white font-bold active:scale-[0.98] transition-transform disabled:opacity-50 flex items-center justify-center gap-2">
                             {applying ? <><Loader2 className="w-4 h-4 animate-spin" /> Applying...</> : 'Apply As Deal'}
                         </button>
                     </div>
@@ -1426,7 +1426,7 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
             <div className="rounded-xl border border-[#1E3A5F] bg-[#0A1829] overflow-hidden">
                 <div className="grid grid-cols-[1fr_5.5rem_5.5rem_5.5rem] gap-2 px-3 py-2 border-b border-[#1E3A5F] text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">
                     <span>Player &amp; Stack</span>
-                    <span className="text-right text-[#10B981]">ICM Equity</span>
+                    <span className="text-right text-[#5AA9FF]">ICM Equity</span>
                     <span className="text-right text-[#22D3EE]">Chip-Chop</span>
                     <span className="text-right text-[#86DAFF]">Even Split</span>
                 </div>
@@ -1454,7 +1454,7 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
                                         </button>
                                     )}
                                 </div>
-                                <span className="text-xs font-bold text-[#10B981] text-right tabular-nums">
+                                <span className="text-xs font-bold text-[#5AA9FF] text-right tabular-nums">
                                     {formatPrize(item.icm)}
                                 </span>
                                 <span className="text-xs font-bold text-[#22D3EE] text-right tabular-nums">
@@ -1485,7 +1485,7 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
                     <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                         Total (100%)
                     </span>
-                    <span className="text-xs font-bold text-[#10B981] text-right tabular-nums">
+                    <span className="text-xs font-bold text-[#5AA9FF] text-right tabular-nums">
                         {formatPrize(comparison.icmSum)}
                     </span>
                     <span className="text-xs font-bold text-[#22D3EE] text-right tabular-nums">
@@ -1500,7 +1500,7 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
             {/* Pool Integrity Pill */}
             <div className="flex items-center justify-between gap-2 flex-wrap">
                 {comparison.verified ? (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold">
                         <CheckCircle2 className="w-3.5 h-3.5" /> 100% Pool Verified (Zero Rounding Drift)
                     </span>
                 ) : (
@@ -1521,7 +1521,7 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
                     disabled={comparison.items.length === 0 || remainingPool <= 0}
                     className="min-h-[44px] px-3 rounded-xl bg-[#132240] border border-[#22D3EE]/50 text-[#22D3EE] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#1E3A5F] disabled:opacity-40"
                 >
-                    {copied ? <Check className="w-4 h-4 text-[#10B981]" /> : <Copy className="w-4 h-4" />}
+                    {copied ? <Check className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4" />}
                     {copied ? 'Summary Copied' : 'Copy Official Deal Summary'}
                 </button>
                 <button

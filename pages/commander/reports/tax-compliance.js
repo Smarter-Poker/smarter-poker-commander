@@ -609,7 +609,7 @@ export default function TaxCompliance() {
             <button
               type="button"
               onClick={() => setShowAddModal(true)}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#31A24C] text-white text-xs font-bold hover:bg-[#27893E] flex items-center gap-1.5"
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold hover:bg-[#22558D] flex items-center gap-1.5"
             >
               <Plus className="w-4 h-4" /> Log Jackpot / Event
             </button>
@@ -643,7 +643,7 @@ export default function TaxCompliance() {
             role="status"
             className={`mx-4 mt-3 px-4 py-2.5 rounded-xl border text-xs font-semibold ${
               toast.type === 'success'
-                ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                 : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
             }`}
           >
@@ -739,7 +739,7 @@ export default function TaxCompliance() {
               {[
                 { label: 'Total Events', val: asNumber(summary.total_events), color: '#1981EC', icon: FileText },
                 { label: 'W-2G Pending', val: asNumber(summary.w2g_pending_count), color: '#22D3EE', icon: AlertTriangle },
-                { label: 'W-2G Filed', val: asNumber(summary.w2g_generated_count), color: '#31A24C', icon: CheckCircle2 },
+                { label: 'W-2G Filed', val: asNumber(summary.w2g_generated_count), color: '#5AA9FF', icon: CheckCircle2 },
                 { label: 'Net Reportable', val: formatMoney(summary.total_net), color: '#38BDF8', icon: DollarSign },
                 { label: 'Backup Withheld', val: formatMoney(summary.total_withholding), color: '#EF4444', icon: DollarSign },
               ].map((c) => (
@@ -800,7 +800,7 @@ export default function TaxCompliance() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-sm font-bold text-[#FFFFFF] flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#31A24C]" />
+                  <ShieldCheck className="w-4 h-4 text-[#5AA9FF]" />
                   1-Click Regulatory Audit Pack Export
                 </h2>
                 <p className="text-xs text-[#BDD0E2] mt-0.5">
@@ -840,10 +840,10 @@ export default function TaxCompliance() {
             {auditPackReceipt && (
               <div
                 role="status"
-                className="p-3 rounded-lg bg-[#040D18] border border-[#31A24C]/50 flex flex-wrap items-center justify-between gap-2 text-xs"
+                className="p-3 rounded-lg bg-[#040D18] border border-[#5AA9FF]/50 flex flex-wrap items-center justify-between gap-2 text-xs"
               >
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#31A24C]/20 text-[#31A24C] font-bold">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#5AA9FF]/20 text-[#5AA9FF] font-bold">
                     <ShieldCheck className="w-3.5 h-3.5" />
                     {auditPackReceipt.chainValid ? 'Tamper-Evident Chain Verified' : 'Chain Verification Warning'}
                   </span>
@@ -904,7 +904,7 @@ export default function TaxCompliance() {
                         <td className="p-3 text-right text-[#F2F7FF]">{p.events_count}</td>
                         <td className="p-3 text-right text-[#F2F7FF]">{formatMoney(p.total_gross)}</td>
                         <td className="p-3 text-right text-[#BDD0E2]">{formatMoney(p.total_buyin)}</td>
-                        <td className="p-3 text-right font-semibold text-[#31A24C]">{formatMoney(p.total_net)}</td>
+                        <td className="p-3 text-right font-semibold text-[#5AA9FF]">{formatMoney(p.total_net)}</td>
                         <td className="p-3 text-right text-[#EF4444]">{formatMoney(p.total_withholding)}</td>
                         <td className="p-3 text-right text-[#86DAFF]">{p.filed_count} / {p.pending_count}</td>
                       </tr>
@@ -938,7 +938,7 @@ export default function TaxCompliance() {
                       className="w-full px-4 py-3.5 flex items-center gap-3 hover:bg-[#132A42]/40 transition-colors text-left"
                     >
                       <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                        evt.w2g_generated ? 'bg-[#31A24C]/20 text-[#31A24C]' : 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                        evt.w2g_generated ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]' : 'bg-[#22D3EE]/20 text-[#22D3EE]'
                       }`}>
                         {evt.w2g_generated ? <CheckCircle2 className="w-5 h-5" /> : <AlertTriangle className="w-5 h-5" />}
                       </div>
@@ -946,7 +946,7 @@ export default function TaxCompliance() {
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-sm text-white">{evt.player_name}</span>
                           {evt.player_acknowledged && (
-                            <span className="text-xs px-2 py-0.5 rounded-full bg-[#31A24C]/20 text-[#31A24C] inline-flex items-center gap-1">
+                            <span className="text-xs px-2 py-0.5 rounded-full bg-[#5AA9FF]/20 text-[#5AA9FF] inline-flex items-center gap-1">
                               <ShieldCheck className="w-3 h-3" /> Acknowledged
                             </span>
                           )}
@@ -956,8 +956,8 @@ export default function TaxCompliance() {
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <div className="font-bold text-base text-[#31A24C]">{formatMoney(evt.net_amount ?? evt.gross_amount)}</div>
-                        <div className={`text-xs font-semibold ${evt.w2g_generated ? 'text-[#31A24C]' : 'text-[#22D3EE]'}`}>
+                        <div className="font-bold text-base text-[#5AA9FF]">{formatMoney(evt.net_amount ?? evt.gross_amount)}</div>
+                        <div className={`text-xs font-semibold ${evt.w2g_generated ? 'text-[#5AA9FF]' : 'text-[#22D3EE]'}`}>
                           {evt.w2g_generated ? 'W-2G Filed' : 'W-2G Pending'}
                         </div>
                       </div>
@@ -977,7 +977,7 @@ export default function TaxCompliance() {
                           </div>
                           <div className="p-2.5 bg-[#0A1829] border border-[#445E77]/60 rounded-lg text-center">
                             <div className="text-xs text-[#BDD0E2]">Box 1 Net</div>
-                            <div className="text-base font-bold text-[#31A24C] mt-0.5">{formatMoney(evt.net_amount)}</div>
+                            <div className="text-base font-bold text-[#5AA9FF] mt-0.5">{formatMoney(evt.net_amount)}</div>
                           </div>
                         </div>
 
@@ -1046,7 +1046,7 @@ export default function TaxCompliance() {
                             <button
                               type="button"
                               onClick={() => reprintW2G(evt)}
-                              className="flex-1 min-w-[180px] bg-[#31A24C] hover:bg-[#27893E] text-white rounded-lg py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-2"
+                              className="flex-1 min-w-[180px] bg-[#0C55C0] hover:bg-[#22558D] text-white rounded-lg py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-2"
                             >
                               <Printer className="w-4 h-4" /> Reprint W-2G
                             </button>
@@ -1058,7 +1058,7 @@ export default function TaxCompliance() {
                             onClick={() => handlePatchEvent(evt.id, { player_acknowledged: true }, 'Player Acknowledgment Recorded')}
                             className={`px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
                               evt.player_acknowledged
-                                ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40'
+                                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
                                 : 'bg-[#132A42] text-white border border-[#5A7590] hover:bg-[#1B3753]'
                             }`}
                           >

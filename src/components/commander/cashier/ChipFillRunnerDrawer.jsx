@@ -55,7 +55,7 @@ const STATUS_META = {
   },
   verified_signed: {
     label: 'Signed',
-    classes: 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40',
+    classes: 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40',
     nextStatus: null,
     nextLabel: null,
   },
@@ -407,7 +407,7 @@ export default function ChipFillRunnerDrawer({
                 onClick={handleConnectPrinter}
                 className={`px-2.5 py-2 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${
                   printerConnected
-                    ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                    ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                     : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
                 }`}
               >
@@ -440,7 +440,7 @@ export default function ChipFillRunnerDrawer({
             role="status"
             className={`mx-4 mt-3 px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-2 ${
               localToast.type === 'success'
-                ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40'
+                ? 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
             }`}
           >
@@ -478,7 +478,7 @@ export default function ChipFillRunnerDrawer({
           <button
             type="button"
             onClick={() => setShowCreateForm((v) => !v)}
-            className="px-3 py-1.5 rounded-lg bg-[#31A24C] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
             {showCreateForm ? 'Hide Form' : 'New Fill / Runner'}
@@ -757,7 +757,7 @@ export default function ChipFillRunnerDrawer({
                             type="button"
                             disabled={isBusy || coSignPin.length < 4}
                             onClick={() => handleAdvanceTicket(ticket, 'verified_signed', coSignPin)}
-                            className="px-3 py-2 rounded-lg bg-[#31A24C] text-[#F2F7FF] text-xs font-bold disabled:opacity-50"
+                            className="px-3 py-2 rounded-lg bg-[#0C55C0] text-[#F2F7FF] text-xs font-bold disabled:opacity-50"
                           >
                             {isBusy ? 'Verifying...' : 'Confirm Sign'}
                           </button>

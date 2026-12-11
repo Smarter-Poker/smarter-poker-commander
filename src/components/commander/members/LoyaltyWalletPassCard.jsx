@@ -266,7 +266,7 @@ export default function LoyaltyWalletPassCard({
           role="status"
           className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold flex items-center gap-2 border ${
             feedback.type === 'success'
-              ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
               : 'bg-[#2A0A0A] border-[#DC2626]/50 text-[#FCA5A5]'
           }`}
         >
@@ -435,7 +435,7 @@ export default function LoyaltyWalletPassCard({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#BDD0E2]">
-                <span className="inline-flex items-center gap-1 text-[#31A24C] font-semibold">
+                <span className="inline-flex items-center gap-1 text-[#5AA9FF] font-semibold">
                   <ShieldCheck className="w-3.5 h-3.5" />
                   Phone Wallet Signing Not Set Up
                 </span>
@@ -451,7 +451,7 @@ export default function LoyaltyWalletPassCard({
                   type="button"
                   onClick={handleIssueWalletPass}
                   disabled={issuingPass}
-                  className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl bg-[#31A24C] hover:bg-[#0A3D0A] text-[#FFFFFF] text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                  className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl bg-[#0C55C0] hover:bg-[#132A42] text-[#FFFFFF] text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                 >
                   {issuingPass ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wallet className="w-4 h-4" />}
                   <span>{issuingPass ? 'Issuing Wallet Pass...' : 'Issue Pass Record'}</span>

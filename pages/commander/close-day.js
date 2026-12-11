@@ -8,6 +8,7 @@
  * 3. Manager / Owner 4-digit PIN sign-off
  * 4. Confirmed daily lock, printable Z-Report, and 14-day close history
  */
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 
@@ -1021,13 +1022,13 @@ export default function CloseDay() {
 
           {/* Daily Lock Banner (CD-P1-4) */}
           {isDayLocked && step !== 4 && (
-            <div className="bg-[#0A1829] border-2 border-[#31A24C]/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="bg-[#0A1829] border-2 border-[#5AA9FF]/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-lg bg-[#31A24C]/15 flex items-center justify-center flex-shrink-0">
-                  <Lock className="w-5 h-5 text-[#31A24C]" />
+                <div className="w-10 h-10 rounded-lg bg-[#5AA9FF]/15 flex items-center justify-center flex-shrink-0">
+                  <Lock className="w-5 h-5 text-[#5AA9FF]" />
                 </div>
                 <div>
-                  <p className="text-sm font-bold text-[#31A24C]">Business Day Locked</p>
+                  <p className="text-sm font-bold text-[#5AA9FF]">Business Day Locked</p>
                   <p className="text-xs text-[#BDD0E2] mt-0.5">
                     Closed By {todayClose.closed_by_name || 'Manager'} • Amending Or Reopening Requires Owner PIN
                   </p>
@@ -1072,7 +1073,7 @@ export default function CloseDay() {
             <div className="space-y-4" data-tour="cd-checklist">
               <div className="flex items-center justify-between">
                 <h2 className="text-xl font-bold text-white">Room Readiness Check</h2>
-                <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${roomOpen ? 'bg-[#31A24C]/15 text-[#31A24C] border-[#31A24C]/40' : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'}`}>
+                <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${roomOpen ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/40' : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'}`}>
                   {roomOpen ? 'Room Open' : 'Room Closed'}
                 </span>
               </div>
@@ -1209,7 +1210,7 @@ export default function CloseDay() {
               <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <DollarSign className="w-5 h-5 text-[#31A24C]" />
+                    <DollarSign className="w-5 h-5 text-[#5AA9FF]" />
                     <h3 className="text-sm font-bold text-white uppercase tracking-wider">Cage Summary &amp; Cash Drop</h3>
                   </div>
                   <button
@@ -1229,7 +1230,7 @@ export default function CloseDay() {
 
                 {(!blindMode || blindSubmitted) ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <StatCard label={`Buy-Ins & Sales (${cageStats.buy_in_count || 0})`} value={formatMoney(cageStats.total_buy_ins)} color="#31A24C" />
+                    <StatCard label={`Buy-Ins & Sales (${cageStats.buy_in_count || 0})`} value={formatMoney(cageStats.total_buy_ins)} color="#5AA9FF" />
                     <StatCard label={`Cash-Outs (${cageStats.cash_out_count || 0})`} value={formatMoney(cageStats.total_cash_outs)} color="#EF4444" />
                     <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#86DAFF" />
                     <StatCard label={`Voids (${cageStats.void_count || 0})`} value={formatMoney(cageStats.void_total)} color="#9FB3C8" />
@@ -1286,7 +1287,7 @@ export default function CloseDay() {
                     {hasActualCash && (
                       <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-sm font-bold ${
                         cashVariance === 0
-                          ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                          ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                           : cashVariance > 0
                             ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
                             : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
@@ -1322,7 +1323,7 @@ export default function CloseDay() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="p-2.5 rounded-xl bg-[#0A1829] border border-[#2A4560] space-y-1.5">
-                        <p className="text-xs font-bold uppercase tracking-wider text-[#10B981]">Cash Bills</p>
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#5AA9FF]">Cash Bills</p>
                         {BILL_DENOMINATIONS.map((d) => {
                           const qty = Number(blindDenomCounts[d.key]) || 0;
                           return (
@@ -1355,7 +1356,7 @@ export default function CloseDay() {
                                   <Plus className="w-3 h-3" />
                                 </button>
                               </div>
-                              <span className="text-xs font-bold text-[#10B981] w-16 text-right">
+                              <span className="text-xs font-bold text-[#5AA9FF] w-16 text-right">
                                 {formatMoney(qty * d.value)}
                               </span>
                             </div>
@@ -1436,19 +1437,19 @@ export default function CloseDay() {
                       <StatCard
                         label={blindResult?.status === 'balanced' ? 'Balanced' : blindResult?.status === 'over' ? 'Cash Over' : 'Cash Short'}
                         value={`${(blindResult?.variance || 0) > 0 ? '+' : ''}${formatMoney(blindResult?.variance ?? 0)}`}
-                        color={blindResult?.status === 'balanced' ? '#31A24C' : blindResult?.status === 'over' ? '#22D3EE' : '#EF4444'}
+                        color={blindResult?.status === 'balanced' ? '#5AA9FF' : blindResult?.status === 'over' ? '#22D3EE' : '#EF4444'}
                       />
                     </div>
 
                     {blindResult?.requiresManagerSignoff && (
                       <div className="p-3 rounded-xl bg-[#0A1829] border border-[#EF4444]/45 space-y-2.5">
                         {blindManagerCoSign ? (
-                          <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#31A24C]">
+                          <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#5AA9FF]">
                             <span className="inline-flex items-center gap-1.5">
                               <ShieldCheck className="w-4 h-4 shrink-0" />
                               Manager PIN Co-Sign Verified: {blindManagerCoSign.name}
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-[#31A24C]/15 border border-[#31A24C]/40 uppercase">
+                            <span className="px-2 py-0.5 rounded bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 uppercase">
                               {blindManagerCoSign.role}
                             </span>
                           </div>
@@ -1495,7 +1496,7 @@ export default function CloseDay() {
 
               {/* Revenue Breakdown (PIN-safe) */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <StatCard label="Time Revenue" value={formatMoney(dayStats.time_revenue)} color="#31A24C" />
+                <StatCard label="Time Revenue" value={formatMoney(dayStats.time_revenue)} color="#5AA9FF" />
                 <StatCard label="Membership Revenue" value={formatMoney(dayStats.membership_revenue)} color="#5AA9FF" />
                 <StatCard label="Tournament Fees" value={formatMoney(dayStats.tournament_revenue)} color="#22D3EE" />
                 <StatCard label="Comps Awarded" value={formatMoney(dayStats.comps_awarded)} color="#EF4444" />
@@ -1504,7 +1505,7 @@ export default function CloseDay() {
               {/* Room Activity */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <StatCard label="Sessions Today" value={dayStats.total_sessions || 0} color="#5AA9FF" />
-                <StatCard label="Unique Players" value={dayStats.unique_players || 0} color="#31A24C" />
+                <StatCard label="Unique Players" value={dayStats.unique_players || 0} color="#5AA9FF" />
                 <StatCard label="Player Hours" value={`${dayStats.total_hours || 0}h`} color="#22D3EE" />
                 <StatCard label="Peak Tables" value={dayStats.peak_tables || openTables.length || 0} color="#86DAFF" />
               </div>
@@ -1645,7 +1646,7 @@ export default function CloseDay() {
                 <button
                   onClick={submitClose}
                   disabled={pin.length !== 4 || verifying}
-                  className="w-full mt-4 py-4 rounded-xl bg-[#31A24C] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#28883F] disabled:opacity-35"
+                  className="w-full mt-4 py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#22558D] disabled:opacity-35"
                 >
                   {verifying ? <Loader2 className="w-5 h-5 animate-spin" /> : <Lock className="w-5 h-5" />}
                   Confirm Close &amp; Lock Room
@@ -1657,8 +1658,8 @@ export default function CloseDay() {
           {/* STEP 4: Confirmed Close + Print Z-Report */}
           {step === 4 && (
             <div className="py-8 text-center space-y-6">
-              <div className="w-20 h-20 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-10 h-10 text-[#31A24C]" />
+              <div className="w-20 h-20 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-10 h-10 text-[#5AA9FF]" />
               </div>
               <div>
                 <h2 className="text-2xl font-bold text-white mb-1">Business Day Closed</h2>
@@ -1669,11 +1670,11 @@ export default function CloseDay() {
 
               <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-center">
                 <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#86DAFF" />
-                <StatCard label="Time + Tourney Rev" value={formatMoney(dayStats.total_revenue)} color="#31A24C" />
+                <StatCard label="Time + Tourney Rev" value={formatMoney(dayStats.total_revenue)} color="#5AA9FF" />
                 <StatCard
                   label="Cash Variance"
                   value={hasActualCash ? `${cashVariance > 0 ? '+' : ''}${formatMoney(cashVariance)}` : 'Not Entered'}
-                  color={cashVariance === 0 ? '#31A24C' : cashVariance != null && cashVariance < 0 ? '#EF4444' : '#22D3EE'}
+                  color={cashVariance === 0 ? '#5AA9FF' : cashVariance != null && cashVariance < 0 ? '#EF4444' : '#22D3EE'}
                 />
               </div>
 
@@ -1693,7 +1694,7 @@ export default function CloseDay() {
               <div className="space-y-3 max-w-md mx-auto">
                 <button
                   onClick={() => printZReport(lastClose)}
-                  className="w-full py-3.5 rounded-xl bg-[#31A24C] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#28883F]"
+                  className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#22558D]"
                 >
                   <Printer className="w-5 h-5" /> Print Z-Report
                 </button>
@@ -1751,9 +1752,9 @@ export default function CloseDay() {
                         </div>
                         <div className="flex items-center gap-3 mt-1 text-xs text-[#9FB3C8] flex-wrap">
                           <span>Net Drop: <strong className="text-[#86DAFF]">{formatMoney(t.net_drop ?? 0)}</strong></span>
-                          <span>Time Rev: <strong className="text-[#31A24C]">{formatMoney(t.time_revenue ?? 0)}</strong></span>
+                          <span>Time Rev: <strong className="text-[#5AA9FF]">{formatMoney(t.time_revenue ?? 0)}</strong></span>
                           {hasVar && (
-                            <span className={varNum === 0 ? 'text-[#31A24C]' : varNum < 0 ? 'text-[#EF4444]' : 'text-[#22D3EE]'}>
+                            <span className={varNum === 0 ? 'text-[#5AA9FF]' : varNum < 0 ? 'text-[#EF4444]' : 'text-[#22D3EE]'}>
                               Variance: <strong>{varNum > 0 ? '+' : ''}{formatMoney(varNum)}</strong>
                             </span>
                           )}
@@ -1845,7 +1846,7 @@ export default function CloseDay() {
           style={{
             position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+            background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
             color: '#fff', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,
@@ -1873,14 +1874,14 @@ function CheckItem({ label, detail, ok }) {
   return (
     <div
       className={`flex items-center gap-3 px-4 py-3 rounded-xl border ${
-        ok ? 'bg-[#31A24C]/10 border-[#31A24C]/30' : 'bg-[#EF4444]/10 border-[#EF4444]/30'
+        ok ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/30' : 'bg-[#EF4444]/10 border-[#EF4444]/30'
       }`}
     >
       {ok
-        ? <CheckCircle2 className="w-5 h-5 text-[#31A24C] flex-shrink-0" />
+        ? <CheckCircle2 className="w-5 h-5 text-[#5AA9FF] flex-shrink-0" />
         : <XCircle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />}
       <div>
-        <p className={`text-sm font-semibold ${ok ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>{label}</p>
+        <p className={`text-sm font-semibold ${ok ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>{label}</p>
         <p className="text-xs text-[#BDD0E2]">{detail}</p>
       </div>
     </div>
@@ -1895,7 +1896,7 @@ function AdvisoryItem({ icon: Icon, label, detail, ok, actionLabel, actionDisabl
       }`}
     >
       <div className="flex items-center gap-3 min-w-0">
-        <Icon className={`w-5 h-5 flex-shrink-0 ${ok ? 'text-[#31A24C]' : 'text-[#22D3EE]'}`} />
+        <Icon className={`w-5 h-5 flex-shrink-0 ${ok ? 'text-[#5AA9FF]' : 'text-[#22D3EE]'}`} />
         <div className="min-w-0">
           <p className={`text-sm font-semibold ${ok ? 'text-white' : 'text-[#22D3EE]'}`}>{label}</p>
           <p className="text-xs text-[#BDD0E2] truncate">{detail}</p>
@@ -1917,10 +1918,10 @@ function AdvisoryItem({ icon: Icon, label, detail, ok, actionLabel, actionDisabl
 
 function StatCard({ label, value, color }) {
   return (
-    <div className="cmd-metric-card bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-      <p className="text-lg font-bold" style={{ color }}>{value}</p>
-      <p className="text-lg text-[#BDD0E2] mt-0.5">{label}</p>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value} color={color}
+      className="p-3 text-lg"
+    />
   );
 }
 
@@ -1946,7 +1947,7 @@ function AccountingDigestBar({
             onClick={onQuickBooks}
             className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] hover:border-[#86DAFF] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-[#10B981]" /> QuickBooks CSV
+            <FileSpreadsheet className="w-3.5 h-3.5 text-[#5AA9FF]" /> QuickBooks CSV
           </button>
           <button
             type="button"

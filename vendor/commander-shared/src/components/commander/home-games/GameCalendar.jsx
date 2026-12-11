@@ -266,9 +266,9 @@ export default function GameCalendar({
                     <span
                       className="px-2 py-0.5 rounded text-xs font-medium flex-shrink-0"
                       style={{
-                        backgroundColor: event.status === 'confirmed' ? '#10B98120' :
+                        backgroundColor: event.status === 'confirmed' ? '#86DAFF20' :
                           event.status === 'cancelled' ? '#EF444420' : '#22D3EE20',
-                        color: event.status === 'confirmed' ? '#10B981' :
+                        color: event.status === 'confirmed' ? '#86DAFF' :
                           event.status === 'cancelled' ? '#EF4444' : '#22D3EE'
                       }}
                     >

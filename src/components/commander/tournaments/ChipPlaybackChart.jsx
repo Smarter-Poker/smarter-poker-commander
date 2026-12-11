@@ -9,7 +9,7 @@ import { Activity, Play, Pause } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { stacksAt } from '../../../lib/commander/chipPlaybackView';
 
-const COLORS = ['#22D3EE', '#F2F7FF', '#31A24C', '#EF4444', '#86DAFF', '#34D399', '#60A5FA', '#BDD0E2', '#93C5FD', '#7DD3FC'];
+const COLORS = ['#22D3EE', '#F2F7FF', '#5AA9FF', '#EF4444', '#86DAFF', '#86DAFF', '#60A5FA', '#BDD0E2', '#93C5FD', '#7DD3FC'];
 const W = 640;
 const H = 220;
 const PAD = { l: 48, r: 12, t: 10, b: 22 };

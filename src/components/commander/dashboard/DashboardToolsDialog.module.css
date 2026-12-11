@@ -72,9 +72,18 @@
 .tool::before { content: ''; position: absolute; top: -1px; left: 20%; right: 20%; height: 1px; background: linear-gradient(90deg, transparent, #8fcfff80, transparent); pointer-events: none; }
 .tool:hover { border-color: #3aaef2; background-color: #0e2c43; box-shadow: inset 0 1px 0 #d8f3ff24, inset 0 0 28px #008fff09, 0 8px 22px #0005; }
 .tool:hover .toolLabel { color: #fff; }
-.illustration { position: relative; display: grid; place-items: center; width: 60px; height: 60px; }
-.illustration::after { content: ''; position: absolute; z-index: 0; right: 8px; bottom: 1px; left: 8px; height: 9px; border-radius: 50%; background: #02090b8c; filter: blur(4px); }
-.toolArtwork { position: relative; z-index: 1; display: block; width: 56px; height: 56px; }
+.illustration {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #071521;
+  box-shadow: inset 0 1px 1px #6587a3, 0 2px 4px #020a16ae;
+}
+.toolArtwork { display: block; width: 94%; height: 94%; object-fit: contain; border-radius: 12px; }
 .toolLabel { display: block; align-self: center; min-width: 0; max-width: 100%; color: #eaf5ff; font-family: var(--font-rajdhani), 'Arial Narrow', sans-serif; font-size: 19px; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; white-space: nowrap; text-align: center; }
 .toolMeta { display: flex; align-self: center; align-items: center; justify-content: center; gap: 7px; min-width: 0; min-height: 25px; margin-top: auto; }
 .openLabel { color: #8db6d4; font: 500 10px/1.3 system-ui, sans-serif; }
@@ -103,8 +112,7 @@
   .sectionHeading > span { font-size: 12px; }
   .tools { gap: 16px; }
   .tool { min-height: 168px; gap: 8px; padding: 16px 12px; }
-  .illustration { width: 72px; height: 72px; }
-  .toolArtwork { width: 68px; height: 68px; }
+  .illustration { width: 76px; height: 76px; }
   .toolLabel { font-size: 20px; }
   .openLabel, .badge, .lock { font-size: 11px; }
 }
@@ -114,10 +122,6 @@
 @media (max-width: 359px) { .tool { padding-inline: 12px; } .toolLabel { font-size: 18px; } .heroCopy h2 { font-size: 24px; } }
 @media (prefers-reduced-motion: reduce) { .tool { transition: none; } }
 
-.dialog[data-tools-category="tournaments"] .toolArtwork {
-  border-radius: 50%;
-  object-fit: cover;
-}
 @media (min-width: 880px) {
   .dialog[data-tools-category="tournaments"] .tools { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

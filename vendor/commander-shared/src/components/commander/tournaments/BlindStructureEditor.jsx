@@ -138,7 +138,7 @@ export default function BlindStructureEditor({
                 <div>
                     <p className="text-[11px] text-[#9FB3C8] uppercase tracking-wider">Ante Format</p>
                     <p className="text-sm font-semibold flex items-center gap-1 text-[#86DAFF]">
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#86DAFF]" />
                         {stats.isBba ? 'Big Blind Ante' : 'Custom Ante'}
                     </p>
                 </div>

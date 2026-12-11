@@ -26,7 +26,7 @@ function getSupabase() {
 const TOURNAMENT_GRADIENTS = {
     registered: 'linear-gradient(135deg, #1981EC 0%, #0A5DC2 100%)',
     chip_update: 'linear-gradient(135deg, #22D3EE 0%, #0EA5C6 100%)',
-    itm: 'linear-gradient(135deg, #10B981 0%, #059669 100%)',
+    itm: 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)',
     final_table: 'linear-gradient(135deg, #EF4444 0%, #B91C1C 100%)',
     winner: 'linear-gradient(135deg, #22D3EE 0%, #22D3EE 50%, #22D3EE 100%)',
     bubble: 'linear-gradient(135deg, #3B82F6 0%, #2563EB 100%)',

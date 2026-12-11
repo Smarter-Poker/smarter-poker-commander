@@ -504,7 +504,7 @@ describe('Wave M.3 — OBS Stream Overlay, IRS W-2G Tax Packet & Hybrid Online-t
     const overlaySrc = read(overlayPath);
     expect(overlaySrc).toContain("bgMode === 'chroma'");
     expect(overlaySrc).toContain("'transparent'");
-    expect(overlaySrc).toContain("'lime'");
+    expect(overlaySrc).toContain("isChroma ? '#0000FF' : 'transparent'");
     expect(overlaySrc).toContain('formatPublicPlayerAlias');
     // Must not render sensitive PII fields on public broadcast overlay
     for (const forbiddenPii of ['player_phone', 'member_number', 'date_of_birth', 'ssn', 'tax_id', 'street_address']) {
@@ -515,7 +515,7 @@ describe('Wave M.3 — OBS Stream Overlay, IRS W-2G Tax Packet & Hybrid Online-t
     expect(streamingSrc).toContain('/commander/displays/stream-overlay');
     expect(streamingSrc).toContain('OBS / vMix Broadcast Overlay URL Generator');
     expect(streamingSrc).toContain('Transparent Alpha');
-    expect(streamingSrc).toContain('Chroma Key');
+    expect(streamingSrc).toContain('Blue Chroma Key (#0000FF)');
   });
 
   it('buildTaxPacketSummary & escapeCsvCell enforce the IRS $5,000 net-win W-2G threshold, accurate win/loss totals, and CSV formula injection neutralization', () => {

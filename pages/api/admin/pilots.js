@@ -322,6 +322,8 @@ export default async function handler(req, res) {
 
       const rows = data || [];
       const venueIds = rows.map((r) => r.venue_id).filter(Boolean);
+      let gamesAvailable = true;
+      let tablesAvailable = true;
       const activeGamesByVenue = {};
       const tablesByVenue = {};
 
@@ -337,6 +339,8 @@ export default async function handler(req, res) {
             .select('venue_id')
             .in('venue_id', venueIds),
         ]);
+        gamesAvailable = !gamesRes.error && Array.isArray(gamesRes.data);
+        tablesAvailable = !tablesRes.error && Array.isArray(tablesRes.data);
         for (const g of gamesRes.data || []) {
           const vid = String(g.venue_id);
           activeGamesByVenue[vid] = (activeGamesByVenue[vid] || 0) + 1;
@@ -367,8 +371,8 @@ export default async function handler(req, res) {
           final_assessment: pilot.final_assessment,
           converted_to_paid: Boolean(pilot.converted_to_paid),
           conversion_date: pilot.conversion_date,
-          live_active_games: activeGamesByVenue[vid] || 0,
-          live_tables_count: tablesByVenue[vid] || 0,
+          live_active_games: gamesAvailable ? activeGamesByVenue[vid] || 0 : null,
+          live_tables_count: tablesAvailable ? tablesByVenue[vid] || 0 : null,
           created_at: pilot.created_at,
           updated_at: pilot.updated_at,
         };

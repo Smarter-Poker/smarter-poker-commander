@@ -29,10 +29,10 @@ import {
 export const EXPORT_TYPES = [
   { value: 'players', label: 'Player Data', icon: Users, desc: 'Player Stats And Visit History', color: '#1981EC' },
   { value: 'member_roster', label: 'Member Roster', icon: Users, desc: 'Club Members, Tiers, Balances', color: '#38BDF8' },
-  { value: 'sessions', label: 'Player Sessions', icon: Clock, desc: 'Check-Ins And Time Played', color: '#31A24C' },
+  { value: 'sessions', label: 'Player Sessions', icon: Clock, desc: 'Check-Ins And Time Played', color: '#5AA9FF' },
   { value: 'tournaments', label: 'Tournaments', icon: Trophy, desc: 'Results, Entries, Payouts', color: '#22D3EE' },
   { value: 'analytics', label: 'Daily Analytics', icon: BarChart3, desc: 'Daily Metrics And Revenue', color: '#5AA9FF' },
-  { value: 'cashier_ledger', label: 'Cashier Ledger', icon: DollarSign, desc: 'Buy-Ins, Cash-Outs, Time Sales', color: '#10B981' },
+  { value: 'cashier_ledger', label: 'Cashier Ledger', icon: DollarSign, desc: 'Buy-Ins, Cash-Outs, Time Sales', color: '#5AA9FF' },
   { value: 'comps', label: 'Comp Transactions', icon: Gift, desc: 'Comp Earn And Redeem Log', color: '#86DAFF' },
   { value: 'promotions', label: 'Promotions', icon: Sparkles, desc: 'Room Promos And Payouts', color: '#3B82F6' },
   { value: 'waitlist_history', label: 'Waitlist History', icon: ListChecks, desc: 'Wait Times And Seating Rates', color: '#22D3EE' },
@@ -43,7 +43,7 @@ export const EXPORT_TYPES = [
 const STATUS_STYLES = {
   pending: { bg: 'bg-[#22D3EE]/15', text: 'text-[#22D3EE]', label: 'Pending' },
   processing: { bg: 'bg-[#0C55C0]/15', text: 'text-[#86DAFF]', label: 'Processing' },
-  completed: { bg: 'bg-[#31A24C]/15', text: 'text-[#31A24C]', label: 'Ready' },
+  completed: { bg: 'bg-[#5AA9FF]/15', text: 'text-[#5AA9FF]', label: 'Ready' },
   failed: { bg: 'bg-[#EF4444]/15', text: 'text-[#EF4444]', label: 'Failed' },
 };
 
@@ -487,7 +487,7 @@ export default function ExportsHub() {
           <div className="px-4 pt-3">
             <div className={`px-4 py-2.5 rounded-xl text-sm font-medium ${
               message.type === 'success'
-                ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30'
+                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
             }`}>
               {message.text}
@@ -553,7 +553,7 @@ export default function ExportsHub() {
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <div className="flex items-center gap-2">
-                      <FileSpreadsheet className="w-4 h-4 shrink-0 text-[#10B981]" />
+                      <FileSpreadsheet className="w-4 h-4 shrink-0 text-[#5AA9FF]" />
                       <span className="text-sm font-semibold text-white">QuickBooks Online GL Journal</span>
                     </div>
                     {exportingAccounting === 'quickbooks'
@@ -701,7 +701,7 @@ export default function ExportsHub() {
                             onClick={() => downloadExport(exp)}
                             disabled={isDownloading}
                             aria-label={`Download ${meta?.label || exp.export_type}`}
-                            className="px-3 py-1.5 rounded-lg bg-[#31A24C]/15 border border-[#31A24C]/40 text-[#31A24C] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                            className="px-3 py-1.5 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                           >
                             {isDownloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                             Download

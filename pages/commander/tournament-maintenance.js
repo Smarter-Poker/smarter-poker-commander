@@ -43,7 +43,7 @@ const STATUS_COLORS = {
     scheduled: 'bg-[#0C55C0]/15 text-[#86DAFF]',
     registration: 'bg-[#22D3EE]/15 text-[#22D3EE]',
     registering: 'bg-[#22D3EE]/15 text-[#22D3EE]',
-    running: 'bg-[#31A24C]/15 text-[#31A24C]',
+    running: 'bg-[#5AA9FF]/15 text-[#5AA9FF]',
     break: 'bg-[#22D3EE]/15 text-[#22D3EE]',
     hand_for_hand: 'bg-[#EF4444]/15 text-[#EF4444]',
     completed: 'bg-[#9FB3C8]/15 text-[#9FB3C8]',
@@ -56,7 +56,7 @@ const STATUS_DOT = {
     scheduled: 'text-[#86DAFF]',
     registration: 'text-[#22D3EE]',
     registering: 'text-[#22D3EE]',
-    running: 'text-[#31A24C]',
+    running: 'text-[#5AA9FF]',
     break: 'text-[#22D3EE]',
     hand_for_hand: 'text-[#EF4444]',
     completed: 'text-[#9FB3C8]',
@@ -772,7 +772,7 @@ export default function TournamentMaintenance() {
 
             {toast && (
                 <div className="fixed bottom-6 left-4 right-4 z-50 flex justify-center">
-                    <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#31A24C]'}`}>
+                    <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'}`}>
                         {toast.text}
                     </div>
                 </div>

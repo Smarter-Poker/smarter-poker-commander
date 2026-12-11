@@ -33,7 +33,7 @@ const TableTabletModals = dynamic(
 );
 
 const STATUS_BADGE = {
-    in_use: { bg: '#31A24C', label: 'Active' },
+    in_use: { bg: '#5AA9FF', label: 'Active' },
     available: { bg: '#1981EC', label: 'Open' },
     reserved: { bg: '#22D3EE', label: 'Reserved' },
     maintenance: { bg: '#6B7280', label: 'Maint.' } };
@@ -100,7 +100,7 @@ function getTimerColor(seconds) {
     if (seconds <= 0) return '#EF4444';
     if (seconds <= 300) return '#EF4444';   // < 5 min - red
     if (seconds <= 900) return '#22D3EE';   // < 15 min - yellow
-    return '#31A24C';                       // green
+    return '#5AA9FF';                       // ice blue
 }
 
 // ── Haptic feedback for tablet buttons ──
@@ -1552,7 +1552,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     borderRadius: sp(12, 6),
                                     padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`,
                                     border: `2px solid ${isOccupied
-                                        ? (memberActive ? 'rgba(49,162,76,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(25, 129, 236,0.5)')
+                                        ? (memberActive ? 'rgba(90, 169, 255,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(25, 129, 236,0.5)')
                                         : 'rgba(62,64,66,0.6)'}`,
                                     backdropFilter: 'blur(6px)',
                                     minWidth: sp(isFullscreen ? 80 : 70, 30) }}>
@@ -1564,13 +1564,13 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                         ? 'linear-gradient(135deg, #1981EC 0%, #1565c0 100%)'
                                         : 'rgba(255,255,255,0.06)',
                                     border: `2px solid ${isOccupied
-                                        ? (memberActive ? '#31A24C' : seat.taken?.membership_status ? '#EF4444' : '#1981EC')
+                                        ? (memberActive ? '#5AA9FF' : seat.taken?.membership_status ? '#EF4444' : '#1981EC')
                                         : 'rgba(62,64,66,0.5)'}`,
                                     overflow: 'hidden' }}>
                                     {isOccupied ? (
                                         <span style={{ fontSize: sp(isFullscreen ? 24 : 20, 9), fontWeight: 800, color: '#fff' }}>{firstName.charAt(0).toUpperCase()}</span>
                                     ) : (
-                                        <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#22c55e' : '#BDD0E2' }}>{seat.number}</span>
+                                        <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#5AA9FF' : '#BDD0E2' }}>{seat.number}</span>
                                     )}
                                     {/* Missed Blinds Sticker - overlays top-right of avatar */}
                                     {isOccupied && (seat.taken?.missed_blinds || 0) > 0 && (
@@ -1592,7 +1592,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
                                     <div className="ca-seat__name" style={{
                                         fontSize, fontWeight: 600, lineHeight: 1.2,
-                                        color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#22c55e' : '#BDD0E2'),
+                                        color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#5AA9FF' : '#BDD0E2'),
                                         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                                         maxWidth: nameMaxWidth, position: 'relative' }}>
                                         {isOccupied ? fullName : (movingPlayer && isFullscreen ? 'Move Here' : 'Open')}
@@ -1600,12 +1600,12 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     </div>
                                     {/* Session Status (Paused / Meal Break) */}
                                     {isOccupied && seat.taken?.session_status && seat.taken.session_status !== 'active' && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: seat.taken.session_status === 'meal_break' ? '#22c55e' : '#22D3EE', lineHeight: 1.2 }}>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: seat.taken.session_status === 'meal_break' ? '#5AA9FF' : '#22D3EE', lineHeight: 1.2 }}>
                                             {seat.taken.session_status === 'paused' ? 'Paused' : 'Meal Break'}
                                         </div>
                                     )}
                                     {!isOccupied && isFullscreen && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(34,197,94,0.6)' : 'rgba(255,255,255,0.25)' }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(90, 169, 255,0.6)' : 'rgba(255,255,255,0.25)' }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
                                     )}
                                     {timerText && (
                                         <div className="ca-seat__meta" style={{
@@ -1692,8 +1692,8 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                 {/* Online indicator */}
                                                 <div style={{
                                                     width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
-                                                    background: isOnline ? '#31A24C' : '#3A5873',
-                                                    boxShadow: isOnline ? '0 0 6px rgba(49,162,76,0.5)' : 'none' }} title={isOnline ? 'Tablet Online' : 'Tablet Offline'} />
+                                                    background: isOnline ? '#5AA9FF' : '#3A5873',
+                                                    boxShadow: isOnline ? '0 0 6px rgba(90, 169, 255,0.5)' : 'none' }} title={isOnline ? 'Tablet Online' : 'Tablet Offline'} />
                                                 {/* Table info */}
                                                 <div style={{ flex: 1, minWidth: 0 }}>
                                                     <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>Table {tNum}</div>
@@ -1712,7 +1712,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                     onClick={() => copyTabletUrl(tNum)}
                                                     style={{
                                                         padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 600,
-                                                        background: isCopied ? '#31A24C' : '#2A4560',
+                                                        background: isCopied ? '#5AA9FF' : '#2A4560',
                                                         color: isCopied ? '#fff' : '#BDD0E2',
                                                         border: 'none', cursor: 'pointer',
                                                         display: 'flex', alignItems: 'center', gap: 4,
@@ -2084,7 +2084,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                         {/* Food / Drink */}
                                         <button type="button" disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFoodRequest(n); }}
                                             style={{ ...trayBtnBase, background: '#0A1829', border: '1px solid #445E77', color: '#F2F7FF', opacity: trayBusy ? 0.6 : 1 }}>
-                                            <UtensilsCrossed size={16} color="#31A24C" /> Food / Drink
+                                            <UtensilsCrossed size={16} color="#5AA9FF" /> Food / Drink
                                         </button>
 
                                         {/* High Hand Alert */}
@@ -2408,7 +2408,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                         <div style={{
                             position: 'absolute', top: 80, left: '50%', transform: 'translateX(-50%)', zIndex: 10001,
                             padding: '12px 24px', borderRadius: 14,
-                            background: toast.type === 'success' ? 'rgba(49,162,76,0.95)' : 'rgba(239,68,68,0.95)',
+                            background: toast.type === 'success' ? 'rgba(90, 169, 255,0.95)' : 'rgba(239,68,68,0.95)',
                             color: '#fff', fontSize: 15, fontWeight: 700, boxShadow: '0 8px 32px rgba(0,0,0,0.5)' }}>
                             {toast.text}
                         </div>

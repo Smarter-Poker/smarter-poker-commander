@@ -124,7 +124,7 @@ export default function ConflictResolutionDrawer() {
                 <div
                   className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
                     feedback.type === 'success'
-                      ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                      ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                       : 'bg-[#2A0A0A] border-[#EF4444]/40 text-[#EF4444]'
                   }`}
                 >
@@ -187,7 +187,7 @@ export default function ConflictResolutionDrawer() {
                       <button
                         type="button"
                         onClick={() => handleAcceptServer(item)}
-                        className="px-3 py-1.5 rounded-lg bg-[#31A24C] hover:bg-[#28883F] text-white text-xs font-bold flex items-center gap-1"
+                        className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#285681] text-white text-xs font-bold flex items-center gap-1"
                       >
                         <Check className="w-3.5 h-3.5" />
                         Accept Server

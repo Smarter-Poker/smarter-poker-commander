@@ -8,14 +8,14 @@ import { Calendar, Clock, Users, User } from 'lucide-react';
 const STATUS_CONFIG = {
   draft: { label: 'Draft', color: 'bg-[#6B7280]' },
   scheduled: { label: 'Scheduled', color: 'bg-[#22D3EE]' },
-  confirmed: { label: 'Confirmed', color: 'bg-[#10B981]' },
+  confirmed: { label: 'Confirmed', color: 'bg-[#0C55C0]' },
   in_progress: { label: 'In Progress', color: 'bg-[#22D3EE]' },
   completed: { label: 'Completed', color: 'bg-[#6B7280]' },
   cancelled: { label: 'Cancelled', color: 'bg-[#EF4444]' }
 };
 
 const RSVP_CONFIG = {
-  yes: { label: 'Going', color: 'text-[#10B981]', bg: 'bg-[#10B981]/10' },
+  yes: { label: 'Going', color: 'text-[#86DAFF]', bg: 'bg-[#0C55C0]/10' },
   maybe: { label: 'Maybe', color: 'text-[#22D3EE]', bg: 'bg-[#22D3EE]/10' },
   no: { label: 'Not Going', color: 'text-[#EF4444]', bg: 'bg-[#EF4444]/10' },
   waitlist: { label: 'Waitlist', color: 'text-[#9FB3C8]', bg: 'bg-[#0D192E]' }

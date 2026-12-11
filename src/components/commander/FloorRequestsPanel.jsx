@@ -13,7 +13,7 @@ const REQUEST_TYPES = [
   { key: 'chip_runner', label: 'Chip Runner', icon: Coins, color: '#22D3EE' },
   { key: 'food_drink', label: 'Food & Drink', icon: Utensils, color: '#86DAFF' },
   { key: 'seat_change', label: 'Seat Change', icon: ArrowLeftRight, color: '#5AA9FF' },
-  { key: 'table_transfer', label: 'Table Transfer', icon: Repeat, color: '#31A24C' },
+  { key: 'table_transfer', label: 'Table Transfer', icon: Repeat, color: '#5AA9FF' },
 ];
 
 export default function FloorRequestsPanel({ onNotify } = {}) {
@@ -308,7 +308,7 @@ export default function FloorRequestsPanel({ onNotify } = {}) {
                   style={{
                     padding: '6px 10px',
                     borderRadius: 8,
-                    background: '#31A24C',
+                    background: '#0C55C0',
                     border: 'none',
                     color: '#FFFFFF',
                     fontSize: 12,

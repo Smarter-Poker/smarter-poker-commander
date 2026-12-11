@@ -558,10 +558,10 @@ function DiagPill({ label, ok, text }) {
     <div className="p-2.5 rounded-lg bg-[#040D18] border border-[#445E77]/70 flex items-center justify-between gap-2">
       <div>
         <p className="text-xs text-[#9FB3C8]">{label}</p>
-        <p className={`text-xs font-semibold ${ok ? 'text-[#31A24C]' : 'text-[#22D3EE]'}`}>{text}</p>
+        <p className={`text-xs font-semibold ${ok ? 'text-[#5AA9FF]' : 'text-[#22D3EE]'}`}>{text}</p>
       </div>
       {ok ? (
-        <CheckCircle className="w-4 h-4 text-[#31A24C] shrink-0" />
+        <CheckCircle className="w-4 h-4 text-[#5AA9FF] shrink-0" />
       ) : (
         <AlertTriangle className="w-4 h-4 text-[#22D3EE] shrink-0" />
       )}
@@ -622,7 +622,7 @@ function IssueCard({ issue, isExpanded, onToggle, getSeverityColor }) {
 
           <div className="mt-4">
             <h4 className="text-sm font-medium text-white mb-3 flex items-center gap-2">
-              <CheckCircle className="w-4 h-4 text-[#31A24C]" />
+              <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />
               Solutions
             </h4>
             <ol className="space-y-3">

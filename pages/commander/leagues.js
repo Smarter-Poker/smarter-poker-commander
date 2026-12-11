@@ -28,12 +28,12 @@ import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 
 const STATUS_COLORS = {
-  active: { bg: 'bg-[#31A24C]/10', text: 'text-[#31A24C]' },
+  active: { bg: 'bg-[#5AA9FF]/10', text: 'text-[#5AA9FF]' },
   completed: { bg: 'bg-[#9FB3C8]/10', text: 'text-[#9FB3C8]' },
   upcoming: { bg: 'bg-[#0C55C0]/10', text: 'text-[#86DAFF]' },
   qualifying: { bg: 'bg-[#0C55C0]/10', text: 'text-[#86DAFF]' },
   closed: { bg: 'bg-[#EF4444]/10', text: 'text-[#EF4444]' },
-  running: { bg: 'bg-[#31A24C]/10', text: 'text-[#31A24C]' },
+  running: { bg: 'bg-[#5AA9FF]/10', text: 'text-[#5AA9FF]' },
   cancelled: { bg: 'bg-[#9FB3C8]/10', text: 'text-[#9FB3C8]' }
 };
 
@@ -661,10 +661,10 @@ export default function LeaguesAndFreerollsManagement() {
             </div>
           </PageBar>
 
-          {/* Toast (P0-12: proper info cyan styling vs success green vs error red) */}
+          {/* Toast (P0-12: proper info cyan styling vs success blue vs error red) */}
           {toast && (
             <div className={`p-3 rounded-lg text-sm font-medium flex items-center justify-between gap-2 ${toast.type === 'success'
-              ? 'bg-[#10B981]/10 border border-[#10B981]/30 text-[#10B981]'
+              ? 'bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 text-[#5AA9FF]'
               : toast.type === 'info'
                 ? 'bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-[#86DAFF]'
                 : 'bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#EF4444]'
@@ -921,9 +921,9 @@ export default function LeaguesAndFreerollsManagement() {
                 </button>
                 <button
                   onClick={() => setFreerollFilter(freerollFilter === 'qualified' ? null : 'qualified')}
-                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'qualified' ? 'ring-2 ring-[#31A24C] bg-[#31A24C]/10' : ''}`}
+                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'qualified' ? 'ring-2 ring-[#5AA9FF] bg-[#5AA9FF]/10' : ''}`}
                 >
-                  <Users className="w-5 h-5 text-[#31A24C] mx-auto mb-1" />
+                  <Users className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-white">{freerolls.reduce((s, f) => s + (f.qualified_count || 0), 0)}</p>
                   <p className="text-xs text-[#9FB3C8] font-semibold uppercase">Qualified</p>
                 </button>
@@ -1236,7 +1236,7 @@ export default function LeaguesAndFreerollsManagement() {
                                         className="w-full pl-9 pr-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
                                       />
                                       {addPlayerForm.player_id && (
-                                        <span className="absolute right-2 top-2 px-2 py-0.5 rounded bg-[#31A24C]/20 text-[#31A24C] text-xs font-semibold">
+                                        <span className="absolute right-2 top-2 px-2 py-0.5 rounded bg-[#5AA9FF]/20 text-[#5AA9FF] text-xs font-semibold">
                                           Linked Member
                                         </span>
                                       )}

@@ -446,7 +446,7 @@ export default function ShiftHandoff() {
         {toast && (
           <div className={`mx-4 mt-3 px-4 py-2.5 rounded-lg text-sm font-semibold ${
             toast.type === 'success'
-              ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30'
+              ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
               : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
           }`}>
             {toast.msg}
@@ -564,7 +564,7 @@ export default function ShiftHandoff() {
                   <div className="grid grid-cols-4 gap-2">
                     {[
                       { label: 'Tables', val: livePreview.tables_count ?? 0, icon: LayoutGrid, color: '#1981EC' },
-                      { label: 'Players', val: livePreview.total_players ?? 0, icon: Users, color: '#31A24C' },
+                      { label: 'Players', val: livePreview.total_players ?? 0, icon: Users, color: '#5AA9FF' },
                       { label: 'Waiting', val: livePreview.waitlist_count ?? 0, icon: Clock, color: '#22D3EE' },
                       { label: 'Incidents', val: livePreview.incidents_count ?? 0, icon: AlertTriangle, color: '#EF4444' },
                     ].map((s) => (
@@ -578,7 +578,7 @@ export default function ShiftHandoff() {
 
                   {/* Auto-pulled active promos & floor calls */}
                   {asArray(livePreview.active_promotions).length > 0 && (
-                    <div className="flex items-center gap-2 flex-wrap text-xs text-[#31A24C]">
+                    <div className="flex items-center gap-2 flex-wrap text-xs text-[#5AA9FF]">
                       <Gift size={13} />
                       <span className="font-semibold">Active Promos:</span>
                       <span className="text-[#BDD0E2]">
@@ -613,7 +613,7 @@ export default function ShiftHandoff() {
               {/* SH-P1-1: Cage Bankroll / Chip Drawer Count & Variance Snapshot */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                 <div className="flex items-center gap-2">
-                  <DollarSign size={16} className="text-[#31A24C]" />
+                  <DollarSign size={16} className="text-[#5AA9FF]" />
                   <span className="text-xs font-bold uppercase tracking-wider text-white">Cage Bankroll &amp; Drawer Snapshot</span>
                 </div>
 
@@ -621,7 +621,7 @@ export default function ShiftHandoff() {
                   <div className="grid grid-cols-3 gap-2 text-center">
                     <div className="bg-[#040D18] rounded-lg p-2 border border-[#2A4560]">
                       <div className="text-xs text-[#9FB3C8]">Buy-Ins</div>
-                      <div className="text-sm font-bold text-[#31A24C]">{formatMoney(liveCage.total_buy_ins)}</div>
+                      <div className="text-sm font-bold text-[#5AA9FF]">{formatMoney(liveCage.total_buy_ins)}</div>
                     </div>
                     <div className="bg-[#040D18] rounded-lg p-2 border border-[#2A4560]">
                       <div className="text-xs text-[#9FB3C8]">Cash-Outs</div>
@@ -662,7 +662,7 @@ export default function ShiftHandoff() {
                 {hasCashCount && (
                   <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs font-bold ${
                     liveCashVariance === 0
-                      ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                      ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                       : liveCashVariance > 0
                         ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
                         : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
@@ -848,10 +848,10 @@ export default function ShiftHandoff() {
                       className="w-full px-4 py-3 flex items-center gap-3 text-left bg-transparent border-none cursor-pointer"
                     >
                       <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
-                        h.status === 'acknowledged' ? 'bg-[#31A24C]/15' : 'bg-[#22D3EE]/15'
+                        h.status === 'acknowledged' ? 'bg-[#5AA9FF]/15' : 'bg-[#22D3EE]/15'
                       }`}>
                         {h.status === 'acknowledged'
-                          ? <CheckCircle2 size={18} className="text-[#31A24C]" />
+                          ? <CheckCircle2 size={18} className="text-[#5AA9FF]" />
                           : <Clock size={18} className="text-[#22D3EE]" />}
                       </div>
                       <div className="flex-1 min-w-0">
@@ -862,7 +862,7 @@ export default function ShiftHandoff() {
                       </div>
                       <div className="flex items-center gap-2">
                         <span className={`text-xs font-bold px-2 py-0.5 rounded ${
-                          h.status === 'acknowledged' ? 'bg-[#31A24C]/15 text-[#31A24C]' : 'bg-[#22D3EE]/15 text-[#22D3EE]'
+                          h.status === 'acknowledged' ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]' : 'bg-[#22D3EE]/15 text-[#22D3EE]'
                         }`}>
                           {h.status === 'acknowledged' ? 'ACK' : 'PENDING'}
                         </span>
@@ -885,7 +885,7 @@ export default function ShiftHandoff() {
                         <div className="grid grid-cols-4 gap-2">
                           {[
                             { label: 'Tables', val: h.open_tables_count, icon: LayoutGrid, color: '#1981EC' },
-                            { label: 'Players', val: h.active_players_count, icon: Users, color: '#31A24C' },
+                            { label: 'Players', val: h.active_players_count, icon: Users, color: '#5AA9FF' },
                             { label: 'Waiting', val: h.waitlist_count, icon: Clock, color: '#22D3EE' },
                             { label: 'Incidents', val: h.open_incidents_count, icon: AlertTriangle, color: '#EF4444' },
                           ].map((s) => (
@@ -900,7 +900,7 @@ export default function ShiftHandoff() {
                         {/* Cage bankroll snapshot (SH-P1-1) */}
                         {cage && (
                           <div className="bg-[#040D18] border border-[#2A4560] rounded-lg p-3 space-y-1.5">
-                            <div className="text-xs font-bold uppercase tracking-wider text-[#31A24C]">Cage Snapshot</div>
+                            <div className="text-xs font-bold uppercase tracking-wider text-[#5AA9FF]">Cage Snapshot</div>
                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
                               <div className="text-[#BDD0E2]">Net Drop: <strong className="text-[#86DAFF]">{formatMoney(cage.net_drop)}</strong></div>
                               <div className="text-[#BDD0E2]">Opening Bank: {cage.opening_bank_recorded ? formatMoney(cage.opening_bank) : 'Unrecorded'}</div>
@@ -913,7 +913,7 @@ export default function ShiftHandoff() {
                                 <div className="text-[#BDD0E2]">Chip Rack: <strong className="text-white">{formatMoney(cage.chip_rack_count)}</strong></div>
                               )}
                               {cage.cash_variance != null && (
-                                <div className={Number(cage.cash_variance) === 0 ? 'text-[#31A24C]' : Number(cage.cash_variance) < 0 ? 'text-[#EF4444]' : 'text-[#22D3EE]'}>
+                                <div className={Number(cage.cash_variance) === 0 ? 'text-[#5AA9FF]' : Number(cage.cash_variance) < 0 ? 'text-[#EF4444]' : 'text-[#22D3EE]'}>
                                   Variance: <strong>{Number(cage.cash_variance) > 0 ? '+' : ''}{formatMoney(cage.cash_variance)}</strong>
                                 </div>
                               )}
@@ -924,10 +924,10 @@ export default function ShiftHandoff() {
                         {/* Active promotions snapshot */}
                         {promos.length > 0 && (
                           <div>
-                            <div className="text-[#31A24C] text-xs font-bold mb-1 tracking-wider uppercase">Active Promotions</div>
+                            <div className="text-[#5AA9FF] text-xs font-bold mb-1 tracking-wider uppercase">Active Promotions</div>
                             <div className="flex flex-wrap gap-1.5">
                               {promos.map((p, i) => (
-                                <span key={p.id || i} className="text-xs px-2 py-0.5 rounded bg-[#31A24C]/15 text-[#31A24C] font-medium">
+                                <span key={p.id || i} className="text-xs px-2 py-0.5 rounded bg-[#5AA9FF]/15 text-[#5AA9FF] font-medium">
                                   {p.name}
                                 </span>
                               ))}
@@ -944,7 +944,7 @@ export default function ShiftHandoff() {
                                 <div key={i} className="flex items-center gap-2 px-3 py-2 bg-[#040D18] rounded-lg text-xs">
                                   <span className="text-[#86DAFF] font-bold min-w-[28px]">T{t.table_number}</span>
                                   <span className="flex-1 text-[#BDD0E2]">{t.game}</span>
-                                  <span className={`font-bold ${t.players >= t.max_seats ? 'text-[#EF4444]' : 'text-[#31A24C]'}`}>
+                                  <span className={`font-bold ${t.players >= t.max_seats ? 'text-[#EF4444]' : 'text-[#5AA9FF]'}`}>
                                     {t.players}/{t.max_seats}
                                   </span>
                                 </div>
@@ -984,7 +984,7 @@ export default function ShiftHandoff() {
                           <button
                             disabled={acknowledgingId === h.id}
                             onClick={() => { setAckModalHandoff(h); setAckPin(''); setAckPinError(''); }}
-                            className="w-full bg-[#31A24C] text-white rounded-lg py-3 text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#2A8F42] disabled:opacity-50"
+                            className="w-full bg-[#0C55C0] text-white rounded-lg py-3 text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#0C55C0] disabled:opacity-50"
                           >
                             {acknowledgingId === h.id ? <Loader2 size={18} className="animate-spin" /> : <Lock size={16} />}
                             Acknowledge Handoff (PIN Sign-Off)
@@ -992,7 +992,7 @@ export default function ShiftHandoff() {
                         )}
 
                         {h.acknowledged_at && (
-                          <div className="text-xs text-[#31A24C] font-semibold text-center pt-1">
+                          <div className="text-xs text-[#5AA9FF] font-semibold text-center pt-1">
                             Acknowledged By {h.incoming_staff_name} At {formatTime(h.acknowledged_at)}
                           </div>
                         )}
@@ -1076,7 +1076,7 @@ export default function ShiftHandoff() {
                 type="button"
                 disabled={ackPin.length !== 4 || Boolean(acknowledgingId)}
                 onClick={submitAcknowledgeWithPin}
-                className="flex-1 py-2.5 rounded-xl bg-[#31A24C] text-sm font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-40"
+                className="flex-1 py-2.5 rounded-xl bg-[#0C55C0] text-sm font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-40"
               >
                 {acknowledgingId ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
                 Confirm PIN

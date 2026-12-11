@@ -121,7 +121,7 @@ function getSourceBadgeMeta(source) {
     case 'phone':
       return { label: 'Phone', bg: 'rgba(56,189,248,0.18)', border: '#38BDF8', color: '#86DAFF' };
     case 'app':
-      return { label: 'App', bg: 'rgba(16,185,129,0.18)', border: '#10B981', color: '#4ADE80' };
+      return { label: 'App', bg: 'rgba(90, 169, 255,0.18)', border: '#5AA9FF', color: '#86DAFF' };
     case 'web':
       return { label: 'Web', bg: 'rgba(37,99,235,0.22)', border: '#3B82F6', color: '#93C5FD' };
     case 'kiosk':
@@ -1573,7 +1573,7 @@ export default function WaitlistDesk() {
                                   {searchLower && /\d{4}$/.test(String(entry.player_phone || '').replace(/\D/g, '')) && (
                                     <small>Phone Ending {String(entry.player_phone).replace(/\D/g, '').slice(-4)}</small>
                                   )}
-                                  {isCheckedIn && <CheckCircle size={14} color="#10B981" title="Arrived" />}
+                                  {isCheckedIn && <CheckCircle size={14} color="#5AA9FF" title="Arrived" />}
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                                   <span style={{
@@ -1927,7 +1927,7 @@ export default function WaitlistDesk() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 380

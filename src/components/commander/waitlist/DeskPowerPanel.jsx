@@ -330,9 +330,9 @@ export default function DeskPowerPanel({
               fontSize: '12px',
               fontWeight: 700,
               cursor: 'pointer',
-              background: paOn ? 'rgba(16,185,129,0.2)' : '#132A42',
-              border: `1px solid ${paOn ? '#10B981' : '#445E77'}`,
-              color: paOn ? '#10B981' : '#BDD0E2',
+              background: paOn ? 'rgba(90,169,255,0.2)' : '#132A42',
+              border: `1px solid ${paOn ? '#5AA9FF' : '#445E77'}`,
+              color: paOn ? '#5AA9FF' : '#BDD0E2',
             }}
           >
             {paOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
@@ -484,8 +484,8 @@ export default function DeskPowerPanel({
                 gap: '8px',
                 padding: '8px 10px',
                 borderRadius: '8px',
-                background: 'rgba(16,185,129,0.12)',
-                border: '1px solid #10B981',
+                background: 'rgba(90,169,255,0.12)',
+                border: '1px solid #5AA9FF',
               }}
             >
               <span
@@ -495,7 +495,7 @@ export default function DeskPowerPanel({
                   gap: '5px',
                   fontSize: '12px',
                   fontWeight: 800,
-                  color: '#10B981',
+                  color: '#5AA9FF',
                   letterSpacing: '0.3px',
                 }}
               >

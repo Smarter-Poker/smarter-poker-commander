@@ -5,6 +5,7 @@
  * Time Sales, Memberships, Voids) + Floor Operations (/api/commander/reports/daily),
  * Prev/Next business day stepper, Day/Swing/Graveyard shift filter, CSV & HTML-safe Print.
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -395,7 +396,7 @@ export default function DailySummaryReport() {
           <div className="px-4 pb-8 space-y-4">
             {/* Top Z-Report KPIs */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <StatCard icon={DollarSign} label="Net Drop" value={fmtMoney(cashier.netDrop)} sub={`In ${fmtMoney(cashier.grossMoneyIn)} / Out ${fmtMoney(cashier.totalCashOuts)}`} color="#31A24C" />
+              <StatCard icon={DollarSign} label="Net Drop" value={fmtMoney(cashier.netDrop)} sub={`In ${fmtMoney(cashier.grossMoneyIn)} / Out ${fmtMoney(cashier.totalCashOuts)}`} color="#5AA9FF" />
               <StatCard icon={Banknote} label={drawerLabel} value={fmtMoney(drawerAmount)} sub={`${cashier.activeCount} Active Txns`} color="#22D3EE" />
               <StatCard icon={BarChart3} label="House Revenue" value={fmtMoney(cashier.houseRevenue)} sub="Time + Memberships" color="#1981EC" />
               <StatCard icon={Users} label="Active Players" value={asNumber(floorSummary.total_players || summaryData?.total_players)} sub={`${asNumber(floorSummary.peak_tables)} Peak Tables`} color="#5AA9FF" />
@@ -405,9 +406,9 @@ export default function DailySummaryReport() {
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
               <h2 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-3">Payment Breakdown</h2>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-lg p-3 text-center">
-                  <Banknote className="w-5 h-5 mx-auto mb-1 text-[#31A24C]" />
-                  <p className="text-xl font-bold text-[#31A24C]">{fmtMoney(cashier.cashTotal)}</p>
+                <div className="bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-lg p-3 text-center">
+                  <Banknote className="w-5 h-5 mx-auto mb-1 text-[#5AA9FF]" />
+                  <p className="text-xl font-bold text-[#5AA9FF]">{fmtMoney(cashier.cashTotal)}</p>
                   <p className="text-xs text-[#BDD0E2] font-semibold">Cash Collected</p>
                 </div>
                 <div className="bg-[#0C55C0]/15 border border-[#1981EC]/30 rounded-lg p-3 text-center">
@@ -430,7 +431,7 @@ export default function DailySummaryReport() {
                 <div className="space-y-2">
                   <CategoryRow icon={Clock} label="Time Sales" amount={cashier.time.total} count={cashier.time.count} cash={cashier.time.cash} card={cashier.time.card} color="#22D3EE" />
                   <CategoryRow icon={CreditCard} label="Memberships" amount={cashier.membership.total} count={cashier.membership.count} cash={cashier.membership.cash} card={cashier.membership.card} color="#5AA9FF" />
-                  <CategoryRow icon={DollarSign} label="Buy-Ins & Add-Ons" amount={cashier.buyIn.total} count={cashier.buyIn.count} cash={cashier.buyIn.cash} card={cashier.buyIn.card} color="#31A24C" />
+                  <CategoryRow icon={DollarSign} label="Buy-Ins & Add-Ons" amount={cashier.buyIn.total} count={cashier.buyIn.count} cash={cashier.buyIn.cash} card={cashier.buyIn.card} color="#5AA9FF" />
                   <CategoryRow icon={Banknote} label="Cash-Outs Paid" amount={cashier.cashOut.total} count={cashier.cashOut.count} cash={cashier.cashOut.cash} card={cashier.cashOut.card} color="#86DAFF" isNegative />
                   <CategoryRow icon={AlertTriangle} label="Voids & Refunds (Excluded)" amount={cashier.voids.total} count={cashier.voids.count} cash={0} card={0} color="#EF4444" isNegative />
                 </div>
@@ -455,7 +456,7 @@ export default function DailySummaryReport() {
                   </div>
                   <div className="bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
                     <div className="flex items-center gap-1.5 text-xs text-[#BDD0E2] mb-1">
-                      <Trophy className="w-3.5 h-3.5 text-[#31A24C]" /> Tournaments
+                      <Trophy className="w-3.5 h-3.5 text-[#5AA9FF]" /> Tournaments
                     </div>
                     <p className="text-lg font-bold text-white">
                       {dailyTournaments.length || asNumber(summaryData?.tournaments_run)}
@@ -490,7 +491,7 @@ export default function DailySummaryReport() {
                       {dailyTournaments.map((t) => (
                         <div key={t.id} className="flex items-center justify-between bg-[#040D18] rounded-lg px-3 py-2 text-xs">
                           <span className="font-semibold text-white truncate pr-2">{t.name}</span>
-                          <span className="text-[#31A24C] shrink-0">{t.entries} Entries / {fmtMoney(t.prizepool)}</span>
+                          <span className="text-[#5AA9FF] shrink-0">{t.entries} Entries / {fmtMoney(t.prizepool)}</span>
                         </div>
                       ))}
                     </div>
@@ -534,7 +535,7 @@ export default function DailySummaryReport() {
                             {tx.void_reason ? ` - Void Reason: ${tx.void_reason}` : (displayTxNotes(tx.notes) ? ` - ${displayTxNotes(tx.notes)}` : '')}
                           </p>
                         </div>
-                        <span className={`text-sm font-bold shrink-0 ${voided ? 'text-[#EF4444] line-through' : isOut ? 'text-[#86DAFF]' : 'text-[#31A24C]'}`}>
+                        <span className={`text-sm font-bold shrink-0 ${voided ? 'text-[#EF4444] line-through' : isOut ? 'text-[#86DAFF]' : 'text-[#5AA9FF]'}`}>
                           {voided || isOut ? '-' : ''}{fmtMoney(tx.amount)}
                         </span>
                       </div>
@@ -554,12 +555,12 @@ export default function DailySummaryReport() {
 
 function StatCard({ icon: Icon, label, value, sub, color }) {
   return (
-    <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-4 text-center">
-      <Icon className="w-5 h-5 mx-auto mb-1.5" style={{ color }} />
-      <p className="text-xl font-bold text-white truncate">{value}</p>
-      <p className="text-xl text-[#BDD0E2] font-semibold mt-0.5">{label}</p>
-      {sub && <p className="text-xs text-[#93A9C0] mt-0.5 truncate">{sub}</p>}
-    </div>
+    <CommanderMetricCard
+      label={label} value={value}
+      className="p-4 text-xl"
+      header={<Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />}
+      footer={sub && <p className="text-xs text-[#93A9C0] mt-0.5">{sub}</p>}
+    />
   );
 }
 

@@ -142,7 +142,7 @@ function formatRoleLabel(role) {
 const ROLE_FILTERS = [
   { value: 'all', label: 'All Staff', color: '#1981EC' },
   { value: 'dealer', label: 'Dealers', color: '#9FB3C8' },
-  { value: 'floor', label: 'Floor', color: '#10B981' },
+  { value: 'floor', label: 'Floor', color: '#5AA9FF' },
   { value: 'cashier', label: 'Cashiers', color: '#22D3EE' },
   { value: 'security', label: 'Security', color: '#EF4444' },
   { value: 'manager', label: 'Managers', color: '#3B82F6' },
@@ -154,7 +154,7 @@ const ROLE_FILTERS = [
 const ROLE_COLORS = {
   owner: '#86DAFF',
   manager: '#3B82F6',
-  floor: '#10B981',
+  floor: '#5AA9FF',
   cashier: '#22D3EE',
   brush: '#5AA9FF',
   dealer: '#9FB3C8',
@@ -619,7 +619,7 @@ export default function StaffSchedule() {
                 className="h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#86DAFF] inline-flex items-center gap-1.5 disabled:opacity-50"
                 title="Export CSV"
               >
-                <Download className="w-4 h-4 text-[#10B981]" />
+                <Download className="w-4 h-4 text-[#5AA9FF]" />
                 <span>CSV</span>
               </button>
               {isManager && (
@@ -695,7 +695,7 @@ export default function StaffSchedule() {
           <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
               { value: totalShifts, label: 'Shifts', color: '#86DAFF' },
-              { value: `${totalHours.toFixed(1)}h`, label: 'Scheduled Hours', color: '#10B981' },
+              { value: `${totalHours.toFixed(1)}h`, label: 'Scheduled Hours', color: '#5AA9FF' },
               { value: staffWithShifts, label: 'Staff Scheduled', color: '#22D3EE' },
               {
                 value: totalGapCount > 0 ? `${totalGapCount} Gaps` : `${allStaff.length} Active`,
@@ -966,7 +966,7 @@ export default function StaffSchedule() {
                             <span className={col.counts.dealer < coverageTargets.dealer ? 'text-[#FCA5A5] font-bold' : 'text-[#BDD0E2]'}>
                               D:{col.counts.dealer}
                             </span>
-                            <span className={col.counts.floor < coverageTargets.floor ? 'text-[#FCA5A5] font-bold' : 'text-[#10B981]'}>
+                            <span className={col.counts.floor < coverageTargets.floor ? 'text-[#FCA5A5] font-bold' : 'text-[#5AA9FF]'}>
                               F:{col.counts.floor}
                             </span>
                             <span className={col.counts.cashier < coverageTargets.cashier ? 'text-[#FCA5A5] font-bold' : 'text-[#22D3EE]'}>
@@ -983,7 +983,7 @@ export default function StaffSchedule() {
                               {col.gaps.map((g) => `-${g.need - g.have} ${g.label}`).join(', ')}
                             </div>
                           ) : (
-                            <div className="mt-1 text-xs text-[#10B981] font-semibold">Covered</div>
+                            <div className="mt-1 text-xs text-[#5AA9FF] font-semibold">Covered</div>
                           )}
                         </td>
                       ))}
@@ -1017,7 +1017,7 @@ export default function StaffSchedule() {
           <div
             role="status"
             className="no-print fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-sm font-semibold text-white shadow-xl"
-            style={{ background: toast.type === 'success' ? '#31A24C' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#5AA9FF' : '#EF4444' }}
           >
             {toast.msg}
           </div>
@@ -1446,22 +1446,22 @@ function BroadcastModal({
             <p className="font-bold text-[#86DAFF] uppercase">Contact Readiness</p>
             <div className="flex items-center justify-between">
               <span className="text-[#BDD0E2]">SMS Phone On File:</span>
-              <span className={missingPhone > 0 ? 'text-[#22D3EE] font-semibold' : 'text-[#10B981] font-semibold'}>
+              <span className={missingPhone > 0 ? 'text-[#22D3EE] font-semibold' : 'text-[#5AA9FF] font-semibold'}>
                 {contactReadiness?.withPhone || 0} / {contactReadiness?.total || 0}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-[#BDD0E2]">Email On File:</span>
-              <span className={missingEmail > 0 ? 'text-[#22D3EE] font-semibold' : 'text-[#10B981] font-semibold'}>
+              <span className={missingEmail > 0 ? 'text-[#22D3EE] font-semibold' : 'text-[#5AA9FF] font-semibold'}>
                 {contactReadiness?.withEmail || 0} / {contactReadiness?.total || 0}
               </span>
             </div>
           </div>
 
           {result ? (
-            <div className="bg-[#31A24C]/15 border border-[#31A24C]/40 rounded-xl p-4 text-center space-y-1">
-              <CheckCircle2 className="w-8 h-8 text-[#10B981] mx-auto" />
-              <p className="text-sm font-bold text-[#10B981]">Schedule Sent</p>
+            <div className="bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 rounded-xl p-4 text-center space-y-1">
+              <CheckCircle2 className="w-8 h-8 text-[#5AA9FF] mx-auto" />
+              <p className="text-sm font-bold text-[#5AA9FF]">Schedule Sent</p>
               <p className="text-xs text-[#BDD0E2]">
                 {result.notified_staff ?? result.sent ?? 0} Staff Notified | {result.skipped || 0} Skipped | {result.failed || 0} Failed
               </p>
@@ -1477,7 +1477,7 @@ function BroadcastModal({
                 type="button"
                 onClick={() => onSend('sms')}
                 disabled={broadcasting || totalShifts === 0}
-                className="w-full h-11 rounded-xl bg-[#31A24C] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-110 disabled:opacity-50"
+                className="w-full h-11 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-110 disabled:opacity-50"
               >
                 {broadcasting ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageSquare className="w-4 h-4" />}
                 <span>{broadcasting ? 'Sending...' : 'Send Via SMS'}</span>

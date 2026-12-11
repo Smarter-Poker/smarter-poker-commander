@@ -382,9 +382,9 @@ export default function MustMoveManager() {
           <div style={{
             margin: '12px 16px 0', padding: '12px 16px', borderRadius: 12,
             display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600,
-            background: message.type === 'success' ? 'rgba(49,162,76,0.14)' : 'rgba(239,68,68,0.14)',
-            color: message.type === 'success' ? '#4ADE80' : '#F87171',
-            border: `1px solid ${message.type === 'success' ? 'rgba(49,162,76,0.35)' : 'rgba(239,68,68,0.35)'}`
+            background: message.type === 'success' ? 'rgba(90, 169, 255,0.14)' : 'rgba(239,68,68,0.14)',
+            color: message.type === 'success' ? '#86DAFF' : '#F87171',
+            border: `1px solid ${message.type === 'success' ? 'rgba(90, 169, 255,0.35)' : 'rgba(239,68,68,0.35)'}`
           }}>
             {message.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
             <span style={{ flex: 1 }}>{message.text}</span>
@@ -453,7 +453,7 @@ export default function MustMoveManager() {
                         disabled={moveLoading === alert.must_move_game_id}
                         onClick={() => reviewMove(alert.must_move_game_id, alert.target_game_id, alert.seat, alert.suggested_seat, alert.to_table)}
                         style={{
-                          padding: '6px 12px', borderRadius: 6, background: '#31A24C', color: '#FFFFFF',
+                          padding: '6px 12px', borderRadius: 6, background: '#5AA9FF', color: '#FFFFFF',
                           border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                           display: 'inline-flex', alignItems: 'center', gap: 4
                         }}
@@ -554,8 +554,8 @@ export default function MustMoveManager() {
                           {/* Table Card */}
                           <div style={{
                             width: 310, minHeight: 260,
-                            border: `1px solid ${isMain ? 'rgba(49,162,76,0.45)' : 'rgba(34,211,238,0.35)'}`,
-                            background: isMain ? 'rgba(49,162,76,0.06)' : '#0F2236',
+                            border: `1px solid ${isMain ? 'rgba(90, 169, 255,0.45)' : 'rgba(34,211,238,0.35)'}`,
+                            background: isMain ? 'rgba(90, 169, 255,0.06)' : '#0F2236',
                             borderRadius: 12,
                             display: 'flex', flexDirection: 'column',
                             overflow: 'hidden'
@@ -563,18 +563,18 @@ export default function MustMoveManager() {
                             {/* Card Header */}
                             <div style={{
                               padding: '12px 14px',
-                              borderBottom: `1px solid ${isMain ? 'rgba(49,162,76,0.25)' : '#2A4560'}`,
+                              borderBottom: `1px solid ${isMain ? 'rgba(90, 169, 255,0.25)' : '#2A4560'}`,
                               display: 'flex', alignItems: 'center', justifyContent: 'space-between'
                             }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                {isMain ? <Crown size={16} color="#4ADE80" /> : <ArrowRightLeft size={15} color="#22D3EE" />}
+                                {isMain ? <Crown size={16} color="#86DAFF" /> : <ArrowRightLeft size={15} color="#22D3EE" />}
                                 <div>
                                   <div style={{ fontSize: 15, fontWeight: 800, color: '#F2F7FF' }}>
                                     Table {game.table_number}
                                   </div>
                                   <div style={{
                                     fontSize: 11, fontWeight: 700, letterSpacing: 0.4,
-                                    color: isMain ? '#4ADE80' : '#22D3EE'
+                                    color: isMain ? '#86DAFF' : '#22D3EE'
                                   }}>
                                     {isMain ? 'Main Table' : `${ordinal(chainIdx)} Feeder → T${targetGame?.table_number ?? '?'}`}
                                   </div>
@@ -586,7 +586,7 @@ export default function MustMoveManager() {
                                 </div>
                                 <div style={{
                                   fontSize: 11, fontWeight: 700,
-                                  color: openSeats.length > 0 ? '#4ADE80' : '#F87171'
+                                  color: openSeats.length > 0 ? '#86DAFF' : '#F87171'
                                 }}>
                                   {openSeats.length > 0 ? `${openSeats.length} Open` : 'Full'}
                                 </div>
@@ -599,7 +599,7 @@ export default function MustMoveManager() {
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                                   {/* Open Seats At Main */}
                                   <div>
-                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#4ADE80', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
+                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#86DAFF', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
                                       <Armchair size={12} /> Open Seats At Main ({openSeats.length})
                                     </div>
                                     {openSeats.length > 0 ? (
@@ -609,8 +609,8 @@ export default function MustMoveManager() {
                                             key={sn}
                                             style={{
                                               padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700,
-                                              background: 'rgba(49,162,76,0.18)', border: '1px solid rgba(74,222,128,0.4)',
-                                              color: '#4ADE80'
+                                              background: 'rgba(90, 169, 255,0.18)', border: '1px solid rgba(134, 218, 255,0.4)',
+                                              color: '#86DAFF'
                                             }}
                                           >
                                             Seat {sn} Open
@@ -716,7 +716,7 @@ export default function MustMoveManager() {
                                           {isLongest && (
                                             <span style={{
                                               padding: '2px 6px', borderRadius: 4,
-                                              background: targetOpenSeats > 0 ? '#31A24C' : '#132A42',
+                                              background: targetOpenSeats > 0 ? '#5AA9FF' : '#132A42',
                                               color: targetOpenSeats > 0 ? '#FFFFFF' : '#86DAFF',
                                               fontSize: 10, fontWeight: 800, whiteSpace: 'nowrap'
                                             }}>

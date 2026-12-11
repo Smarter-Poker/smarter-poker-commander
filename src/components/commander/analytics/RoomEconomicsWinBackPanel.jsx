@@ -494,7 +494,7 @@ export default function RoomEconomicsWinBackPanel({
               <div
                 style={{
                   background: '#040D18',
-                  border: `1px solid ${isPositiveMargin ? '#31A24C' : '#445E77'}`,
+                  border: `1px solid ${isPositiveMargin ? '#5AA9FF' : '#445E77'}`,
                   borderRadius: 10,
                   padding: 14,
                 }}
@@ -503,13 +503,13 @@ export default function RoomEconomicsWinBackPanel({
                   <span style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2' }}>
                     Hourly Net Margin
                   </span>
-                  <TrendingUp size={16} color={isPositiveMargin ? '#31A24C' : '#22D3EE'} />
+                  <TrendingUp size={16} color={isPositiveMargin ? '#5AA9FF' : '#22D3EE'} />
                 </div>
                 <div
                   style={{
                     fontSize: 22,
                     fontWeight: 800,
-                    color: isPositiveMargin ? '#31A24C' : '#F2F7FF',
+                    color: isPositiveMargin ? '#5AA9FF' : '#F2F7FF',
                   }}
                 >
                   {formatCurrency(hourlyNetMargin, 2)}
@@ -562,7 +562,7 @@ export default function RoomEconomicsWinBackPanel({
               </span>
               <span>
                 Cashier Buy-In Volume:{' '}
-                <strong style={{ color: '#31A24C' }}>{formatCurrency(cashierBuyinVolume, 0)}</strong>
+                <strong style={{ color: '#5AA9FF' }}>{formatCurrency(cashierBuyinVolume, 0)}</strong>
               </span>
               <span>
                 Hours Elapsed:{' '}
@@ -672,7 +672,7 @@ export default function RoomEconomicsWinBackPanel({
                               padding: '10px 12px',
                               textAlign: 'right',
                               fontWeight: 700,
-                              color: row.est_hourly_net_usd >= 0 ? '#31A24C' : '#22D3EE',
+                              color: row.est_hourly_net_usd >= 0 ? '#5AA9FF' : '#22D3EE',
                             }}
                           >
                             {formatCurrency(row.est_hourly_net_usd, 2)}
@@ -698,14 +698,14 @@ export default function RoomEconomicsWinBackPanel({
                   gap: 10,
                   padding: '10px 14px',
                   borderRadius: 10,
-                  background: '#0A3D0A',
-                  border: '1px solid #31A24C',
+                  background: '#132A42',
+                  border: '1px solid #5AA9FF',
                   color: '#F2F7FF',
                   fontSize: 13,
                 }}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                  <CheckCircle2 size={16} color="#31A24C" />
+                  <CheckCircle2 size={16} color="#5AA9FF" />
                   Campaign Queued For {queuedNotice.totalTargeted} Players ({formatCurrency(queuedNotice.compOfferUsd, 0)} Comp Each, {formatCurrency(queuedNotice.estimatedBudgetUsd, 0)} Budget)
                 </span>
                 <button
@@ -775,7 +775,7 @@ export default function RoomEconomicsWinBackPanel({
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#BDD0E2', marginBottom: 6 }}>
                     <label htmlFor="winback-comp-offer">Comp Offer Per Player</label>
-                    <strong style={{ color: '#31A24C' }}>{formatCurrency(compOfferUsd, 0)}</strong>
+                    <strong style={{ color: '#5AA9FF' }}>{formatCurrency(compOfferUsd, 0)}</strong>
                   </div>
                   <input
                     id="winback-comp-offer"
@@ -820,7 +820,7 @@ export default function RoomEconomicsWinBackPanel({
                 { label: 'Total Targeted', value: String(totalTargeted), color: '#86DAFF' },
                 { label: 'At-Risk VIPs', value: String(atRiskVipCount), color: '#22D3EE' },
                 { label: 'Lapsed Regulars', value: String(lapsedRegularCount), color: '#5AA9FF' },
-                { label: 'Estimated Budget', value: formatCurrency(estimatedBudgetUsd, 0), color: '#31A24C' },
+                { label: 'Estimated Budget', value: formatCurrency(estimatedBudgetUsd, 0), color: '#5AA9FF' },
               ].map((stat) => (
                 <div
                   key={stat.label}
@@ -947,7 +947,7 @@ export default function RoomEconomicsWinBackPanel({
                           <td style={{ padding: '9px 12px', textAlign: 'right', color: '#BDD0E2' }}>
                             {r.lifetime_hours}h
                           </td>
-                          <td style={{ padding: '9px 12px', textAlign: 'right', fontWeight: 700, color: '#31A24C' }}>
+                          <td style={{ padding: '9px 12px', textAlign: 'right', fontWeight: 700, color: '#5AA9FF' }}>
                             {formatCurrency(r.offer_usd, 0)}
                           </td>
                         </tr>
@@ -1028,7 +1028,7 @@ export default function RoomEconomicsWinBackPanel({
                 <p style={{ margin: 0, fontSize: 13, color: '#BDD0E2', lineHeight: 1.45 }}>
                   Queue An Audited Win-Back Campaign For <strong style={{ color: '#FFFFFF' }}>{totalTargeted}</strong> Eligible
                   Members ({atRiskVipCount} At-Risk VIPs, {lapsedRegularCount} Lapsed Regulars) At{' '}
-                  <strong style={{ color: '#31A24C' }}>{formatCurrency(compOfferUsd, 0)}</strong> Per Player For A Total
+                  <strong style={{ color: '#5AA9FF' }}>{formatCurrency(compOfferUsd, 0)}</strong> Per Player For A Total
                   Estimated Budget Of <strong style={{ color: '#22D3EE' }}>{formatCurrency(estimatedBudgetUsd, 0)}</strong>.
                 </p>
 
@@ -1076,8 +1076,8 @@ export default function RoomEconomicsWinBackPanel({
                       gap: 6,
                       padding: '8px 16px',
                       borderRadius: 8,
-                      background: '#31A24C',
-                      border: '1px solid #31A24C',
+                      background: '#0C55C0',
+                      border: '1px solid #5AA9FF',
                       color: '#FFFFFF',
                       fontSize: 12,
                       fontWeight: 700,

@@ -251,7 +251,7 @@ export default function VenueOnboardingPage() {
 
         <div className="cmd-page flex items-center justify-center px-4 py-12">
           <div className="max-w-md w-full text-center">
-            <div className="w-16 h-16 bg-[#31A24C] rounded-full flex items-center justify-center mx-auto mb-6">
+            <div className="w-16 h-16 bg-[#0C55C0] rounded-full flex items-center justify-center mx-auto mb-6">
               <Check className="w-8 h-8 text-white" />
             </div>
             <h1 className="text-2xl font-bold text-white mb-2">Request Submitted</h1>
@@ -266,12 +266,12 @@ export default function VenueOnboardingPage() {
                   <div key={s.id} className="flex items-center gap-3">
                     <div
                       className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-medium ${
-                        i === 0 ? 'bg-[#31A24C] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
+                        i === 0 ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
                       }`}
                     >
                       {i === 0 ? <Check className="w-3 h-3" /> : s.id}
                     </div>
-                    <span className={i === 0 ? 'text-[#31A24C]' : 'text-[#BDD0E2]'}>{s.label}</span>
+                    <span className={i === 0 ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]'}>{s.label}</span>
                   </div>
                 ))}
               </div>
@@ -351,7 +351,7 @@ export default function VenueOnboardingPage() {
                     </p>
                   </div>
                   {selectedBlueprintId && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/40 text-[#31A24C] text-xs font-bold self-start sm:self-center">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold self-start sm:self-center">
                       <Check className="w-3.5 h-3.5" /> Blueprint Ready
                     </span>
                   )}
@@ -390,7 +390,7 @@ export default function VenueOnboardingPage() {
                           <ul className="space-y-1.5">
                             {bp.highlights.map((item) => (
                               <li key={item} className="text-xs text-[#BDD0E2] flex items-start gap-1.5">
-                                <Check className="w-3.5 h-3.5 text-[#31A24C] shrink-0 mt-0.5" />
+                                <Check className="w-3.5 h-3.5 text-[#5AA9FF] shrink-0 mt-0.5" />
                                 <span>{item}</span>
                               </li>
                             ))}
@@ -403,7 +403,7 @@ export default function VenueOnboardingPage() {
                           aria-pressed={isSelected}
                           className={`w-full py-2.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
                             isSelected
-                              ? 'bg-[#31A24C] text-white'
+                              ? 'bg-[#0C55C0] text-white'
                               : 'bg-[#0C55C0] hover:bg-[#1981EC] text-[#F2F7FF]'
                           }`}
                         >
@@ -451,7 +451,7 @@ export default function VenueOnboardingPage() {
                       <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
                         <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
                           certifiedCount === CERTIFICATION_DRILLS.length
-                            ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                            ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                             : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
                         }`}>
                           <Award className="w-3.5 h-3.5" />
@@ -470,7 +470,7 @@ export default function VenueOnboardingPage() {
 
                     <div className="w-full h-2 rounded-full bg-[#040D18] border border-[#132A42] overflow-hidden">
                       <div
-                        className="h-full bg-[#31A24C] transition-all duration-300"
+                        className="h-full bg-[#0C55C0] transition-all duration-300"
                         style={{ width: `${overallPercent}%` }}
                       />
                     </div>
@@ -483,7 +483,7 @@ export default function VenueOnboardingPage() {
                             key={drill.id}
                             className={`rounded-xl p-4 border flex flex-col justify-between gap-4 transition-colors ${
                               result.passed
-                                ? 'bg-[#0D192E] border-[#31A24C]/60'
+                                ? 'bg-[#0D192E] border-[#5AA9FF]/60'
                                 : 'bg-[#040D18] border-[#445E77]'
                             }`}
                           >
@@ -501,7 +501,7 @@ export default function VenueOnboardingPage() {
                                   </div>
                                 </div>
                                 {result.passed ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/50 text-[#31A24C] text-xs font-bold shrink-0">
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/50 text-[#5AA9FF] text-xs font-bold shrink-0">
                                     <Award className="w-3.5 h-3.5" /> Certified
                                   </span>
                                 ) : (
@@ -515,7 +515,7 @@ export default function VenueOnboardingPage() {
 
                               <div className="w-full h-1.5 rounded-full bg-[#0A1829] overflow-hidden">
                                 <div
-                                  className={`h-full transition-all duration-300 ${result.passed ? 'bg-[#31A24C]' : 'bg-[#22D3EE]'}`}
+                                  className={`h-full transition-all duration-300 ${result.passed ? 'bg-[#0C55C0]' : 'bg-[#22D3EE]'}`}
                                   style={{ width: `${result.percentComplete}%` }}
                                 />
                               </div>
@@ -532,17 +532,17 @@ export default function VenueOnboardingPage() {
                                       onClick={() => handleToggleDrillStep(drill.id, drillStep.id)}
                                       className={`w-full text-left px-2.5 py-2 rounded-lg border flex items-start gap-2 transition-colors ${
                                         isDone
-                                          ? 'bg-[#31A24C]/10 border-[#31A24C]/40 text-[#F2F7FF]'
+                                          ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/40 text-[#F2F7FF]'
                                           : 'bg-[#0A1829] border-[#132A42] hover:border-[#445E77] text-[#BDD0E2]'
                                       }`}
                                     >
                                       {isDone ? (
-                                        <CheckSquare className="w-4 h-4 text-[#31A24C] shrink-0 mt-0.5" />
+                                        <CheckSquare className="w-4 h-4 text-[#5AA9FF] shrink-0 mt-0.5" />
                                       ) : (
                                         <Square className="w-4 h-4 text-[#7F97B0] shrink-0 mt-0.5" />
                                       )}
                                       <span className="min-w-0">
-                                        <span className={`block text-xs font-semibold ${isDone ? 'text-[#31A24C]' : 'text-[#F2F7FF]'}`}>
+                                        <span className={`block text-xs font-semibold ${isDone ? 'text-[#5AA9FF]' : 'text-[#F2F7FF]'}`}>
                                           {drillStep.label}
                                         </span>
                                         <span className="block text-xs text-[#7F97B0] mt-0.5">
@@ -846,7 +846,7 @@ export default function VenueOnboardingPage() {
                       </button>
                     </div>
                     {promoMessage && (
-                      <p className={`text-xs mt-1.5 ${promoStatus === 'valid' ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
+                      <p className={`text-xs mt-1.5 ${promoStatus === 'valid' ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
                         {promoMessage}
                       </p>
                     )}

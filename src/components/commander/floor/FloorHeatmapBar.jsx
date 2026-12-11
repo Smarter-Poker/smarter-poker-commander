@@ -4,7 +4,7 @@
  * #SMARTERDESIGN compliant toolbar for /commander/floor allowing floor managers
  * to toggle live visual heatmap layers over the spatial floor map:
  *   - 'normal'      : Standard View
- *   - 'open_seats'  : Open Seats (#10B981 + open count badge)
+ *   - 'open_seats'  : Open Seats (#5AA9FF + open count badge)
  *   - 'low_time'    : Low Time Alerts (#EF4444 for seated players < 15m remaining)
  *   - 'floor_calls' : Floor Calls (#EF4444 for active pending floor calls)
  *   - 'utilization' : Seat Fill Heat (Full #1981EC, Active #22D3EE, Short-Handed #86DAFF, Idle #445E77)
@@ -13,7 +13,7 @@ import { Layers, Users, Clock, Bell, Flame } from 'lucide-react';
 
 export const HEATMAP_MODES = [
   { id: 'normal', label: 'Standard View', accent: '#86DAFF', icon: Layers },
-  { id: 'open_seats', label: 'Open Seats', accent: '#10B981', icon: Users },
+  { id: 'open_seats', label: 'Open Seats', accent: '#5AA9FF', icon: Users },
   { id: 'low_time', label: 'Low Time Alerts', accent: '#EF4444', icon: Clock },
   { id: 'floor_calls', label: 'Floor Calls', accent: '#EF4444', icon: Bell },
   { id: 'utilization', label: 'Seat Fill Heat', accent: '#22D3EE', icon: Flame },
@@ -66,12 +66,12 @@ export function getTableHeatmapStyle(mode, tableMetrics = {}) {
     if (!unavailable && openSeats > 0) {
       return {
         active: true,
-        borderColor: '#10B981',
-        glow: '0 0 18px rgba(16, 185, 129, 0.55)',
+        borderColor: '#5AA9FF',
+        glow: '0 0 18px rgba(90, 169, 255, 0.55)',
         opacity: 1,
         tier: 'open',
         badgeText: `${openSeats} Open`,
-        badgeColor: '#10B981',
+        badgeColor: '#5AA9FF',
         badgeTextColor: '#040D18',
       };
     }
@@ -298,7 +298,7 @@ export default function FloorHeatmapBar({
         {/* Live Room Summary Counters */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <SummaryChip label="Active Tables" value={activeTables} color="#22D3EE" />
-          <SummaryChip label="Open Seats" value={openSeats} color="#10B981" />
+          <SummaryChip label="Open Seats" value={openSeats} color="#5AA9FF" />
           <SummaryChip label="Floor Calls" value={floorCalls} color={floorCalls > 0 ? '#EF4444' : '#9FB3C8'} />
           <SummaryChip label="Room Occupancy" value={`${occupancyPct}%`} color="#86DAFF" />
         </div>

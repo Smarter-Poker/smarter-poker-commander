@@ -162,6 +162,46 @@ function concretePath(route: string, ids: Record<string, string | null>): string
 
 const shotFile = (path: string) => join(SHOTS, `${path.replace(/^\//, '').replace(/[^a-zA-Z0-9-]+/g, '_')}.png`);
 
+async function verifyMemberReturn(page: Page, path: string, width: number) {
+  // Read only the venue label; keep the signed staff session in the browser.
+  const venue = await page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff') || '{}').venue_name);
+  expect(venue, 'directory proof must use the populated Club JAQK roster').toMatch(/club jaqk/i);
+  const active = page.getByRole('button', { name: 'Active', exact: true });
+  const profiles = page.getByRole('button', { name: /Full Profile/i });
+  await expect(profiles.first()).toBeVisible();
+  const activeRows = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/members') && url.searchParams.get('status') === 'active' && response.ok();
+  });
+  await active.click();
+  const body = await (await activeRows).json();
+  const member = (body.data?.members || body.members || []).find((row: { first_name?: string }) => row.first_name?.trim());
+  expect(member, 'Club JAQK has an active member with a search term').toBeTruthy();
+  const term = member.first_name.trim().slice(0, 1);
+  const search = page.getByPlaceholder(/^Search By Name/i);
+  const matched = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/members') && url.searchParams.get('search') === term && response.ok();
+  });
+  await search.fill(term);
+  await matched;
+  await expect(profiles.first()).toBeVisible();
+  const profile = profiles.nth(Math.min(4, (await profiles.count()) - 1));
+  await profile.scrollIntoViewIfNeeded();
+  const [offset] = await Promise.all([
+    profile.evaluate(el => new Promise<number>(resolve =>
+      el.addEventListener('click', () => resolve(window.scrollY), { capture: true, once: true }))),
+    profile.click(),
+  ]);
+  await expect(page).toHaveURL(/\/commander\/members\/[^/?#]+/);
+  await page.getByRole('button', { name: 'Go Back', exact: true }).click();
+  await expect(search).toHaveValue(term);
+  await expect(active).toHaveAttribute('aria-pressed', 'true');
+  await expect(profile).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(offset, -1);
+  await page.screenshot({ path: shotFile(path + '-profile-return-' + width) });
+}
+
 test.describe('signed-in staff pages', () => {
   test.skip(!FAKE && (!EMAIL || !PASSWORD),
     'PROBE_EMAIL / PROBE_PASSWORD secrets are not set on this repository: the signed-in staff header pass did not run');
@@ -174,7 +214,9 @@ test.describe('signed-in staff pages', () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await signIn(page);
     let ids = await resolveIds(page);
-    if (!FAKE && (!ids.id || !ids.tournamentId)) {
+    const inProbeClub = FAKE || await page.evaluate(() =>
+      /club jaqk/i.test(JSON.parse(localStorage.getItem('commander_staff') || '{}').venue_name || ''));
+    if (!FAKE && (!inProbeClub || !ids.id || !ids.tournamentId)) {
       // A fresh sign-in opens the newest club. The existing probe roster and
       // tournaments belong to Club Jaqk; newer clubs can legitimately be empty.
       // Pick the populated room through its ordinary authenticated menu.
@@ -267,6 +309,21 @@ test.describe('signed-in staff pages', () => {
         });
       }
 
+      if (route === '/commander/dashboard') {
+        for (const width of [390, 1440]) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+          await page.getByRole('button', { name: 'Open Tournaments & Events Tools', exact: true }).click();
+          const tools = page.getByRole('dialog', { name: 'Tournaments & Events', exact: true });
+          const art = tools.locator('img[data-poker-tool-art]');
+          await expect(art).toHaveCount(8);
+          await expect.poll(() => art.evaluateAll(images => images.every(image => (image as HTMLImageElement).naturalWidth === 160))).toBe(true);
+          await expect.poll(() => tools.locator('header img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+          await page.screenshot({ path: shotFile(path + '-tournament-tools-' + width) });
+          await tools.getByRole('button', { name: 'Close Tools' }).click();
+        }
+        await page.setViewportSize({ width: 1280, height: 900 });
+      }
+
       const globalHeader = page.locator('[data-cobalt-global-header]');
       await expect.soft(globalHeader, `${path}: exactly one Smarter.Poker global header`).toHaveCount(1);
       await expect.soft(globalHeader, `${path}: Smarter.Poker global header is visible`).toBeVisible();
@@ -274,17 +331,42 @@ test.describe('signed-in staff pages', () => {
       if (route === '/commander/members' || route === '/commander/waitlist/desk') {
         for (const width of [390, 1280]) {
           await page.setViewportSize({ width, height: 900 });
-          await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+          // Cold phone opening on a 1.6 Mbps connection with 150 ms round-trip latency.
+          const network = width === 390 && !FAKE ? await page.context().newCDPSession(page) : null;
+          if (network) {
+            await network.send('Network.enable');
+            await network.send('Network.setCacheDisabled', { cacheDisabled: true });
+            await network.send('Network.emulateNetworkConditions', {
+              offline: false, latency: 150, downloadThroughput: 200000, uploadThroughput: 93750,
+            });
+            await page.reload({ waitUntil: 'domcontentloaded' });
+          }
+          const opener = page.getByRole('button', { name: 'Open Menu', exact: true });
+          await expect(opener).toBeEnabled();
+          const started = await page.evaluate(() => performance.now());
+          await opener.click();
           const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
           await expect(drawer).toBeVisible();
           await expect(drawer).toHaveCSS('box-shadow', /inset/);
           const picker = drawer.getByRole('button', { name: 'Change Accounts' });
           await expect(picker).toHaveCSS('box-shadow', /inset/);
+          await expect(picker).toBeEnabled();
+          const menuReady = await page.evaluate(() => performance.now());
           await picker.click();
           await expect(picker).toHaveAttribute('aria-expanded', 'true');
           if (!FAKE) {
             await expect(drawer.getByRole('button', { name: /\(current\)$/i })).toBeVisible();
             await expect(drawer.getByText(/Loading Accounts/i)).toHaveCount(0);
+          }
+          if (network) {
+            const accountsReady = await page.evaluate(() => performance.now());
+            console.log('Cold mobile menu timings (ms)', path, {
+              clickToUsable: Math.round(menuReady - started),
+              openAccountsToLoaded: Math.round(accountsReady - menuReady),
+            });
+            await network.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+            await network.send('Network.setCacheDisabled', { cacheDisabled: false });
+            await network.detach();
           }
           await page.screenshot({ path: shotFile(path + '-menu-' + width) });
           await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
@@ -318,8 +400,27 @@ test.describe('signed-in staff pages', () => {
             const title = page.getByRole('heading', { name: members ? 'New Club Member' : 'Add Custom Membership Plan' });
             await expect(title).toBeVisible();
             await page.screenshot({ path: shotFile(path + '-form-' + width) });
+            if (!FAKE) {
+              const form = page.getByRole('dialog', { name: members ? 'New Club Member' : 'Add Custom Membership Plan' });
+              const field = form.getByPlaceholder(members ? 'John' : 'VIP Founders Club', { exact: true });
+              const cancel = members ? form.getByLabel('Close Add Member') : form.getByRole('button', { name: 'Cancel', exact: true });
+              await field.fill('Unsaved QA Draft');
+              const stay = page.waitForEvent('dialog').then(dialog => dialog.dismiss());
+              await cancel.click();
+              await stay;
+              await expect(field).toHaveValue('Unsaved QA Draft');
+              const discard = page.waitForEvent('dialog').then(dialog => dialog.accept());
+              await cancel.click();
+              await discard;
+              await expect(form).toBeHidden();
+            }
             await page.goto(path);
             await expect(masthead).toBeVisible();
+            if (members && !FAKE) {
+              await verifyMemberReturn(page, path, width);
+              await page.goto(path);
+              await expect(masthead).toBeVisible();
+            }
           }
           await masthead.locator('button[data-page-help]').click();
           const sheet = page.locator('.cmd-tutorial-panel[role="dialog"]');

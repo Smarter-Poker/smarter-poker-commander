@@ -201,7 +201,7 @@ function DealerCard({
         {normalizeCertList(dealer.certified_games).map(game => (
           <span
             key={game}
-            className="px-2 py-0.5 bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30 text-xs font-semibold rounded"
+            className="px-2 py-0.5 bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30 text-xs font-semibold rounded"
           >
             {game.toUpperCase()}
           </span>
@@ -249,7 +249,7 @@ function DealerCard({
                 type="button"
                 disabled={busy}
                 onClick={() => onReturn(dealer)}
-                className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40 hover:bg-[#31A24C]/25 flex items-center gap-1"
+                className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40 hover:bg-[#5AA9FF]/25 flex items-center gap-1"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 {isOffDuty ? 'Clock On' : 'Return'}
@@ -414,7 +414,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
                   type="button"
                   onClick={() => toggleCertification(cert.value)}
                   className={`px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${formData.certified_games.includes(cert.value)
-                    ? 'border-[#31A24C] bg-[#31A24C]/15 text-[#31A24C]'
+                    ? 'border-[#5AA9FF] bg-[#5AA9FF]/15 text-[#5AA9FF]'
                     : 'border-[#445E77] text-[#BDD0E2]'
                     }`}
                 >
@@ -1022,7 +1022,7 @@ export default function DealersPage() {
             type="button"
             onClick={() => setActiveTab('rotations')}
             className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${activeTab === 'rotations'
-              ? 'border-[#31A24C] text-[#31A24C]'
+              ? 'border-[#5AA9FF] text-[#5AA9FF]'
               : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
           >
@@ -1111,7 +1111,7 @@ export default function DealersPage() {
                   {activeDealers.length > 0 && (
                     <section>
                       <h2 className="font-semibold text-white mb-3 flex items-center gap-2">
-                        <Clock className="w-5 h-5 text-[#31A24C]" />
+                        <Clock className="w-5 h-5 text-[#5AA9FF]" />
                         On Tables ({activeDealers.length})
                       </h2>
                       <div className="grid md:grid-cols-2 gap-4">
@@ -1268,8 +1268,8 @@ export default function DealersPage() {
 
                       return (
                         <div key={rotation.id} className="p-4 flex items-center gap-4">
-                          <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-[#1981EC]/15' : 'bg-[#31A24C]/15'}`}>
-                            <RotateCw className={`w-5 h-5 ${isActive ? 'text-[#86DAFF]' : 'text-[#31A24C]'}`} />
+                          <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-[#1981EC]/15' : 'bg-[#5AA9FF]/15'}`}>
+                            <RotateCw className={`w-5 h-5 ${isActive ? 'text-[#86DAFF]' : 'text-[#5AA9FF]'}`} />
                           </div>
 
                           <div className="flex-1 min-w-0">
@@ -1364,7 +1364,7 @@ export default function DealersPage() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

@@ -458,7 +458,7 @@ function PersonalStatus({ router, id }) {
             <p className="text-base font-semibold text-[#86DAFF] mt-1">{gameHeader}</p>
             <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
               {entry?.checked_in_at && (isWaiting || isCalled) && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/40 text-xs font-semibold text-[#31A24C]">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-xs font-semibold text-[#5AA9FF]">
                   <CheckCircle2 className="w-3.5 h-3.5" /> {t(lang, 'checkedInAtRoom', 'Checked In At Room')}
                 </span>
               )}
@@ -478,7 +478,7 @@ function PersonalStatus({ router, id }) {
           {notice && (
             <div role={notice.type === 'error' ? 'alert' : 'status'} className={`rounded-xl p-3.5 text-sm font-medium text-center border ${
               notice.type === 'success'
-                ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                 : notice.type === 'error'
                   ? 'bg-[#2A0A0A] border-red-500/40 text-red-400'
                   : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
@@ -493,7 +493,7 @@ function PersonalStatus({ router, id }) {
 
           {/* CALLED - Urgent Notification With Live Countdown */}
           {isCalled && (
-            <div className="bg-[#31A24C] rounded-2xl p-6 text-center shadow-lg">
+            <div className="bg-[#0C55C0] rounded-2xl p-6 text-center shadow-lg">
               <Bell className="w-12 h-12 text-white mx-auto mb-3 animate-bounce" />
               <h2 className="text-2xl font-bold text-white mb-2">{t(lang, 'seatReady', 'Your Seat Is Ready!')}</h2>
               <p className="text-white/90 text-sm">{callDestination(entry, lang)}</p>
@@ -668,7 +668,7 @@ function PersonalStatus({ router, id }) {
               </div>
               <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
                 isSeated
-                  ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                   : isCalled
                     ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
                     : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
@@ -757,7 +757,7 @@ function PersonalStatus({ router, id }) {
 
                 <div className="flex items-center justify-between text-xs px-1">
                   <span className="text-[#BDD0E2] flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#31A24C]" />
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#5AA9FF]" />
                     {entry?.player_name || 'Guest Player'}
                   </span>
                   <span className="text-[#86DAFF] font-semibold">{tierLabel}</span>

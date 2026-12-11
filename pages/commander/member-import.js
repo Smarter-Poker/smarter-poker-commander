@@ -746,8 +746,8 @@ export default function MemberImport() {
                         Pre-Import Check {validRows.length > BATCH_SIZE ? `(First ${BATCH_SIZE} Rows)` : ''}
                       </p>
                       <div className="grid grid-cols-4 gap-2 text-center">
-                        <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-lg p-2">
-                          <p className="text-lg font-bold text-[#31A24C]">{dryRunData.would_import ?? 0}</p>
+                        <div className="bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-lg p-2">
+                          <p className="text-lg font-bold text-[#5AA9FF]">{dryRunData.would_import ?? 0}</p>
                           <p className="text-[10px] text-[#BDD0E2]">New</p>
                         </div>
                         <div className="bg-[#1981EC]/10 border border-[#1981EC]/30 rounded-lg p-2">
@@ -807,7 +807,7 @@ export default function MemberImport() {
                       type="button"
                       onClick={startImport}
                       disabled={importing || validRows.length === 0}
-                      className="flex-1 py-3.5 rounded-xl bg-[#31A24C] hover:bg-[#28883F] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
+                      className="flex-1 py-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#22558D] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
                     >
                       <Upload className="w-5 h-5" /> Import {validRows.length} Members
                     </button>
@@ -830,14 +830,14 @@ export default function MemberImport() {
               {/* STEP 5: Done */}
               {step === 5 && (
                 <div className="py-6 text-center space-y-4">
-                  <div className="w-20 h-20 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto">
-                    <Check className="w-10 h-10 text-[#31A24C]" />
+                  <div className="w-20 h-20 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center mx-auto">
+                    <Check className="w-10 h-10 text-[#5AA9FF]" />
                   </div>
                   <h2 className="text-2xl font-bold text-white">Import Complete</h2>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl p-3 text-center">
-                      <p className="text-2xl font-bold text-[#31A24C]">{results.imported}</p>
+                    <div className="bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl p-3 text-center">
+                      <p className="text-2xl font-bold text-[#5AA9FF]">{results.imported}</p>
                       <p className="text-[11px] text-[#BDD0E2]">Imported</p>
                     </div>
                     <div className="bg-[#1981EC]/10 border border-[#1981EC]/30 rounded-xl p-3 text-center">

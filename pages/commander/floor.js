@@ -50,7 +50,7 @@ const TableBalanceAdvisorDrawer = dynamic(
 );
 
 const STATUS_CONFIG = {
-  in_use: { color: '#31A24C', glow: '0 0 12px rgba(49,162,76,0.45)', label: 'Active' },
+  in_use: { color: '#5AA9FF', glow: '0 0 12px rgba(90, 169, 255,0.45)', label: 'Active' },
   available: { color: '#1981EC', glow: '0 0 8px rgba(25, 129, 236,0.3)', label: 'Open' },
   reserved: { color: '#22D3EE', glow: '0 0 8px rgba(34, 211, 238,0.35)', label: 'Reserved' },
   maintenance: { color: '#9FB3C8', glow: '0 0 6px rgba(159,179,200,0.2)', label: 'Maintenance' },
@@ -59,8 +59,8 @@ const STATUS_CONFIG = {
 
 const GAME_COLORS = {
   NLH: '#86DAFF',
-  PLO: '#31A24C',
-  PLO5: '#31A24C',
+  PLO: '#5AA9FF',
+  PLO5: '#5AA9FF',
   MIXED: '#22D3EE',
   TOURNAMENT: '#5AA9FF',
   OMAHA: '#EF4444',
@@ -629,7 +629,7 @@ export default function FloorMap() {
     for (let s = 1; s <= maxSeats; s++) {
       const sess = tableSessions.find((item) => Number(item.seat_number) === s);
       let seatState = seatsUnconfirmed ? 'Unconfirmed' : 'Open';
-      let color = seatsUnconfirmed ? '#9FB3C8' : '#31A24C';
+      let color = seatsUnconfirmed ? '#9FB3C8' : '#5AA9FF';
       if (sess) {
         const st = sess.session_status || sess.status || 'active';
         if (st === 'meal_break' || st === 'paused') { color = '#22D3EE'; seatState = 'Break'; }
@@ -673,7 +673,7 @@ export default function FloorMap() {
         <div data-page-bar="" style={{ padding: '6px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, background: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
           <h1 className="sr-only">Floor Map</h1>
           <p role="status" style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Activity size={14} color="#31A24C" aria-hidden="true" />
+            <Activity size={14} color="#5AA9FF" aria-hidden="true" />
             {loading ? 'Loading Floor Map…' : loadError ? 'Floor Map Unavailable' : <>{formatClientTime(now, { hour: 'numeric', minute: '2-digit' })} · {tables.length} Tables</>}
           </p>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -774,7 +774,7 @@ export default function FloorMap() {
               </button>
             )}
             {saved && (
-              <span style={{ fontSize: 12, color: '#31A24C', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ fontSize: 12, color: '#5AA9FF', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Check size={14} /> Saved
               </span>
             )}
@@ -844,7 +844,7 @@ export default function FloorMap() {
         {/* Stats & Legend strip */}
         <div style={{ padding: '8px 16px', display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-            <StatPill label="Cash" value={cashActive} color="#31A24C" />
+            <StatPill label="Cash" value={cashActive} color="#5AA9FF" />
             <StatPill label="Tourney" value={tournamentActive} color="#22D3EE" />
             <StatPill label="Open" value={openCount} color="#1981EC" />
             <StatPill label="Seats" value={`${occupiedSeats}/${totalSeats}`} color="#F2F7FF" />
@@ -858,7 +858,7 @@ export default function FloorMap() {
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 11, color: '#9FB3C8' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#1981EC')} /> Seated</span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#31A24C')} /> Open</span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#5AA9FF')} /> Open</span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#22D3EE')} /> Break / Held</span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#EF4444')} /> Expired / Alert</span>
           </div>
@@ -1252,7 +1252,7 @@ export default function FloorMap() {
         <div role={toast.type === 'error' ? 'alert' : 'status'} style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
           display: 'flex', alignItems: 'center', gap: 8,

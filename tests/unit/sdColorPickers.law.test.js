@@ -39,6 +39,7 @@ const BANNED = [
   '#FFD700', '#F59E0B', '#F5A623', '#FBBF24', '#EAB308', '#D4AF37', '#DAA520', '#B8860B', '#FEF3C7',
   '#FFA500', '#8B5CF6', '#A855F7', '#7C3AED', '#C084FC', '#9333EA', '#9146FF', '#E6E6FA', '#B57EDC',
   '#EC4899', '#F472B6', '#DB2777', '#D946EF', '#FF00FF', '#FFC0CB', '#1A0A2E', '#1A1508', '#ffd700',
+  '#31A24C', '#0A3D0A', '#0f09', 'green', 'teal', 'hsl(122 70% 42% / 25%)', 'rgb(10% 80% 15%)',
   '#fc0', 'gold', 'purple', 'magenta', 'rgba(212, 175, 55, 0.3)', '#D4AF3780',
 ];
 
@@ -52,7 +53,7 @@ describe('sdPalette: the approved set and the normaliser', () => {
       expect(isBannedColor(s.hex), s.hex).toBe(false);
     }
     // the semantic pair and the core tokens are offered
-    for (const hex of ['#FFFFFF', '#BDD0E2', '#86DAFF', '#22D3EE', '#1981EC', '#0C55C0', '#040D18', '#31A24C', '#EF4444']) {
+    for (const hex of ['#FFFFFF', '#BDD0E2', '#86DAFF', '#22D3EE', '#1981EC', '#0C55C0', '#040D18', '#122B46', '#EF4444']) {
       expect(APPROVED.has(hex), hex).toBe(true);
     }
   });
@@ -65,6 +66,8 @@ describe('sdPalette: the approved set and the normaliser', () => {
       if (hex) expect(APPROVED.has(hex), `${c} -> ${out}`).toBe(true);
       expect(isBannedColor(out), `${c} -> ${out}`).toBe(false);
     }
+    expect(normalizeSdColor('linear-gradient(green, #0f0a, #000)')).not.toMatch(/green|#0f0/i);
+    expect(normalizeSdColor('color(srgb 0 1 0)')).toBe('#132A42');
     expect(normalizeSdColor('#D4AF3780')).toMatch(/^#[0-9A-F]{6}80$/);
     expect(normalizeSdColor('rgba(212, 175, 55, 0.3)')).toMatch(/^rgba\(\d+, \d+, \d+, 0\.3\)$/);
     // pale gold stays pale, dark purple stays dark
@@ -94,7 +97,7 @@ describe('sdPalette: the approved set and the normaliser', () => {
     expect(isBannedColor(preset.theme.accent)).toBe(false);
     expect(preset.theme.headerBg).toBe('rgba(0,0,0,0.3)');
     expect(isApprovedSwatch(preset.display_options.chip_denominations[0].color)).toBe(true);
-    expect(preset.display_options.chip_denominations[1].color).toBe('#31A24C');
+    expect(isApprovedSwatch(preset.display_options.chip_denominations[1].color)).toBe(true);
     expect(CLOCK_THEME_KEYS).toContain('accent');
   });
 });

@@ -11,7 +11,7 @@
  *  - Live telemetry badges (live_active_games, live_tables_count), persistent Readiness Checklist,
  *    Lock Admin button, hydration-safe week count via useClientNow, and grid-cols-2 sm:grid-cols-4.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { useRouter } from 'next/router';
 import {
@@ -19,6 +19,7 @@ import {
   Calendar, Target, Award, Save, Trash2, Lock, Loader2, Activity,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
@@ -201,6 +202,7 @@ export default function PilotVenuesPage() {
   const [now] = useClientNow({ intervalMs: 60000 });
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
+  const readVersion = useRef(0);
   const [pilots, setPilots] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -221,6 +223,7 @@ export default function PilotVenuesPage() {
   }, [router]);
 
   const fetchPilots = useCallback(async ({ signal } = {}) => {
+    const version = ++readVersion.current;
     setLoading(true);
     setError('');
     try {
@@ -228,8 +231,10 @@ export default function PilotVenuesPage() {
         '/api/commander/admin/pilots',
         signal ? { signal } : {}
       );
-      if (data?.success) {
-        setPilots(asArray(data.pilots || apiData(data).pilots));
+      if (signal?.aborted || version !== readVersion.current) return;
+      const rows = data?.pilots ?? apiData(data).pilots;
+      if (data?.success && Array.isArray(rows)) {
+        setPilots(rows);
       } else {
         const msg = typeof data?.error === 'string'
           ? data.error
@@ -237,11 +242,11 @@ export default function PilotVenuesPage() {
         setError(msg);
       }
     } catch (err) {
-      if (err?.name === 'AbortError') return;
+      if (err?.name === 'AbortError' || signal?.aborted || version !== readVersion.current) return;
       console.warn('Failed to fetch pilots:', err);
-      setError('Failed To Load Pilot Venues');
+      setError(err?.message || 'Failed To Load Pilot Venues');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted && version === readVersion.current) setLoading(false);
     }
   }, []);
 
@@ -266,6 +271,7 @@ export default function PilotVenuesPage() {
     router.replace('/commander/dashboard');
   }
 
+  const unavailable = loading ? 'Loading…' : error ? 'Unavailable' : '';
   const activePilots = pilots.filter((p) => p.status === 'active');
   const pilotsByRegion = { TX: 0, CA: 0, NV: 0, FL: 0 };
   for (const p of pilots) {
@@ -282,7 +288,7 @@ export default function PilotVenuesPage() {
   const avgAdoption = averageNonNull(activePilots, (p) => p.player_adoption_percentage);
 
   function getMetricStatus(metric, value) {
-    if (activePilots.length === 0 || value === null || value === undefined) return 'unknown';
+    if (unavailable || activePilots.length === 0 || value === null || value === undefined) return 'unknown';
     const criteria = SUCCESS_CRITERIA[metric];
     if (!criteria) return 'unknown';
     if (criteria.comparison === 'less') {
@@ -353,15 +359,15 @@ export default function PilotVenuesPage() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <MetricCard
                 label="Uptime"
-                value={avgUptime !== null ? avgUptime.toFixed(1) : '-'}
-                unit={avgUptime !== null ? '%' : ''}
+                value={unavailable || (avgUptime !== null ? avgUptime.toFixed(1) : 'Pending')}
+                unit={!unavailable && avgUptime !== null ? '%' : ''}
                 target={SUCCESS_CRITERIA.uptime.target}
                 targetUnit="%"
                 status={getMetricStatus('uptime', avgUptime)}
               />
               <MetricCard
                 label="Tickets/Week"
-                value={avgTickets !== null ? avgTickets.toFixed(1) : '-'}
+                value={unavailable || (avgTickets !== null ? avgTickets.toFixed(1) : 'Pending')}
                 unit=""
                 target={`<= ${SUCCESS_CRITERIA.tickets.target}`}
                 targetUnit=""
@@ -369,16 +375,16 @@ export default function PilotVenuesPage() {
               />
               <MetricCard
                 label="Staff Satisfaction"
-                value={avgSatisfaction !== null ? avgSatisfaction.toFixed(1) : '-'}
-                unit={avgSatisfaction !== null ? '/5' : ''}
+                value={unavailable || (avgSatisfaction !== null ? avgSatisfaction.toFixed(1) : 'Pending')}
+                unit={!unavailable && avgSatisfaction !== null ? '/5' : ''}
                 target={SUCCESS_CRITERIA.staffSatisfaction.target}
                 targetUnit="/5"
                 status={getMetricStatus('staffSatisfaction', avgSatisfaction)}
               />
               <MetricCard
                 label="Player Adoption"
-                value={avgAdoption !== null ? avgAdoption.toFixed(0) : '-'}
-                unit={avgAdoption !== null ? '%' : ''}
+                value={unavailable || (avgAdoption !== null ? avgAdoption.toFixed(0) : 'Pending')}
+                unit={!unavailable && avgAdoption !== null ? '%' : ''}
                 target={SUCCESS_CRITERIA.playerAdoption.target}
                 targetUnit="%"
                 status={getMetricStatus('playerAdoption', avgAdoption)}
@@ -392,41 +398,45 @@ export default function PilotVenuesPage() {
               <MapPin className="w-5 h-5 text-[#86DAFF]" />
               Regional Deployment Progress
             </h2>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {TARGET_REGIONS.map((region) => {
-                const current = pilotsByRegion[region.code] || 0;
-                const progress = (current / region.target) * 100;
-                return (
-                  <div key={region.id} className="bg-[#132A42] rounded-lg p-4 border border-[#445E77]/60">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-white font-medium">{region.region} ({region.code})</span>
-                      <span className="text-sm text-[#BDD0E2]">
-                        {current}/{region.target}
-                      </span>
-                    </div>
-                    <div className="h-2 bg-[#0A1829] rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${progress >= 100 ? 'bg-[#31A24C]' : 'bg-[#0C55C0]'}`}
-                        style={{ width: `${Math.min(progress, 100)}%` }}
-                      />
-                    </div>
-                    <p className="text-xs text-[#BDD0E2] mt-2">{region.description}</p>
+            {unavailable ? <p className="text-[#BDD0E2]">{unavailable}</p> : (
+              <>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                  {TARGET_REGIONS.map((region) => {
+                    const current = pilotsByRegion[region.code] || 0;
+                    const progress = (current / region.target) * 100;
+                    return (
+                      <div key={region.id} className="bg-[#132A42] rounded-lg p-4 border border-[#445E77]/60">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-white font-medium">{region.region} ({region.code})</span>
+                          <span className="text-sm text-[#BDD0E2]">
+                            {current}/{region.target}
+                          </span>
+                        </div>
+                        <div className="h-2 bg-[#0A1829] rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${progress >= 100 ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'}`}
+                            style={{ width: `${Math.min(progress, 100)}%` }}
+                          />
+                        </div>
+                        <p className="text-xs text-[#BDD0E2] mt-2">{region.description}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="mt-4 pt-4 border-t border-[#445E77]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#BDD0E2]">Total Progress</span>
+                    <span className="text-white font-medium">{activePilots.length}/5 Venues</span>
                   </div>
-                );
-              })}
-            </div>
-            <div className="mt-4 pt-4 border-t border-[#445E77]">
-              <div className="flex items-center justify-between">
-                <span className="text-[#BDD0E2]">Total Progress</span>
-                <span className="text-white font-medium">{activePilots.length}/5 Venues</span>
-              </div>
-              <div className="h-3 bg-[#132A42] rounded-full overflow-hidden mt-2">
-                <div
-                  className={`h-full rounded-full transition-all ${activePilots.length >= 5 ? 'bg-[#31A24C]' : 'bg-[#0C55C0]'}`}
-                  style={{ width: `${Math.min(100, (activePilots.length / 5) * 100)}%` }}
-                />
-              </div>
-            </div>
+                  <div className="h-3 bg-[#132A42] rounded-full overflow-hidden mt-2">
+                    <div
+                      className={`h-full rounded-full transition-all ${activePilots.length >= 5 ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'}`}
+                      style={{ width: `${Math.min(100, (activePilots.length / 5) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Pilot Venues List */}
@@ -434,11 +444,13 @@ export default function PilotVenuesPage() {
             <div className="px-6 py-4 border-b border-[#445E77]">
               <h2 className="font-semibold text-white flex items-center gap-2">
                 <Building2 className="w-5 h-5 text-[#86DAFF]" />
-                Pilot Venues ({pilots.length})
+                Pilot Venues{!unavailable && ` (${pilots.length})`}
               </h2>
             </div>
             {loading ? (
               <div className="p-8 text-center text-[#BDD0E2]">Loading Pilots...</div>
+            ) : error ? (
+              <p className="p-8 text-center text-[#BDD0E2]">Unavailable</p>
             ) : pilots.length === 0 ? (
               <div className="p-8 text-center">
                 <Building2 className="w-12 h-12 text-[#7F97B0] mx-auto mb-4" />
@@ -478,12 +490,12 @@ export default function PilotVenuesPage() {
                         <div className="flex items-center gap-2 flex-wrap justify-end">
                           <span className="px-2 py-1 rounded text-xs bg-[#0C55C0]/15 text-[#86DAFF] flex items-center gap-1">
                             <Activity className="w-3 h-3" />
-                            {pilot.live_active_games ?? 0} Live Games / {pilot.live_tables_count ?? 0} Tables
+                            {pilot.live_active_games ?? 'Unavailable'} Live Games / {pilot.live_tables_count ?? 'Unavailable'} Tables
                           </span>
                           <span
                             className={`px-2 py-1 rounded text-xs font-medium capitalize ${
                               pilot.status === 'active'
-                                ? 'bg-[#31A24C]/20 text-[#31A24C]'
+                                ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]'
                                 : pilot.status === 'completed'
                                   ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
                                   : 'bg-[#132A42] text-[#BDD0E2]'
@@ -555,12 +567,14 @@ export default function PilotVenuesPage() {
                 />
               ))}
               <ChecklistItem
-                checked={activePilots.length >= 5}
+                pending={Boolean(unavailable)}
+                checked={!unavailable && activePilots.length >= 5}
                 label="5 Pilot Venues Live"
-                description={`${activePilots.length}/5 Venues Currently Active`}
+                description={unavailable || `${activePilots.length}/5 Venues Currently Active`}
               />
               <ChecklistItem
-                checked={allMetricsPass}
+                pending={Boolean(unavailable)}
+                checked={!unavailable && allMetricsPass}
                 label="Success Metrics Met"
                 description="95% Uptime, <=5 Tickets/Week, 4+/5 Satisfaction, 50%+ Adoption"
               />
@@ -596,7 +610,7 @@ function PilotRowMetric({ label, value, pass }) {
       <div className="text-xs text-[#BDD0E2] mb-1">{label}</div>
       <div className="flex items-center gap-2">
         <span className="text-white font-medium text-sm">{value}</span>
-        {pass === true && <CheckCircle className="w-4 h-4 text-[#31A24C]" />}
+        {pass === true && <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />}
         {pass === false && <AlertTriangle className="w-4 h-4 text-[#22D3EE]" />}
       </div>
     </div>
@@ -722,7 +736,7 @@ function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
             <div className="p-3 rounded-lg bg-[#132A42]">
               <span className="text-[#BDD0E2] block">Live Telemetry</span>
               <span className="text-[#86DAFF] font-medium text-sm">
-                {pilot.live_active_games ?? 0} Games / {pilot.live_tables_count ?? 0} Tables
+                {pilot.live_active_games ?? 'Unavailable'} Games / {pilot.live_tables_count ?? 'Unavailable'} Tables
               </span>
             </div>
           </div>
@@ -845,25 +859,20 @@ function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
 
 function MetricCard({ label, value, unit, target, targetUnit, status }) {
   return (
-    <div className="cmd-metric-card bg-[#132A42] rounded-lg p-4 border border-[#445E77]/60">
-      <div className="flex items-center justify-center gap-2 mb-2">
-        <span className="text-2xl text-[#BDD0E2]">{label}</span>
-        {status === 'pass' ? (
-          <CheckCircle className="w-5 h-5 text-[#31A24C]" />
-        ) : status === 'fail' ? (
-          <XCircle className="w-5 h-5 text-[#EF4444]" />
-        ) : (
-          <AlertTriangle className="w-5 h-5 text-[#22D3EE]" />
-        )}
-      </div>
-      <div className="text-2xl font-bold text-white">
-        {value}
-        <span className="text-sm font-normal text-[#BDD0E2]">{unit}</span>
-      </div>
-      <div className="text-xs text-[#BDD0E2] mt-1">
-        Target: {target}{targetUnit}
-      </div>
-    </div>
+    <CommanderMetricCard
+      className="p-4 text-2xl"
+      label={label}
+      value={<>{value}<span className="text-sm font-normal text-[#BDD0E2]">{unit}</span></>}
+      labelFirst
+      header={status === 'pass' ? (
+        <CheckCircle aria-label="Target Met" className="w-5 h-5 mx-auto text-[#5AA9FF]" />
+      ) : status === 'fail' ? (
+        <XCircle aria-label="Below Target" className="w-5 h-5 mx-auto text-[#EF4444]" />
+      ) : (
+        <AlertTriangle aria-label="Unknown" className="w-5 h-5 mx-auto text-[#22D3EE]" />
+      )}
+      footer={<div className="text-xs text-[#BDD0E2] mt-1">Target: {target}{targetUnit}</div>}
+    />
   );
 }
 
@@ -872,11 +881,11 @@ function ChecklistItem({ checked, pending, interactive, onToggle, label, descrip
     <div className="flex items-start gap-3">
       <div
         className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 ${
-          checked ? 'bg-[#31A24C]/20' : 'bg-[#132A42] border border-[#445E77]'
+          checked ? 'bg-[#5AA9FF]/20' : 'bg-[#132A42] border border-[#445E77]'
         }`}
       >
         {checked ? (
-          <CheckCircle className="w-4 h-4 text-[#31A24C]" />
+          <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />
         ) : pending ? (
           <AlertTriangle className="w-3.5 h-3.5 text-[#22D3EE]" />
         ) : (

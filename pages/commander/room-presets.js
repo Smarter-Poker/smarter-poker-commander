@@ -102,7 +102,7 @@ const STARTER_TEMPLATES = [
     name: 'Sunday Special',
     description: 'Full Day, Cash Games + Bounty Tournament For The Sunday Crowd',
     Icon: Sun,
-    color: '#31A24C',
+    color: '#5AA9FF',
     tables: [
       { game_type_name: 'No Limit Hold\'em', short_code: 'NLH', stakes: '1/3', count: 2, max_players: 9, table_numbers: [] },
       { game_type_name: 'No Limit Hold\'em', short_code: 'NLH', stakes: '2/5', count: 1, max_players: 9, table_numbers: [] },
@@ -816,7 +816,7 @@ export default function DailyPresetsPage() {
             {loadError && <LoadError message={loadError} onRetry={() => fetchData()} />}
 
             {success && (
-              <div className="p-3 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl text-sm text-[#31A24C] font-medium flex items-center gap-2">
+              <div className="p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl text-sm text-[#5AA9FF] font-medium flex items-center gap-2">
                 <CheckCircle className="w-4 h-4 flex-shrink-0" />
                 <span>{success}</span>
               </div>
@@ -826,7 +826,7 @@ export default function DailyPresetsPage() {
               <div className={`p-4 rounded-xl border space-y-2 ${
                 launchNotice.warnings.length > 0 && launchNotice.gamesOpened === 0
                   ? 'bg-[#22D3EE]/10 border-[#22D3EE]/40 text-[#22D3EE]'
-                  : 'bg-[#31A24C]/10 border-[#31A24C]/40 text-[#31A24C]'
+                  : 'bg-[#5AA9FF]/10 border-[#5AA9FF]/40 text-[#5AA9FF]'
               }`}>
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2 text-sm font-semibold">
@@ -862,7 +862,7 @@ export default function DailyPresetsPage() {
             )}
 
             {hardStopSuccess && (
-              <div className="p-3 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl text-sm text-[#31A24C] font-medium flex items-center gap-2">
+              <div className="p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl text-sm text-[#5AA9FF] font-medium flex items-center gap-2">
                 <CheckCircle className="w-4 h-4 flex-shrink-0" />
                 <span>{hardStopSuccess}</span>
               </div>
@@ -948,8 +948,8 @@ export default function DailyPresetsPage() {
               <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                 <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#31A24C]/15 flex items-center justify-center">
-                      <DollarSign className="w-5 h-5 text-[#31A24C]" />
+                    <div className="w-10 h-10 rounded-xl bg-[#5AA9FF]/15 flex items-center justify-center">
+                      <DollarSign className="w-5 h-5 text-[#5AA9FF]" />
                     </div>
                     <div>
                       <h2 className="font-semibold text-white">Hourly Comp Rate</h2>
@@ -960,7 +960,7 @@ export default function DailyPresetsPage() {
                     <button
                       onClick={handleAutoCompSave}
                       disabled={autoCompSaving}
-                      className="px-4 py-2 bg-[#31A24C] text-white rounded-xl text-sm font-medium flex items-center gap-2 disabled:opacity-50"
+                      className="px-4 py-2 bg-[#0C55C0] text-white rounded-xl text-sm font-medium flex items-center gap-2 disabled:opacity-50"
                     >
                       {autoCompSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save
                     </button>
@@ -976,8 +976,8 @@ export default function DailyPresetsPage() {
                           onClick={() => { setAutoCompRate(rate); setAutoCompDirty(true); }}
                           className={`px-4 py-2.5 rounded-xl text-sm font-medium border transition-all ${
                             autoCompRate === rate
-                              ? 'bg-[#31A24C]/20 border-[#31A24C] text-[#31A24C]'
-                              : 'bg-[#132A42] border-[#5A7590] text-[#BDD0E2] hover:border-[#31A24C]/50'
+                              ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
+                              : 'bg-[#132A42] border-[#5A7590] text-[#BDD0E2] hover:border-[#5AA9FF]/50'
                           }`}
                         >
                           {rate === 0 ? 'Off' : `$${rate.toFixed(2)}/hr`}
@@ -1003,17 +1003,17 @@ export default function DailyPresetsPage() {
                     </div>
                   </div>
                   {autoCompRate > 0 && (
-                    <div className="p-3 bg-[#31A24C]/10 rounded-lg flex items-start gap-2">
-                      <DollarSign className="w-4 h-4 text-[#31A24C] mt-0.5 flex-shrink-0" />
-                      <p className="text-xs text-[#31A24C]">
+                    <div className="p-3 bg-[#5AA9FF]/10 rounded-lg flex items-start gap-2">
+                      <DollarSign className="w-4 h-4 text-[#5AA9FF] mt-0.5 flex-shrink-0" />
+                      <p className="text-xs text-[#5AA9FF]">
                         Players Automatically Earn <strong>${autoCompRate.toFixed(2)}</strong> In Comps For Every Hour Seated At A Cash Game Table.
                       </p>
                     </div>
                   )}
                   {autoCompSuccess && (
-                    <div className="p-3 bg-[#31A24C]/10 rounded-lg flex items-center gap-2">
-                      <CheckCircle className="w-4 h-4 text-[#31A24C]" />
-                      <p className="text-xs text-[#31A24C]">{autoCompSuccess}</p>
+                    <div className="p-3 bg-[#5AA9FF]/10 rounded-lg flex items-center gap-2">
+                      <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />
+                      <p className="text-xs text-[#5AA9FF]">{autoCompSuccess}</p>
                     </div>
                   )}
                 </div>
@@ -1197,8 +1197,8 @@ export default function DailyPresetsPage() {
 
                   {/* SECTION 2: PROMOTIONS */}
                   <div className="border border-[#445E77] rounded-xl overflow-hidden">
-                    <div className="p-3 bg-[#31A24C]/5 border-b border-[#445E77] flex items-center gap-2">
-                      <Gift className="w-4 h-4 text-[#31A24C]" />
+                    <div className="p-3 bg-[#5AA9FF]/5 border-b border-[#445E77] flex items-center gap-2">
+                      <Gift className="w-4 h-4 text-[#5AA9FF]" />
                       <span className="text-sm font-semibold text-white">Promotions To Activate</span>
                       {form.promotions.length > 0 && <span className="text-xs text-[#BDD0E2]">({form.promotions.length} Selected)</span>}
                     </div>
@@ -1214,14 +1214,14 @@ export default function DailyPresetsPage() {
                               onClick={() => togglePromotion(promo.id)}
                               className={`w-full flex items-center justify-between p-3 rounded-xl transition-all ${
                                 form.promotions.includes(promo.id)
-                                  ? 'bg-[#31A24C]/10 border border-[#31A24C]'
+                                  ? 'bg-[#5AA9FF]/10 border border-[#5AA9FF]'
                                   : 'bg-[#132A42]/30 border border-transparent hover:border-[#5A7590]'
                               }`}
                             >
                               <div className="flex items-center gap-3 text-left">
                                 <div className={`w-5 h-5 rounded border-2 flex items-center justify-center ${
                                   form.promotions.includes(promo.id)
-                                    ? 'bg-[#31A24C] border-[#31A24C]'
+                                    ? 'bg-[#0C55C0] border-[#5AA9FF]'
                                     : 'border-[#5A7590]'
                                 }`}>
                                   {form.promotions.includes(promo.id) && <CheckCircle className="w-3 h-3 text-white" />}
@@ -1231,7 +1231,7 @@ export default function DailyPresetsPage() {
                                   <p className="text-xs text-[#BDD0E2]">{promo.promotion_type?.replace(/_/g, ' ')}</p>
                                 </div>
                               </div>
-                              {promo.is_active && <span className="text-xs text-[#31A24C] font-medium">Active</span>}
+                              {promo.is_active && <span className="text-xs text-[#5AA9FF] font-medium">Active</span>}
                             </button>
                           ))}
                         </div>
@@ -1460,7 +1460,7 @@ export default function DailyPresetsPage() {
                             </span>
                           )}
                           {promoCount > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#31A24C]/15 text-[#31A24C] text-xs font-medium">
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#5AA9FF]/15 text-[#5AA9FF] text-xs font-medium">
                               <Gift className="w-3.5 h-3.5" /> {promoCount} Promo{promoCount !== 1 ? 's' : ''}
                             </span>
                           )}
@@ -1544,7 +1544,7 @@ export default function DailyPresetsPage() {
                           <button
                             onClick={() => handleApply(preset)}
                             disabled={applying === preset.id}
-                            className="flex-1 py-2.5 bg-[#31A24C] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#31A24C]/85 disabled:opacity-50"
+                            className="flex-1 py-2.5 bg-[#0C55C0] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#5AA9FF]/85 disabled:opacity-50"
                           >
                             {applying === preset.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                             Launch Now

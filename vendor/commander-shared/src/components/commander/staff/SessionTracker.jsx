@@ -47,7 +47,7 @@ export default function SessionTracker({
             <p className="text-sm text-[#9FB3C8]">Avg Time</p>
           </div>
           <div className="cmd-panel p-4 text-center">
-            <p className="text-2xl font-bold text-[#10B981]">${summary.totalBuyin}</p>
+            <p className="text-2xl font-bold text-[#86DAFF]">${summary.totalBuyin}</p>
             <p className="text-sm text-[#9FB3C8]">Total Buy-In</p>
           </div>
         </div>

@@ -145,8 +145,8 @@ export default function TableTabletModals({
                                         },
                                     },
                                     { label: 'Update Chip Count', icon: React.createElement(Coins, { size: iconSize }), color: '#22D3EE', action: () => { setChipCountInput(''); } },
-                                    { label: 'Rebuy', icon: React.createElement(Coins, { size: iconSize }), color: '#31A24C', action: async () => { if (entryId && tournId) { await rebuyTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
-                                    { label: 'Add-On', icon: React.createElement(Coins, { size: iconSize }), color: '#31A24C', action: async () => { if (entryId && tournId) { await addonTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
+                                    { label: 'Rebuy', icon: React.createElement(Coins, { size: iconSize }), color: '#5AA9FF', action: async () => { if (entryId && tournId) { await rebuyTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
+                                    { label: 'Add-On', icon: React.createElement(Coins, { size: iconSize }), color: '#5AA9FF', action: async () => { if (entryId && tournId) { await addonTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
                                     ...(lastBustedEntry && lastBustedEntry.tournament_id === tournId
                                         ? [{ label: `Undo Bust, ${lastBustedEntry.player_name}`, icon: React.createElement(Clock, { size: iconSize }), color: '#9FB3C8', action: async () => { await restoreTournamentEntry(lastBustedEntry.tournament_id, lastBustedEntry.entry_id, lastBustedEntry.player_name); } }]
                                         : []),
@@ -155,7 +155,7 @@ export default function TableTabletModals({
                                     { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#86DAFF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, isTourn: false }); setShowPlayerMenu(null); } },
                                     { label: 'Remove Player', icon: React.createElement(XCircle, { size: iconSize }), color: '#EF4444', action: () => removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number) },
                                     ...(showPlayerMenu.taken?.session_status === 'paused' || showPlayerMenu.taken?.session_status === 'meal_break'
-                                        ? [{ label: 'Resume Timer', icon: React.createElement(Clock, { size: iconSize }), color: '#31A24C', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Resumed` }); } else { setToast({ type: 'error', text: json.error || 'Resume Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
+                                        ? [{ label: 'Resume Timer', icon: React.createElement(Clock, { size: iconSize }), color: '#5AA9FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Resumed` }); } else { setToast({ type: 'error', text: json.error || 'Resume Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
                                         : [{ label: 'Pause Timer', icon: React.createElement(Timer, { size: iconSize }), color: '#22D3EE', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'pause'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Paused` }); } else { setToast({ type: 'error', text: json.error || 'Pause Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
                                     ),
                                     { label: 'Missed Blinds', icon: React.createElement(AlertTriangle, { size: iconSize }), color: '#EF4444', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'missed_blinds'); if (json.success) { const count = apiData(json).missed_blinds_count; if (count >= 3) { setToast({ type: 'error', text: `${apiData(json).player_name} Removed - 3 Missed Blinds` }); await removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number); } else { setToast({ type: 'success', text: `Missed Blind #${count} For ${apiData(json).player_name}` }); } fetchAll(); } else { setToast({ type: 'error', text: json.error || 'Failed' }); } setShowPlayerMenu(null); } },
@@ -311,7 +311,7 @@ export default function TableTabletModals({
             {seatScanner && (
                 <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 10003, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
                     <div style={{ textAlign: 'center', marginBottom: 16 }}>
-                        <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><ScanLine size={36} color="#10B981" /></div>
+                        <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><ScanLine size={36} color="#5AA9FF" /></div>
                         <h3 style={{ fontSize: 20, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>Scan Player For Seat {seatScanner.seatNumber}</h3>
                         <p style={{ fontSize: 13, color: '#9FB3C8', margin: '6px 0 0' }}>Hold QR Code In Front Of Camera Or Enter Member Number Below</p>
                     </div>
@@ -340,7 +340,7 @@ export default function TableTabletModals({
                                     handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
                                 }
                             }}
-                            style={{ padding: '12px 18px', borderRadius: 10, background: '#31A24C', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: !manualSeatCode.trim() ? 0.5 : 1 }}
+                            style={{ padding: '12px 18px', borderRadius: 10, background: '#0C55C0', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: !manualSeatCode.trim() ? 0.5 : 1 }}
                         >
                             Seat
                         </button>
@@ -391,7 +391,7 @@ export default function TableTabletModals({
                         />
                         <div style={{ display: 'flex', gap: 10 }}>
                             <button type="button" onClick={() => setAddTimeModal(null)} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                            <button type="button" onClick={submitAddTimeModal} disabled={playerActionLoading} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#31A24C', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>Add Time</button>
+                            <button type="button" onClick={submitAddTimeModal} disabled={playerActionLoading} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#0C55C0', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>Add Time</button>
                         </div>
                     </div>
                 </div>
@@ -519,9 +519,9 @@ export default function TableTabletModals({
 
                         {scanResult ? (
                             <div style={{ textAlign: 'center', padding: '24px 0' }}>
-                                <CheckCircle size={48} color="#10B981" style={{ margin: '0 auto 12px' }} />
+                                <CheckCircle size={48} color="#5AA9FF" style={{ margin: '0 auto 12px' }} />
                                 <p style={{ fontSize: 18, fontWeight: 700, color: '#F2F7FF', margin: '0 0 4px' }}>{scanResult.dealer_name}</p>
-                                <p style={{ fontSize: 13, color: '#10B981', fontWeight: 600, margin: 0 }}>
+                                <p style={{ fontSize: 13, color: '#5AA9FF', fontWeight: 600, margin: 0 }}>
                                     Assigned To Table {scanResult.table_number}
                                 </p>
                             </div>
@@ -551,14 +551,14 @@ export default function TableTabletModals({
                                     </div>
                                 ) : (
                                     <div style={{ textAlign: 'center' }}>
-                                        <div style={{ width: 64, height: 64, background: 'rgba(16,185,129,0.1)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
-                                            <ScanLine size={32} color="#10B981" />
+                                        <div style={{ width: 64, height: 64, background: 'rgba(90,169,255,0.1)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
+                                            <ScanLine size={32} color="#5AA9FF" />
                                         </div>
                                         <p style={{ fontSize: 13, color: '#BDD0E2', marginBottom: 16 }}>Scan Dealer QR Code To Assign</p>
                                         <button
                                             type="button"
                                             onClick={startDealerCamera}
-                                            style={{ padding: '10px 24px', background: '#10B981', color: '#F2F7FF', border: 'none', borderRadius: 10, cursor: 'pointer', fontWeight: 700, fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                            style={{ padding: '10px 24px', background: '#0C55C0', color: '#F2F7FF', border: 'none', borderRadius: 10, cursor: 'pointer', fontWeight: 700, fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                         >
                                             <Camera size={16} /> Open Scanner
                                         </button>

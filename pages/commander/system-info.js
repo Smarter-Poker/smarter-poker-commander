@@ -420,7 +420,7 @@ export default function SystemInfoPage() {
   function StatusBadge({ status }) {
     if (status === 'healthy') {
       return (
-        <span className="flex items-center gap-1.5 text-[#31A24C] text-sm font-medium">
+        <span className="flex items-center gap-1.5 text-[#5AA9FF] text-sm font-medium">
           <CheckCircle className="w-4 h-4" /> Healthy
         </span>
       );
@@ -520,7 +520,7 @@ export default function SystemInfoPage() {
                       onClick={handleCopyDiagnostics}
                       className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
                     >
-                      {copiedDiag ? <Check className="w-4 h-4 text-[#31A24C]" /> : <Copy className="w-4 h-4" />}
+                      {copiedDiag ? <Check className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4" />}
                       {copiedDiag ? 'Copied JSON' : 'Copy Support Diagnostics'}
                     </button>
                     <button
@@ -585,7 +585,7 @@ export default function SystemInfoPage() {
                         {checkupRanOnce ? (
                           <span className={`px-3 py-1 rounded-full text-xs font-bold border ${
                             hardwareCheckup.status === 'ready'
-                              ? 'bg-[#31A24C]/15 border-[#31A24C]/50 text-[#31A24C]'
+                              ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/50 text-[#5AA9FF]'
                               : hardwareCheckup.status === 'degraded'
                                 ? 'bg-[#22D3EE]/15 border-[#22D3EE]/50 text-[#22D3EE]'
                                 : 'bg-[#2A0A0A] border-red-500/50 text-red-400'
@@ -613,7 +613,7 @@ export default function SystemInfoPage() {
                           !checkupRanOnce
                             ? 'bg-[#445E77]'
                             : hardwareCheckup.status === 'ready'
-                              ? 'bg-[#31A24C]'
+                              ? 'bg-[#0C55C0]'
                               : hardwareCheckup.status === 'degraded'
                                 ? 'bg-[#22D3EE]'
                                 : 'bg-red-500'
@@ -643,7 +643,7 @@ export default function SystemInfoPage() {
                               : HardDrive;
 
                       const badgeCls = item.status === 'pass'
-                        ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                        ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                         : item.status === 'warn'
                           ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
                           : item.status === 'fail'
@@ -707,8 +707,8 @@ export default function SystemInfoPage() {
                 {info.venue && (
                   <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                     <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                      <div className="w-10 h-10 bg-[#31A24C]/10 rounded-lg flex items-center justify-center">
-                        <Layout className="w-5 h-5 text-[#31A24C]" />
+                      <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
+                        <Layout className="w-5 h-5 text-[#5AA9FF]" />
                       </div>
                       <h2 className="font-semibold text-white">Venue</h2>
                     </div>
@@ -819,7 +819,7 @@ export default function SystemInfoPage() {
                   {fleetNotice && (
                     <div className={`px-4 py-2.5 text-xs font-semibold border-b ${
                       fleetNotice.type === 'success'
-                        ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                        ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                         : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
                     }`}>
                       {fleetNotice.text}
@@ -874,7 +874,7 @@ export default function SystemInfoPage() {
                   )}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#445E77]">
                     <div className="bg-[#0A1829] p-4 text-center">
-                      <p className="text-2xl font-bold text-[#31A24C]">{info.displays.online}</p>
+                      <p className="text-2xl font-bold text-[#5AA9FF]">{info.displays.online}</p>
                       <p className="text-xs text-[#BDD0E2] mt-1">Displays Online</p>
                     </div>
                     <div className="bg-[#0A1829] p-4 text-center">
@@ -905,7 +905,7 @@ export default function SystemInfoPage() {
                             <span className="text-[#9FB3C8]">
                               {dev.last_heartbeat ? safeFormatDateTime(dev.last_heartbeat, { hour: 'numeric', minute: '2-digit' }) : 'Never Seen'}
                             </span>
-                            <span className={dev.online ? 'text-[#31A24C] font-semibold' : 'text-[#EF4444] font-semibold'}>
+                            <span className={dev.online ? 'text-[#5AA9FF] font-semibold' : 'text-[#EF4444] font-semibold'}>
                               {dev.online ? 'Online' : 'Offline'}
                             </span>
                           </div>
@@ -981,8 +981,8 @@ export default function SystemInfoPage() {
                 {/* Support */}
                 <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                   <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                    <div className="w-10 h-10 bg-[#14B8A6]/10 rounded-lg flex items-center justify-center">
-                      <HelpCircle className="w-5 h-5 text-[#14B8A6]" />
+                    <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
+                      <HelpCircle className="w-5 h-5 text-[#5AA9FF]" />
                     </div>
                     <h2 className="font-semibold text-white">Support &amp; Troubleshooting</h2>
                   </div>
@@ -1030,7 +1030,7 @@ function InfoRow({ label, value, badge, mono }) {
     <div className="p-4 flex items-center justify-between gap-4">
       <span className="text-sm text-[#BDD0E2]">{label}</span>
       {badge ? (
-        <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-[#31A24C]/10 text-[#31A24C] uppercase">
+        <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-[#5AA9FF]/10 text-[#5AA9FF] uppercase">
           {value}
         </span>
       ) : (
