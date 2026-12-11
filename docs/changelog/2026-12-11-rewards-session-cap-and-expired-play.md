@@ -8,3 +8,5 @@ Found while reviewing the earned rewards release against production before its i
 Points are derived on read, so installing migration `20261211190000` corrects every member's history without a backfill. The rule is optional on write so a Settings page loaded before this release still saves.
 
 Proof: `scripts/ci/test-venue-membership-rewards.sh` installs both rewards migrations in isolated PostgreSQL and runs `tests/fixtures/venue-membership-rewards-cap-proof.sql` (expired play, default cap, venue cap, untimed seat cap, bounds, service role).
+
+Also in this change: the login bridge transport test that closes a real socket gave the probe a one second deadline. On a busy CI runner the deadline arrived before the closed connection was seen, so the required build failed on an unrelated pull request (#348, run 48840182525). A closed socket fails at once when the code is right, so the test now allows twenty seconds and still asserts the connection class.

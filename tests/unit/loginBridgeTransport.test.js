@@ -139,7 +139,10 @@ describe('login bridge transport failures retain the failing origin and phase', 
       url.startsWith(origin) ? realFetch(url, init) : Promise.resolve(publicResponse(url))
     )));
     try {
-      const report = await runLoginBridgeProbe({ ...options, commander: origin, timeoutMs: 1000 });
+      // A destroyed socket fails as soon as it is seen, so a long deadline costs nothing
+      // when the code is right. At 1000ms a busy CI runner reached the deadline first and
+      // the run reported a timeout instead of the closed connection (2026-12-11).
+      const report = await runLoginBridgeProbe({ ...options, commander: origin, timeoutMs: 20000 });
       expect(report.failures).toContainEqual(expect.objectContaining({
         leg: 'commander', code: 'commander_transport_connection', detail: expect.stringContaining(origin),
       }));
