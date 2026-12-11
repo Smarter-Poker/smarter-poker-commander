@@ -335,7 +335,9 @@ test.describe('signed-in staff pages', () => {
           errors = [];
           await page.goto(path, { waitUntil: 'domcontentloaded' });
           const staffPinGate = page.locator('.cmd-pin-gate-overlay');
-          const adminPinGate = page.locator('main:has(h1):has(input[type="password"])');
+          // The admin PIN screen marks itself. A heading plus a password box is not enough:
+          // Settings has both (its kiosk exit PIN field), and was misread as this gate.
+          const adminPinGate = page.locator('main[data-admin-pin-gate]');
           const gateOrHeader = staffPinGate.or(adminPinGate).or(header);
 
           await expect.soft(gateOrHeader.first(), `${path}: PIN/Admin gate or image header visible`).toBeVisible({ timeout: 15_000 });
