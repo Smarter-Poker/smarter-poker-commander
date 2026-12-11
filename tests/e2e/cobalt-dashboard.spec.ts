@@ -1938,7 +1938,8 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     ] } }));
     await page.goto('/commander/time-billing');
     const stop = page.getByRole('button', { name: 'Stop', exact: true });
-    await expect(stop).toHaveCSS('background-image', /satin-weave.*linear-gradient/);
+    // The danger key is the shared lit-lip face (keyFaces.law.test.js), not a flat fill.
+    await expect(stop).toHaveCSS('background-image', /^linear-gradient\(rgb\(176, 74, 88\)/);
     await expect(stop).not.toHaveCSS('box-shadow', 'none');
     await page.getByRole('button', { name: /^(Collect Payment|Pay)$/ }).first().click();
     await expect(page.getByRole('dialog', { name: 'Record Payment' })).toBeVisible();
