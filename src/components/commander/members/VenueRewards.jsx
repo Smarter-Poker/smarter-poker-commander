@@ -6,6 +6,42 @@ const fieldStyle = 'w-full rounded-md border border-[#445E77] bg-[#0A1829] px-3 
 // The shared satin key, the same control Membership Plans uses beside this panel.
 const buttonStyle = 'sd-button';
 
+// Each tier is a satin plate that steps up in brightness, built from the shared
+// SmarterDesign materials. No gold paint: the palette is steel, silver and cobalt.
+const TIER_PLATE = {
+  Standard: { background: 'var(--sd-control)', color: '#BDD0E2' },
+  Gold: { background: 'linear-gradient(178deg, #7FA6C8 0%, #3A6288 8%, #22405F 32%, #0F2438 60%, #0A1829 82%, #1B3753 96%)', color: '#F2F7FF' },
+  Platinum: { background: 'linear-gradient(178deg, #D6E6F5 0%, #8FA6BE 7%, #5A7590 30%, #2A4560 58%, #132A42 84%, #445E77 97%)', color: '#F2F7FF' },
+  VIP: { background: 'var(--sd-cobalt)', color: '#FFFFFF' },
+};
+
+function TierPlate({ tier, detail }) {
+  const plate = TIER_PLATE[tier] || TIER_PLATE.Standard;
+  return (
+    <li
+      className="min-w-0 rounded-md border border-[#445E77] px-3 py-2 text-center"
+      style={{ background: plate.background, boxShadow: 'var(--sd-key-depth)', color: plate.color }}
+    >
+      <span className="block text-lg font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--sd-type)', textShadow: '0 1px 0 #01050D, 0 0 9px #86DAFF66' }}>{tier}</span>
+      {detail && <span className="block text-xs font-semibold">{detail}</span>}
+    </li>
+  );
+}
+
+function pointsLabel(value) {
+  const points = Number(value);
+  return Number.isFinite(points) && points > 0 ? `${points.toLocaleString()} Points` : null;
+}
+
+function TierLadder({ rules }) {
+  const floors = { Standard: 'Starting Tier', Gold: pointsLabel(rules?.gold_points), Platinum: pointsLabel(rules?.platinum_points), VIP: pointsLabel(rules?.vip_points) };
+  return (
+    <ol aria-label="Rewards Tier Ladder" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {REWARD_TIERS.map((tier) => <TierPlate key={tier} tier={tier} detail={floors[tier]} />)}
+    </ol>
+  );
+}
+
 async function loadRewards(path, options) {
   const res = await commanderFetch(path, options);
   const json = await res.json();
@@ -71,7 +107,7 @@ export function VenueRewardRules({ venueId }) {
     <section className="sd-panel mb-4 space-y-3 p-4" aria-label="Earned Venue Rewards">
       <h2 className="text-lg font-bold text-white">Earned Venue Rewards</h2>
       <p className="text-sm text-[#BDD0E2]">Players Earn Points For Completed, Member-Linked Play At This Venue. The Hourly Rate Recalculates Lifetime Points. Changes To Thresholds Update Member Tier Status. A Single Sitting Never Counts For Longer Than The Limit Set Here.</p>
-      <p className="text-sm text-[#86DAFF]">{REWARD_TIERS.join(' · ')}</p>
+      <TierLadder rules={active} />
       {error && <div role="alert" className="space-x-2"><span>{error}</span><button type="button" className={buttonStyle} onClick={read}>Retry</button></div>}
       {!active && !error && <p role="status">Loading Rewards Rules</p>}
       {active && (
@@ -101,6 +137,19 @@ export function VenueRewardRules({ venueId }) {
   );
 }
 
+function TierProgress({ points, remaining, nextTier }) {
+  const goal = points + remaining;
+  const percent = goal > 0 ? Math.max(0, Math.min(100, Math.round((points / goal) * 100))) : 0;
+  return (
+    <div
+      role="progressbar" aria-label={`Progress To ${nextTier}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+      className="h-3 overflow-hidden rounded-full bg-[#040D18]" style={{ boxShadow: 'var(--sd-field-depth)' }}
+    >
+      <div className="h-full rounded-full" style={{ width: `${percent}%`, background: 'var(--sd-cobalt)' }} />
+    </div>
+  );
+}
+
 export function MemberPlayRewards({ venueId, memberId }) {
   const { data, error, read } = useRewardResource(
     `/api/commander/memberships/rewards?venue_id=${encodeURIComponent(venueId)}&member_id=${encodeURIComponent(memberId)}`,
@@ -111,10 +160,15 @@ export function MemberPlayRewards({ venueId, memberId }) {
       {error ? <div role="alert" className="space-x-2"><span>{error}</span><button type="button" className={buttonStyle} onClick={read}>Retry</button></div>
         : !data ? <p role="status">Loading Play Rewards</p>
           : !data.enabled ? <p>Earned Rewards Are Disabled At This Venue.</p>
-            : <div className="space-y-1 text-sm">
-              <p className="font-semibold text-[#86DAFF]">{data.tier} · {Number(data.points).toLocaleString()} Points</p>
-              <p>{Number(data.hours).toLocaleString()} Tracked Play Hours</p>
-              {data.next_tier && <p>{Number(data.points_to_next).toLocaleString()} Points To {data.next_tier}</p>}
+            : <div className="space-y-3 text-sm">
+              <div className="flex flex-wrap items-center gap-4">
+                <ol aria-label="Earned Tier" className="w-44"><TierPlate tier={data.tier} detail={`${Number(data.points).toLocaleString()} Points`} /></ol>
+                <div className="space-y-1">
+                  <p>{Number(data.hours).toLocaleString()} Tracked Play Hours</p>
+                  {data.next_tier && <p className="font-semibold text-[#86DAFF]">{Number(data.points_to_next).toLocaleString()} Points To {data.next_tier}</p>}
+                </div>
+              </div>
+              {data.next_tier && <TierProgress points={Number(data.points)} remaining={Number(data.points_to_next)} nextTier={data.next_tier} />}
             </div>}
     </section>
   );

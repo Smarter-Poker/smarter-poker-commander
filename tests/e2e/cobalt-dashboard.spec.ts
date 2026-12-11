@@ -2185,7 +2185,8 @@ test.describe('Earned Rewards For Home Game Operators', () => {
     await page.getByPlaceholder('• • • •').fill('5148');
     await page.getByRole('button', { name: 'Unlock' }).click();
     const rewards = page.getByRole('region', { name: 'Earned Venue Rewards' });
-    await expect(rewards.getByText('Standard · Gold · Platinum · VIP')).toBeVisible();
+    const ladder = rewards.getByRole('list', { name: 'Rewards Tier Ladder' }).getByRole('listitem');
+    await expect(ladder).toHaveText(['StandardStarting Tier', 'Gold100 Points', 'Platinum250 Points', 'VIP500 Points']);
     await expect(rewards.getByRole('spinbutton', { name: 'Points Per Hour' })).toHaveValue('10');
     await rewards.getByRole('spinbutton', { name: 'Points Per Hour' }).fill('20');
     await expect(rewards.getByRole('spinbutton', { name: 'Longest Sitting Counted (Hours)' })).toHaveValue('24');
@@ -2228,7 +2229,8 @@ test('Membership Plans shows four standard access periods and excludes sale of e
     await expect(paid.getByText(period, { exact: true })).toBeVisible();
   }
   await expect(paid.getByRole('heading', { name: 'VIP Membership' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Earned Venue Rewards' }).getByText('Standard · Gold · Platinum · VIP')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Earned Venue Rewards' }).getByRole('list', { name: 'Rewards Tier Ladder' }).getByRole('listitem'))
+    .toHaveText(['StandardStarting Tier', 'Gold100 Points', 'Platinum250 Points', 'VIP500 Points']);
 });
 
 test('the Promotions & Displays artwork shows all four screens on the card and tool panel', async ({ page, dashboard }) => {
