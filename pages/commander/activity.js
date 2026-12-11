@@ -24,7 +24,7 @@ import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { apiData, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
 
@@ -331,16 +331,17 @@ export default function ActivityFeed() {
           : (status ? `Could Not Load Activity Feed (${status})` : 'Could Not Load Activity Feed'));
         return;
       }
-      const anyOk = responses.some(r => r && r.ok);
-      if (!anyOk) {
-        const firstStatus = responses.find(r => r)?.status;
-        setLoadError(firstStatus ? `Could Not Load Activity Feed (${firstStatus})` : 'Could Not Load Activity Feed');
+      const [activityJson, incidentsJson, membersJson, sessionsJson, waitlistJson, cashierJson] = await Promise.all(
+        responses.map(async (res) => {
+          if (!res?.ok) return null;
+          const json = await readJson(res);
+          return apiFailed(res, json) ? null : json;
+        })
+      );
+      if (!activityJson) {
+        setLoadError('Could Not Read Activity Feed');
         return;
       }
-
-      const [activityJson, incidentsJson, membersJson, sessionsJson, waitlistJson, cashierJson] = await Promise.all(
-        responses.map(r => (r && r.ok ? readJson(r) : Promise.resolve(null)))
-      );
 
       setLoadError('');
       const merged = normalizeActivitySources({
@@ -367,8 +368,8 @@ export default function ActivityFeed() {
   );
 
   useEffect(() => {
-    if (venueId) fetchEvents();
-  }, [venueId, fetchEvents]);
+    if (venueId && !paused) fetchEvents();
+  }, [venueId, fetchEvents, paused]);
 
   const availableTables = useMemo(() => {
     const nums = new Set();
@@ -456,7 +457,7 @@ export default function ActivityFeed() {
           <button
             type="button"
             onClick={handleExportCSV}
-            disabled={filteredEvents.length === 0}
+            disabled={Boolean(loadError) || loading || filteredEvents.length === 0}
             className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
             aria-label="Export CSV"
           >

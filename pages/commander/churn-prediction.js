@@ -9,8 +9,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  AlertTriangle, Users, TrendingDown, Loader2, ChevronDown, ChevronUp,
-  Clock, Calendar, RefreshCw, Search, Download, Send, Gift, BellOff, CheckCircle2, X,
+  AlertTriangle, Users, Loader2, ChevronDown, ChevronUp, Clock, Calendar, RefreshCw, Search,
+  Download, Send, Gift, BellOff, CheckCircle2, X,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -579,13 +579,12 @@ export default function ChurnPrediction() {
           {summary && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[
-                { label: 'Analyzed', val: summary.total_players_analyzed ?? 0, color: '#1981EC', icon: Users },
-                { label: 'High Risk', val: summary.high_risk ?? 0, color: '#EF4444', icon: AlertTriangle },
-                { label: 'Medium Risk', val: summary.medium_risk ?? 0, color: '#22D3EE', icon: TrendingDown },
-                { label: 'Low Risk', val: summary.low_risk ?? 0, color: '#5AA9FF', icon: Users },
+                { label: 'Analyzed', val: summary.total_players_analyzed ?? 0 },
+                { label: 'High Risk', val: summary.high_risk ?? 0 },
+                { label: 'Medium Risk', val: summary.medium_risk ?? 0 },
+                { label: 'Low Risk', val: summary.low_risk ?? 0 },
               ].map(c => (
                 <div key={c.label} className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3.5 text-center">
-                  <c.icon className="w-4 h-4 mx-auto mb-1.5" style={{ color: c.color }} />
                   <div className="text-xl font-bold text-white">{c.val}</div>
                   <div className="text-xs text-[#BDD0E2]">{c.label}</div>
                 </div>

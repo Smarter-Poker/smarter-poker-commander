@@ -2,7 +2,7 @@
  * Reports Hub
  * /commander/reports
  * Unified intelligence hub linking all 13 reporting & analytics screens with
- * real house revenue, period-over-period deltas, custom range, and 1-tap Shift Packet export.
+ * real house revenue, custom range, and a Shift Packet export with period comparisons.
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback } from 'react';
@@ -10,7 +10,7 @@ import { useRouter } from 'next/router';
 import {
   BarChart3, Users, Trophy, Clock, DollarSign, FileText, Activity,
   ChevronRight, TrendingUp, RefreshCw, Download, Printer, ShieldAlert,
-  Radio, Database, ArrowUpRight, ArrowDownRight, LayoutGrid, Loader2
+  Radio, Database, LayoutGrid, Loader2
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -408,29 +408,21 @@ export default function ReportsHubPage() {
                   label="Total Players"
                   value={asNumber(summary.total_players).toLocaleString()}
                   sub={`${asNumber(summary.cash_players)} Cash / ${asNumber(summary.tournament_entries)} Entries`}
-                  delta={asNumber(deltas.players_pct)}
-                  icon={Users}
                 />
                 <QuickStat
                   label="Table-Open Hours"
                   value={`${asNumber(summary.table_hours).toLocaleString()}h`}
                   sub={`${asNumber(summary.seat_hours).toLocaleString()} Seat Hrs`}
-                  delta={asNumber(deltas.table_hours_pct)}
-                  icon={Clock}
                 />
                 <QuickStat
                   label="Tournaments Run"
                   value={asNumber(summary.tournaments_run).toLocaleString()}
                   sub={breakdown.tournament_prize_pools > 0 ? `${fmtMoney(breakdown.tournament_prize_pools)} Pools` : 'Scheduled Events'}
-                  delta={asNumber(deltas.tournaments_pct)}
-                  icon={Trophy}
                 />
                 <QuickStat
                   label="House Revenue"
                   value={fmtMoney(summary.revenue)}
                   sub={`Time ${fmtMoney(breakdown.time_revenue)} + Fees ${fmtMoney(breakdown.tournament_fees)}`}
-                  delta={asNumber(deltas.revenue_pct)}
-                  icon={DollarSign}
                 />
               </div>
             </div>
@@ -507,31 +499,11 @@ export default function ReportsHubPage() {
   );
 }
 
-function QuickStat({ label, value, sub, delta, icon: Icon }) {
-  const isUp = delta > 0;
-  const isDown = delta < 0;
+function QuickStat({ label, value, sub }) {
   return (
     <CommanderMetricCard
       label={label} value={value}
       className="text-xl p-3.5"
-      header={
-        <div className="flex items-center justify-center gap-2 mb-1.5">
-          <Icon className="w-4 h-4 text-[#86DAFF]" />
-          <span
-            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-semibold ${
-              isUp
-                ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]'
-                : isDown
-                  ? 'bg-[#EF4444]/20 text-[#EF4444]'
-                  : 'bg-[#132A42] text-[#BDD0E2]'
-            }`}
-          >
-            {isUp && <ArrowUpRight className="w-3 h-3" />}
-            {isDown && <ArrowDownRight className="w-3 h-3" />}
-            {isUp ? '+' : ''}{delta}%
-          </span>
-        </div>
-      }
       footer={sub && <p className="text-xs text-[#93A9C0] mt-0.5">{sub}</p>}
     />
   );

@@ -9,8 +9,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  DollarSign, Trophy, Clock, Gift, Loader2, RefreshCw,
-  CreditCard, Download, Printer, Banknote
+  Loader2, RefreshCw, Download, Printer, Banknote,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -339,11 +338,11 @@ export default function RevenueReport() {
             {/* Stream Cards */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[
-                { label: 'Time Billing', value: totals.time_revenue, sub: `${asNumber(tb.sessions)} Sessions`, sub2: `${Math.round(asNumber(tb.total_minutes) / 60)}h Billed`, icon: Clock, color: '#5AA9FF' },
-                { label: 'Membership Sales', value: totals.membership_revenue, sub: `${asNumber(mb.count)} Memberships`, sub2: `Avg ${fmt(mb.avg_per_sale)}`, icon: CreditCard, color: '#38BDF8' },
-                { label: 'Tournament Fees', value: totals.tournament_fees, sub: `${asNumber(tn.count)} Events`, sub2: `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, icon: Trophy, color: '#22D3EE' },
-                { label: 'Prize Pools (Pass-Through)', value: totals.tournament_prize_pools, sub: `${asNumber(tn.addons)} Add-Ons Included`, sub2: 'Paid To Players', icon: DollarSign, color: '#5AA9FF' },
-                { label: 'Comps (Net)', value: totals.comps_net, sub: `${fmt(totals.comps_issued)} Issued`, sub2: `${fmt(totals.comps_voided)} Voided`, icon: Gift, color: '#EF4444', neg: true },
+                { label: 'Time Billing', value: totals.time_revenue, sub: `${asNumber(tb.sessions)} Sessions`, sub2: `${Math.round(asNumber(tb.total_minutes) / 60)}h Billed`, color: '#5AA9FF' },
+                { label: 'Membership Sales', value: totals.membership_revenue, sub: `${asNumber(mb.count)} Memberships`, sub2: `Avg ${fmt(mb.avg_per_sale)}`, color: '#38BDF8' },
+                { label: 'Tournament Fees', value: totals.tournament_fees, sub: `${asNumber(tn.count)} Events`, sub2: `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, color: '#22D3EE' },
+                { label: 'Prize Pools (Pass-Through)', value: totals.tournament_prize_pools, sub: `${asNumber(tn.addons)} Add-Ons Included`, sub2: 'Paid To Players', color: '#5AA9FF' },
+                { label: 'Comps (Net)', value: totals.comps_net, sub: `${fmt(totals.comps_issued)} Issued`, sub2: `${fmt(totals.comps_voided)} Voided`, color: '#EF4444', neg: true },
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
@@ -352,7 +351,6 @@ export default function RevenueReport() {
                   value={<>{c.neg ? '-' : ''}{fmt(c.value)}</>}
                   color={c.color}
                   labelFirst
-                  header={<c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />}
                   footer={
                     <>
                       <p className="text-xs text-[#BDD0E2] mt-1">{c.sub}</p>

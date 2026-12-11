@@ -95,7 +95,7 @@ const EXPECTED_CARDS: readonly Card[] = [
       ['Tax / W-2G', '/commander/reports/tax-compliance'],
       ['Activity Feed', '/commander/activity'],
       ['Churn Prediction', '/commander/churn-prediction'],
-      ['Configuration', '/commander/settings'],
+      ['Settings', '/commander/settings'],
       ['System Info', '/commander/system-info'],
       ['Close Day', '/commander/close-day'],
       ['Exports', '/commander/exports'],

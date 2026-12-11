@@ -6,11 +6,11 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Star, Loader2, ChevronDown, ChevronUp, Plus, X, Send,
-  Search, RefreshCw, Users, Award, MessageSquare, CheckCircle2,
-  Circle, AlertTriangle
+  Star, Loader2, ChevronDown, ChevronUp, Plus, X, Send, Search, RefreshCw, CheckCircle2, Circle,
+  AlertTriangle,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -421,32 +421,15 @@ export default function PlayerReputation() {
             <LoadError message={loadError} onRetry={() => fetchScores()} />
           ) : (
             <>
-              {/* KPI Strip */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <Users className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
-                  <p className="text-2xl font-bold text-white">{loading ? '...' : kpis.totalPlayers}</p>
-                  <p className="text-xs text-[#BDD0E2]">Reviewed Players</p>
-                </div>
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <Star className="w-5 h-5 text-[#00D4FF] mx-auto mb-1" />
-                  <p className="text-2xl font-bold text-[#00D4FF]">{loading ? '...' : kpis.avgScore.toFixed(2)}</p>
-                  <p className="text-xs text-[#BDD0E2]">Average Score</p>
-                </div>
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <MessageSquare className="w-5 h-5 text-[#3B82F6] mx-auto mb-1" />
-                  <p className="text-2xl font-bold text-white">{loading ? '...' : kpis.totalReviews}</p>
-                  <p className="text-xs text-[#BDD0E2]">Venue Reviews</p>
-                </div>
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <Award className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />
-                  <p className="text-2xl font-bold text-[#5AA9FF]">{loading ? '...' : kpis.highRated}</p>
-                  <p className="text-xs text-[#BDD0E2]">Top-Rated (4.0+)</p>
-                </div>
-              </div>
+              <section aria-label="Reputation Summary" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <CommanderMetricCard className="p-4 text-lg" label="Reviewed Players" value={loading ? '…' : kpis.totalPlayers} />
+                <CommanderMetricCard className="p-4 text-lg" label="Average Score" value={loading || !kpis.totalPlayers ? 'N/A' : kpis.avgScore.toFixed(2)} />
+                <CommanderMetricCard className="p-4 text-lg" label="Venue Reviews" value={loading ? '…' : kpis.totalReviews} />
+                <CommanderMetricCard className="p-4 text-lg" label="Top-Rated (4.0+)" value={loading ? '…' : kpis.highRated} />
+              </section>
 
-              {/* Search, Sort & Context Filter Controls */}
-              <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3">
+              {!!scores.length && <section aria-label="Filter Reviews" className="cmd-panel p-4">
+                <h2 className="mb-3 text-sm font-bold text-white">Find Reviewed Players</h2>
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
                   <div className="relative md:col-span-6">
                     <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -497,7 +480,7 @@ export default function PlayerReputation() {
                     </select>
                   </div>
                 </div>
-              </div>
+              </section>}
 
               {/* Player Score List */}
               {loading ? (

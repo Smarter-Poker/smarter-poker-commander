@@ -3,7 +3,9 @@
  * Lazy-loaded inside /commander/analytics via next/dynamic({ ssr: false }).
  */
 import { useState, useEffect, useCallback } from 'react';
-import { Building2, RefreshCw, ShieldAlert, Table2, Users, DollarSign, Loader2 } from 'lucide-react';
+import {
+  Building2, RefreshCw, Loader2,
+} from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData } from '../../../lib/commander/apiShape';
 
@@ -79,13 +81,13 @@ export default function MultiVenueRollupPanel() {
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
           <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
-            <Table2 className="w-3.5 h-3.5 text-[#86DAFF]" /> Open Tables
+            Open Tables
           </div>
           <p className="text-xl font-bold text-white mt-1">{totals.open_tables}</p>
         </div>
         <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
           <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
-            <Users className="w-3.5 h-3.5 text-[#22D3EE]" /> Active Waitlist
+            Active Waitlist
           </div>
           <p className="text-xl font-bold text-white mt-1">{totals.active_waitlist}</p>
         </div>
@@ -95,7 +97,7 @@ export default function MultiVenueRollupPanel() {
         </div>
         <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
           <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
-            <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" /> 24h Payouts
+            24h Payouts
           </div>
           <p className="text-xl font-bold text-white mt-1">
             ${Math.round(totals.recent_payouts_total || 0).toLocaleString()}
@@ -103,7 +105,7 @@ export default function MultiVenueRollupPanel() {
         </div>
         <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
           <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
-            <ShieldAlert className="w-3.5 h-3.5 text-[#EF4444]" /> W-2G / CTR Flags
+            W-2G / CTR Flags
           </div>
           <p className="text-xl font-bold text-white mt-1">
             {(totals.w2g_pending_flags || 0) + (totals.ctr_flags || 0)}

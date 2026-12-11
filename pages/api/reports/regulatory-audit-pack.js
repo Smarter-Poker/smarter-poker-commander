@@ -77,7 +77,7 @@ function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, venue, pe
   lines.push([
     'Audit Entries',
     'Tax Events',
-    'W-2G Filed',
+    'W-2G Generated',
     'W-2G Pending',
     'Tax Gross USD',
     'Tax Net USD',
@@ -138,7 +138,7 @@ function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, venue, pe
     'Net Amount USD',
     'Withholding Required',
     'Withholding Amount USD',
-    'W-2G Filed',
+    'W-2G Generated',
     'Player Acknowledged',
     'Notes',
   ].map(escapeCsvCell).join(','));

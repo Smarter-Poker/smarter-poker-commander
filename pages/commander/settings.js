@@ -6,9 +6,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Bell, Clock, Users, Save, Loader2, ChevronRight, DollarSign, Package,
-  Image as ImageIcon, Upload, X as XIcon, Shield, Building2, Globe,
-  AlertTriangle, Send, KeyRound, Plus, RefreshCw, RotateCcw,
+  Bell, Clock, Users, Save, Loader2, ChevronRight, DollarSign, Package, Image as ImageIcon,
+  Upload, X as XIcon, Shield, Building2, Globe, Send, KeyRound, Plus, RefreshCw, RotateCcw,
 } from 'lucide-react';
 import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/commander/roleAccess';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -162,6 +161,8 @@ export default function CommanderSettingsPage() {
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
+  const toggleInFlight = useRef(false);
+  const [toggleSaving, setToggleSaving] = useState(false);
   const [success, setSuccess] = useState(null);
   const [error, setError] = useState(null);
   const [logoUrl, setLogoUrl] = useState(null);
@@ -332,7 +333,7 @@ export default function CommanderSettingsPage() {
   useCommanderSync(venueId, () => syncSettings(), { entities: ['settings'] });
 
   async function handleSave() {
-    if (!settingsLoaded) return;
+    if (!settingsLoaded || !canManageSettings || saving || toggleInFlight.current) return;
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -433,12 +434,14 @@ export default function CommanderSettingsPage() {
   }
 
   async function handleToggle(key) {
-    if (!settingsLoaded) return;
+    if (!settingsLoaded || !canManageSettings || saving || toggleInFlight.current) return;
     if (key === 'security_gate_enabled' && staff?.role !== 'owner') {
       setError('Only Venue Owners May Modify Security Gate Settings');
       return;
     }
 
+    toggleInFlight.current = true;
+    setToggleSaving(true);
     const newValue = !settings[key];
     setSettings((prev) => ({ ...prev, [key]: newValue }));
 
@@ -470,6 +473,9 @@ export default function CommanderSettingsPage() {
       setSettings((prev) => ({ ...prev, [key]: !newValue }));
       setError('Network Error Saving Toggle');
       setTimeout(() => setError(null), 3500);
+    } finally {
+      toggleInFlight.current = false;
+      setToggleSaving(false);
     }
   }
 
@@ -636,7 +642,7 @@ export default function CommanderSettingsPage() {
                   <button
                     type="button"
                     onClick={handleDiscardChanges}
-                    disabled={saving}
+                    disabled={saving || toggleSaving}
                     className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold transition-colors disabled:opacity-50"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
@@ -645,7 +651,7 @@ export default function CommanderSettingsPage() {
                   <button
                     type="button"
                     onClick={handleSave}
-                    disabled={saving}
+                    disabled={saving || toggleSaving}
                     className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-white text-[#040D18] hover:bg-[#E0F2FE] text-xs font-bold transition-colors disabled:opacity-60"
                   >
                     {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
@@ -675,6 +681,21 @@ export default function CommanderSettingsPage() {
               </div>
             )}
 
+            <nav aria-label="Settings Sections" className="cmd-panel p-4">
+              <h2 className="mb-2 font-semibold text-white">Jump To A Setting</h2>
+              <div className="flex flex-wrap gap-2">
+                <a className="inline-flex min-h-[44px] items-center rounded-lg border border-[#445E77] px-3 text-sm text-[#F2F7FF] hover:border-[#86DAFF]" href="#branding">Branding</a>
+                <a className="inline-flex min-h-[44px] items-center rounded-lg border border-[#445E77] px-3 text-sm text-[#F2F7FF] hover:border-[#86DAFF]" href="#room-profile">Room Profile</a>
+                <a className="inline-flex min-h-[44px] items-center rounded-lg border border-[#445E77] px-3 text-sm text-[#F2F7FF] hover:border-[#86DAFF]" href="#business-day">Business Day</a>
+                <a className="inline-flex min-h-[44px] items-center rounded-lg border border-[#445E77] px-3 text-sm text-[#F2F7FF] hover:border-[#86DAFF]" href="#notifications">Notifications</a>
+                <a className="inline-flex min-h-[44px] items-center rounded-lg border border-[#445E77] px-3 text-sm text-[#F2F7FF] hover:border-[#86DAFF]" href="#waitlist">Waitlist</a>
+                <a className="inline-flex min-h-[44px] items-center rounded-lg border border-[#445E77] px-3 text-sm text-[#F2F7FF] hover:border-[#86DAFF]" href="#display">Display</a>
+                <a className="inline-flex min-h-[44px] items-center rounded-lg border border-[#445E77] px-3 text-sm text-[#F2F7FF] hover:border-[#86DAFF]" href="#kiosk-floor">Kiosk &amp; Floor Calls</a>
+                <a className="inline-flex min-h-[44px] items-center rounded-lg border border-[#445E77] px-3 text-sm text-[#F2F7FF] hover:border-[#86DAFF]" href="#time-billing">Time Billing</a>
+                <a className="inline-flex min-h-[44px] items-center rounded-lg border border-[#445E77] px-3 text-sm text-[#F2F7FF] hover:border-[#86DAFF]" href="#time-packages">Time Packages</a>
+              </div>
+            </nav>
+
             {/* Security Gate Toggle (OWNER ONLY) */}
             {staff.role === 'owner' && (
               <section className="cmd-panel">
@@ -690,27 +711,13 @@ export default function CommanderSettingsPage() {
                   </div>
                 </div>
                 <div className="divide-y divide-[#445E77]">
-                  <div className="p-4 flex items-center justify-between gap-4">
-                    <div>
-                      <p className="font-medium text-white">Require PIN For Sensitive Pages</p>
-                      <p className="text-sm text-[#BDD0E2]">Staff, Settings, Analytics, Reports, Close Day, Exports</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleToggle('security_gate_enabled')}
-                      disabled={!settingsLoaded}
-                      aria-label="Toggle Security Gate"
-                      className={`w-12 h-7 rounded-full transition-colors relative shrink-0 ${
-                        settings.security_gate_enabled ? 'bg-[#0C55C0]' : 'bg-[#132A42]'
-                      } disabled:opacity-50`}
-                    >
-                      <span
-                        className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow transition-transform ${
-                          settings.security_gate_enabled ? 'right-1' : 'left-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
+                  <SettingToggle
+                    label="Require PIN For Sensitive Pages"
+                    description="Staff, Settings, Analytics, Reports, Close Day, Exports"
+                    enabled={settings.security_gate_enabled}
+                    onChange={() => handleToggle('security_gate_enabled')}
+                    disabled={!settingsLoaded || saving || toggleSaving}
+                  />
                   {!settings.security_gate_enabled && (
                     <div className="px-4 py-3 bg-[#22D3EE]/5">
                       <p className="text-xs text-[#22D3EE]">
@@ -723,7 +730,7 @@ export default function CommanderSettingsPage() {
             )}
 
             {/* Club Branding (Logo Upload) */}
-            <section className="cmd-panel">
+            <section id="branding" className="cmd-panel scroll-mt-36">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
@@ -857,7 +864,7 @@ export default function CommanderSettingsPage() {
             </section>
 
             {/* P1 #1: Room Profile, Operating Hours & Room Defaults */}
-            <section className="cmd-panel">
+            <section id="room-profile" className="cmd-panel scroll-mt-36">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
@@ -1009,7 +1016,7 @@ export default function CommanderSettingsPage() {
             </section>
 
             {/* P1 #2 & #3: Timezone, Business-Day Rollover & Hard-Stop Controls */}
-            <section className="cmd-panel">
+            <section id="business-day" className="cmd-panel scroll-mt-36">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#22D3EE]/10 rounded-lg flex items-center justify-center">
@@ -1054,7 +1061,7 @@ export default function CommanderSettingsPage() {
                   description="Trigger Automated End-Of-Night Room Hard-Stop Alert"
                   enabled={settings.hard_stop_enabled}
                   onChange={() => handleToggle('hard_stop_enabled')}
-                  disabled={controlsDisabled}
+                  disabled={controlsDisabled || saving || toggleSaving}
                 />
 
                 <div className="p-4 flex items-center justify-between gap-4">
@@ -1074,7 +1081,7 @@ export default function CommanderSettingsPage() {
             </section>
 
             {/* Notifications & P1 #4: Twilio Diagnostics, Cooldown, Templates & Test SMS */}
-            <section className="cmd-panel">
+            <section id="notifications" className="cmd-panel scroll-mt-36">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -1103,14 +1110,14 @@ export default function CommanderSettingsPage() {
                   description="Send Text Messages When Calling Players"
                   enabled={settings.sms_notifications_enabled}
                   onChange={() => handleToggle('sms_notifications_enabled')}
-                  disabled={controlsDisabled}
+                  disabled={controlsDisabled || saving || toggleSaving}
                 />
                 <SettingToggle
                   label="Push Notifications"
                   description="Send App Notifications To Players"
                   enabled={settings.push_notifications_enabled}
                   onChange={() => handleToggle('push_notifications_enabled')}
-                  disabled={controlsDisabled}
+                  disabled={controlsDisabled || saving || toggleSaving}
                 />
                 <SettingToggle
                   label="Owner Email Reports"
@@ -1119,7 +1126,7 @@ export default function CommanderSettingsPage() {
                     : 'Email Is Not Connected Yet, So Nothing Will Be Sent'}
                   enabled={settings.owner_email_reports_enabled !== false}
                   onChange={() => handleToggle('owner_email_reports_enabled')}
-                  disabled={controlsDisabled}
+                  disabled={controlsDisabled || saving || toggleSaving}
                 />
                 <div className="p-4">
                   <label htmlFor="owner-report-emails" className="block text-xs text-[#BDD0E2] mb-1">Also Send Owner Reports To (Up To 5 Emails, Separated By Commas)</label>
@@ -1203,7 +1210,7 @@ export default function CommanderSettingsPage() {
             </section>
 
             {/* Waitlist */}
-            <section className="cmd-panel">
+            <section id="waitlist" className="cmd-panel scroll-mt-36">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#22D3EE]/10 rounded-lg flex items-center justify-center">
@@ -1244,7 +1251,7 @@ export default function CommanderSettingsPage() {
             </section>
 
             {/* Display */}
-            <section className="cmd-panel">
+            <section id="display" className="cmd-panel scroll-mt-36">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
@@ -1259,7 +1266,7 @@ export default function CommanderSettingsPage() {
                   description="Display Full Names On Public Screens"
                   enabled={settings.show_player_names_on_display}
                   onChange={() => handleToggle('show_player_names_on_display')}
-                  disabled={controlsDisabled}
+                  disabled={controlsDisabled || saving || toggleSaving}
                 />
                 <SettingNumber
                   label="Auto-Refresh Interval (Sec)"
@@ -1274,7 +1281,7 @@ export default function CommanderSettingsPage() {
             </section>
 
             {/* P1 #5: Kiosk Exit PIN, Floor Call Types & Per-Game Comp/Time Rate Overrides */}
-            <section className="cmd-panel">
+            <section id="kiosk-floor" className="cmd-panel scroll-mt-36">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
@@ -1364,7 +1371,7 @@ export default function CommanderSettingsPage() {
             </section>
 
             {/* Time Billing & Per-Game Overrides */}
-            <section className="cmd-panel">
+            <section id="time-billing" className="cmd-panel scroll-mt-36">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
@@ -1536,7 +1543,7 @@ export default function CommanderSettingsPage() {
             </section>
 
             {/* Bulk Time Packages */}
-            <section className="cmd-panel">
+            <section id="time-packages" className="cmd-panel scroll-mt-36">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#22D3EE]/10 rounded-lg flex items-center justify-center">
@@ -1818,16 +1825,17 @@ function SettingToggle({ label, description, enabled, onChange, disabled }) {
         type="button"
         onClick={onChange}
         disabled={disabled}
+        role="switch"
+        aria-checked={Boolean(enabled)}
         aria-label={label}
-        className={`w-12 h-7 rounded-full transition-colors relative shrink-0 ${
-          enabled ? 'bg-[#0C55C0]' : 'bg-[#132A42]'
-        } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+        className="min-h-[44px] shrink-0 px-1.5 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#86DAFF]"
       >
         <span
-          className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow transition-transform ${
-            enabled ? 'right-1' : 'left-1'
-          }`}
-        />
+          aria-hidden="true"
+          className={`relative flex h-7 w-12 items-center rounded-full border p-1 transition-colors ${enabled ? 'justify-end bg-[#0C55C0] border-[#86DAFF]/60' : 'justify-start bg-[#2A4560] border-[#5A7590]'}`}
+        >
+          <span className="h-5 w-5 rounded-full bg-white shadow" />
+        </span>
       </button>
     </div>
   );

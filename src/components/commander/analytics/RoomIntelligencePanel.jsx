@@ -4,7 +4,9 @@
  */
 import CommanderMetricCard from '../shared/CommanderMetricCard';
 import { useState, useEffect, useCallback } from 'react';
-import { Gauge, TrendingUp, Users, Zap, RefreshCw, Loader2 } from 'lucide-react';
+import {
+  Gauge, RefreshCw, Loader2,
+} from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData } from '../../../lib/commander/apiShape';
 
@@ -75,7 +77,6 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
             label="Waitlist Abandonment"
             value={<>{intel.waitlist?.abandonment_rate_pct ?? 0}%</>}
             labelFirst
-            header={<TrendingUp className="w-4 h-4 text-[#22D3EE] mx-auto mb-1" />}
             footer={<p className="text-xs text-[#BDD0E2] mt-1">{intel.waitlist?.seated_count ?? 0} Seated · {intel.waitlist?.abandoned_count ?? 0} Abandoned ({intel.waitlist?.conversion_rate_pct ?? 0}% Conv.)</p>}
           />
 
@@ -84,7 +85,6 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
             label="Active Seat Utilization"
             value={<>{intel.utilization?.active_seat_utilization_pct ?? 0}%</>}
             labelFirst
-            header={<Users className="w-4 h-4 text-[#5AA9FF] mx-auto mb-1" />}
             footer={<p className="text-xs text-[#BDD0E2] mt-1">{intel.utilization?.occupied_seats ?? 0} / {intel.utilization?.active_seat_capacity ?? 0} Active Seats ({intel.utilization?.active_tables ?? 0} Tables)</p>}
           />
 
@@ -93,7 +93,6 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
             label="Table-Open Velocity"
             value={<>{intel.velocity?.tables_opened_per_day ?? 0}/Day</>}
             labelFirst
-            header={<Zap className="w-4 h-4 text-[#86DAFF] mx-auto mb-1" />}
             footer={<p className="text-xs text-[#BDD0E2] mt-1">Avg {intel.velocity?.avg_minutes_to_open ?? 0}m To Launch ({intel.velocity?.games_opened_in_period ?? 0} Games)</p>}
           />
         </div>

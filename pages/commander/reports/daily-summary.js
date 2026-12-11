@@ -9,9 +9,8 @@ import CommanderMetricCard from '../../../src/components/commander/shared/Comman
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  BarChart3, Users, DollarSign, Clock, TrendingUp, Loader2, Printer,
-  CreditCard, Banknote, AlertTriangle, ChevronLeft, ChevronRight,
-  Download, RefreshCw, Gift, Trophy, LayoutGrid
+  DollarSign, Clock, TrendingUp, Loader2, Printer, CreditCard, Banknote, AlertTriangle,
+  ChevronLeft, ChevronRight, Download, RefreshCw, Gift, Trophy, LayoutGrid,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -396,10 +395,10 @@ export default function DailySummaryReport() {
           <div className="px-4 pb-8 space-y-4">
             {/* Top Z-Report KPIs */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <StatCard icon={DollarSign} label="Net Drop" value={fmtMoney(cashier.netDrop)} sub={`In ${fmtMoney(cashier.grossMoneyIn)} / Out ${fmtMoney(cashier.totalCashOuts)}`} color="#5AA9FF" />
-              <StatCard icon={Banknote} label={drawerLabel} value={fmtMoney(drawerAmount)} sub={`${cashier.activeCount} Active Txns`} color="#22D3EE" />
-              <StatCard icon={BarChart3} label="House Revenue" value={fmtMoney(cashier.houseRevenue)} sub="Time + Memberships" color="#1981EC" />
-              <StatCard icon={Users} label="Active Players" value={asNumber(floorSummary.total_players || summaryData?.total_players)} sub={`${asNumber(floorSummary.peak_tables)} Peak Tables`} color="#5AA9FF" />
+              <StatCard label="Net Drop" value={fmtMoney(cashier.netDrop)} sub={`In ${fmtMoney(cashier.grossMoneyIn)} / Out ${fmtMoney(cashier.totalCashOuts)}`} />
+              <StatCard label={drawerLabel} value={fmtMoney(drawerAmount)} sub={`${cashier.activeCount} Active Txns`} />
+              <StatCard label="House Revenue" value={fmtMoney(cashier.houseRevenue)} sub="Time + Memberships" />
+              <StatCard label="Active Players" value={asNumber(floorSummary.total_players || summaryData?.total_players)} sub={`${asNumber(floorSummary.peak_tables)} Peak Tables`} />
             </div>
 
             {/* Payment Breakdown */}
@@ -558,12 +557,11 @@ export default function DailySummaryReport() {
   );
 }
 
-function StatCard({ icon: Icon, label, value, sub, color }) {
+function StatCard({ label, value, sub }) {
   return (
     <CommanderMetricCard
       label={label} value={value}
       className="p-4 text-xl"
-      header={<Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />}
       footer={sub && <p className="text-xs text-[#93A9C0] mt-0.5">{sub}</p>}
     />
   );

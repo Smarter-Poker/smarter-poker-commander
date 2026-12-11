@@ -5,10 +5,10 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
+import Image from 'next/image';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Download, FileText, Loader2, RefreshCw, Clock, Users, Trophy, BarChart3,
-  Gift, Shield, X, DollarSign, ListChecks, Sparkles, FileSpreadsheet, RotateCcw, Search,
+  Download, FileText, Loader2, RefreshCw, Trophy, X, FileSpreadsheet, RotateCcw, Search,
   BookOpen, Database,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -27,17 +27,17 @@ import {
 } from '../../src/lib/commander/accountingExport';
 
 export const EXPORT_TYPES = [
-  { value: 'players', label: 'Player Data', icon: Users, desc: 'Player Stats And Visit History', color: '#1981EC' },
-  { value: 'member_roster', label: 'Member Roster', icon: Users, desc: 'Club Members, Tiers, Balances', color: '#38BDF8' },
-  { value: 'sessions', label: 'Player Sessions', icon: Clock, desc: 'Check-Ins And Time Played', color: '#5AA9FF' },
-  { value: 'tournaments', label: 'Tournaments', icon: Trophy, desc: 'Results, Entries, Payouts', color: '#22D3EE' },
-  { value: 'analytics', label: 'Daily Analytics', icon: BarChart3, desc: 'Daily Metrics And Revenue', color: '#5AA9FF' },
-  { value: 'cashier_ledger', label: 'Cashier Ledger', icon: DollarSign, desc: 'Buy-Ins, Cash-Outs, Time Sales', color: '#5AA9FF' },
-  { value: 'comps', label: 'Comp Transactions', icon: Gift, desc: 'Comp Earn And Redeem Log', color: '#86DAFF' },
-  { value: 'promotions', label: 'Promotions', icon: Sparkles, desc: 'Room Promos And Payouts', color: '#3B82F6' },
-  { value: 'waitlist_history', label: 'Waitlist History', icon: ListChecks, desc: 'Wait Times And Seating Rates', color: '#22D3EE' },
-  { value: 'tax_w2g', label: 'Tax & W-2G Forms', icon: FileSpreadsheet, desc: 'Reportable Wins And Filings', color: '#EF4444' },
-  { value: 'audit_logs', label: 'Audit Logs', icon: Shield, desc: 'Staff Actions And Security', color: '#BDD0E2' },
+  { value: 'players', label: 'Player Data', art: 'rp-player-activity', desc: 'Player Stats And Visit History' },
+  { value: 'member_roster', label: 'Member Roster', art: 'wl-player-maintenance', desc: 'Club Members, Tiers, Balances' },
+  { value: 'sessions', label: 'Player Sessions', art: 'mg-time-clock', desc: 'Check-Ins And Time Played' },
+  { value: 'tournaments', label: 'Tournaments', art: 'rp-tournament', desc: 'Results, Entries, Payouts' },
+  { value: 'analytics', label: 'Daily Analytics', art: 'rp-analytics-daily', desc: 'Daily Metrics And Revenue' },
+  { value: 'cashier_ledger', label: 'Cashier Ledger', art: 'mg-cashier', desc: 'Buy-Ins, Cash-Outs, Time Sales' },
+  { value: 'comps', label: 'Comp Transactions', art: 'mg-comps', desc: 'Comp Earn And Redeem Log' },
+  { value: 'promotions', label: 'Promotions', art: 'mg-promotions', desc: 'Room Promos And Payouts' },
+  { value: 'waitlist_history', label: 'Waitlist History', art: 'rp-waitlist', desc: 'Wait Times And Seating Rates' },
+  { value: 'tax_w2g', label: 'Tax & W-2G Forms', art: 'rp-tax', desc: 'Reportable Wins And Filings' },
+  { value: 'audit_logs', label: 'Audit Logs', art: 'rp-system', desc: 'Staff Actions And Security' },
 ];
 
 const STATUS_STYLES = {
@@ -98,6 +98,7 @@ export default function ExportsHub() {
   const [tournaments, setTournaments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [tournamentError, setTournamentError] = useState('');
   const [creatingType, setCreatingType] = useState(null);
   const [downloadingExportId, setDownloadingExportId] = useState(null);
   const [downloadingTournamentKey, setDownloadingTournamentKey] = useState(null);
@@ -158,8 +159,10 @@ export default function ExportsHub() {
           ? asArray(apiData(tJson).tournaments)
           : asArray(tJson?.data);
         setTournaments(sortTournamentsNewestFirst(rawTournaments));
+        setTournamentError('');
       } else {
         setTournaments([]);
+        setTournamentError(apiError(tRes, tJson, 'Completed Tournaments'));
       }
     } catch (err) {
       console.warn(err);
@@ -364,17 +367,23 @@ export default function ExportsHub() {
     if (!venueId || downloadingSnapshot) return;
     setDownloadingSnapshot(true);
     try {
-      const [closeJson, settingsJson, tablesJson, membersJson] = await Promise.all([
-        commanderFetchJSON(`/api/commander/close-day?venue_id=${venueId}&limit=7&include_summary=1`).catch(() => null),
-        commanderFetchJSON(`/api/commander/settings?venue_id=${venueId}`).catch(() => null),
-        commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`).catch(() => null),
-        commanderFetchJSON(`/api/commander/members?venue_id=${venueId}&limit=250`).catch(() => null),
-      ]);
-
-      if (!closeJson && !settingsJson && !tablesJson && !membersJson) {
-        setMessage({ type: 'error', text: 'Could Not Fetch Room Snapshot Data' });
-        return;
-      }
+      const sources = [
+        ['Close Day', '/close-day', '&limit=7&include_summary=1'],
+        ['Settings', '/settings', ''],
+        ['Tables', '/tables', ''],
+        ['Members', '/members', '&limit=250'],
+      ];
+      const [closeJson, settingsJson, tablesJson, membersJson] = await Promise.all(
+        sources.map(async ([label, path, query]) => {
+          try {
+            const json = await commanderFetchJSON(`/api/commander${path}?venue_id=${venueId}${query}`);
+            if (apiFailed(null, json)) throw new Error('Invalid Snapshot Response');
+            return json;
+          } catch {
+            throw new Error(`Could Not Build Room Snapshot. ${label} Data Is Unavailable.`);
+          }
+        })
+      );
 
       const closePayload = apiData(closeJson);
       const settingsPayload = apiData(settingsJson);
@@ -507,20 +516,21 @@ export default function ExportsHub() {
           <div className="px-4 py-4 space-y-4">
             {/* Export Catalog */}
             <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4" data-tour="exp-create">
-              <h2 className="text-sm font-bold text-white mb-3">Create Export</h2>
+              <h2 className="text-base font-bold text-white">Create Export</h2>
+              <p className="mb-4 mt-1 text-sm text-[#BDD0E2]">Choose A Dataset, Then Select The File Format And Date Range.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {EXPORT_TYPES.map(et => (
                   <button
                     key={et.value}
                     type="button"
                     onClick={() => openOptionsModal(et.value)}
-                    className="bg-[#132A42]/40 rounded-xl p-3.5 text-left hover:bg-[#132A42]/70 border border-[#445E77]/60 hover:border-[#86DAFF]/60 transition-colors"
+                    className="group flex min-h-[68px] items-center gap-3 rounded-xl border border-[#445E77]/60 bg-[#132A42]/40 p-3 text-left transition-colors hover:border-[#86DAFF]/60 hover:bg-[#132A42]/70"
                   >
-                    <div className="flex items-center gap-2 mb-1">
-                      <et.icon className="w-4 h-4 shrink-0" style={{ color: et.color }} />
-                      <span className="text-sm font-semibold text-white">{et.label}</span>
-                    </div>
-                    <p className="text-xs text-[#BDD0E2]">{et.desc}</p>
+                    <Image src={`/images/commander/icons/${et.art}.png`} width={44} height={44} alt="" className="h-11 w-11 shrink-0 object-contain motion-safe:transition-transform motion-safe:group-hover:scale-110" />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-white">{et.label}</span>
+                      <span className="block text-xs text-[#BDD0E2]">{et.desc}</span>
+                    </span>
                   </button>
                 ))}
               </div>
@@ -605,7 +615,9 @@ export default function ExportsHub() {
                 )}
               </div>
 
-              {filteredTournaments.length === 0 ? (
+              {tournamentError ? (
+                <LoadError message={tournamentError} onRetry={fetchData} />
+              ) : filteredTournaments.length === 0 ? (
                 <p className="text-sm text-[#BDD0E2] py-4 text-center">No Completed Tournaments Found</p>
               ) : (
                 <div className="space-y-2">

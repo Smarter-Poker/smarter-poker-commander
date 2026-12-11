@@ -10,8 +10,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  BarChart3, Users, DollarSign, Clock, TrendingUp, TrendingDown,
-  Trophy, Target, Loader2, RefreshCw, Download, Printer, Play, ArrowUpRight, Calendar,
+  BarChart3, Users, DollarSign, Clock, TrendingUp, TrendingDown, Trophy, Loader2, RefreshCw,
+  Download, Printer, Play, ArrowUpRight, Calendar,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -258,7 +258,7 @@ function ActivityTrendLine({ dailyData }) {
   );
 }
 
-function StatCard({ title, value, subtitle, change, icon: Icon, color = '#1981EC', href }) {
+function StatCard({ title, value, subtitle, change, href }) {
   const hasChange = change !== undefined && change !== null;
   const isPositive = hasChange && change >= 0;
 
@@ -268,12 +268,6 @@ function StatCard({ title, value, subtitle, change, icon: Icon, color = '#1981EC
       className="text-2xl p-4 h-full transition-colors hover:border-[#5A7590]"
       header={
         <div className="flex flex-wrap items-center justify-center gap-2 mb-2">
-          <div
-            className="w-10 h-10 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: `${color}15` }}
-          >
-            <Icon className="w-5 h-5" style={{ color }} />
-          </div>
           <div className="flex items-center gap-1.5">
             {change === null ? (
               <span className="text-xs font-medium text-[#93A9C0]">No Prior Data</span>
@@ -885,32 +879,24 @@ export default function AnalyticsPage() {
                   subtitle={`${stats.allTimeRoster} All-Time Roster`}
                   value={stats.periodPlayerDays.toLocaleString()}
                   change={stats.playersChange}
-                  icon={Users}
-                  color="#1981EC"
                   href="/commander/reports/player-activity"
                 />
                 <StatCard
                   title="Total Sessions"
                   value={stats.totalSessions.toLocaleString()}
                   change={stats.sessionsChange}
-                  icon={Target}
-                  color="#5AA9FF"
                   href="/commander/reports/player-activity"
                 />
                 <StatCard
                   title="Total Hours"
                   value={`${stats.totalHours.toLocaleString()}h`}
                   change={stats.hoursChange}
-                  icon={Clock}
-                  color="#1981EC"
                   href="/commander/reports/table-utilization"
                 />
                 <StatCard
                   title="Total Buy-Ins"
                   value={`$${stats.totalBuyins.toLocaleString()}`}
                   change={stats.buyinsChange}
-                  icon={DollarSign}
-                  color="#22D3EE"
                   href="/commander/reports/daily-summary"
                 />
                 <StatCard
@@ -918,8 +904,6 @@ export default function AnalyticsPage() {
                   subtitle="Time, Dues, Fees"
                   value={`$${stats.roomRevenue.toLocaleString()}`}
                   change={stats.revenueChange}
-                  icon={TrendingUp}
-                  color="#5AA9FF"
                   href="/commander/reports/revenue"
                 />
               </div>

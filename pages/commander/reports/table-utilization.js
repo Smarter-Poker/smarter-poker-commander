@@ -9,8 +9,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  LayoutGrid, Loader2, RefreshCw, Clock, Users, TrendingUp,
-  Download, Printer, DollarSign
+  Loader2, RefreshCw, Download, Printer,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -325,12 +324,12 @@ export default function TableUtilization() {
             {/* Summary KPIs */}
             <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
               {[
-                { label: 'Table-Open Hours', value: `${asNumber(summary.total_table_hours)}h`, icon: Clock, color: '#1981EC' },
-                { label: 'Seat Hours', value: `${asNumber(summary.total_seat_hours)}h`, icon: Users, color: '#5AA9FF' },
-                { label: 'Seat Occupancy', value: `${asNumber(summary.avg_seat_occupancy_percent)}%`, icon: TrendingUp, color: '#5AA9FF' },
-                { label: 'Avg Uptime', value: `${asNumber(summary.avg_uptime_percent)}%`, icon: TrendingUp, color: '#22D3EE' },
-                { label: 'Active Tables', value: `${asNumber(summary.active_tables)}/${asNumber(summary.total_tables)}`, icon: LayoutGrid, color: '#38BDF8' },
-                { label: 'Revenue / Table-Hr', value: fmtMoney(summary.revenue_per_table_hour), icon: DollarSign, color: '#5AA9FF' },
+                { label: 'Table-Open Hours', value: `${asNumber(summary.total_table_hours)}h` },
+                { label: 'Seat Hours', value: `${asNumber(summary.total_seat_hours)}h` },
+                { label: 'Seat Occupancy', value: `${asNumber(summary.avg_seat_occupancy_percent)}%` },
+                { label: 'Avg Uptime', value: `${asNumber(summary.avg_uptime_percent)}%` },
+                { label: 'Active Tables', value: `${asNumber(summary.active_tables)}/${asNumber(summary.total_tables)}` },
+                { label: 'Revenue / Table-Hr', value: fmtMoney(summary.revenue_per_table_hour) },
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
@@ -338,7 +337,6 @@ export default function TableUtilization() {
                   label={c.label}
                   value={c.value}
                   labelFirst
-                  header={<c.icon className="w-4 h-4 shrink-0 mx-auto mb-1" style={{ color: c.color }} />}
                 />
               ))}
             </div>

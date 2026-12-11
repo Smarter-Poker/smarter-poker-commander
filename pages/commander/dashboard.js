@@ -228,7 +228,7 @@ export const CARDS = [
       { label: 'Tax / W-2G', href: '/commander/reports/tax-compliance', art: 'reports-tax-compliance' },
       { label: 'Activity Feed', href: '/commander/activity', art: 'activity' },
       { label: 'Churn Prediction', href: '/commander/churn-prediction', art: 'churn-prediction' },
-      { label: 'Configuration', href: '/commander/settings', art: 'settings' },
+      { label: 'Settings', href: '/commander/settings', art: 'settings' },
       { label: 'System Info', href: '/commander/system-info', art: 'system-info' },
       { label: 'Close Day', href: '/commander/close-day', art: 'close-day' },
       { label: 'Exports', href: '/commander/exports', art: 'exports' },

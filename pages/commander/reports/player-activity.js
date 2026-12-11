@@ -10,8 +10,8 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Users, Clock, TrendingUp, Star, Loader2, BarChart3, Repeat,
-  ChevronDown, Search, RefreshCw, Download, Printer, ExternalLink
+  Star, Loader2, BarChart3, Repeat, ChevronDown, Search, RefreshCw, Download, Printer,
+  ExternalLink,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -414,19 +414,18 @@ export default function PlayerActivityReport() {
               {/* KPI Cards */}
               <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
                 {[
-                  { label: 'Total Members', value: players.length, icon: Users, color: '#1981EC' },
-                  { label: 'Active (Period)', value: metrics.activeInPeriod, icon: TrendingUp, color: '#5AA9FF' },
-                  { label: 'Regulars (5+)', value: metrics.regulars, icon: Star, color: '#22D3EE' },
-                  { label: 'VIP Cohort', value: metrics.vips, icon: Star, color: '#38BDF8' },
-                  { label: 'New (30 Days)', value: metrics.newRecent, icon: Users, color: '#5AA9FF' },
-                  { label: 'Avg Session', value: `${metrics.avgSessionMinutes}m`, icon: Clock, color: '#86DAFF' },
+                  { label: 'Total Members', value: players.length },
+                  { label: 'Active (Period)', value: metrics.activeInPeriod },
+                  { label: 'Regulars (5+)', value: metrics.regulars },
+                  { label: 'VIP Cohort', value: metrics.vips },
+                  { label: 'New (30 Days)', value: metrics.newRecent },
+                  { label: 'Avg Session', value: `${metrics.avgSessionMinutes}m` },
                 ].map((kpi) => (
                   <CommanderMetricCard
                     key={kpi.label}
                     className="p-3.5 text-xl"
                     label={kpi.label}
                     value={kpi.value}
-                    header={<kpi.icon className="w-5 h-5 mx-auto mb-1" style={{ color: kpi.color }} />}
                   />
                 ))}
               </div>

@@ -1143,6 +1143,10 @@ export default function MarketplacePage() {
           </button>
         </PageBar>
 
+        <p className="mx-4 mt-4 rounded-xl border border-[#445E77] bg-[#0A1829] px-4 py-3 text-sm text-[#BDD0E2]">
+          Find Extra Dealer Coverage Or Rent Poker Equipment. Use My Bookings &amp; Rentals To Track Requests For Your Room.
+        </p>
+
         {/* Tabs */}
         <div className="bg-[#0A1829] border-b border-[#2A4560]">
           <div role="group" aria-label="Marketplace Views" className="max-w-5xl mx-auto grid grid-cols-2 gap-1 px-4 sm:flex">

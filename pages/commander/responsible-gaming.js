@@ -9,10 +9,8 @@ import { useRouter } from 'next/router';
 import Link from 'next/link';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Shield, Search, Loader2, RefreshCw, AlertTriangle,
-  CheckCircle2, Clock, Ban, UserX, Users, X, Plus,
-  CalendarClock, Sliders, ExternalLink, RotateCcw, ShieldAlert,
-  Radio, Send
+  Shield, Search, Loader2, RefreshCw, AlertTriangle, CheckCircle2, Clock, Ban, UserX, X, Plus,
+  CalendarClock, Sliders, ExternalLink, RotateCcw, ShieldAlert, Radio, Send,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
@@ -766,28 +764,24 @@ export default function ResponsibleGaming() {
               {/* KPI Summary Strip */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <Users className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-white">
                     {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#86DAFF]" /> : summary.total_members}
                   </p>
                   <p className="text-xs text-[#BDD0E2]">Total Members</p>
                 </div>
                 <div className="bg-[#0A1829] border border-[#EF4444]/40 rounded-2xl p-4 text-center">
-                  <Ban className="w-5 h-5 text-[#EF4444] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-[#EF4444]">
                     {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#EF4444]" /> : summary.active_exclusions}
                   </p>
                   <p className="text-xs text-[#BDD0E2]">Active Exclusions</p>
                 </div>
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <UserX className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-[#22D3EE]">
                     {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#22D3EE]" /> : summary.active_venue_bans}
                   </p>
                   <p className="text-xs text-[#BDD0E2]">Venue Bans</p>
                 </div>
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <Clock className="w-5 h-5 text-[#9FB3C8] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-[#F2F7FF]">
                     {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#9FB3C8]" /> : (summary.expired_count + summary.lifted_count)}
                   </p>

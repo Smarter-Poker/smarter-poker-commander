@@ -47,7 +47,8 @@ export default function DownloadsPage() {
   const [status, setStatus] = useState('loading');
   const [release, setRelease] = useState(null);
   const [desktopRuntime, setDesktopRuntime] = useState(null);
-  const [copiedId, setCopiedId] = useState('');
+  const [copyFeedback, setCopyFeedback] = useState(null);
+  const copiedId = copyFeedback?.copied ? copyFeedback.id : '';
 
   useEffect(() => {
     const ua = navigator.userAgent || '';
@@ -85,10 +86,19 @@ export default function DownloadsPage() {
     return () => controller.abort();
   }, [load]);
 
-  function copyText(id, text) {
-    navigator.clipboard.writeText(text).catch(() => {});
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(''), 2000);
+  useEffect(() => {
+    if (!copyFeedback) return;
+    const timer = setTimeout(() => setCopyFeedback(null), 4000);
+    return () => clearTimeout(timer);
+  }, [copyFeedback]);
+
+  async function copyText(id, text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyFeedback({ id, copied: true });
+    } catch {
+      setCopyFeedback({ id, copied: false });
+    }
   }
 
   const files = (release && release.platforms && release.platforms[platform]) || [];
@@ -113,32 +123,28 @@ export default function DownloadsPage() {
           noindex={true}
         />
 
-        <div className="container mx-auto px-4 py-12">
-          {/* Header */}
-          <div className="text-center mb-10">
-            <div className="flex justify-center mb-4">
-              <Image
-                src="/images/club-commander-logo.jpg"
-                alt="Club Commander"
-                width={1584}
-                height={656}
-                className="w-full max-w-md rounded-lg"
-              />
+        <div className="container mx-auto px-4 py-5">
+          <div className="mx-auto mb-5 flex max-w-2xl items-center gap-4">
+            <Image src="/images/commander/desktop-mark.svg" alt="" width={80} height={80} className="h-16 w-16 shrink-0 sm:h-20 sm:w-20" unoptimized />
+            <div className="min-w-0">
+              <h1 className="text-xl font-bold text-[#F2F7FF] sm:text-3xl">Club Commander Desktop</h1>
+              <p className="text-sm text-[#BDD0E2]">Choose Your Operating System To Get The Installer.</p>
+              {desktopRuntime && (
+                <div className="inline-flex items-center gap-2 mt-3 px-3.5 py-1.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold">
+                  <Check className="w-4 h-4" />
+                  Running Club Commander Desktop ({desktopRuntime})
+                </div>
+              )}
+              {status === 'ready' && release && (
+                <p className="text-[#5AA9FF] text-sm mt-2 flex flex-wrap items-center gap-1" data-desktop-release-version>
+                  <Check className="w-4 h-4" /> Version {release.version}
+                  {releasedOn(release.publishedAt) ? ` - Released ${releasedOn(release.publishedAt)}` : ''}
+                </p>
+              )}
             </div>
-            <h1 className="text-3xl sm:text-4xl font-bold text-[#F2F7FF] mb-3">Club Commander Desktop</h1>
-            <p className="text-[#BDD0E2] text-lg">The Fastest Way To Manage Your Poker Room</p>
-            {desktopRuntime && (
-              <div className="inline-flex items-center gap-2 mt-3 px-3.5 py-1.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold">
-                <Check className="w-4 h-4" />
-                Running Club Commander Desktop ({desktopRuntime})
-              </div>
-            )}
-            {status === 'ready' && release && (
-              <p className="text-[#5AA9FF] text-sm mt-2 flex items-center justify-center gap-1" data-desktop-release-version>
-                <Check className="w-4 h-4" /> Version {release.version}
-                {releasedOn(release.publishedAt) ? ` - Released ${releasedOn(release.publishedAt)}` : ''}
-              </p>
-            )}
+          </div>
+          <div role="status" className="mx-auto max-w-2xl">
+            {copyFeedback && !copyFeedback.copied && <p className="mb-3 text-sm text-[#FCA5A5]">Could Not Copy. Select And Copy The Text Or Link Manually.</p>}
           </div>
 
           {/* Main Download Card */}
@@ -178,13 +184,14 @@ export default function DownloadsPage() {
             {status === 'ready' && release && (
               <div data-desktop-downloads-state="ready">
                 {/* Platform Tabs */}
-                <div className="flex justify-center gap-2 mb-8">
+                <div className="grid grid-cols-3 gap-2 mb-5">
                   {PLATFORMS.map((key) => (
                     <button
                       key={key}
                       type="button"
                       onClick={() => setPlatform(key)}
-                      className={`px-5 py-2.5 rounded-lg font-medium transition-colors ${
+                      aria-pressed={platform === key}
+                      className={`min-h-[44px] px-2 py-2.5 rounded-lg font-medium transition-colors ${
                         platform === key
                           ? 'bg-[#0C55C0] text-white'
                           : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
@@ -203,7 +210,7 @@ export default function DownloadsPage() {
                         href={primary.url}
                         rel="noopener noreferrer"
                         data-desktop-download={primary.kind}
-                        className="w-full max-w-md mx-auto bg-[#0C55C0] hover:bg-[#0A4AA8] text-white font-bold py-4 px-8 rounded-xl text-lg transition-colors flex items-center justify-center gap-2"
+                        className="w-full max-w-md mx-auto bg-[#0C55C0] hover:bg-[#0A4AA8] text-white font-bold py-3 px-3 rounded-xl text-sm sm:text-base transition-colors flex items-center justify-center gap-2"
                       >
                         <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -264,8 +271,8 @@ export default function DownloadsPage() {
                 )}
 
                 {/* Requirements */}
-                <div className="border-t border-[#445E77] pt-6">
-                  <h3 className="text-[#F2F7FF] font-medium mb-3">System Requirements</h3>
+                <details className="border-t border-[#445E77] pt-4">
+                  <summary className="cursor-pointer text-[#F2F7FF] font-medium mb-3">System Requirements</summary>
                   <ul className="text-[#BDD0E2] text-sm space-y-1">
                     {requirementsFor(platform, release).map((req) => (
                       <li key={req} className="flex items-center gap-2">
@@ -273,7 +280,7 @@ export default function DownloadsPage() {
                       </li>
                     ))}
                   </ul>
-                </div>
+                </details>
 
                 {/* macOS Quarantine Note with Copyable Terminal Block */}
                 {platform === 'mac' && (

@@ -226,8 +226,17 @@ export default function CloseDay() {
         readJson(closeSummaryRes),
       ]);
 
-      if (apiFailed(closeSummaryRes, closeJson) && apiFailed(tablesRes, tablesJson)) {
-        setLoadError(apiError(closeSummaryRes, closeJson, 'Close Day Status'));
+      if (signal?.aborted) return;
+      const requiredSources = [
+        [tablesRes, tablesJson, 'Tables'],
+        [waitlistRes, waitlistJson, 'Waitlist'],
+        [sessionsRes, sessionsJson, 'Active Sessions'],
+        [reportRes, reportJson, 'Daily Report'],
+        [closeSummaryRes, closeJson, 'Close Day Status'],
+      ];
+      const unavailable = requiredSources.find(([res, json]) => !res || apiFailed(res, json));
+      if (unavailable) {
+        setLoadError(apiError(...unavailable));
         return;
       }
       setLoadError('');
@@ -256,7 +265,7 @@ export default function CloseDay() {
       const closePayload = apiData(closeJson);
       const closes = asArray(closePayload.closes);
       setCloseHistory(closes);
-      if (closes[0]) setLastClose(closes[0]);
+      setLastClose(closes[0] || null);
       if (closePayload.today_key) setTodayKey(String(closePayload.today_key));
 
       const liveSummary = asObject(closePayload.summary);
@@ -617,6 +626,7 @@ export default function CloseDay() {
   };
 
   const submitClose = useCallback(async () => {
+    if (loadError || loading) return;
     if (pin.length !== 4 || verifying) return;
     setVerifying(true);
     setPinError('');
@@ -736,7 +746,7 @@ export default function CloseDay() {
       setVerifying(false);
     }
   }, [
-    pin, verifying, venueId, todayClose, dayStats, cageStats, expectedDrawer,
+    loadError, loading, pin, verifying, venueId, todayClose, dayStats, cageStats, expectedDrawer,
     hasActualCash, parsedActualCash, cashVariance, notes, openTables.length,
     activeSessions.length, waitlistCount, activeTournaments.length,
     clockedInStaff.length, openFloorCalls.length, pendingHandoffs.length,
@@ -1021,7 +1031,7 @@ export default function CloseDay() {
           )}
 
           {/* Daily Lock Banner (CD-P1-4) */}
-          {isDayLocked && step !== 4 && (
+          {!loadError && isDayLocked && step !== 4 && (
             <div className="bg-[#0A1829] border-2 border-[#5AA9FF]/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-lg bg-[#5AA9FF]/15 flex items-center justify-center flex-shrink-0">
@@ -1069,7 +1079,7 @@ export default function CloseDay() {
           )}
 
           {/* STEP 1: Expanded Room Readiness Checklist */}
-          {step === 1 && (
+          {!loadError && step === 1 && (
             <div className="space-y-4" data-tour="cd-checklist">
               <div className="flex items-center justify-between">
                 <h2 className="text-xl font-bold text-white">Room Readiness Check</h2>
@@ -1179,7 +1189,7 @@ export default function CloseDay() {
           )}
 
           {/* STEP 2: Full Z-Report & Cage Variance Reconciliation (CD-P1-1) */}
-          {step === 2 && (
+          {!loadError && step === 2 && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <button
@@ -1549,7 +1559,7 @@ export default function CloseDay() {
           )}
 
           {/* STEP 3: Manager / Owner PIN Sign-off (CD-P0-5, CD-P0-6) */}
-          {step === 3 && (
+          {!loadError && step === 3 && (
             <div className="space-y-4">
               <button
                 onClick={() => setStep(2)}
@@ -1780,7 +1790,7 @@ export default function CloseDay() {
       </div>
 
       {/* Owner PIN Unlock / Reopen Modal */}
-      {showReopenModal && (
+      {!loadError && showReopenModal && (
         <div
           className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
           onClick={() => setShowReopenModal(false)}

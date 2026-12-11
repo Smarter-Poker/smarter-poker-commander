@@ -9,8 +9,7 @@ import CommanderMetricCard from '../../../src/components/commander/shared/Comman
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Trophy, ChevronDown, Loader2, RefreshCw, Download, Printer,
-  Search, Users, DollarSign, AlertTriangle
+  Trophy, ChevronDown, Loader2, RefreshCw, Download, Printer, Search,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -386,18 +385,17 @@ export default function TournamentResultsReport() {
             {/* Summary KPI Strip */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[
-                { label: 'Completed Events', value: kpis.events, icon: Trophy, color: '#22D3EE' },
-                { label: 'Total Entries', value: kpis.totalEntries.toLocaleString(), icon: Users, color: '#1981EC' },
-                { label: 'Total Prize Pools', value: fmtMoney(kpis.totalPrizePools), icon: DollarSign, color: '#5AA9FF' },
-                { label: 'Est. House Fees', value: fmtMoney(kpis.totalHouseFees), icon: DollarSign, color: '#38BDF8' },
-                { label: 'Total Overlays', value: fmtMoney(kpis.totalOverlay), icon: AlertTriangle, color: kpis.totalOverlay > 0 ? '#EF4444' : '#BDD0E2' },
+                { label: 'Completed Events', value: kpis.events },
+                { label: 'Total Entries', value: kpis.totalEntries.toLocaleString() },
+                { label: 'Total Prize Pools', value: fmtMoney(kpis.totalPrizePools) },
+                { label: 'Est. House Fees', value: fmtMoney(kpis.totalHouseFees) },
+                { label: 'Total Overlays', value: fmtMoney(kpis.totalOverlay) },
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
                   className="p-3.5 text-xl"
                   label={c.label}
                   value={c.value}
-                  header={<c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />}
                 />
               ))}
             </div>

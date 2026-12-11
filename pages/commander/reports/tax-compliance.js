@@ -14,8 +14,8 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  FileText, DollarSign, AlertTriangle, CheckCircle2, Loader2, Printer,
-  ChevronDown, ChevronUp, Download, Plus, RefreshCw, Search, ShieldCheck, Save, X
+  FileText, AlertTriangle, CheckCircle2, Loader2, Printer, ChevronDown, ChevronUp, Download,
+  Plus, RefreshCw, Search, ShieldCheck, Save, X,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -358,7 +358,7 @@ export default function TaxCompliance() {
       sections: [
         {
           title: `Form 1096 / Annual W-2G Filing Summary - Tax Year ${year}`,
-          headers: ['Payer Name', 'Payer EIN', 'Payer Address', 'Total Events', 'Filed', 'Pending', 'Total Gross', 'Total Net Reportable', 'Total Federal Withheld'],
+          headers: ['Payer Name', 'Payer EIN', 'Payer Address', 'Total Events', 'Generated', 'Pending', 'Total Gross', 'Total Net Reportable', 'Total Federal Withheld'],
           rows: [[
             payerName || staff?.venue_name || '',
             payerEin || '',
@@ -382,14 +382,14 @@ export default function TaxCompliance() {
             formatMoney(e.buy_in),
             formatMoney(e.net_amount),
             formatMoney(e.withholding_amount),
-            e.w2g_generated ? 'Filed' : 'Pending',
+            e.w2g_generated ? 'Generated' : 'Pending',
             e.player_acknowledged ? 'Yes' : 'No',
             e.notes || '',
           ]),
         },
         {
           title: 'YTD Per-Player Summary',
-          headers: ['Winner Name', 'Events', 'Total Gross', 'Total Buy-In', 'Total Net Reportable', 'Total Withheld', 'Filed', 'Pending'],
+          headers: ['Winner Name', 'Events', 'Total Gross', 'Total Buy-In', 'Total Net Reportable', 'Total Withheld', 'Generated', 'Pending'],
           rows: filteredYtd.map((p) => [
             p.player_name,
             p.events_count,
@@ -584,7 +584,7 @@ export default function TaxCompliance() {
             formatMoney(e.buy_in),
             formatMoney(e.net_amount),
             formatMoney(e.withholding_amount),
-            e.w2g_generated ? 'Filed' : 'Pending',
+            e.w2g_generated ? 'Generated' : 'Pending',
             e.player_acknowledged ? 'Yes' : 'No',
           ]),
         },
@@ -602,7 +602,7 @@ export default function TaxCompliance() {
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
         <PageBar
           title="Tax Compliance / W-2G"
-          summary="Manage IRS Form W-2G Events Exceeding $5,000 Net Winnings And Manual Jackpots. Configure Your Payer EIN And Address, Generate Or Reprint Forms, Record Player Acknowledgment, And Export Annual 1096 CSV Reports."
+          summary="Manage Form W-2G Events And Manual Jackpots. Configure Your Payer EIN And Address, Generate Or Reprint Forms, Record Player Acknowledgment, And Export Annual 1096 CSV Reports."
           status={year ? `Tax Year ${year}` : ''}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
@@ -738,11 +738,11 @@ export default function TaxCompliance() {
           {summary && (
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[
-                { label: 'Total Events', val: asNumber(summary.total_events), color: '#1981EC', icon: FileText },
-                { label: 'W-2G Pending', val: asNumber(summary.w2g_pending_count), color: '#22D3EE', icon: AlertTriangle },
-                { label: 'W-2G Filed', val: asNumber(summary.w2g_generated_count), color: '#5AA9FF', icon: CheckCircle2 },
-                { label: 'Net Reportable', val: formatMoney(summary.total_net), color: '#38BDF8', icon: DollarSign },
-                { label: 'Backup Withheld', val: formatMoney(summary.total_withholding), color: '#EF4444', icon: DollarSign },
+                { label: 'Total Events', val: asNumber(summary.total_events) },
+                { label: 'W-2G Pending', val: asNumber(summary.w2g_pending_count) },
+                { label: 'W-2G Generated', val: asNumber(summary.w2g_generated_count) },
+                { label: 'Net Reportable', val: formatMoney(summary.total_net) },
+                { label: 'Backup Withheld', val: formatMoney(summary.total_withholding) },
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
@@ -750,7 +750,6 @@ export default function TaxCompliance() {
                   label={c.label}
                   value={c.val}
                   labelFirst
-                  header={<c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />}
                 />
               ))}
             </div>
@@ -876,8 +875,8 @@ export default function TaxCompliance() {
 
           {/* IRS Notice (Dark #SmarterDesign High Contrast) */}
           <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-xl p-3.5 text-xs text-[#BDD0E2] leading-relaxed">
-            <strong className="text-[#86DAFF]">IRS W-2G Requirement:</strong> Form W-2G Must Be Issued For Poker Tournament Winnings Exceeding $5,000 (Net Of Buy-In).
-            24% Federal Backup Withholding Applies Only When The Winner Refuses Or Fails To Furnish A Valid TIN. File Copy A With The IRS And Provide Copy B To The Winner.
+            <strong className="text-[#86DAFF]">Review Before Filing.</strong> Commander Prepares Worksheets And Forms. Confirm The Applicable Tax-Year Reporting Threshold, Withholding, And Filing Requirements With Your Tax Adviser And The{' '}
+            <a href="https://www.irs.gov/instructions/iw2g" target="_blank" rel="noopener noreferrer" className="text-[#86DAFF] underline">IRS Form W-2G Instructions</a>.
           </div>
 
           {loading ? (
@@ -896,7 +895,7 @@ export default function TaxCompliance() {
                       <th className="p-3 text-right">Buy-In</th>
                       <th className="p-3 text-right">Net Reportable</th>
                       <th className="p-3 text-right">Withheld</th>
-                      <th className="p-3 text-right">Filed / Pending</th>
+                      <th className="p-3 text-right">Generated / Pending</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#445E77]/60">
@@ -960,7 +959,7 @@ export default function TaxCompliance() {
                       <div className="text-right shrink-0">
                         <div className="font-bold text-base text-[#5AA9FF]">{formatMoney(evt.net_amount ?? evt.gross_amount)}</div>
                         <div className={`text-xs font-semibold ${evt.w2g_generated ? 'text-[#5AA9FF]' : 'text-[#22D3EE]'}`}>
-                          {evt.w2g_generated ? 'W-2G Filed' : 'W-2G Pending'}
+                          {evt.w2g_generated ? 'W-2G Generated' : 'W-2G Pending'}
                         </div>
                       </div>
                       {isExpanded ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
