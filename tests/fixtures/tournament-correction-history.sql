@@ -36,6 +36,10 @@ BEGIN
   UPDATE commander_tournament_entries SET status='eliminated';
   UPDATE commander_tournament_entries SET status='active';
   ASSERT (SELECT NOT metadata ? 'last_move_id' AND metadata #>> '{last_ticket_correction,id}'=ticket::text FROM commander_tournament_entries);
+  UPDATE commander_tournament_entries SET metadata=metadata || jsonb_build_object('ticket_name','Joey','last_ticket_correction',jsonb_build_object('from','Jo','to','Joey','by',staff,'at',now()));
+  ASSERT (SELECT metadata #>> '{last_ticket_correction,to}'='Joey' AND metadata #>> '{last_ticket_correction,id}' IS NULL FROM commander_tournament_entries);
+  UPDATE commander_tournament_entries SET metadata=metadata || jsonb_build_object('ticket_name','Joseph');
+  ASSERT (SELECT NOT metadata ? 'last_ticket_correction' FROM commander_tournament_entries);
 END $$;
 RESET ROLE;
 

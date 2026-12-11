@@ -50,7 +50,20 @@ BEGIN
     changes := jsonb_build_object('ticket_name',jsonb_build_object('old',prior_name,'new',current_name));
     details := jsonb_build_object('correction_id',marker->>'id');
   ELSIF current_name IS DISTINCT FROM prior_name THEN
-    NEW.metadata := NEW.metadata - 'last_ticket_correction';
+    -- Older deployments record ticket edits on the row without a revision ID.
+    -- Keep that verified legacy receipt while those deployments overlap. It
+    -- never becomes eligible for a restore through the new audit history.
+    IF NOT coalesce(
+      current_user = 'service_role'
+      AND NEW.metadata #>> '{last_ticket_correction,id}' IS NULL
+      AND NEW.metadata #>> '{last_ticket_correction,from}' = prior_name
+      AND NEW.metadata #>> '{last_ticket_correction,to}' = current_name
+      AND NEW.metadata #>> '{last_ticket_correction,by}' IS NOT NULL
+      AND NEW.metadata #>> '{last_ticket_correction,at}' IS NOT NULL,
+      false
+    ) THEN
+      NEW.metadata := NEW.metadata - 'last_ticket_correction';
+    END IF;
   ELSIF NEW.metadata->'last_ticket_correction' IS DISTINCT FROM OLD.metadata->'last_ticket_correction' THEN
     NEW.metadata := NEW.metadata - 'last_ticket_correction';
     IF OLD.metadata ? 'last_ticket_correction' THEN
