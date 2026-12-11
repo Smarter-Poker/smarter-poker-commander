@@ -15,6 +15,7 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { Shield, Timer, Loader2, CheckCircle2, XCircle, RefreshCw, Users, DollarSign, Pause, UtensilsCrossed, Clock, ChevronRight } from 'lucide-react';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
@@ -364,19 +365,18 @@ export default function PlayerCheckIn() {
         )}
         {!limitedView && (
         <div className="grid grid-cols-2 gap-3 mb-3">
-          <div className={`rounded-2xl p-4 border text-center ${timeBalance > 0
-            ? 'bg-[#0C55C0]/10 border-[#1981EC]/30'
-            : 'bg-[#22D3EE]/10 border-[#22D3EE]/30'
-            }`}>
-            <Timer className="w-6 h-6 mx-auto mb-1.5" style={{ color: timeBalance > 0 ? '#86DAFF' : '#22D3EE' }} />
-            <p className="text-2xl font-bold text-white">{timeBalance} Min</p>
-            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'timeBalance', 'Time Balance')}</p>
-          </div>
-          <div className="rounded-2xl p-4 border bg-[#0A1829] border-[#445E77] text-center">
-            <DollarSign className="w-6 h-6 mx-auto mb-1.5 text-[#31A24C]" />
-            <p className="text-2xl font-bold text-white">${compBalance.toFixed(2)}</p>
-            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'compBalance', 'Comp Balance')}</p>
-          </div>
+          <CommanderMetricCard
+            className="text-2xl p-4"
+            header={<Timer className="w-6 h-6 mx-auto mb-1.5" style={{ color: timeBalance > 0 ? '#86DAFF' : '#22D3EE' }} />}
+            value={`${timeBalance} Min`}
+            label={translate(lang, 'timeBalance', 'Time Balance')}
+          />
+          <CommanderMetricCard
+            className="text-2xl p-4"
+            header={<DollarSign className="w-6 h-6 mx-auto mb-1.5 text-[#31A24C]" />}
+            value={`$${compBalance.toFixed(2)}`}
+            label={translate(lang, 'compBalance', 'Comp Balance')}
+          />
         </div>
         )}
         {!limitedView && timeBalance === 0 && !activeSession && (
@@ -461,18 +461,16 @@ export default function PlayerCheckIn() {
         {/* Quick Stats */}
         {!limitedView && (
         <div className="grid grid-cols-2 gap-3 mb-3">
-          <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-            <p className="text-lg font-bold text-white">{member?.total_visits || 0}</p>
-            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'totalVisits', 'Total Visits')}</p>
-          </div>
-          <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-            <p className="text-lg font-bold text-white">
-              {member?.last_visit
-                ? new Date(member.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-                : '--'}
-            </p>
-            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'lastVisit', 'Last Visit')}</p>
-          </div>
+          <CommanderMetricCard
+            className="text-lg p-3"
+            value={member?.total_visits || 0}
+            label={translate(lang, 'totalVisits', 'Total Visits')}
+          />
+          <CommanderMetricCard
+            className="text-lg p-3"
+            value={member?.last_visit ? new Date(member.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}
+            label={translate(lang, 'lastVisit', 'Last Visit')}
+          />
         </div>
         )}
 

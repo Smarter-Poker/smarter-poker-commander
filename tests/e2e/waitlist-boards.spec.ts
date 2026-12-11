@@ -858,3 +858,26 @@ test('standalone kiosk signup keeps its satin form scrollable at phone keyboard 
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'New Member' })).toBeVisible();
 });
+
+test('player check-in keeps each metric centered with equally sized labels and values', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await context.route('**/api/commander/checkin/self', route => route.fulfill({ json: {
+    success: true, data: {
+      member: { first_name: 'Alex', total_visits: 12, last_visit: '2026-12-01' },
+      membership_active: true, time_balance_minutes: 120, comp_balance: 60, venue: { id: venueId, name: 'Fixture Poker Room' }
+    }
+  } }));
+  await page.goto('/commander/check-in/fixture-card');
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    const cards = page.locator('.cmd-metric-card');
+    await expect(cards).toHaveCount(4);
+    for (const card of await cards.all()) {
+      const value = card.locator('.cmd-metric-value'), label = card.locator('.cmd-metric-label');
+      const valueSize = await value.evaluate(el => getComputedStyle(el).fontSize);
+      await expect(label).toHaveCSS('font-size', valueSize);
+      await expect(label).toHaveCSS('text-align', 'center');
+      await expect(card).toHaveCSS('justify-content', 'center');
+    }
+  }
+});
