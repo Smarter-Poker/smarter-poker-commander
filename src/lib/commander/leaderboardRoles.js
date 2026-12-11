@@ -10,13 +10,16 @@
  * disabled with the reason instead of failing after the click. Pure.
  */
 
-export const LEADERBOARD_ENTRY_ROLES = ['owner', 'manager'];
+import { rolesFor, reasonFor, canDo } from './promotionRoles';
 
-export const LEADERBOARD_ENTRY_ROLE_REASON = 'An Owner Or Manager Adds, Adjusts And Removes Entries, Finalizes And Deletes Boards';
+// Read from the one role table (promotionRoles.js, 2026-12-11).
+export const LEADERBOARD_ENTRY_ROLES = [...rolesFor('leaderboard.entries')];
+
+export const LEADERBOARD_ENTRY_ROLE_REASON = reasonFor('leaderboard.entries');
 
 /** True when the server accepts entry changes, finalize and delete from this role. */
 export function canChangeLeaderboardEntries(role) {
-  return LEADERBOARD_ENTRY_ROLES.includes(String(role || '').trim().toLowerCase());
+  return canDo(role, 'leaderboard.entries');
 }
 
 const leaderboardRoles = { LEADERBOARD_ENTRY_ROLES, LEADERBOARD_ENTRY_ROLE_REASON, canChangeLeaderboardEntries };

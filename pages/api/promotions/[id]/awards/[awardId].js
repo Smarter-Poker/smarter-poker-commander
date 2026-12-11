@@ -12,6 +12,7 @@ import { recomputePromotionTotals } from '../../../../../src/lib/commander/promo
 import { recordAwardCagePayout } from '../../../../../src/lib/commander/cageTags';
 import { noteWrite } from '../../../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { canDo } from '../../../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -74,12 +75,13 @@ async function updateAward(req, res, promotionId, awardId, staff) {
 
     if (denyCrossVenue(res, staff, award, 'Promotion Award')) return;
 
-    if (!['owner', 'manager'].includes(staff.role)) {
-      return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Update Awards' });
-    }
-
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const { action, notes } = body;
+
+    // approve / pay / void each have their own rule in promotionRoles.js.
+    if (!canDo(staff, ['approve', 'pay', 'void'].includes(action) ? `award.${action}` : 'award.pay')) {
+      return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Update Awards' });
+    }
 
     if (!action || !['approve', 'pay', 'void'].includes(action)) {
       return res.status(400).json({ success: false, error: 'Valid Action Required: Approve, Pay, Or Void' });

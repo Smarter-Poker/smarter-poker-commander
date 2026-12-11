@@ -11,6 +11,7 @@ import {
 import {
   effectiveVenueSettings, normalizeGameRateOverrides, timeRateFor, renderSmsTemplate,
 } from '../../src/lib/commander/venueSettings';
+import { rolesFor } from '../../src/lib/commander/promotionRoles';
 import { resolveFloorCallReason, cleanFloorCallCategories } from '../../src/lib/commander/floorCallCategories';
 import { planSeatCallNotifications, planTimeoutSms } from '../../src/lib/commander/seatCallNotify';
 import { displayPlayerName, displayRefreshMs } from '../../src/lib/commander/displayPrivacy';
@@ -47,8 +48,11 @@ describe('D-4 reads match the screens', () => {
     expect(read('pages/api/incidents/[id].js')).toMatch(/denyUnlessRole\(res, staff, INCIDENT_ROLES/);
     expect(read('pages/api/shift-handoff.js')).toMatch(/denyUnlessRole\(res, _g, SUPERVISOR_ROLES, 'Shift Handoff'\)/);
     expect(read('pages/api/time-billing/sessions/index.js')).toMatch(/denyUnlessRole\(res, staff, TIME_BILLING_VIEW_ROLES/);
-    expect(read('pages/api/high-hands/index.js')).toMatch(/denyUnlessRole\(res, _g, HIGH_HAND_VIEW_ROLES/);
-    expect(read('pages/api/high-hands/[id].js')).toMatch(/SUPERVISOR_ROLES, 'Changing A High Hand'/);
+    // Since 2026-12-11 the high-hand routes read the same lists from promotionRoles.js.
+    expect(read('pages/api/high-hands/index.js')).toMatch(/denyUnlessRole\(res, _g, rolesFor\('highhand\.view'\)/);
+    expect(read('pages/api/high-hands/[id].js')).toMatch(/rolesFor\('highhand\.edit'\), 'Changing A High Hand'/);
+    expect(rolesFor('highhand.view')).toEqual(HIGH_HAND_VIEW_ROLES);
+    expect(rolesFor('highhand.edit')).toEqual(SUPERVISOR_ROLES);
     expect(read('pages/api/ai/churn-prediction.js')).toMatch(/denyUnlessRole\(res, staff, MANAGER_ROLES, 'Churn Prediction'\)/);
   });
 });

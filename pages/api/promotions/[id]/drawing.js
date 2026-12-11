@@ -14,7 +14,6 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { denyUnlessRole, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { recomputePromotionTotals } from '../../../../src/lib/commander/promotionTotals';
 import { getExcludedPlayerIdsForVenue } from '../../../../src/lib/commander/selfExclusionGuard';
 import {
@@ -23,6 +22,8 @@ import {
 import { businessDayRange, businessDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { drawingRecordFor, trimDrawRecords, verifyDrawingRecord } from '../../../../src/lib/commander/drawingRecord';
+import { canDo } from '../../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -43,7 +44,14 @@ function view(promo, drawing) {
     promotion: { id: promo.id, name: promo.name, prize_value: promo.prize_value, prize_type: promo.prize_type, status: promo.status },
     entries,
     total_tickets: entries.reduce((s, e) => s + e.tickets, 0),
-    draws: drawing.draws,
+    // Each draw says whether its dispute record re-derives the same winner
+    // and matches its receipt; a draw made before records has none.
+    draws: drawing.draws.map((d) => {
+      if (!d?.record) return { ...d, record_check: { present: false } };
+      if (!Array.isArray(d.record.entrants)) return { ...d, record_check: { present: true, trimmed: true } };
+      const check = verifyDrawingRecord(d.record);
+      return { ...d, record_check: { present: true, ok: check.ok, receipt_ok: check.receiptOk, winner_matches: check.winnerKey === d?.winner?.key } };
+    }),
     hours_per_ticket: drawing.hours_per_ticket,
     exclude_previous_winners: drawing.exclude_previous_winners,
   };
@@ -77,7 +85,9 @@ export default async function handler(req, res) {
     if (req.method === 'POST' && !applyRateLimit(req, res, LIMITS.write)) return;
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    if (staff !== true && denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Drawings')) return;
+    if (!canDo(staff, 'drawing.view')) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Drawings Is Not Available For Your Role' } });
+    }
 
     const { id } = req.query;
     const { data: promo, error } = await loadPromo(id);
@@ -174,7 +184,7 @@ async function applyAction(promo, action, body, staff, res) {
   }
 
   if (action === 'set_rules') {
-    if (staff !== true && !MANAGER_ROLES.includes(String(staff.role || '').toLowerCase())) {
+    if (!canDo(staff, 'drawing.rules')) {
       return refuse(res, 403, 'Owner Or Manager Role Required To Change Drawing Rules');
     }
     if (body.hours_per_ticket !== undefined) {
@@ -232,7 +242,7 @@ async function applyAction(promo, action, body, staff, res) {
   }
 
   if (action === 'draw') {
-    if (staff !== true && !MANAGER_ROLES.includes(String(staff.role || '').toLowerCase())) {
+    if (!canDo(staff, 'drawing.draw')) {
       return refuse(res, 403, 'Owner Or Manager Role Required To Draw A Winner');
     }
     // Self-excluded members cannot win a promotion.
@@ -258,8 +268,15 @@ async function applyAction(promo, action, body, staff, res) {
       winner: { key: pick.entry.key, member_id: pick.entry.member_id || null, player_name: pick.entry.player_name },
       prize_value: Math.round(prize),
       award_id: null,
+      // Dispute record (2026-12-11): who was in the draw, with how many
+      // tickets, in the order the tickets were laid out, and how the pick was
+      // made, so anyone can re-derive the winner (drawingRecord.js).
+      record: drawingRecordFor(pool, seed, pick, {
+        excluded_self_excluded: excludedKeys.size,
+        excluded_previous_winners: drawing.exclude_previous_winners,
+      }),
     };
-    drawing.draws = [record, ...drawing.draws].slice(0, 200);
+    drawing.draws = trimDrawRecords([record, ...drawing.draws].slice(0, 200));
     return {
       drawing,
       lastDraw: record,
@@ -280,7 +297,7 @@ async function applyAction(promo, action, body, staff, res) {
             approved_by: approvedBy,
             approved_at: nowIso,
             notes: `Drawing ${drawId}`,
-            metadata: { draw_id: drawId, member_id: pick.entry.member_id || null, seed, ticket_index: pick.index, total_tickets: pick.total },
+            metadata: { draw_id: drawId, member_id: pick.entry.member_id || null, seed, ticket_index: pick.index, total_tickets: pick.total, method: record.record.method, receipt: record.record.receipt },
           })
           .select('id')
           .maybeSingle();
