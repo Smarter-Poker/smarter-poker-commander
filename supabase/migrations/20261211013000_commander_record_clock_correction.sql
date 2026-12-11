@@ -18,6 +18,7 @@ DECLARE
   v_previous_clock jsonb;
   v_saved jsonb;
   v_next_clock jsonb;
+  v_receipt uuid;
 BEGIN
   SELECT * INTO STRICT v_previous
   FROM public.commander_tournaments
@@ -35,7 +36,7 @@ BEGIN
   v_saved := public.commander_clock_write(p_tournament_id, p_clock_state, p_updates);
   v_next_clock := v_saved#>'{settings,clock_state}';
 
-  PERFORM public.log_audit_event(
+  v_receipt := public.log_audit_event(
     v_previous.venue_id, NULL::uuid, p_actor_id,
     CASE WHEN p_actor_id IS NULL THEN 'system' ELSE 'staff' END,
     'clock_' || p_action, 'tournament', 'commander_tournaments', p_tournament_id::text,
@@ -49,6 +50,7 @@ BEGIN
     jsonb_build_object('tournament_id', p_tournament_id, 'staff_name', p_actor_name, 'action', p_action)
   );
 
+  IF v_receipt IS NULL THEN RAISE EXCEPTION 'Missing clock correction receipt'; END IF;
   RETURN v_saved;
 END;
 $function$;

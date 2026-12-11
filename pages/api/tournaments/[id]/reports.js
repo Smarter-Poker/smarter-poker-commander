@@ -19,8 +19,9 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 
-import { TOURNAMENT_CORRECTION_ACTIONS } from '../../../../src/lib/commander/tournamentCorrectionAudit';
 import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
+
+const TOURNAMENT_CORRECTION_ACTIONS = ['ticket_correction', 'seat_correction', 'correct_chip_count'];
 
 let _supabase = null;
 function getSupabase() {

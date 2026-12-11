@@ -43,3 +43,11 @@ echo 'Passed concurrent free roll registration, attendance retries, venue isolat
 sed -n '/^CREATE OR REPLACE FUNCTION public.log_audit_event(/,$p' supabase/migrations/20261207_commander_audit_actor_is_never_a_lost_row.sql | "${psql[@]}"
 "${psql[@]}" -f tests/fixtures/tournament-correction-history.sql
 echo 'Passed transactional seat and ticket history, stale seat revision invalidation, rollback and role checks.'
+
+# A separate database keeps the earlier attendance and entry fixture independent.
+"${psql[@]}" -c 'CREATE DATABASE tournament_clock_test'
+clock_psql=("${psql[@]}" -d tournament_clock_test)
+# The audit function is loaded again because it is database-local.
+sed -n '/^CREATE OR REPLACE FUNCTION public.log_audit_event(/,$p' supabase/migrations/20261207_commander_audit_actor_is_never_a_lost_row.sql | "${clock_psql[@]}"
+"${clock_psql[@]}" -f tests/fixtures/tournament-clock-correction.sql
+echo 'Passed atomic clock history, stale snapshot prevention, rollback and role checks.'
