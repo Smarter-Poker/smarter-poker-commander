@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   inserts: [],
   updates: [],
   upserts: [],
+  uploads: [],
 }));
 
 vi.mock('../../src/lib/commander/auth', () => ({
@@ -51,6 +52,13 @@ vi.mock('../../src/lib/commander/venueTimeZone', () => ({
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
+    storage: {
+      from: (bucket) => ({
+        upload: async (path, body, opts) => { state.uploads.push({ bucket, path, body: Buffer.from(body).toString('utf8'), opts }); return { data: { path }, error: null }; },
+        download: async () => ({ data: null, error: { message: 'not in this suite' } }),
+        remove: async (paths) => ({ data: paths.map((name) => ({ name })), error: null }),
+      }),
+    },
     from(table) {
       let projection = '*';
       let limitVal = null;
@@ -60,7 +68,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
 
       const resolveRows = () => {
         if (mode === 'insert') {
-          const row = { id: 'job-new-1', ...writePayload };
+          const row = { id: '00000000-0000-4000-8000-0000000000a1', ...writePayload };
           return { data: row, error: null, count: 1 };
         }
         if (mode === 'upsert') {
@@ -85,6 +93,9 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
         gte(col, val) { filters.push(['gte', col, val]); return q; },
         lte(col, val) { filters.push(['lte', col, val]); return q; },
         lt(col, val) { filters.push(['lt', col, val]); return q; },
+        gt(col, val) { filters.push(['gt', col, val]); return q; },
+        not(col, op, val) { filters.push(['not', col, op, val]); return q; },
+        is(col, val) { filters.push(['is', col, val]); return q; },
         or(expr) { filters.push(['or', expr]); return q; },
         order(col, opts) { state.orders.push({ table, col, opts }); return q; },
         limit(n) { limitVal = n; return q; },
@@ -151,6 +162,7 @@ beforeEach(() => {
   state.inserts = [];
   state.updates = [];
   state.upserts = [];
+  state.uploads = [];
 });
 
 describe('Systemic Auth, PIN-Terminal Support, Cross-Venue Isolation & Cache-Control', () => {
@@ -403,7 +415,7 @@ describe('Hendon Mob & Streaming Exports P0/P1 Fixes', () => {
     expect(res.statusCode).toBe(400);
 
     state.tables.commander_export_jobs = [{
-      id: 'job-new-1',
+      id: '00000000-0000-4000-8000-0000000000a1',
       venue_id: 42,
       export_type: 'tax_w2g',
       format: 'csv',
@@ -419,12 +431,21 @@ describe('Hendon Mob & Streaming Exports P0/P1 Fixes', () => {
       body: { venue_id: 42, export_type: 'tax_w2g', date_from: '2026-01-01', date_to: '2026-12-31', format: 'csv' },
     }), res);
     expect(res.statusCode).toBe(201);
+    // Read in keyset pages on id, then sorted newest event first in memory.
     expect(state.orders).toContainEqual({
       table: 'commander_tax_events',
-      col: 'event_date',
-      opts: { ascending: false },
+      col: 'id',
+      opts: { ascending: true },
     });
+    expect(state.orders.some((o) => o.table === 'commander_tax_events' && o.col === 'created_at')).toBe(false);
     expect(res.body.export).not.toHaveProperty('file_url');
+    // The file went to private Storage, not to file_url.
+    expect(state.uploads).toHaveLength(1);
+    expect(state.uploads[0].bucket).toBe('commander-exports');
+    expect(state.uploads[0].path).toBe('42/00000000-0000-4000-8000-0000000000a1.csv');
+    const done = state.updates.find((u) => u.table === 'commander_export_jobs' && u.payload.status === 'completed');
+    expect(done.payload.file_url).toBeNull();
+    expect(done.payload.storage_path).toBe('42/00000000-0000-4000-8000-0000000000a1.csv');
   });
 
   it('P1-25: GET /api/exports/[id]/download streams decoded CSV attachment with proper headers', async () => {
