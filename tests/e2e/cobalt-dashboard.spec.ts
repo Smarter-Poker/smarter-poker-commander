@@ -397,15 +397,12 @@ for (const viewport of [
       const dialog = roomDialog(page, card.title);
       await expect(dialog).toBeVisible();
       await expect(dialog.locator('[data-cobalt-tool-title]')).toHaveText(card.features.map(([label]) => label));
-      const icons = dialog.locator('svg[data-cobalt-tool-illustration][aria-hidden="true"]');
+      const icons = dialog.locator('img[data-poker-tool-art][aria-hidden="true"]');
       await expect(icons).toHaveCount(card.features.length);
-      expect(new Set(await icons.evaluateAll(items => items.map(item => item.getAttribute('class')))).size).toBe(card.features.length);
-      const iconFits = await icons.evaluateAll(items => items.every(item => {
-        const glyph = item.getBoundingClientRect();
-        const frame = item.parentElement!.getBoundingClientRect();
-        return glyph.width >= 24 && glyph.width <= frame.width * 0.65;
-      }));
-      expect(iconFits).toBe(true);
+      await expect.poll(() => icons.evaluateAll(images => images.every(image =>
+        (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth === 160))).toBe(true);
+      expect(await icons.evaluateAll(items => items.map(item => item.getAttribute('data-poker-tool-art')))).toEqual(card.features.map(([, href]) => href));
+      expect(new Set(await icons.evaluateAll(items => items.map(item => item.getAttribute('src')))).size).toBe(card.features.length);
       const hero = dialog.locator('[data-cobalt-tools-hero]');
       await expect.poll(() => hero.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
       const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
@@ -1596,3 +1593,41 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await page.screenshot({ path: info.outputPath('staged-rental.png') });
   });
 }
+
+test('assignment cards show floor occupancy, preserve seat navigation and support keyboard allocation', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const tables = [
+    { id: 'cash', table_number: 4, table_name: 'Feature Table', max_seats: 9, active_players: 6, mode: 'cash', game_type: 'nlh', stakes: '$1/$3' },
+    { id: 'idle', table_number: 9, max_seats: 8, active_players: 0, mode: 'inactive' },
+  ];
+  const writes: string[] = [];
+  await page.route('**/api/commander/table-assignments', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().method());
+    return route.fulfill({ json: { success: true, data: { tables, tournaments: [] } } });
+  });
+  await page.goto('/commander/table-assignments');
+  const grid = page.locator('[data-tour="ta-grid"]');
+  await expect(grid).toContainText('6 / 9 Seated');
+  await expect(grid).toContainText('3 Open');
+  await expect(grid).toContainText('Off Floor');
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await expect.poll(() => grid.locator('img').evaluateAll(images =>
+      images.length === 2 && images.every(el => (el as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    expect(await grid.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await grid.getByRole('button', { name: 'Assign', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Assign Table 4' });
+    await expect(dialog.getByRole('button', { name: 'Cash Game', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.getByLabel('Stakes *')).toHaveValue('$1/$3');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  }
+  await page.getByRole('button', { name: 'Bulk Assign' }).click();
+  const idle = grid.getByRole('button', { name: 'Select Table 9' });
+  await idle.focus();
+  await idle.press('Space');
+  await expect(idle).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Done Bulk' }).click();
+  await grid.getByRole('button', { name: 'Manage Seats' }).click();
+  await expect(page).toHaveURL(/\/commander\/table\/cash$/);
+  expect(writes).toEqual([]);
+});

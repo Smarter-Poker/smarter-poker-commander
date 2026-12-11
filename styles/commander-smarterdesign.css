@@ -9,13 +9,13 @@
   --sd-line: #445e77;
 
   /* Light strikes the top lip; the lower face rolls into navy and a cast shadow. */
-  --sd-grain: repeating-linear-gradient(119deg, #acd3f006 0 1px, transparent 1px 3px);
-  --sd-navy: var(--sd-grain), radial-gradient(ellipse at 8% -18%, #395d82a8, transparent 64%), linear-gradient(162deg, #19334d, #0f2238 48%, #061423);
-  --sd-control: linear-gradient(177deg, #57799b 0%, #304f70 7%, #1c3550 27%, #0c1c30 57%, #071220 84%, #16324f 96%, #294b6d);
-  --sd-cobalt: linear-gradient(177deg, #59baff 0%, #1689ff 8%, #0062e7 31%, #003dae 54%, #042b81 81%, #0641ad 96%, #1979ff);
-  --sd-panel-depth: inset 0 1px 0 #94b9d9c9, inset 1px 0 1px #456782aa, inset -1px -2px 2px #020711, 0 2px 0 #010712, 0 5px 9px #000a;
-  --sd-key-depth: inset 0 1px 0 #d3e7fac9, inset 1px 0 1px #6583a39c, inset 0 -2px 1px #112b49, 0 2px 0 #020813, 0 4px 6px #000b;
-  --sd-field-depth: inset 0 3px 5px #000c, inset 1px 0 2px #020914, 0 1px 0 #5a83a6, 0 3px 4px #0009;
+  --sd-grain: url("./materials/satin-weave.webp");
+  --sd-navy: var(--sd-grain), radial-gradient(ellipse at 18% -20%, #456e99b0, transparent 62%), radial-gradient(ellipse at 100% 115%, #1b3f6550, transparent 58%), linear-gradient(150deg, #19314a 0%, #10253b 39%, #071626 74%, #040f1d);
+  --sd-control: linear-gradient(105deg, #6999c321, transparent 48%, #010a133b), linear-gradient(178deg, #6188ac 0%, #294866 7%, #192e46 29%, #0a192c 55%, #050e1b 80%, #10243b 95%, #284967);
+  --sd-cobalt: linear-gradient(115deg, #269bff24, transparent 40%, #00123c28), linear-gradient(178deg, #8bd5ff 0%, #168eff 7%, #0267f0 27%, #003cae 53%, #012063 82%, #073699 95%, #297bfa);
+  --sd-panel-depth: inset 0 1px 0 #b8d7f2bb, inset 1px 0 1px #5a7f9e99, inset -1px -1px 1px #020812, inset 0 -3px 5px #02091387, 0 2px 0 #010611, 0 5px 10px #0009;
+  --sd-key-depth: inset 0 1px 0 #cce5fee0, inset 1px 0 1px #7898b6aa, inset -1px -2px 2px #020914bb, 0 2px 0 #020711, 0 4px 7px #000b;
+  --sd-field-depth: inset 1px 3px 5px #01060de6, inset -1px -1px 2px #031124, 0 1px 0 #638bac, 0 2px 1px #020913, 0 3px 5px #0009;
   --sd-type: var(--font-rajdhani, 'Arial Narrow'), 'Arial Narrow', sans-serif;
 }
 
@@ -231,6 +231,7 @@ body.cmd-sd {
 .cmd-sd .cmd-btn-primary:hover { filter: brightness(1.08); }
 
 /* ── Secondary actions and chips: satin keys ─────────────────────────── */
+.cmd-sd .cmd-btn:not(.cmd-btn-primary):not([class*="bg-"]),
 .cmd-sd .cmd-btn-secondary,
 .cmd-sd :is(button, a[class*="rounded"], [role="button"], [role="tab"]):is(.bg-\[\#132A42\], .bg-\[\#1B3753\], .bg-\[\#132240\], .bg-\[\#0A1829\]):not(.cmd-page-help) {
   border: 1px solid #46627d;
@@ -260,6 +261,9 @@ body.cmd-sd {
   box-shadow: var(--sd-field-depth);
   color-scheme: dark;
 }
+.cmd-sd :is(input[type="search"], input[type="text"], textarea, input.cmd-input):not([style*="background-image"]) {
+  background-image: radial-gradient(ellipse at 94% 120%, #21476855, transparent 62%), linear-gradient(109deg, #0c2035, #051120 61%, #0b1b2d);
+}
 .cmd-sd :is(input, select, textarea, .cmd-input)::placeholder { color: #8fa6be; }
 .cmd-sd :is(input, select, textarea, .cmd-input):focus {
   outline: none;
@@ -283,7 +287,7 @@ body.cmd-sd {
   box-shadow: var(--sd-panel-depth), 0 16px 42px #02091380;
 }
 .cmd-sd [data-page-bar] {
-  background-image: var(--sd-navy);
+  background: #0c1e32 url("./materials/satin-toolbar.webp") center / 100% 100% no-repeat;
   box-shadow: var(--sd-panel-depth);
   border-radius: 9px;
 }
@@ -292,18 +296,18 @@ body.cmd-sd {
 .cmd-sd .wl-desk :is(.wl-toolbar, .wl-tools) button { box-shadow: var(--sd-key-depth); }
 .cmd-sd table thead { background-image: var(--sd-control); }
 .cmd-sd table tbody tr {
-  background-image: linear-gradient(100deg, #25476555, transparent 48%, #020b1690), url("./materials/satin-row.webp");
-  background-size: 100% 100%;
+  background-image: var(--sd-grain), linear-gradient(99deg, #31557542, transparent 50%, #020b178a), url("./materials/satin-row.webp");
+  background-size: auto, 100% 100%, 100% 100%;
 }
 .cmd-sd table tbody tr:hover { background-color: #203e58; }
 .cmd-sd table tbody td {
-  box-shadow: inset 0 1px 0 #7399b737, inset 0 -1px 0 #020b15bc;
+  box-shadow: inset 0 1px 0 #88b3d54d, inset 0 -1px 0 #020914d9;
 }
 .cmd-sd table tbody td:first-child { border-radius: 7px 0 0 7px; }
 .cmd-sd table tbody td:last-child { border-radius: 0 7px 7px 0; }
 .cmd-sd .cmd-satin-table {
   padding: 5px;
-  background: linear-gradient(155deg, #416484, #132c44 16%, #091726 64%, #1c3852);
+  background: linear-gradient(150deg, #416789, #112940 8%, #061323 53%, #18324f);
   border-color: #354e66;
   box-shadow: var(--sd-panel-depth);
 }
@@ -573,4 +577,29 @@ body.cmd-sd {
 .cmd-sd [data-page-image-header] ~ * > * > :is(.max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, [style*="max-width:600px"], [style*="max-width: 600px"], [style*="max-width:700px"], [style*="max-width: 700px"], [style*="max-width:800px"], [style*="max-width: 800px"]):is(.mx-auto, [style*="margin: 0px auto"], [style*="margin:0 auto"], [style*="margin: 0 auto"]):not(.fixed *):not([role="dialog"] *),
 .cmd-sd [data-page-image-header] ~ * > * > * > :is(.max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, [style*="max-width:600px"], [style*="max-width: 600px"], [style*="max-width:700px"], [style*="max-width: 700px"], [style*="max-width:800px"], [style*="max-width: 800px"]):is(.mx-auto, [style*="margin: 0px auto"], [style*="margin:0 auto"], [style*="margin: 0 auto"]):not(.fixed *):not([role="dialog"] *) {
   max-width: none !important;
+}
+
+/* Keep the status chooser above the scrolling table and reachable on short displays. */
+.cmd-sd .cmd-lead-status-choices {
+  position: fixed;
+  inset: auto;
+  top: var(--lead-top, auto);
+  bottom: var(--lead-bottom, auto);
+  left: var(--lead-left, 8px);
+  width: 12rem;
+  max-height: var(--lead-height, calc(100dvh - 1rem));
+  margin: 0;
+  padding-block: .25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 639px) {
+  .cmd-sd .cmd-lead-status-choices {
+    inset: auto .5rem max(.5rem, env(safe-area-inset-bottom)) .5rem;
+    width: auto;
+    max-height: calc(100dvh - 1.5rem);
+    padding: .5rem;
+  }
+  .cmd-sd .cmd-lead-status-choices:popover-open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cmd-sd .cmd-lead-status-choices button { min-height: 44px; }
 }

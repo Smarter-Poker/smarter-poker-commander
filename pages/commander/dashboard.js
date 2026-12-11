@@ -13,7 +13,8 @@ import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { ArrowRight, ChevronRight, CircleHelp, Lock, StopCircle, Activity, Award, BadgeCheck, BarChart3, Bell, BellRing, Building2, CalendarClock, CalendarDays, ClipboardList, Clock, DollarSign, Download, FileBarChart, FileText, Gauge, Gavel, Gift, HardDriveDownload, HeartHandshake, Hourglass, Info, Landmark, LayoutDashboard, LayoutGrid, LayoutTemplate, LineChart, ListOrdered, Map, Medal, Megaphone, Monitor, Moon, PieChart, PlusCircle, Receipt, Repeat, RotateCw, Rss, Settings, ShieldAlert, Shuffle, SlidersHorizontal, Spade, Sparkles, Star, Store, Tablet, Tag, Ticket, Timer, TrendingDown, Trophy, Tv, Upload, UserCheck, UserCog, UserSquare, Users, Video, Wrench } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleHelp, Lock, Info, ShieldAlert, Sparkles } from 'lucide-react';
+import PokerToolArtwork from '../../src/components/commander/dashboard/PokerToolArtwork';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { supabase } from '../../src/lib/supabase';
@@ -153,12 +154,12 @@ export const CARDS = [
     subtitle: 'Players, Memberships, Kiosk',
     seal: '/images/smarterdesign/headers/players-seal.webp',
     features: [
-      { label: 'Desk View', href: '/commander/waitlist/desk', Icon: ClipboardList },
-      { label: 'Player Maintenance', href: '/commander/members', Icon: UserCog },
-      { label: 'Player Kiosk', href: '/commander/kiosk', Icon: Tablet },
-      { label: 'Member Import', href: '/commander/member-import', Icon: Upload },
-      { label: 'Membership Plans', href: '/commander/membership-plans', Icon: BadgeCheck },
-      { label: 'Player Display', href: '/commander/displays/waitlist', Icon: Monitor },
+      { label: 'Desk View', href: '/commander/waitlist/desk', art: 'waitlist-desk' },
+      { label: 'Player Maintenance', href: '/commander/members', art: 'members' },
+      { label: 'Player Kiosk', href: '/commander/kiosk', art: 'kiosk' },
+      { label: 'Member Import', href: '/commander/member-import', art: 'member-import' },
+      { label: 'Membership Plans', href: '/commander/membership-plans', art: 'membership-plans' },
+      { label: 'Player Display', href: '/commander/displays/waitlist', art: 'displays-waitlist' },
     ] },
   {
     id: 'tournaments',
@@ -168,14 +169,14 @@ export const CARDS = [
     subtitle: 'Tournaments, Leagues & Free Rolls, Clock',
     seal: '/images/smarterdesign/headers/poker_mtt-seal.webp',
     features: [
-      { label: 'Tournament Manager', href: '/commander/tournaments', Icon: Trophy },
-      { label: 'Tournament Templates', href: '/commander/tournament-settings', Icon: LayoutTemplate },
-      { label: 'Tournament Clocks', href: '/commander/displays?filter=clock', Icon: Tv },
-      { label: 'Leagues', href: '/commander/leagues', Icon: Medal },
-      { label: 'Clock Setup', href: '/commander/clock-setup', Icon: Timer },
-      { label: 'Free Rolls', href: '/commander/leagues?tab=freerolls', Icon: Ticket },
-      { label: 'Tournament Calendar', href: '/commander/tournament-maintenance', Icon: CalendarDays },
-      { label: 'Tournament Director', href: '/commander/tournament-controls', Icon: Gavel },
+      { label: 'Tournament Manager', href: '/commander/tournaments', art: 'tournaments' },
+      { label: 'Tournament Templates', href: '/commander/tournament-settings', art: 'tournament-settings' },
+      { label: 'Tournament Clocks', href: '/commander/displays?filter=clock', art: 'displays-filter-clock' },
+      { label: 'Leagues', href: '/commander/leagues', art: 'leagues' },
+      { label: 'Clock Setup', href: '/commander/clock-setup', art: 'clock-setup' },
+      { label: 'Free Rolls', href: '/commander/leagues?tab=freerolls', art: 'leagues-tab-freerolls' },
+      { label: 'Tournament Calendar', href: '/commander/tournament-maintenance', art: 'tournament-maintenance' },
+      { label: 'Tournament Director', href: '/commander/tournament-controls', art: 'tournament-controls' },
     ] },
   {
     id: 'floor',
@@ -185,13 +186,13 @@ export const CARDS = [
     subtitle: 'Tables, Dealers, Floor Ops',
     seal: '/images/smarterdesign/headers/commander-tables-seal.webp',
     features: [
-      { label: 'Tables & Floor', href: '/commander/tables', Icon: LayoutGrid },
-      { label: 'Table Assignments', href: '/commander/table-assignments', Icon: Shuffle },
-      { label: 'Floor Map', href: '/commander/floor', Icon: Map },
-      { label: 'Open Cash Game', href: '/commander/open-game', Icon: PlusCircle },
-      { label: 'Floor Calls', href: '/commander/floor-calls', Icon: BellRing },
-      { label: 'Dealer Rotation', href: '/commander/dealer-rotation', Icon: RotateCw },
-      { label: 'Table Tablets', href: '/commander/table-tablets', Icon: Tablet },
+      { label: 'Tables & Floor', href: '/commander/tables', art: 'tables' },
+      { label: 'Table Assignments', href: '/commander/table-assignments', art: 'table-assignments' },
+      { label: 'Floor Map', href: '/commander/floor', art: 'floor' },
+      { label: 'Open Cash Game', href: '/commander/open-game', art: 'open-game' },
+      { label: 'Floor Calls', href: '/commander/floor-calls', art: 'floor-calls' },
+      { label: 'Dealer Rotation', href: '/commander/dealer-rotation', art: 'dealer-rotation' },
+      { label: 'Table Tablets', href: '/commander/table-tablets', art: 'table-tablets' },
     ] },
   {
     id: 'staff',
@@ -201,15 +202,15 @@ export const CARDS = [
     subtitle: 'Employees, Schedule, Config',
     seal: '/images/smarterdesign/headers/pnm-more-seal.webp',
     features: [
-      { label: 'Cashier', href: '/commander/cashier', Icon: Landmark },
-      { label: 'Employee Maintenance', href: '/commander/staff', Icon: Users },
-      { label: 'Clock-In / Out', href: '/commander/time-clock', Icon: Clock },
-      { label: 'Poker Room Functions', href: '/commander/poker-room', Icon: Building2 },
-      { label: 'Staff Schedule', href: '/commander/schedule', Icon: CalendarClock },
-      { label: 'Shift Handoff', href: '/commander/shift-handoff', Icon: Repeat },
-      { label: 'Time Billing', href: '/commander/time-billing', Icon: Hourglass },
-      { label: 'Incidents', href: '/commander/incidents', Icon: ShieldAlert },
-      { label: 'Daily Presets', href: '/commander/room-presets', Icon: SlidersHorizontal },
+      { label: 'Cashier', href: '/commander/cashier', art: 'cashier' },
+      { label: 'Employee Maintenance', href: '/commander/staff', art: 'staff' },
+      { label: 'Clock-In / Out', href: '/commander/time-clock', art: 'time-clock' },
+      { label: 'Poker Room Functions', href: '/commander/poker-room', art: 'poker-room' },
+      { label: 'Staff Schedule', href: '/commander/schedule', art: 'schedule' },
+      { label: 'Shift Handoff', href: '/commander/shift-handoff', art: 'shift-handoff' },
+      { label: 'Time Billing', href: '/commander/time-billing', art: 'time-billing' },
+      { label: 'Incidents', href: '/commander/incidents', art: 'incidents' },
+      { label: 'Daily Presets', href: '/commander/room-presets', art: 'room-presets' },
     ] },
   {
     id: 'displays',
@@ -219,18 +220,18 @@ export const CARDS = [
     subtitle: 'TV Screens, Streaming, Alerts',
     seal: '/images/smarterdesign/headers/training-scenario-demo-seal.webp',
     features: [
-      { label: 'TV Displays', href: '/commander/displays', Icon: Tv },
-      { label: 'Comps', href: '/commander/comps', Icon: Gift },
-      { label: 'Display: Announcements', href: '/commander/displays/announcements', Icon: Megaphone },
-      { label: 'Display: Promotions', href: '/commander/displays/promotions', Icon: Sparkles },
-      { label: 'Display: Leaderboard', href: '/commander/displays/leaderboard', Icon: ListOrdered },
-      { label: 'Leaderboard Builder', href: '/commander/leaderboard-builder', Icon: Wrench },
-      { label: 'Display: Combined', href: '/commander/displays/combined', Icon: LayoutDashboard },
-      { label: 'Streaming', href: '/commander/streaming', Icon: Video },
-      { label: 'Notifications', href: '/commander/notifications', Icon: Bell },
-      { label: 'Promotions', href: '/commander/promotions', Icon: Tag },
-      { label: 'Display: Dealers', href: '/commander/displays/dealers', Icon: UserSquare },
-      { label: 'High Hands', href: '/commander/high-hands', Icon: Spade },
+      { label: 'TV Displays', href: '/commander/displays', art: 'displays' },
+      { label: 'Comps', href: '/commander/comps', art: 'comps' },
+      { label: 'Display: Announcements', href: '/commander/displays/announcements', art: 'displays-announcements' },
+      { label: 'Display: Promotions', href: '/commander/displays/promotions', art: 'displays-promotions' },
+      { label: 'Display: Leaderboard', href: '/commander/displays/leaderboard', art: 'displays-leaderboard' },
+      { label: 'Leaderboard Builder', href: '/commander/leaderboard-builder', art: 'leaderboard-builder' },
+      { label: 'Display: Combined', href: '/commander/displays/combined', art: 'displays-combined' },
+      { label: 'Streaming', href: '/commander/streaming', art: 'streaming' },
+      { label: 'Notifications', href: '/commander/notifications', art: 'notifications' },
+      { label: 'Promotions', href: '/commander/promotions', art: 'promotions' },
+      { label: 'Display: Dealers', href: '/commander/displays/dealers', art: 'displays-dealers' },
+      { label: 'High Hands', href: '/commander/high-hands', art: 'high-hands' },
     ] },
   {
     id: 'reports',
@@ -240,27 +241,27 @@ export const CARDS = [
     subtitle: 'Analytics, Configuration, Data',
     seal: '/images/smarterdesign/headers/reports-seal.webp',
     features: [
-      { label: 'Reports Hub', href: '/commander/reports', Icon: FileBarChart },
-      { label: 'Tournament Results', href: '/commander/reports/tournament-results', Icon: Award },
-      { label: 'Daily Summary', href: '/commander/reports/daily-summary', Icon: FileText },
-      { label: 'Revenue Report', href: '/commander/reports/revenue', Icon: DollarSign },
-      { label: 'Staff Activity', href: '/commander/reports/staff-activity', Icon: UserCheck },
-      { label: 'Player Activity', href: '/commander/reports/player-activity', Icon: Activity },
-      { label: 'Analytics', href: '/commander/analytics', Icon: BarChart3 },
-      { label: 'Analytics Daily', href: '/commander/reports/analytics-daily', Icon: LineChart },
-      { label: 'Table Utilization', href: '/commander/reports/table-utilization', Icon: PieChart },
-      { label: 'Waitlist Metrics', href: '/commander/reports/waitlist-metrics', Icon: Gauge },
-      { label: 'Tax / W-2G', href: '/commander/reports/tax-compliance', Icon: Receipt },
-      { label: 'Activity Feed', href: '/commander/activity', Icon: Rss },
-      { label: 'Churn Prediction', href: '/commander/churn-prediction', Icon: TrendingDown },
-      { label: 'Configuration', href: '/commander/settings', Icon: Settings },
-      { label: 'System Info', href: '/commander/system-info', Icon: Info },
-      { label: 'Close Day', href: '/commander/close-day', Icon: Moon },
-      { label: 'Exports', href: '/commander/exports', Icon: Download },
-      { label: 'Downloads', href: '/commander/downloads', Icon: HardDriveDownload },
-      { label: 'Responsible Gaming', href: '/commander/responsible-gaming', Icon: HeartHandshake },
-      { label: 'Marketplace', href: '/commander/marketplace', Icon: Store },
-      { label: 'Reputation', href: '/commander/reputation', Icon: Star },
+      { label: 'Reports Hub', href: '/commander/reports', art: 'reports' },
+      { label: 'Tournament Results', href: '/commander/reports/tournament-results', art: 'reports-tournament-results' },
+      { label: 'Daily Summary', href: '/commander/reports/daily-summary', art: 'reports-daily-summary' },
+      { label: 'Revenue Report', href: '/commander/reports/revenue', art: 'reports-revenue' },
+      { label: 'Staff Activity', href: '/commander/reports/staff-activity', art: 'reports-staff-activity' },
+      { label: 'Player Activity', href: '/commander/reports/player-activity', art: 'reports-player-activity' },
+      { label: 'Analytics', href: '/commander/analytics', art: 'analytics' },
+      { label: 'Analytics Daily', href: '/commander/reports/analytics-daily', art: 'reports-analytics-daily' },
+      { label: 'Table Utilization', href: '/commander/reports/table-utilization', art: 'reports-table-utilization' },
+      { label: 'Waitlist Metrics', href: '/commander/reports/waitlist-metrics', art: 'reports-waitlist-metrics' },
+      { label: 'Tax / W-2G', href: '/commander/reports/tax-compliance', art: 'reports-tax-compliance' },
+      { label: 'Activity Feed', href: '/commander/activity', art: 'activity' },
+      { label: 'Churn Prediction', href: '/commander/churn-prediction', art: 'churn-prediction' },
+      { label: 'Configuration', href: '/commander/settings', art: 'settings' },
+      { label: 'System Info', href: '/commander/system-info', art: 'system-info' },
+      { label: 'Close Day', href: '/commander/close-day', art: 'close-day' },
+      { label: 'Exports', href: '/commander/exports', art: 'exports' },
+      { label: 'Downloads', href: '/commander/downloads', art: 'downloads' },
+      { label: 'Responsible Gaming', href: '/commander/responsible-gaming', art: 'responsible-gaming' },
+      { label: 'Marketplace', href: '/commander/marketplace', art: 'marketplace' },
+      { label: 'Reputation', href: '/commander/reputation', art: 'reputation' },
     ] },
 ];
 
@@ -504,12 +505,11 @@ export default function CommanderDashboard() {
   }, [activeCard, staffRole]);
   const featureIsLocked = feature => !canAccessRoute(currentTier, stripQuery(feature.href));
   const renderFeature = (feature, extraClass = '') => {
-    const { Icon } = feature;
     const locked = featureIsLocked(feature);
     const count = tileBadges[stripQuery(feature.href)] || 0;
     return (
       <button key={feature.href} type="button" className={`${styles.feature} ${extraClass}`} onClick={() => handleFeatureClick(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
-        <Icon size={18} aria-hidden="true" /><span className={styles.featureLabel}>{feature.label}</span>
+        <PokerToolArtwork feature={feature} className={styles.featureArtwork} /><span className={styles.featureLabel}>{feature.label}</span>
         {locked ? <Lock size={14} aria-hidden="true" /> : count > 0 ? <span className={styles.badge} aria-label={`${count} Active`}>{count > 99 ? '99+' : count}</span> : <ChevronRight size={16} aria-hidden="true" />}
       </button>
     );

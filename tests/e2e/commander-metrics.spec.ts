@@ -136,6 +136,9 @@ for (const width of [320, 390, 1440]) {
     await row.getByRole('button', { name: 'Demo Scheduled', exact: true }).click();
     const choices = page.getByRole('group', { name: 'Lead Status Choices' });
     await expect(choices.getByRole('button')).toHaveCount(10);
+    // Phone browsers can finish scrolling the table after the trigger receives its tap.
+    await row.evaluate(el => el.closest('table')?.parentElement?.dispatchEvent(new Event('scroll')));
+    await expect(choices.getByRole('button')).toHaveCount(10);
     await expect(choices.getByRole('button', { name: 'Lost', exact: true })).toBeInViewport();
     await photograph(page, info, 'lead-status-' + width);
     await page.keyboard.press('Escape');

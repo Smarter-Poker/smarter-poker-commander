@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { ChevronRight, Lock, X } from 'lucide-react';
+import PokerToolArtwork from './PokerToolArtwork';
 import FloorAttention from '../floor/FloorAttention';
 import styles from './DashboardToolsDialog.module.css';
 
@@ -55,12 +56,11 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
           </div>
           <div className={styles.tools}>
             {card.features.map(feature => {
-              const Icon = feature.Icon;
               const locked = isLocked(feature);
               const count = badges[feature.href.split('?')[0]] || 0;
               return (
                 <button key={feature.href} type="button" className={styles.tool} data-cobalt-tool-card="" data-feature-href={feature.href} onClick={() => onSelect(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
-                  <span className={styles.illustration}><Icon className={styles.toolArtwork} aria-hidden="true" focusable="false" strokeWidth={1.8} data-cobalt-tool-illustration={feature.href} /></span>
+                  <span className={styles.illustration}><PokerToolArtwork feature={feature} className={styles.toolArtwork} /></span>
                   <span className={styles.toolLabel} data-cobalt-tool-title="">{feature.label}</span>
                   <span className={styles.toolMeta}>
                     {locked ? <span className={styles.lock}><Lock size={12} aria-hidden="true" />Upgrade Required</span> : count > 0 ? <span className={styles.badge} aria-label={`${count} Active`}>{count > 99 ? '99+' : count}<span aria-hidden="true"> Active</span></span> : <span className={styles.openLabel}>Open Tool</span>}

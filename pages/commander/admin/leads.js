@@ -73,6 +73,7 @@ export default function LeadManagementPage() {
   const [savingNotes, setSavingNotes] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showStatusMenu, setShowStatusMenu] = useState(null);
+  const menuRef = useRef(null);
   const [venueId, setVenueId] = useState(null);
 
   const debouncedSearchTerm = useDebounce(searchTerm, 300);
@@ -95,16 +96,32 @@ export default function LeadManagementPage() {
     if (!showStatusMenu) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') setShowStatusMenu(null); };
     const onClick = () => setShowStatusMenu(null);
+    const menu = menuRef.current;
+    if (!menu) return undefined;
+    if (menu.showPopover && !menu.matches(':popover-open')) menu.showPopover();
+    function placeMenu() {
+      const anchor = showStatusMenu.anchor.getBoundingClientRect();
+      const top = Math.max(8, Math.min(window.innerHeight - 8, anchor.top));
+      const bottom = Math.max(8, Math.min(window.innerHeight - 8, anchor.bottom));
+      const below = window.innerHeight - bottom;
+      const above = top;
+      const opensAbove = above > below && below < menu.scrollHeight + 12;
+      menu.style.setProperty('--lead-left', Math.max(8, Math.min(anchor.left, window.innerWidth - 200)) + 'px');
+      menu.style.setProperty('--lead-top', opensAbove ? 'auto' : bottom + 4 + 'px');
+      menu.style.setProperty('--lead-bottom', opensAbove ? window.innerHeight - top + 4 + 'px' : 'auto');
+      menu.style.setProperty('--lead-height', Math.max(48, (opensAbove ? above : below) - 12) + 'px');
+    }
+    placeMenu();
     const onScroll = (event) => {
-      if (!event.target?.closest?.('[aria-label="Lead Status Choices"]')) setShowStatusMenu(null);
+      if (!menu.contains(event.target)) placeMenu();
     };
-    window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', onClick);
+    document.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', placeMenu);
     window.addEventListener('keydown', onKey);
     window.addEventListener('click', onClick);
     return () => {
-      window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', onClick);
+      document.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', placeMenu);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('click', onClick);
     };
@@ -479,16 +496,7 @@ export default function LeadManagementPage() {
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (menuOpen) { setShowStatusMenu(null); return; }
-                                  const anchor = e.currentTarget.getBoundingClientRect();
-                                  const below = window.innerHeight - anchor.bottom;
-                                  const above = anchor.top;
-                                  const opensAbove = above > below && below < 400;
-                                  setShowStatusMenu({
-                                    id: lead.id, source: lead.source,
-                                    left: Math.max(8, Math.min(anchor.left, window.innerWidth - 200)),
-                                    ...(opensAbove ? { bottom: window.innerHeight - anchor.top + 4 } : { top: anchor.bottom + 4 }),
-                                    maxHeight: Math.max(48, (opensAbove ? above : below) - 12),
-                                  });
+                                  setShowStatusMenu({ id: lead.id, source: lead.source, anchor: e.currentTarget });
                                 }}
                                 aria-expanded={menuOpen}
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-medium ${statusConfig.badge}`}
@@ -499,12 +507,9 @@ export default function LeadManagementPage() {
                               </button>
                               {menuOpen && (
                                 <div
-                                  popover="manual" ref={(node) => { if (node?.showPopover && !node.matches(':popover-open')) node.showPopover(); }}
+                                  popover="manual" ref={menuRef}
                                   role="group" aria-label="Lead Status Choices"
-                                  className="cmd-panel w-48 overflow-y-auto py-1 text-white"
-                                  style={{ position: 'fixed', inset: 'auto', margin: 0, left: showStatusMenu.left,
-                                    top: showStatusMenu.top ?? 'auto', bottom: showStatusMenu.bottom ?? 'auto',
-                                    maxHeight: showStatusMenu.maxHeight }}
+                                  className="cmd-panel cmd-lead-status-choices text-white"
                                 >
                                   {Object.entries(STATUS_CONFIG).map(([key, config]) => (
                                     <button

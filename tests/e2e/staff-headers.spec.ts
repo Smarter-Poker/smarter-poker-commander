@@ -313,7 +313,9 @@ test.describe('signed-in staff pages', () => {
           await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
           await page.getByRole('button', { name: 'Open Tournaments & Events Tools', exact: true }).click();
           const tools = page.getByRole('dialog', { name: 'Tournaments & Events', exact: true });
-          await expect(tools.locator('svg[data-cobalt-tool-illustration]')).toHaveCount(8);
+          const art = tools.locator('img[data-poker-tool-art]');
+          await expect(art).toHaveCount(8);
+          await expect.poll(() => art.evaluateAll(images => images.every(image => (image as HTMLImageElement).naturalWidth === 160))).toBe(true);
           await expect.poll(() => tools.locator('header img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
           await page.screenshot({ path: shotFile(path + '-tournament-tools-' + width) });
           await tools.getByRole('button', { name: 'Close Tools' }).click();

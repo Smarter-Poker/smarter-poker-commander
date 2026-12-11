@@ -8,13 +8,15 @@ import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander
  *   - Cash Game (dynamic Game Type + Stakes from /api/commander/game-types)
  *   - Tournament (linked to active tournament, with bulk table allocation)
  */
+import { CLUB_ARENA_FELT_SRC, clubArenaRoomStyle } from '../../src/components/commander/shared/ClubArenaTable';
+import styles from '../../styles/TableAssignments.module.css';
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Loader2, RefreshCw, Table2, Trophy, DollarSign,
-  Power, X, Check, AlertTriangle, Users, ExternalLink, Layers, CheckSquare, Square,
+  Power, X, Check, AlertTriangle, ExternalLink, Layers, CheckSquare, Square, Search,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -117,9 +119,9 @@ export default function TableAssignments() {
       ]);
 
       const assignJson = await assignRes.json().catch(() => ({}));
+      if (fetchOpts.signal?.aborted) return;
       if (!assignRes.ok || !assignJson.success) {
         setLoadError(apiError(assignRes, assignJson, 'Table Assignments'));
-        setErrorInfo(parseApiError(assignJson, `Failed To Load Tables (${assignRes.status})`));
       } else {
         setLoadError(null);
         const payload = apiData(assignJson);
@@ -141,10 +143,9 @@ export default function TableAssignments() {
       if (err?.name !== 'AbortError') {
         console.warn(err);
         setLoadError('Could Not Load Table Assignments');
-        setErrorInfo({ code: null, message: 'Failed To Load Table Data', tournamentId: null });
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
 
@@ -381,7 +382,7 @@ export default function TableAssignments() {
         description="Manage Table Mode Assignments For Cash And Tournament Play."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className={styles.page}>
         <PageBar
           title="Table Assignments"
           summary="Assign Tables To Cash Games Or Tournaments."
@@ -391,6 +392,7 @@ export default function TableAssignments() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              aria-pressed={bulkMode}
               onClick={() => { setBulkMode(v => !v); setBulkSelectedIds([]); }}
               className={`px-3 min-h-[44px] rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
                 bulkMode
@@ -515,40 +517,22 @@ export default function TableAssignments() {
           </div>
         )}
 
-        {/* Summary Bar */}
-        <div className="px-4 py-3 flex gap-2" data-tour="ta-summary">
-          <button
-            type="button"
-            className="flex-1 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl px-3 py-2 text-center"
-            onClick={() => setFilterMode(filterMode === 'cash' ? 'all' : 'cash')}
-          >
-            <p className="text-lg font-bold text-[#31A24C]">{activeCash}</p>
-            <p className="text-xs text-[#31A24C]/80">Cash</p>
-          </button>
-          <button
-            type="button"
-            className="flex-1 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl px-3 py-2 text-center"
-            onClick={() => setFilterMode(filterMode === 'tournament' ? 'all' : 'tournament')}
-          >
-            <p className="text-lg font-bold text-[#22D3EE]">{activeTournament}</p>
-            <p className="text-xs text-[#22D3EE]/80">Tournament</p>
-          </button>
-          <button
-            type="button"
-            className="flex-1 bg-[#132A42]/50 border border-[#445E77] rounded-xl px-3 py-2 text-center"
-            onClick={() => setFilterMode(filterMode === 'inactive' ? 'all' : 'inactive')}
-          >
-            <p className="text-lg font-bold text-[#BDD0E2]">{inactive}</p>
-            <p className="text-xs text-[#BDD0E2]/80">Inactive</p>
-          </button>
-          <button
-            type="button"
-            className="flex-1 bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl px-3 py-2 text-center"
-            onClick={() => setFilterMode('all')}
-          >
-            <p className="text-lg font-bold text-[#86DAFF]">{totalPlayers}</p>
-            <p className="text-xs text-[#86DAFF]/80">Players</p>
-          </button>
+        <div className={styles.summary} data-tour="ta-summary" aria-label="Table Summary">
+          {[
+            ['cash', 'Cash', activeCash], ['tournament', 'Tournament', activeTournament],
+            ['inactive', 'Inactive', inactive], ['all', 'Players', totalPlayers],
+          ].map(([mode, label, count]) => (
+            <button
+              key={mode}
+              type="button"
+              className={styles.metric}
+              data-mode={mode}
+              aria-pressed={mode === 'all' ? undefined : filterMode === mode}
+              onClick={() => setFilterMode(filterMode === mode ? 'all' : mode)}
+            >
+              <strong>{count}</strong><span>{label}</span>
+            </button>
+          ))}
         </div>
 
         {/* Filter Indicator */}
@@ -563,131 +547,71 @@ export default function TableAssignments() {
           </div>
         )}
 
-        {/* Table Grid */}
-        <div className="px-4 pb-3"><input aria-label="Find A Table" placeholder="Find Table By Number Or Name" type="search" value={tableQuery} onChange={event => setTableQuery(event.target.value)} className="w-full max-w-md rounded-lg border border-[#445E77] bg-[#091a2a] px-3 py-2 text-white" /></div>
-        {filteredTables.length === 0 && <p role="status" className="px-4 pb-4">No Matching Tables.</p>}
-        <div data-tour="ta-grid" className="px-4 pb-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+        <div className={styles.search}>
+          <Search size={19} aria-hidden="true" />
+          <input aria-label="Find A Table" placeholder="Find Table By Number Or Name" type="search" value={tableQuery}
+            onChange={event => setTableQuery(event.target.value)} />
+        </div>
+        {tables.length > 0 && filteredTables.length === 0 && <p role="status" className="px-4 pb-4">No Matching Tables.</p>}
+        <div data-tour="ta-grid" className={styles.grid}>
           {filteredTables.map(table => {
             const mode = table.mode || 'inactive';
             const mc = MODE_COLORS[mode] || MODE_COLORS.inactive;
             const Icon = mc.icon;
             const isClosing = closing === table.id;
             const isBulkChecked = bulkSelectedIds.includes(table.id);
-
+            const capacity = Number(table.max_seats) || 0;
+            const occupied = Number(table.active_players) || 0;
+            const game = mode === 'tournament'
+              ? tournaments.find(t => t.id === table.tournament_id)?.name || 'Tournament'
+              : mode === 'cash' ? [(table.game_type || 'NLH').toUpperCase(), table.stakes].filter(Boolean).join(' ') : 'Not Assigned';
             return (
-              <div
-                key={table.id}
-                onClick={bulkMode ? () => toggleBulkSelect(table.id) : undefined}
-                className={`rounded-2xl border-2 overflow-hidden transition-all hover:shadow-lg ${bulkMode ? 'cursor-pointer' : ''}`}
-                style={{
-                  borderColor: isBulkChecked ? '#22D3EE' : mc.border,
-                  background: '#0A1829',
-                  fontFamily: 'var(--font-inter), sans-serif',
-                }}
-              >
-                {/* Mode Badge Bar */}
-                <div
-                  className="px-3 py-1.5 flex items-center justify-between gap-1.5"
-                  style={{ background: mode === 'inactive' ? '#2A4560' : `${mc.bg}20` }}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <Icon className="w-3.5 h-3.5" style={{ color: mode === 'inactive' ? '#BDD0E2' : mc.bg }} />
-                    <span
-                      className="text-xs font-bold uppercase tracking-wider"
-                      style={{ color: mode === 'inactive' ? '#BDD0E2' : mc.bg }}
-                    >
-                      {mc.label}
-                    </span>
+              <div key={table.id} className={styles.card} data-mode={mode} data-selected={isBulkChecked || undefined}>
+                <div className={styles.stage} style={clubArenaRoomStyle()}>
+                  <div className={styles.stageTop}>
+                    <span className={styles.mode}><Icon size={14} aria-hidden="true" />{mc.label}</span>
+                    {bulkMode && (isBulkChecked ? <CheckSquare size={19} /> : <Square size={19} />)}
                   </div>
-                  {bulkMode && (
-                    isBulkChecked
-                      ? <CheckSquare className="w-4 h-4 text-[#22D3EE]" />
-                      : <Square className="w-4 h-4 text-[#93A9C0]" />
-                  )}
+                  <div className={styles.table}>
+                    <img src={CLUB_ARENA_FELT_SRC} alt="" width="999" height="580" decoding="async" />
+                    <div className={styles.number}><FloorTableNumber number={table.table_number} /></div>
+                  </div>
                 </div>
-
-                {/* Table Info */}
-                <div className="px-3 py-3">
-                  <div className="flex items-center justify-between mb-1">
-                    <FloorTableNumber number={table.table_number} />
-                    {table.table_name && table.table_name !== `Table ${table.table_number}` && (
-                      <span className="text-xs text-[#BDD0E2] truncate ml-1">{table.table_name}</span>
-                    )}
+                <div className={styles.contents}>
+                  <div className={styles.game}>
+                    <strong>{game}</strong>
+                    {table.table_name && table.table_name !== `Table ${table.table_number}` &&
+                      <span>{table.table_name}</span>}
                   </div>
-
-                  <div className="mb-3">
-                    {mode === 'cash' && (
-                      <>
-                        <p className="text-sm font-semibold text-[#31A24C]">
-                          {(table.game_type || 'NLH').toUpperCase()} {table.stakes || ''}
-                        </p>
-                        <p className="text-xs text-[#BDD0E2]">
-                          <Users className="w-3 h-3 inline mr-1" />
-                          {table.active_players || 0}/{table.max_seats} Seated
-                        </p>
-                      </>
-                    )}
-
-                    {mode === 'tournament' && (
-                      <>
-                        <p className="text-xs font-semibold text-[#22D3EE] truncate">
-                          {tournaments.find(t => t.id === table.tournament_id)?.name || 'Tournament'}
-                        </p>
-                        <p className="text-xs text-[#BDD0E2]">
-                          {table.active_players || 0}/{table.max_seats} Seated
-                        </p>
-                      </>
-                    )}
-
-                    {mode === 'inactive' && (
-                      <p className="text-xs text-[#93A9C0]">{table.max_seats} Seats - Not Assigned</p>
-                    )}
+                  <div className={styles.seats}>
+                    <span><strong>{occupied}</strong> / {capacity} Seated</span>
+                    <span>{mode === 'inactive' ? 'Off Floor' : `${Math.max(0, capacity - occupied)} Open`}</span>
                   </div>
-
-                  {/* Quick-Link to Seats or TD Console */}
-                  {!bulkMode && mode === 'cash' && (
-                    <button
-                      type="button"
-                      onClick={() => router.push(`/commander/table/${table.id}`)}
-                      className="w-full mb-2 py-2 rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#1B3753]"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" /> Manage Seats
-                    </button>
-                  )}
-                  {!bulkMode && mode === 'tournament' && table.tournament_id && (
-                    <button
-                      type="button"
-                      onClick={() => router.push(`/commander/td/${table.tournament_id}/tables`)}
-                      className="w-full mb-2 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-[#22D3EE] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#22D3EE]/20"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" /> Open TD Console
-                    </button>
-                  )}
-
-                  {/* Action Buttons */}
+                  <div className={styles.capacity} aria-hidden="true" style={{ '--segments': Math.max(1, capacity) }}>
+                    <span style={{ width: `${capacity ? Math.min(100, occupied / capacity * 100) : 0}%` }} />
+                  </div>
                   {!bulkMode && (
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openAssign(table)}
-                        className="flex-1 min-h-[40px] py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#0A4AA8]"
-                      >
-                        <Table2 className="w-3.5 h-3.5" /> Assign
-                      </button>
+                    <div className={styles.actions}>
+                      <button type="button" onClick={() => openAssign(table)} className="cmd-btn-primary">Assign</button>
+                      {mode === 'cash' && (
+                        <button type="button" onClick={() => router.push(`/commander/table/${table.id}`)}
+                          className="cmd-btn-secondary">Manage Seats</button>
+                      )}
+                      {mode === 'tournament' && table.tournament_id && (
+                        <button type="button" onClick={() => router.push(`/commander/td/${table.tournament_id}/tables`)}
+                          className="cmd-btn-secondary">Open TD Console</button>
+                      )}
                       {mode !== 'inactive' && (
-                        <button
-                          type="button"
-                          onClick={() => closeTable(table)}
-                          disabled={isClosing}
-                          className="min-h-[40px] py-2 px-3 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-xs font-semibold flex items-center gap-1 active:bg-[#EF4444]/20 disabled:opacity-50"
-                        >
-                          {isClosing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Power className="w-3.5 h-3.5" />}
-                          Close
+                        <button type="button" onClick={() => closeTable(table)} disabled={isClosing} className={styles.close}>
+                          {isClosing && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}Close
                         </button>
                       )}
                     </div>
                   )}
                 </div>
+                {bulkMode && <button type="button" aria-label={`Select Table ${table.table_number}`}
+                  aria-pressed={isBulkChecked} className={styles.selectCard}
+                  onClick={() => toggleBulkSelect(table.id)} />}
               </div>
             );
           })}
@@ -707,12 +631,13 @@ export default function TableAssignments() {
             <div
               role="dialog"
               aria-modal="true"
-              className="bg-[#0A1829] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[88vh] overflow-y-auto border border-[#445E77]"
+              aria-labelledby="table-assignment-title"
+              className={styles.dialog}
               onClick={e => e.stopPropagation()}
             >
               <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
                 <div>
-                  <h3 className="text-lg font-bold text-white">Assign Table {selectedTable.table_number}</h3>
+                  <h3 id="table-assignment-title" className="text-lg font-bold text-white">Assign Table {selectedTable.table_number}</h3>
                   <p className="text-xs text-[#BDD0E2]">{selectedTable.table_name} · {selectedTable.max_seats} Seats</p>
                 </div>
                 <button
@@ -765,14 +690,15 @@ export default function TableAssignments() {
                       <button
                         key={opt.mode}
                         type="button"
+                        aria-pressed={assignMode === opt.mode}
                         onClick={() => { setAssignMode(opt.mode); setErrorInfo(null); }}
-                        className="py-4 rounded-xl border-2 flex flex-col items-center gap-2 transition-all"
+                        className={`cmd-btn-secondary ${styles.modeButton}`}
                         style={assignMode === opt.mode
-                          ? { borderColor: opt.color, background: `${opt.color}15` }
-                          : { borderColor: '#2A4560', background: '#2A456030' }}
+                          ? { borderColor: opt.color }
+                          : undefined}
                       >
-                        <opt.icon className="w-6 h-6" style={{ color: assignMode === opt.mode ? opt.color : '#BDD0E2' }} />
-                        <span className="text-xs font-semibold" style={{ color: assignMode === opt.mode ? opt.color : '#BDD0E2' }}>
+                        <opt.icon className="w-6 h-6" style={{ color: assignMode === opt.mode ? '#F2F7FF' : '#BDD0E2' }} />
+                        <span className="text-xs font-semibold" style={{ color: assignMode === opt.mode ? '#F2F7FF' : '#BDD0E2' }}>
                           {opt.label}
                         </span>
                       </button>
@@ -783,7 +709,7 @@ export default function TableAssignments() {
                 {/* Cash Game Type & Stakes Picker (Dynamic from /api/commander/game-types) */}
                 {assignMode === 'cash' && (
                   <div className="space-y-3 p-4 bg-[#132A42]/50 border border-[#445E77] rounded-xl">
-                    <p className="text-xs text-[#31A24C] font-semibold uppercase tracking-wider">
+                    <p className="text-xs text-[#9BEAC7] font-semibold uppercase tracking-wider">
                       Select Cash Game & Stakes
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -793,6 +719,7 @@ export default function TableAssignments() {
                         return (
                           <button
                             key={gt.id || `${code}-${gt.stakes}`}
+                            aria-pressed={isPicked}
                             type="button"
                             onClick={() => {
                               setCashGameType(code);
@@ -812,8 +739,8 @@ export default function TableAssignments() {
 
                     <div className="grid grid-cols-2 gap-3 pt-1">
                       <div>
-                        <label className="text-xs text-[#BDD0E2] block mb-1">Game Type *</label>
-                        <select
+                        <label htmlFor="assignment-game" className="text-xs text-[#BDD0E2] block mb-1">Game Type *</label>
+                        <select id="assignment-game"
                           value={QUICK_GAME_CODES.includes(String(cashGameType).toUpperCase()) ? String(cashGameType).toUpperCase() : cashGameType}
                           onChange={e => setCashGameType(e.target.value)}
                           className="w-full px-3 py-2.5 bg-[#0A1829] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1981EC]"
@@ -828,9 +755,9 @@ export default function TableAssignments() {
                         </select>
                       </div>
                       <div>
-                        <label className="text-xs text-[#BDD0E2] block mb-1">Stakes *</label>
+                        <label htmlFor="assignment-stakes" className="text-xs text-[#BDD0E2] block mb-1">Stakes *</label>
                         <input
-                          type="text"
+                          id="assignment-stakes" type="text"
                           value={cashStakes}
                           onChange={e => setCashStakes(e.target.value)}
                           placeholder="$1/$3"
@@ -857,6 +784,7 @@ export default function TableAssignments() {
                           <button
                             key={t.id}
                             type="button"
+                            aria-pressed={selectedTournament === t.id}
                             onClick={() => setSelectedTournament(t.id)}
                             className="w-full text-left px-4 py-3 rounded-xl border-2 transition-all"
                             style={selectedTournament === t.id

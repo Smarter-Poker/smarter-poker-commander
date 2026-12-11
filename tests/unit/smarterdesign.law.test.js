@@ -159,6 +159,10 @@ describe('#SMARTERDESIGN skin', () => {
       expect(css).toContain('var(--sd-key-depth)');
     }
     expect(skin).toContain('var(--sd-field-depth)');
+    for (const material of ['satin-toolbar', 'satin-weave', 'satin-row']) {
+      expect(skin).toContain(`./materials/${material}.webp`);
+      expect(existsSync(join(ROOT, 'styles/materials', material + '.webp'))).toBe(true);
+    }
     expect(skin).toContain('[role="dialog"].inset-0 >');
   });
 });
