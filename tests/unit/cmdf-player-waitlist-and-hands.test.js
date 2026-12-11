@@ -160,6 +160,28 @@ describe('POST /api/waitlist/public-join: the phone is the caller\'s own verifie
     expect(joined('user-verified')).toBeUndefined();
   });
 
+  it.each([
+    ['PWL01', 400, 'ALREADY_ON_WAITLIST'],
+    ['PWL02', 409, 'WAITLIST_FULL'],
+    ['PWL03', 409, 'GAME_UNAVAILABLE'],
+  ])('shows the authoritative signup conflict %s without reporting success', async (dbCode, status, code) => {
+    const from = harness.db.client.from;
+    harness.db.client.from = table => {
+      const builder = from(table);
+      if (table === 'commander_waitlist') {
+        builder.insert = () => {
+          builder.maybeSingle = async () => ({ data: null, error: { code: dbCode } });
+          return builder;
+        };
+      }
+      return builder;
+    };
+    const res = await join('t-verified');
+    expect(res.statusCode).toBe(status);
+    expect(res.body.error.code).toBe(code);
+    expect(joined('user-verified')).toBeUndefined();
+  });
+
   it('reports a failed game separately from entries actually inserted in a batch', async () => {
     harness.db.tables.commander_waitlist[0].created_at = new Date().toISOString();
     harness.db.uniqueKeys = { commander_waitlist: ['game_type', 'stakes'] }; // force just the 1/3 insert to fail
@@ -295,5 +317,20 @@ describe('page sizes are bounded', () => {
       { table: 'commander_hand_history', from: 0, to: 49 },
       { table: 'commander_service_requests', from: 0, to: 19 },
     ]);
+  });
+});
+
+describe('seated players and stale operator actions', () => {
+  it.each([
+    ['DELETE', {}],
+    ['PATCH', { status:'no_show' }],
+    ['PATCH', { status:'waiting', expected_status:'removed' }],
+  ])('rejects stale %s without changing a seated row or writing departure history', async (method, body) => {
+    const row = harness.db.tables.commander_waitlist[0];
+    row.status = 'seated';
+    const result = await call(entryRoute, { method, query: {id: ENTRY_ID}, body, headers: await staffHeader(BRUSH) });
+    expect(result.statusCode).toBe(409);
+    expect(row.status).toBe('seated');
+    expect(harness.db.tables.commander_waitlist_history || []).toHaveLength(0);
   });
 });

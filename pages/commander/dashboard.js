@@ -13,7 +13,7 @@ import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { ArrowRight, ChevronRight, CircleHelp, Lock, Info, ShieldAlert, Sparkles } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleHelp, Info, Lock, ShieldAlert, Sparkles } from 'lucide-react';
 import PokerToolArtwork from '../../src/components/commander/dashboard/PokerToolArtwork';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';

@@ -18,6 +18,7 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
 import { tableMatchesTestFilter } from '../../src/lib/commander/testDataFilter';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import { breakTableThenClose } from '../../src/lib/commander/breakTable';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -124,7 +125,7 @@ export default function CommanderTablesPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState(null);
 
-  const latestRead = useRef(0);
+  const tableRefresh = useRef(null);
   const fetchedAtRef = useRef(0);
   const searchInputRef = useRef(null);
   const [nowMs] = useClientNow({ asNumber: true, intervalMs: 10000 });
@@ -182,12 +183,10 @@ export default function CommanderTablesPage() {
   }, [router]);
 
   // Fetch tables + games + batched sessions + rotations + floor calls
-  const fetchTables = useCallback(async (signal) => {
+  const readTables = useCallback(async (signal) => {
     if (!venueId) return;
-    const sigOpt = signal instanceof AbortSignal ? { signal } : {};
-
-    const read = ++latestRead.current;
-    const outdated = () => read !== latestRead.current || signal?.aborted;
+    const sigOpt = { signal };
+    const outdated = () => signal.aborted;
     let tablesArr;
     try {
       const [tablesRes, gamesRes] = await Promise.all([
@@ -280,22 +279,21 @@ export default function CommanderTablesPage() {
     }
   }, [venueId]);
 
+  const fetchTables = useCallback(() => tableRefresh.current?.refresh(), []);
   useEffect(() => {
     if (!venueId) return;
-    const controller = new AbortController();
-    fetchTables(controller.signal);
-    return () => { latestRead.current += 1; controller.abort(); };
-  }, [venueId, fetchTables]);
+    const reader = createFloorRefresh(readTables);
+    tableRefresh.current = reader;
+    fetchTables();
+    const interval = setInterval(fetchTables, 30000);
+    return () => {
+      tableRefresh.current = null;
+      reader.stop();
+      clearInterval(interval);
+    };
+  }, [venueId, readTables, fetchTables]);
 
-  // Fallback polling (pass no arguments so AbortSignal guard stays clean)
-  useEffect(() => {
-    if (!venueId) return;
-    const interval = setInterval(() => fetchTables(), 30000);
-    return () => clearInterval(interval);
-  }, [venueId, fetchTables]);
-
-  // Cross-tab + cross-device real-time sync (wrapped so entity string never becomes AbortSignal)
-  useCommanderSync(venueId, () => fetchTables(), { entities: ['tables', 'games', 'dealers', 'floor_calls'] });
+  useCommanderSync(venueId, fetchTables, { entities: ['tables', 'games', 'dealers', 'floor_calls'] });
 
   const gamesByTable = useMemo(() => new Map(
     games.filter(game => game.status !== 'closed').map(game => [game.table_id, game])
@@ -326,19 +324,6 @@ export default function CommanderTablesPage() {
         if (!res1.ok || json1.success === false) {
           setToast({ type: 'error', text: extractApiError(json1, 'Failed To Close Game') });
           return;
-        }
-        if (selectedTable) {
-          const res2 = await commanderFetch(`/api/commander/tables/${selectedTable.id}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: 'available', game_type: null, stakes: null, mode: 'inactive' }),
-          });
-          const json2 = await res2.json().catch(() => ({}));
-          if (!res2.ok || json2.success === false) {
-            setToast({ type: 'error', text: extractApiError(json2, 'Failed To Update Table Status') });
-            await fetchTables();
-            return;
-          }
         }
         setToast({ type: 'success', text: 'Game Closed Successfully' });
         await fetchTables();

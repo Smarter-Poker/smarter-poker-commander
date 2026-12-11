@@ -172,6 +172,7 @@ export default function FloorCalls() {
   const [tables, setTables] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
+  const [historyError, setHistoryError] = useState(null);
   const [tab, setTab] = useState('active');
   const [now, setNow] = useClientNow({ asNumber: true });
   const [reasonFilter, setReasonFilter] = useState('all');
@@ -280,12 +281,13 @@ export default function FloorCalls() {
     const sigOpt = signal instanceof AbortSignal ? { signal } : {};
     const targetId = router.query.callId;
     try {
-      const [activeResp, resolvedResp, tablesResp] = await Promise.all([
+      const responses = await Promise.allSettled([
         commanderFetch(`/api/commander/floor-calls?status=pending,acknowledged,en_route&venue_id=${venueId}`, sigOpt),
         commanderFetch(`/api/commander/floor-calls?status=resolved,cancelled&venue_id=${venueId}&limit=50`, sigOpt),
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt),
       ]);
 
+      const [activeResp, resolvedResp, tablesResp] = responses.map(r => r.status === 'fulfilled' ? r.value : null);
       const [activeJson, resolvedJson, tablesJson] = await Promise.all([
         readJson(activeResp),
         readJson(resolvedResp),
@@ -302,7 +304,7 @@ export default function FloorCalls() {
         if (list && Array.isArray(list.data)) list.data = [call, ...list.data];
       }
       if (signal?.aborted) return;
-      if (apiFailed(activeResp, activeJson)) {
+      if (!activeResp || apiFailed(activeResp, activeJson)) {
         setLoadError(apiError(activeResp, activeJson, 'Floor Calls'));
 
       } else {
@@ -317,13 +319,14 @@ export default function FloorCalls() {
         setCalls(sorted);
       }
 
-      if (apiFailed(resolvedResp, resolvedJson)) {
-        setLoadError(apiError(resolvedResp, resolvedJson, 'Call History'));
+      if (!resolvedResp || apiFailed(resolvedResp, resolvedJson)) {
+        setHistoryError(apiError(resolvedResp, resolvedJson, 'Call History'));
       } else {
+        setHistoryError(null);
         setResolved(asArray(resolvedJson?.data));
       }
 
-      if (!apiFailed(tablesResp, tablesJson)) {
+      if (tablesResp && !apiFailed(tablesResp, tablesJson)) {
         const tData = apiData(tablesJson);
         const tList = asArray(tData.tables).length > 0 ? asArray(tData.tables) : asArray(tablesJson?.data);
         setTables(tList);
@@ -332,6 +335,7 @@ export default function FloorCalls() {
       if (err?.name === 'AbortError') return;
       console.warn('Floor calls fetch error:', err);
       setLoadError('Could Not Load Floor Calls');
+      setHistoryError('Could Not Load Call History');
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -385,14 +389,14 @@ export default function FloorCalls() {
 
   /* ─── Actions ──────────────────────────────────────────────── */
 
-  const updateCall = async (id, status, resolution) => {
+  const updateCall = async (id, status, resolution, undoToken) => {
     if (actionLoadingId) return false;
     setActionLoadingId(id);
     try {
       const res = await commanderFetch('/api/commander/floor-calls', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status, resolution }),
+        body: JSON.stringify({ id, status, resolution, undo_token: undoToken }),
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -412,7 +416,7 @@ export default function FloorCalls() {
       };
       setToast({ type: 'success', text: labels[status] || 'Call Updated' });
       if (status === 'resolved') busEmit.celebration('confetti');
-      return true;
+      return json;
     } catch (err) {
       console.warn(err);
       setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
@@ -488,10 +492,10 @@ export default function FloorCalls() {
     if (ok) {
       setResolveModal(null);
       setResolveNote('');
-      pushUndoAction({
+      if (ok.undo_token) pushUndoAction({
         label: `Resolved Floor Call (Table ${resolvedCall.table_number})`,
         detail: 'Tap Undo Within 15s To Re-Open Call',
-        onUndo: () => updateCall(resolvedCall.id, 'pending', 'Re-Opened Via 15s Undo'),
+        onUndo: async () => Boolean(await updateCall(resolvedCall.id, 'pending', undefined, ok.undo_token)),
       });
     }
   };
@@ -537,12 +541,13 @@ export default function FloorCalls() {
   const followedCall = useRef(null);
   useEffect(() => {
     const id = router.query.callId;
-    if (!router.isReady || !id || !venueId || loading || loadError) return;
+    if (!router.isReady || !id || !venueId || loading) return;
     const key = `${venueId}:${id}`;
     if (followedCall.current === key) return;
     const targetTab = calls.some(c => String(c.id) === id) ? 'active'
       : resolved.some(c => String(c.id) === id) ? 'history' : null;
     if (!targetTab) {
+      if (loadError || historyError) return;
       followedCall.current = key;
       setToast({ type: 'error', text: 'Call Is No Longer In This Room Queue Or Recent History' });
       return;
@@ -550,7 +555,7 @@ export default function FloorCalls() {
     if (tab !== targetTab) { setTab(targetTab); return; }
     const target = document.getElementById(`floor-call-${id}`);
     if (target) { target.focus(); followedCall.current = key; }
-  }, [router.isReady, router.query.callId, venueId, calls, resolved, tab, loading, loadError]);
+  }, [router.isReady, router.query.callId, venueId, calls, resolved, tab, loading, loadError, historyError]);
 
   const runnerCalls = calls.filter(c => RUNNER_REASONS.has(c.reason));
 
@@ -698,7 +703,7 @@ export default function FloorCalls() {
           {[
             { key: 'active', label: loading || loadError ? 'Live Queue' : `Live Queue (${calls.length})`, color: '#EF4444' },
             { key: 'runner', label: loading || loadError ? 'Runner Queue' : `Runner Queue (${runnerCalls.length})`, color: '#22D3EE' },
-            { key: 'history', label: loading || loadError ? 'History' : `History (${resolved.length})`, color: '#31A24C' },
+            { key: 'history', label: loading || historyError ? 'History' : `History (${resolved.length})`, color: '#31A24C' },
           ].map(t => (
             <button
               type="button"
@@ -779,9 +784,9 @@ export default function FloorCalls() {
           <div style={{ padding: '80px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} />
           </div>
-        ) : loadError ? (
+        ) : (tab === 'history' ? historyError : loadError) ? (
           <div style={{ padding: '16px' }}>
-            <LoadError message={loadError} onRetry={() => fetchCalls()} />
+            <LoadError message={tab === 'history' ? historyError : loadError} onRetry={() => fetchCalls()} />
           </div>
         ) : (
           <div style={{ padding: '10px 16px 100px' }}>

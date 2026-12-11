@@ -302,6 +302,25 @@ export default async function handler(req, res) {
           });
         }
 
+        // Soft remove: the row stays (status 'removed') so a mistaken removal
+        // can be restored with its original place in line and wait time
+        // (desk Undo and Waitlist History). Every live list reads only
+        // waiting/called rows, and the position trigger renumbers the list
+        // exactly as it did for a delete.
+        if (!['waiting', 'called'].includes(entry.status)) return waitlistChanged(res);
+        const { data: removed, error: delErr } = await matchWaitlistVersion(
+          getSupabase().from('commander_waitlist').update({ status: 'removed' })
+            .eq('id', id).eq('venue_id', entry.venue_id), entry
+        ).select('id').maybeSingle();
+        if (delErr) {
+          console.warn('Waitlist delete db error:', delErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Remove Entry' }
+          });
+        }
+        if (!removed) return waitlistChanged(res);
+
         // Log to history (non-blocking)
         try {
           const { error: histErr } = await getSupabase().from('commander_waitlist_history').insert({
@@ -319,23 +338,6 @@ export default async function handler(req, res) {
             console.warn('Waitlist history insert warning:', histErr?.message || histErr);
           }
         } catch { /* history logging is non-critical */ }
-
-        // Soft remove: the row stays (status 'removed') so a mistaken removal
-        // can be restored with its original place in line and wait time
-        // (desk Undo and Waitlist History). Every live list reads only
-        // waiting/called rows, and the position trigger renumbers the list
-        // exactly as it did for a delete.
-        const { error: delErr } = await getSupabase()
-          .from('commander_waitlist')
-          .update({ status: 'removed' })
-          .eq('id', id);
-        if (delErr) {
-          console.warn('Waitlist delete db error:', delErr);
-          return res.status(500).json({
-            success: false,
-            error: { code: 'DATABASE_ERROR', message: 'Failed To Remove Entry' }
-          });
-        }
 
         if (actingStaffId) {
           try {
@@ -390,6 +392,10 @@ export default async function handler(req, res) {
         if (denyCrossVenue(res, staff, target, 'Waitlist Entry')) return;
 
         const body = req.body || {};
+        if (target.status === 'seated' || (body.expected_status !== undefined && body.expected_status !== target.status)) {
+          return waitlistChanged(res);
+        }
+        if (body.status === 'no_show' && !['waiting', 'called'].includes(target.status)) return waitlistChanged(res);
         if (body.action === 'extend_call') {
           if (!target.call_expires_at || target.status !== 'called' || deadlineElapsed(target) ||
               Date.parse(target.call_expires_at) !== Date.parse(body.expected_call_expires_at)) return waitlistChanged(res);

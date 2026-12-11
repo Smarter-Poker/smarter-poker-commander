@@ -22,6 +22,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAuth';
+import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -77,6 +78,8 @@ export default function TableAssignments() {
 
   useEffect(() => { busEmit.sessionStart('commander-table-assignments'); }, []);
   const router = useRouter();
+  const assignmentRefresh = useRef(null);
+  const [venueId, setVenueId] = useState('');
   const [tables, setTables] = useState([]);
   const [tournaments, setTournaments] = useState([]);
   const [gameTypesCatalog, setGameTypesCatalog] = useState([]);
@@ -110,58 +113,66 @@ export default function TableAssignments() {
     return () => clearTimeout(t);
   }, [success]);
 
-  const fetchData = useCallback(async (signal) => {
+  const readAssignments = useCallback(async signal => {
     try {
-      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+      const fetchOpts = { signal };
       const [assignRes, catalogRes] = await Promise.all([
         commanderFetch('/api/commander/table-assignments', fetchOpts),
         commanderFetch('/api/commander/game-types', fetchOpts).catch(() => null),
       ]);
 
       const assignJson = await assignRes.json().catch(() => ({}));
-      if (fetchOpts.signal?.aborted) return;
+      if (signal.aborted) return;
       if (!assignRes.ok || !assignJson.success) {
         setLoadError(apiError(assignRes, assignJson, 'Table Assignments'));
       } else {
         setLoadError(null);
         const payload = apiData(assignJson);
-        setTables(asArray(payload.tables));
+        const nextTables = asArray(payload.tables);
+        setTables(nextTables);
         const tList = asArray(payload.tournaments);
         setTournaments(tList);
-        if (tList.length > 0) {
-          setBulkTournamentId(prev => prev || tList[0].id);
-        }
+        setBulkTournamentId(prev => tList.some(t => t.id === prev) ? prev : '');
+        setBulkSelectedIds(prev => prev.filter(id => nextTables.some(table => table.id === id)));
       }
 
       if (catalogRes && catalogRes.ok) {
         const catJson = await catalogRes.json().catch(() => ({}));
-        if (catJson.success) {
+        if (!signal.aborted && catJson.success) {
           setGameTypesCatalog(asArray(catJson.data));
         }
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (!signal.aborted && err?.name !== 'AbortError') {
         console.warn(err);
         setLoadError('Could Not Load Table Assignments');
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const stored = getStaffSession();
-    if (!stored) {
+    const staff = getStaffSession() ? getStaffData() : null;
+    if (!staff?.venue_id) {
       router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-      return () => controller.abort();
+      return;
     }
-    fetchData(controller.signal);
-    return () => controller.abort();
-  }, [fetchData, router]);
+    setVenueId(staff.venue_id);
+  }, [router]);
 
-  const venueId = (() => { try { return getStaffData().venue_id || ''; } catch { return ''; } })();
-  useCommanderSync(venueId, () => fetchData(), { entities: ['tables', 'games'] });
+  const fetchData = useCallback(() => assignmentRefresh.current?.refresh(), []);
+  useEffect(() => {
+    if (!venueId) return;
+    const reader = createFloorRefresh(readAssignments);
+    assignmentRefresh.current = reader;
+    fetchData();
+    return () => {
+      assignmentRefresh.current = null;
+      reader.stop();
+    };
+  }, [venueId, readAssignments, fetchData]);
+  useCommanderSync(venueId, fetchData, { entities: ['tables', 'games', 'tournaments'], poll: true });
 
   const effectiveCatalog = gameTypesCatalog.length > 0 ? gameTypesCatalog : FALLBACK_GAME_TYPES;
 
@@ -491,6 +502,7 @@ export default function TableAssignments() {
                   aria-label="Select Tournament For Bulk Assignment"
                   className="flex-1 min-w-[180px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-xs text-white"
                 >
+                  <option value="" disabled>Choose A Tournament</option>
                   {tournaments.map(t => (
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}

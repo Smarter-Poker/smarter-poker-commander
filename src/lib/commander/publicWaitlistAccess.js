@@ -1,5 +1,6 @@
 import { deadlineElapsed } from './waitlistDeadline';
 import { isRemoteHoldOverdue } from './remoteHold';
+import { readWaitlistPages } from './readWaitlistPages';
 import { normalizeWaitStakes } from './waitEstimate';
 
 export function hasPublicWaitlist(venue) {
@@ -10,6 +11,20 @@ export function mobileGameKey(row) {
   const game = String(row?.game_type || '').trim().toLowerCase();
   const stakes = normalizeWaitStakes(row?.stakes);
   return game && stakes ? game + '|' + stakes : null;
+}
+
+// The public board and mobile join guard share the same visible interest list.
+export async function readPublicWaitlist(client, venueId, holdMinutes, { includePlayers = false, now = Date.now() } = {}) {
+  const since = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+  const columns = 'id, game_type, stakes, status, signup_method, notes, created_at, checked_in_at, hold_expires_at, call_expires_at';
+  const result = await readWaitlistPages(() => client.from('commander_waitlist')
+    .select(includePlayers ? columns + ', position, player_name, call_count' : columns)
+    .eq('venue_id', venueId).in('status', ['waiting', 'called']).gte('created_at', since));
+  if (result.error) return result;
+  const data = result.data.filter(row => !deadlineElapsed(row, now) && !isRemoteHoldOverdue(row, holdMinutes, now));
+  if (includePlayers) data.sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity)
+    || Date.parse(a.created_at) - Date.parse(b.created_at));
+  return { data, error: null };
 }
 
 // The Hub's public floor requires an in-use cash table with a current seat
@@ -30,14 +45,14 @@ export async function mobileWaitlistAccess(client, venue, holdMinutes, publicQue
     .select('id', { count: 'exact', head: true }).eq('venue_id', venue.id).eq('status', status)
     .or(`${deadline}.is.null,${deadline}.gt.${now}`) : null;
   const [tables, games, sessions, queues, waiting, called] = await Promise.all([
-    client.from('commander_tables').select('id, table_number, game_type, stakes, current_game_id, mode, table_purpose, tournament_id')
-      .eq('venue_id', venue.id).eq('status', 'in_use').order('table_number').limit(100),
-    client.from('commander_games').select('id, table_id').eq('venue_id', venue.id).in('status', ['running', 'waiting']).limit(100),
-    client.from('commander_table_sessions').select('table_number').eq('venue_id', venue.id)
-      .in('status', ['active', 'paused', 'meal_break']).gte('started_at', since).limit(500),
+    readWaitlistPages(() => client.from('commander_tables').select('id, table_number, game_type, stakes, current_game_id, mode, table_purpose, tournament_id')
+      .eq('venue_id', venue.id).eq('status', 'in_use')),
+    readWaitlistPages(() => client.from('commander_games').select('id, table_id').eq('venue_id', venue.id)
+      .in('status', ['running', 'waiting'])),
+    readWaitlistPages(() => client.from('commander_table_sessions').select('id, table_number').eq('venue_id', venue.id)
+      .in('status', ['active', 'paused', 'meal_break']).gte('started_at', since), 500),
     publicQueues === undefined
-      ? client.from('commander_waitlist').select('game_type, stakes, status, signup_method, notes, created_at, checked_in_at, hold_expires_at, call_expires_at')
-        .eq('venue_id', venue.id).in('status', ['waiting', 'called']).gte('created_at', since).order('created_at').limit(200)
+      ? readPublicWaitlist(client, venue.id, holdMinutes)
       : null,
     activeCount('waiting', 'hold_expires_at'), activeCount('called', 'call_expires_at'),
   ]);
@@ -53,9 +68,9 @@ export async function mobileWaitlistAccess(client, venue, holdMinutes, publicQue
     if (key) options.set(key, { game_type: String(row.game_type).toUpperCase(), stakes: String(row.stakes), kind });
   }
   for (const row of publicQueues ?? queues.data ?? []) {
-    if (!deadlineElapsed(row) && !isRemoteHoldOverdue(row, holdMinutes)) add(row, 'interest');
+    add(row, 'interest');
   }
-  for (const table of tables.data || []) {
+  for (const table of (tables.data || []).sort((a, b) => a.table_number - b.table_number)) {
     if (table.mode === 'tournament' || table.table_purpose === 'tournament' || table.tournament_id) continue;
     if (openTableIds.has(table.id) || openGameIds.has(table.current_game_id) || seatedTableNumbers.has(table.table_number)) add(table, 'running');
   }

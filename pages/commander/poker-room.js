@@ -22,6 +22,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -133,7 +134,10 @@ export default function PokerRoomFunctions() {
 
         if (tabJson.success) {
           const tabPayload = apiData(tabJson);
-          let tList = Array.isArray(tabJson.data) ? tabJson.data : asArray(tabPayload.tables);
+          let tList = (Array.isArray(tabJson.data) ? tabJson.data : asArray(tabPayload.tables)).map(t => ({
+            ...t, assignment_snapshot: { status: t.status ?? null, mode: t.mode ?? null, game: t.current_game_id ?? null,
+              tournament: t.tournament_id ?? null, game_type: t.game_type ?? null, stakes: t.stakes ?? null },
+          }));
 
           const gamesPayload = apiData(gamesJson);
           const gamesArr = Array.isArray(gamesJson.data) ? gamesJson.data : asArray(gamesPayload.games);
@@ -214,7 +218,7 @@ export default function PokerRoomFunctions() {
         body: JSON.stringify({ room_open: false }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || json.success === false) {
+      if (!res.ok || json.success !== true) {
         setToast({ type: 'error', text: extractError(json, `Failed To Update Room Status (${res.status})`) });
         return false;
       }
@@ -258,34 +262,29 @@ export default function PokerRoomFunctions() {
   const handleCloseAllCashAndRoom = async () => {
     setClosingNight(true);
     try {
-      let closedCount = 0;
-      let failedCount = 0;
-      for (const tbl of cashTables) {
-        try {
-          const res = await commanderFetch('/api/commander/table-assignments', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ table_id: tbl.id }),
-          });
-          if (res.ok) closedCount += 1;
-          else failedCount += 1;
-        } catch {
-          failedCount += 1;
-        }
+      const intent = { mode: 'inactive', table_ids: cashTables.map(t => t.id),
+        expected: Object.fromEntries(cashTables.map(t => [t.id, t.assignment_snapshot])) };
+      const response = await commanderFetch('/api/commander/table-assignments', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...intent, request_id: floorOperationKey(venueId, 'closeout', intent) }),
+      });
+      const result = await response.json().catch(() => null);
+      const released = new Set(asArray(result?.data?.updated).map(t => t.id));
+      if (!response.ok || result?.success !== true || !intent.table_ids.every(id => released.has(id))) {
+        setToast({ type: 'error', text: `Room Remains Open. ${extractError(result, 'Could Not Confirm All Cash Table Releases. Refresh Before Retrying.')}` });
+        await fetchData();
+        return;
       }
-      const roomClosedOk = await updateRoomOpenState(false);
-      setShowCloseoutModal(false);
+      finishFloorOperation(venueId, 'closeout');
       broadcastChange('tables');
       broadcastChange('games');
-      if (roomClosedOk) {
-        setToast({
-          type: failedCount > 0 ? 'error' : 'success',
-          text: failedCount > 0
-            ? `Room Closed. Closed ${closedCount} Cash Table(s); ${failedCount} Could Not Close.`
-            : `Room Closed And ${closedCount} Cash Table${closedCount !== 1 ? 's' : ''} Closed`,
-        });
+      if (await updateRoomOpenState(false)) {
+        setShowCloseoutModal(false);
+        setToast({ type: 'success', text: `Room Closed And ${released.size} Cash Table${released.size !== 1 ? 's' : ''} Closed` });
       }
       await fetchData();
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Confirm The Table Releases. Refresh Before Retrying.' });
     } finally {
       setClosingNight(false);
     }

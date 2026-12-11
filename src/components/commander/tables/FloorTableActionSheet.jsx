@@ -9,6 +9,7 @@ import {
   X, Users, Clock, Play, Square, UserCheck, Bell, ExternalLink, ShieldAlert
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { finishFloorOperation, floorOperationKey } from '../../../lib/commander/floorOperationKey';
 import { breakTableThenClose } from '../../../lib/commander/breakTable';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 
@@ -135,16 +136,24 @@ export default function FloorTableActionSheet({
           onError(extractErr(json1, 'Failed To Close Game'));
           return;
         }
-      }
-      const res2 = await commanderFetch(`/api/commander/tables/${table.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'available', game_type: null, stakes: null, mode: 'inactive' }),
-      });
-      const json2 = await res2.json().catch(() => ({}));
-      if (!res2.ok || json2.success === false) {
-        onError(extractErr(json2, 'Failed To Close Table'));
-        return;
+      } else {
+        const body = {
+          table_id: table.id,
+          expected: { status: table.status, mode: table.mode ?? null, game: table.current_game_id ?? null,
+            tournament: table.tournament_id ?? null, game_type: table.game_type ?? null, stakes: table.stakes ?? null },
+        };
+        const response = await commanderFetch('/api/commander/table-assignments', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...body, request_id: floorOperationKey(venueId, 'close-from-map', body) }),
+        });
+        const json = await response.json().catch(() => ({}));
+        if (!response.ok || !json.success) {
+          if (response.status < 500) finishFloorOperation(venueId, 'close-from-map');
+          onError(extractErr(json, 'Failed To Close Table'));
+          return;
+        }
+        finishFloorOperation(venueId, 'close-from-map');
       }
       broadcastChange('games');
       broadcastChange('tables');

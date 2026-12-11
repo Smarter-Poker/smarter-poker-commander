@@ -197,7 +197,7 @@ describe('Systemic Auth, Multi-Tenant & Schema P0 Regression Checks (API Routes)
     expect(src).toContain('seated_at');
     expect(src).not.toMatch(/select\([^)]*\b(called_at|removed_at|updated_at)\b/);
     expect(src).not.toMatch(/select\([^)]*,\s*phone\b/);
-    expect(src).toMatch(/if\s*\(\s*entriesRes\.error\s*\)/);
+    expect(src).toMatch(/if\s*\(error\)\s*\{[\s\S]*?throw error;/);
     expect(src).toMatch(/\bzonedParts\s*\(/);
     expect(src).toContain('abandonment_rate');
     expect(src).toContain('avg_call_to_seat_minutes');
