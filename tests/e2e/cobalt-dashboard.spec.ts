@@ -323,8 +323,11 @@ for (const width of [320, 375, 393, 430, 1440]) {
     await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toBeVisible();
 
     for (const card of EXPECTED_CARDS) {
-      const artwork = page.locator(`[data-room-card="${card.id}"] img`);
-      await artwork.scrollIntoViewIfNeeded();
+      const cardSection = page.locator(`[data-room-card="${card.id}"]`);
+      const artwork = cardSection.locator('img');
+      // The neutral desk image is deliberately replaced after compositing.
+      // Scroll its persistent card instead of the image node being replaced.
+      await cardSection.scrollIntoViewIfNeeded();
       if (card.id === 'waitlist') {
         await expect(page.locator('[data-venue-desk-artwork]')).toHaveAttribute('data-venue-desk-artwork', 'personalized');
         await expect.poll(() => artwork.evaluate((image: HTMLImageElement) =>

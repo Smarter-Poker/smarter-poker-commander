@@ -1983,7 +1983,7 @@ function StatCell({ label, value, text = '#FFFFFF' }) {
 }
 
 const S = {
-  loading: { minHeight: '100vh', background: '#0D192E', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  loading: { minHeight: 'var(--commander-public-viewport, 100vh)', background: '#0D192E', display: 'flex', alignItems: 'center', justifyContent: 'center' },
   container: {
     height: 'var(--commander-public-viewport, 100vh)', maxHeight: 'var(--commander-public-viewport, 100vh)', fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", color: '#FFFFFF',
     display: 'flex', flexDirection: 'column', userSelect: 'none', position: 'relative',
