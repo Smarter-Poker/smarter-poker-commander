@@ -11,7 +11,9 @@
  *      * Multiple cash transactions summing >= $8,000 and < $10,000 -> Structuring review flag
  */
 
-export const W2G_NET_WIN_THRESHOLD = 5000;
+import { POKER_TOURNAMENT_NET_THRESHOLD, backupWithholdingAmount as backupWithholdingFor } from './w2gRules';
+
+export const W2G_NET_WIN_THRESHOLD = POKER_TOURNAMENT_NET_THRESHOLD;
 export const TITLE31_MTL_THRESHOLD = 3000;
 export const TITLE31_CTR_THRESHOLD = 10000;
 export const TITLE31_STRUCTURING_MIN = 8000;
@@ -43,7 +45,7 @@ export function evaluateW2GTournamentPayout({
   const irsStrictAbove5000 = netWin > W2G_NET_WIN_THRESHOLD;
   const backupWithholdingRequired = w2gRequired && !hasTinOnFile;
   const backupWithholdingAmount = backupWithholdingRequired
-    ? roundCents(netWin * BACKUP_WITHHOLDING_RATE)
+    ? backupWithholdingFor('tournament_win', gross, netWin)
     : 0;
 
   return {

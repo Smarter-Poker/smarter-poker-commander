@@ -563,7 +563,7 @@ describe('Wave N.2 — Tamper-Evident Audit Hash Chain, Dual-Approval Thresholds
     expect(anomalyApi).toContain('reportApiError');
     expect(anomalyApi).toMatch(/setHeader\(\s*['"]Cache-Control['"]\s*,\s*['"]private,\s*no-store['"]\s*\)/);
     expect(anomalyApi).toContain('reportRangeStartISO');
-    expect(anomalyApi).toContain('fetchVenueTimeZone');
+    expect(anomalyApi).toMatch(/fetchVenueTimeZone|fetchVenueBusinessContext/); // 2026-12-11: zone and rollover hour
     expect(anomalyApi).not.toMatch(rawErrorLeakRe);
 
     const settingsApi = read('pages/api/settings.js');
