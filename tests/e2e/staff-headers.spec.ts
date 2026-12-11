@@ -172,7 +172,11 @@ const shotFile = (path: string) => join(SHOTS, `${path.replace(/^\//, '').replac
 /** A haze or inset-only outline is not the raised edge seen on Members. */
 async function expectRaisedEdge(surface: Locator, label: string) {
   await expect.poll(() => surface.evaluate(element => {
-    const shadows = getComputedStyle(element).boxShadow
+    // A masthead has one painted bezel, so its highlight belongs to that
+    // frame while the host casts the lower shadow. Requiring an inset on
+    // both would reintroduce the second outline reported on Staff.
+    const shadows = [getComputedStyle(element).boxShadow,
+      ...(element.matches('.cmd-sd-header') ? [getComputedStyle(element, '::after').boxShadow] : [])].join(',')
       .replace(/rgba?\([^)]*\)/g, '').split(',').map(shadow => ({
         inset: shadow.includes('inset'),
         y: Number.parseFloat(shadow.replace('inset', '').trim().split(/\s+/)[1]),
@@ -180,6 +184,38 @@ async function expectRaisedEdge(surface: Locator, label: string) {
     return shadows.some(s => s.inset && s.y >= 1)
       && shadows.some(s => !s.inset && s.y >= 2);
   }), { message: label }).toBe(true);
+}
+
+async function expectWholeHeaderScene(masthead: Locator, label: string) {
+  await expect.poll(() => masthead.locator('.cmd-sd-header__scene').evaluate((image: HTMLImageElement) =>
+    image.complete && image.naturalWidth > 0 && image.naturalHeight > 0), { message: label + ': scene loaded' }).toBe(true);
+  const geometry = await masthead.evaluate(element => {
+    const style = getComputedStyle(element);
+    const frame = getComputedStyle(element, '::after');
+    const image = element.querySelector('.cmd-sd-header__scene') as HTMLImageElement;
+    const scene = getComputedStyle(image);
+    const outer = element.getBoundingClientRect();
+    const art = image.getBoundingClientRect();
+    return {
+      fit: scene.objectFit,
+      mask: scene.maskImage,
+      hostBorders: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth],
+      hostInset: style.boxShadow.includes('inset'),
+      frame: frame.borderImageSource,
+      frameInset: [frame.top, frame.right, frame.bottom, frame.left],
+      artInsideRim: art.left >= outer.left && art.right <= outer.right && art.top > outer.top && art.bottom < outer.bottom,
+      horizontalOverflow: element.scrollWidth > element.clientWidth,
+    };
+  });
+  expect(geometry.fit, label + ': retain the entire panoramic or tall scene').toBe('contain');
+  expect(geometry.mask, label + ': do not erase a scene edge').toBe('none');
+  expect(geometry.hostBorders, label + ': no second host frame').toEqual(['0px', '0px', '0px', '0px']);
+  expect(geometry.hostInset, label + ': one raised rim').toBe(false);
+  expect(geometry.frame, label + ': approved single satin bezel').toContain('satin-bezel');
+  expect(geometry.frameInset, label + ': bezel sits on the outer edge').toEqual(['0px', '0px', '0px', '0px']);
+  expect(geometry.artInsideRim, label + ': scene stays within the bezel').toBe(true);
+  expect(geometry.horizontalOverflow, label + ': header fits viewport').toBe(false);
+  await expectRaisedEdge(masthead, label + ': raised bezel and lower shadow');
 }
 
 async function verifyMemberReturn(page: Page, path: string, width: number) {
@@ -354,7 +390,7 @@ test.describe('signed-in staff pages', () => {
       await expect.soft(globalHeader, `${path}: Smarter.Poker global header is visible`).toBeVisible();
 
       if (route === '/commander/members' || route === '/commander/waitlist/desk') {
-        for (const width of [390, 1280]) {
+        for (const width of [390, 1440]) {
           await page.setViewportSize({ width, height: 900 });
           // Cold phone opening on a 1.6 Mbps connection with 150 ms round-trip latency.
           const network = width === 390 && !FAKE ? await page.context().newCDPSession(page) : null;
@@ -402,7 +438,37 @@ test.describe('signed-in staff pages', () => {
       const masthead = page.locator('.cmd-sd-header');
       if (await masthead.isVisible()) {
         await expect.soft(masthead, path).toHaveCSS('border-image-source', 'none');
-        await expect.soft(masthead, path).toHaveCSS('box-shadow', /inset/);
+        for (const width of [390, 1440]) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+          await expectWholeHeaderScene(masthead, path + ' at ' + width);
+          await masthead.screenshot({ path: shotFile(path + '-header-' + width) });
+          // Members and Desk already exercise the account picker and cold
+          // mobile menu above. Every other unlocked page still opens its
+          // own real navigation drawer at both widths.
+          if (route !== '/commander/members' && route !== '/commander/waitlist/desk') {
+            await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+            const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
+            await expect(drawer).toBeVisible();
+            await expectRaisedEdge(drawer, path + ': menu panel depth at ' + width);
+            const firstItem = drawer.locator('.cmd-menu-item:visible, .standalone-approved-menu__item:visible').first();
+            await expect(firstItem).toBeVisible();
+            await expectRaisedEdge(firstItem, path + ': menu item depth at ' + width);
+            await page.screenshot({ path: shotFile(path + '-menu-' + width) });
+            await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
+            await expect(drawer).toBeHidden();
+          }
+          await masthead.locator('button[data-page-help]').click();
+          const sheet = page.locator('.cmd-tutorial-panel[role="dialog"]');
+          const done = sheet.getByRole('button', { name: 'Got It', exact: true });
+          await expect(done).toBeVisible();
+          await expect(sheet).toHaveCSS('border-image-source', 'none');
+          await expectRaisedEdge(sheet, path + ': help sheet depth at ' + width);
+          await expectRaisedEdge(done, path + ': help control depth at ' + width);
+          await page.screenshot({ path: shotFile(path + '-help-' + width) });
+          await page.keyboard.press('Escape');
+          await expect(sheet).toBeHidden();
+        }
+        await page.setViewportSize({ width: 1280, height: 900 });
         const panel = page.locator('.cmd-panel:visible').first();
         if (await panel.isVisible()) {
           await expect.soft(panel, path).toHaveCSS('box-shadow', /inset/);
@@ -432,7 +498,7 @@ test.describe('signed-in staff pages', () => {
             await page.screenshot({ path: shotFile(path + '-form-' + width) });
             if (!FAKE) {
               const form = page.getByRole('dialog', { name: members ? 'New Club Member' : 'Add Custom Membership Plan' });
-              const field = form.getByPlaceholder(members ? 'John' : 'VIP Founders Club', { exact: true });
+              const field = members ? form.getByPlaceholder('John', { exact: true }) : form.getByLabel('Plan Name', { exact: true });
               const cancel = members ? form.getByLabel('Close Add Member') : form.getByRole('button', { name: 'Cancel', exact: true });
               await field.fill('Unsaved QA Draft');
               const stay = page.waitForEvent('dialog').then(dialog => dialog.dismiss());
@@ -452,15 +518,6 @@ test.describe('signed-in staff pages', () => {
               await expect(masthead).toBeVisible();
             }
           }
-          await masthead.locator('button[data-page-help]').click();
-          const sheet = page.locator('.cmd-tutorial-panel[role="dialog"]');
-          await expect(sheet.getByRole('button', { name: 'Got It', exact: true })).toBeVisible();
-          await expect(sheet).toHaveCSS('border-image-source', 'none');
-          await expectRaisedEdge(sheet, path + ': help sheet depth');
-          await expectRaisedEdge(sheet.getByRole('button', { name: 'Got It', exact: true }), path + ': help control depth');
-          await page.screenshot({ path: shotFile(path + '-help') });
-          await page.keyboard.press('Escape');
-          await expect(sheet).toBeHidden();
         }
       }
     }
