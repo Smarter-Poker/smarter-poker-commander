@@ -552,8 +552,8 @@ body.cmd-sd {
 .commander-public-screen {
   --commander-public-viewport: calc(100dvh - 61px - env(safe-area-inset-top, 0px));
 }
-.commander-public-screen__content > .h-screen { height: var(--commander-public-viewport); }
-.commander-public-screen__content > .min-h-screen { min-height: var(--commander-public-viewport); }
+.commander-public-screen > .h-screen { height: var(--commander-public-viewport); }
+.commander-public-screen > .min-h-screen { min-height: var(--commander-public-viewport); }
 @media (min-width: 768px) {
   .commander-public-screen {
     --commander-public-viewport: calc(100dvh - 69px - env(safe-area-inset-top, 0px));

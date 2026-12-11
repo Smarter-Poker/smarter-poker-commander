@@ -107,6 +107,7 @@ async function signIn(page: Page) {
     await page.context().addInitScript(() => {
       localStorage.setItem('commander_staff', JSON.stringify({
         id: 'probe', user_id: 'probe', venue_id: 1, role: 'owner',
+        auth_type: 'pin', pin_verified: true, sig: 'local-only-probe-fixture', session_ts: Date.now(),
         expires_at: new Date(Date.now() + 6 * 864e5).toISOString(),
       }));
       localStorage.setItem('commander_subscription', JSON.stringify({ tier: 'enterprise', status: 'active' }));
