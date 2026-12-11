@@ -15,7 +15,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const WATCH_THRESHOLD = 2000;
@@ -86,17 +86,17 @@ export default async function handler(req, res) {
 
     if (denyCrossVenue(res, staff, { venue_id }, 'Title 31 Compliance')) return;
 
-    const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
     const rawDate = req.query?.date ? String(req.query.date).trim() : '';
     const businessDate = rawDate && isDateKey(rawDate)
       ? rawDate
-      : businessDateKey(rawDate ? new Date(rawDate) : new Date(), timeZone);
+      : businessDateKey(rawDate ? new Date(rawDate) : new Date(), timeZone, rolloverHour);
 
     if (!businessDate) {
       return res.status(400).json({ success: false, error: 'Invalid Business Date' });
     }
 
-    const bounds = businessDayRange(businessDate, timeZone);
+    const bounds = businessDayRange(businessDate, timeZone, rolloverHour);
     if (!bounds) {
       return res.status(400).json({ success: false, error: 'Invalid Business Date Range' });
     }

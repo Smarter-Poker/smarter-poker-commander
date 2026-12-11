@@ -1104,3 +1104,22 @@ test('cashier full-screen forms carry the satin surface on phone and desktop', a
     await expect(sheet).toHaveCSS('box-shadow', /inset/);
   }
 });
+
+test('cashier uses the venue business date returned by the ledger for compliance', async ({ page, dashboard }) => {
+  const day = '2026-12-01';
+  const ledgerDates: (string | null)[] = [];
+  const complianceDates: (string | null)[] = [];
+  await page.route(/\/api\/commander\/cashier\?/, route => {
+    ledgerDates.push(new URL(route.request().url()).searchParams.get('date'));
+    return route.fulfill({ json: { success: true, business_date: day, summary: {}, data: [] } });
+  });
+  await page.route(/\/api\/commander\/cashier\/title31\?/, route => {
+    complianceDates.push(new URL(route.request().url()).searchParams.get('date'));
+    return route.fulfill({ json: { success: true, data: { ctr_count: 0, mtl_count: 0 } } });
+  });
+  await dashboard.open();
+  ledgerDates.length = 0;
+  await page.goto('/commander/cashier');
+  await expect.poll(() => ledgerDates).toContain('today');
+  await expect.poll(() => complianceDates).toContain(day);
+});
