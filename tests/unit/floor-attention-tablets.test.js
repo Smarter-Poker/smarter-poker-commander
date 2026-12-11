@@ -11,8 +11,8 @@ const ago = ms => new Date(now - ms).toISOString();
 const table = (id, number, status = 'in_use') => ({ id, table_number: number, status });
 
 describe('paired tablet attention feed', () => {
-  it('is a fourth feed with a named stale threshold', () => {
-    expect(floorFeeds.map(feed => feed.key)).toEqual(['calls', 'dealers', 'moves', 'tablets']);
+  it('is the fourth feed (before Clocks Running) with a named stale threshold', () => {
+    expect(floorFeeds.map(feed => feed.key)).toEqual(['calls', 'dealers', 'moves', 'tablets', 'clocks']);
     expect(TABLET_STALE_MS).toBe(5 * 60 * 1000);
   });
   it('flags a paired tablet on an open table whose heartbeat is stale, linking to the table', () => {

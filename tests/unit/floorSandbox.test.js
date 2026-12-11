@@ -1,0 +1,208 @@
+/**
+ * The floor sandbox probe (2026-12-11): the guard that decides whether the
+ * scheduled production floor run may write anywhere, and the workflow itself
+ * against an in-memory room (tests/unit/helpers/floorSandboxRoom.js).
+ * The database side (flags, triggers, audit, provisioning, the real floor
+ * functions back to baseline) is proven by scripts/ci/test-floor-sandbox.sh.
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  evaluateFloorSandboxGuard, baselineDifferences, compositionChanges, parseVenueId,
+  ACTIVITY_KEYS, COMPOSITION_KEYS, LIVE_KEYS, FloorSandboxRefusal,
+} from '../../src/lib/probe/floorSandboxGuard.mjs';
+import {
+  assertSandbox, restoreBaseline, runFloorSandbox, teardownFloorSandbox, loadSandboxRoom,
+} from '../../src/lib/probe/floorSandboxWorkflow.mjs';
+import { createSandboxRoom } from './helpers/floorSandboxRoom.js';
+
+const ROOT = join(__dirname, '..', '..');
+const VENUE = 4242;
+
+function cleanAudit(overrides = {}) {
+  const audit = { venue_id: VENUE, venue_found: true, venue_is_sandbox: true, commander_enabled: true,
+    tables_total: 2, dealers_total: 2, members_total: 2 };
+  for (const key of [...COMPOSITION_KEYS, ...ACTIVITY_KEYS, ...LIVE_KEYS]) audit[key] = 0;
+  return { ...audit, ...overrides };
+}
+// Arguments are explicit (no defaults) so an undefined id is really tested.
+function guard(audit, ...ids) {
+  const [configuredVenueId, sessionVenueId] = ids.length ? [ids[0], ids.length > 1 ? ids[1] : VENUE] : [String(VENUE), VENUE];
+  return evaluateFloorSandboxGuard({ configuredVenueId, sessionVenueId, audit });
+}
+
+describe('floor sandbox guard', () => {
+  it('accepts a clean, flagged sandbox whose id matches the variable and the session', () => {
+    expect(guard(cleanAudit())).toEqual({ ok: true, reasons: [] });
+  });
+
+  it('refuses when SANDBOX_VENUE_ID is missing or not a venue id', () => {
+    for (const raw of [undefined, '', '0', '-3', 'abc', '12.5', '1e3', ' ', '99999999999']) {
+      expect(guard(cleanAudit(), raw).ok, String(raw)).toBe(false);
+    }
+    expect(parseVenueId(' 4242 ')).toBe(4242);
+  });
+
+  it('refuses the wrong venue: variable, session and audit must all name the same one', () => {
+    expect(guard(cleanAudit(), '1996').reasons.join()).toMatch(/staff session is for venue 4242, not the sandbox venue 1996/);
+    expect(guard(cleanAudit(), String(VENUE), 1996).ok).toBe(false);
+    expect(guard(cleanAudit(), String(VENUE), undefined).ok).toBe(false);
+    expect(guard(cleanAudit({ venue_id: 1996 })).reasons.join()).toMatch(/audit describes venue 1996/);
+  });
+
+  it('refuses a venue that is not flagged sandbox in the database, or missing, or without Commander', () => {
+    expect(guard(cleanAudit({ venue_is_sandbox: false })).reasons.join()).toMatch(/not flagged sandbox in the database/);
+    expect(guard(cleanAudit({ venue_is_sandbox: 'true' })).ok).toBe(false);
+    expect(guard(cleanAudit({ venue_found: false })).ok).toBe(false);
+    expect(guard(cleanAudit({ commander_enabled: false })).ok).toBe(false);
+    expect(guard(null).ok).toBe(false);
+    expect(guard([]).ok).toBe(false);
+  });
+
+  it('refuses any real money, chip, time, comp, jackpot, billing or tournament activity', () => {
+    for (const key of ACTIVITY_KEYS) {
+      const verdict = guard(cleanAudit({ [key]: 1 }));
+      expect(verdict.ok, key).toBe(false);
+      expect(verdict.reasons).toHaveLength(1);
+    }
+  });
+
+  it('refuses a non-sandbox table, dealer or member, or a member holding time or comps', () => {
+    for (const key of COMPOSITION_KEYS) expect(guard(cleanAudit({ [key]: 1 })).ok, key).toBe(false);
+  });
+
+  it('fails closed on any count it could not read', () => {
+    for (const key of [...COMPOSITION_KEYS, ...ACTIVITY_KEYS, 'tables_total']) {
+      expect(guard(cleanAudit({ [key]: null })).ok, key).toBe(false);
+      expect(guard(cleanAudit({ [key]: undefined })).ok, key).toBe(false);
+      expect(guard(cleanAudit({ [key]: '0' })).ok, key).toBe(false);
+    }
+  });
+
+  it('refuses a room too small for the workflow', () => {
+    expect(guard(cleanAudit({ tables_total: 1 })).ok).toBe(false);
+    expect(guard(cleanAudit({ dealers_total: 1 })).ok).toBe(false);
+    expect(guard(cleanAudit({ members_total: 0 })).ok).toBe(false);
+  });
+
+  it('does not refuse live floor state (setup restores it), but reports it as off-baseline', () => {
+    const dirty = cleanAudit({ open_games: 2, open_floor_calls: 1 });
+    expect(guard(dirty).ok).toBe(true);
+    expect(baselineDifferences(dirty)).toEqual(['open_games', 'open_floor_calls']);
+    expect(baselineDifferences(cleanAudit())).toEqual([]);
+    expect(baselineDifferences(null)).toEqual([...LIVE_KEYS]);
+    expect(compositionChanges(cleanAudit(), cleanAudit({ cash_transactions: 1 }))).toEqual(['cash_transactions']);
+  });
+});
+
+describe('floor sandbox workflow (in-memory room)', () => {
+  const guardInput = (room, configured = String(VENUE)) => ({ configuredVenueId: configured, sessionVenueId: room.state.venue.id });
+
+  it('runs the whole floor workflow and leaves the room exactly at its baseline', async () => {
+    const room = createSandboxRoom({ venueId: VENUE });
+    const steps = [];
+    const checkpoints = [];
+    await assertSandbox(room.api, guardInput(room));
+    const result = await runFloorSandbox({
+      api: room.api, venueId: VENUE, runTag: 'unit',
+      step: async (name, fn) => { steps.push(name); return fn(); },
+      ui: { checkpoint: async (name) => { checkpoints.push(name); } },
+    });
+    expect(steps).toEqual([
+      'Bring the sandbox to its baseline', 'Read the sandbox room', 'Open a cash game on Sandbox Table 1',
+      'Open a must-move feeder on Sandbox Table 2', 'Assign Sandbox Dealer One to table 1', 'Advance the dealer rotation',
+      'Create, claim and resolve a floor call', 'Must-move Sandbox Seat One from the feeder to the main game',
+      'Unseat the sandbox card', 'Close both games and release the tables', 'Return the dealers',
+      'Verify the sandbox is back at its starting state',
+    ]);
+    expect(checkpoints).toEqual(['tables-after-open', 'dealer-rotation-after-push', 'must-move-after-move', 'tables-after-close']);
+    expect(result.moved).toEqual({ table: 1, seat: 1 });
+    expect(baselineDifferences(room.audit())).toEqual([]);
+    expect(room.state.calls[0].status).toBe('resolved');
+    expect(room.state.seats.every((x) => !x.buyin_amount)).toBe(true);
+    expect(room.state.writes).toContain('POST /api/commander/games/must-move-status');
+  });
+
+  it('refuses before writing anything: unflagged venue, wrong id, real activity, real member', async () => {
+    const cases = [
+      [createSandboxRoom({ venueId: VENUE, isSandbox: false }), String(VENUE)],
+      [createSandboxRoom({ venueId: VENUE }), '1996'],
+      [createSandboxRoom({ venueId: VENUE, activity: { cash_transactions: 3 } }), String(VENUE)],
+      [createSandboxRoom({ venueId: VENUE, realMember: true }), String(VENUE)],
+      [createSandboxRoom({ venueId: VENUE, realTable: true }), String(VENUE)],
+      [createSandboxRoom({ venueId: VENUE, sessionVenueId: 1996 }), String(VENUE)],
+    ];
+    for (const [room, configured] of cases) {
+      await expect(assertSandbox(room.api, guardInput(room, configured))).rejects.toBeInstanceOf(FloorSandboxRefusal);
+      expect(room.state.writes).toEqual([]);
+      // Teardown re-checks the guard and writes nothing either.
+      expect((await teardownFloorSandbox(room.api, guardInput(room, configured))).restored).toBe(false);
+      expect(room.state.writes).toEqual([]);
+    }
+  });
+
+  it('setup is idempotent: a room left dirty by an interrupted run is brought back to the baseline', async () => {
+    const room = createSandboxRoom({ venueId: VENUE });
+    const [t1, t2] = room.state.tables;
+    const open = async (body) => (await room.api('POST', '/api/commander/games', { venue_id: VENUE, game_type: 'nlh', stakes: '1/2', ...body })).body.data.game;
+    const main = await open({ table_id: t1.id });
+    await open({ table_id: t2.id, parent_game_id: main.id, is_must_move: true });
+    const entry = (await room.api('POST', '/api/commander/waitlist', { venue_id: VENUE, player_name: 'Sandbox Seat One' })).body.data.entry;
+    await room.api('POST', '/api/commander/waitlist/seat', { waitlist_id: entry.id, table_id: t2.id, seat_number: 5 });
+    await room.api('POST', '/api/commander/waitlist', { venue_id: VENUE, player_name: 'Sandbox Seat Two' });
+    await room.api('POST', '/api/commander/dealers/rotations', { venue_id: VENUE, dealer_id: room.state.dealers[0].id, table_id: t1.id, action: 'assign' });
+    await room.api('POST', '/api/commander/dealers/rotations', { venue_id: VENUE, dealer_id: room.state.dealers[1].id, action: 'break' });
+    await room.api('POST', '/api/commander/floor-calls', { venue_id: VENUE, table_number: 1, reason: 'floor_assistance' });
+    expect(baselineDifferences(room.audit()).length).toBeGreaterThan(5);
+    expect(await restoreBaseline(room.api, VENUE)).toEqual([]);
+    expect(await restoreBaseline(room.api, VENUE)).toEqual([]);
+  });
+
+  it('a failure mid-run still ends with the room restored by teardown', async () => {
+    const room = createSandboxRoom({ venueId: VENUE, failOn: { method: 'POST', path: /must-move-status$/ } });
+    await assertSandbox(room.api, guardInput(room));
+    await expect(runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit' })).rejects.toThrow(/Move the card to the main game: HTTP 500/);
+    expect(baselineDifferences(room.audit()).length).toBeGreaterThan(0);
+    expect(await teardownFloorSandbox(room.api, guardInput(room))).toEqual({ restored: true });
+    expect(baselineDifferences(room.audit())).toEqual([]);
+  });
+
+  it('re-checks every table and dealer on the client before the first write', async () => {
+    const room = createSandboxRoom({ venueId: VENUE, realDealer: true });
+    await expect(loadSandboxRoom(room.api, VENUE)).rejects.toBeInstanceOf(FloorSandboxRefusal);
+    const small = createSandboxRoom({ venueId: VENUE, tables: 1 });
+    await expect(loadSandboxRoom(small.api, VENUE)).rejects.toThrow(/2 available tables/);
+  });
+});
+
+describe('floor sandbox wiring', () => {
+  const workflow = readFileSync(join(ROOT, '.github/workflows/floor-sandbox-probe.yml'), 'utf8');
+  const spec = readFileSync(join(ROOT, 'tests/e2e/floor-sandbox.spec.ts'), 'utf8');
+  const provision = readFileSync(join(ROOT, 'scripts/sandbox/provision-floor-sandbox.sql'), 'utf8');
+
+  it('the scheduled job reads the venue from SANDBOX_VENUE_ID and skips with a notice until it is set', () => {
+    expect(workflow).toMatch(/cron: '\d{1,2} \* \* \* \*'/);
+    expect(workflow).toMatch(/workflow_dispatch:/);
+    expect(workflow).toMatch(/SANDBOX_VENUE_ID: \$\{\{ vars\.SANDBOX_VENUE_ID \}\}/);
+    expect(workflow).toMatch(/::notice title=Floor sandbox probe skipped::/);
+    expect(workflow).toMatch(/labels: 'floor-sandbox-probe'/);
+    expect(workflow).not.toMatch(/continue-on-error: true\s*\n\s*run: npx playwright/);
+  });
+
+  it('the spec never hardcodes a venue and always tears down', () => {
+    expect(spec).toMatch(/process\.env\.SANDBOX_VENUE_ID/);
+    expect(spec).not.toMatch(/SANDBOX_VENUE_ID\s*\|\|\s*['"]?\d/);
+    expect(spec).toMatch(/finally/);
+    expect(spec).toMatch(/teardownFloorSandbox/);
+    expect(spec).toMatch(/assertSandbox/);
+  });
+
+  it('provisioning creates no billing, chips, ledger rows or Club Arena players', () => {
+    const code = provision.split('\n').filter((line) => !line.trim().startsWith('--')).join('\n');
+    expect(code).not.toMatch(/commander_subscriptions|stripe|cash_transactions|comp_transactions|jackpot|time_purchases|chip|tournament/i);
+    expect(code).toMatch(/is_sandbox/);
+    expect(code).toMatch(/'floor-sandbox'/);
+    expect(code).not.toMatch(/@[a-z0-9-]+\.[a-z]/i);
+  });
+});

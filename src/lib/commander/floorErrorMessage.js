@@ -1,0 +1,109 @@
+/**
+ * Staff wording for the messages the floor transactions raise.
+ *
+ * The SQL floor functions (commander_floor_*) raise sentence-case messages
+ * such as "Open a table before advancing the string." Every floor API route
+ * passes them through floorErrorMessage() before a staff screen shows them,
+ * so the room sees Title Case ("Open A Table Before Advancing The String.")
+ * and never raw database text: a message this list does not know becomes
+ * FLOOR_ERROR_FALLBACK. Names inside a message (players, games, tables) are
+ * kept exactly as the database wrote them.
+ */
+
+export const FLOOR_ERROR_FALLBACK = 'This Floor Action Could Not Be Completed. Refresh And Try Again.';
+
+// Fixed messages, keyed as the SQL functions raise them, with the staff wording.
+export const FLOOR_ERROR_TEXT = {
+  // 20261211000100_commander_floor_operations
+  'Request changed. Review the operation again.': 'Request Changed. Review The Operation Again.',
+  'Choose a game from this room’s catalog.': "Choose A Game From This Room's Catalog.",
+  'Commander is unavailable at this venue.': 'Commander Is Unavailable At This Venue.',
+  'Table not found in this room.': 'Table Not Found In This Room.',
+  'This table is assigned to a tournament.': 'This Table Is Assigned To A Tournament.',
+  'This table is already in use. Refresh and choose another table.': 'This Table Is Already In Use. Refresh And Choose Another Table.',
+  'The feeder needs a live parent with matching game and stakes.': 'The Feeder Needs A Live Parent With Matching Game And Stakes.',
+  'Open a table before advancing the string.': 'Open A Table Before Advancing The String.',
+  'Each table must appear once in the rotation.': 'Each Table Must Appear Once In The Rotation.',
+  'The active tables changed. Review the rotation again.': 'The Active Tables Changed. Review The Rotation Again.',
+  'The incoming dealer changed. Review the rotation again.': 'The Incoming Dealer Changed. Review The Rotation Again.',
+  'A table changed. Review the rotation again.': 'A Table Changed. Review The Rotation Again.',
+  'A dealer assignment changed. Review the rotation again.': 'A Dealer Assignment Changed. Review The Rotation Again.',
+  'An available or seated dealer is required.': 'An Available Or Seated Dealer Is Required.',
+  'Game is outside this room.': 'Game Is Outside This Room.',
+  'The feeder chain changed. Review the tables again.': 'The Feeder Chain Changed. Review The Tables Again.',
+  'The selected player changed. Refresh and review the move.': 'The Selected Player Changed. Refresh And Review The Move.',
+  'The source seat is held. Review the physical table.': 'The Source Seat Is Held. Review The Physical Table.',
+  'The physical seat occupant changed.': 'The Physical Seat Occupant Changed.',
+  'Multiple sessions are assigned to the source seat.': 'Multiple Sessions Are Assigned To The Source Seat.',
+  'The source session belongs to a different or unverified player.': 'The Source Session Belongs To A Different Or Unverified Player.',
+  'Choose an open target seat.': 'Choose An Open Target Seat.',
+  'The target seat is no longer open.': 'The Target Seat Is No Longer Open.',
+  'The physical target seat is no longer open.': 'The Physical Target Seat Is No Longer Open.',
+  'The target seat already has a live session.': 'The Target Seat Already Has A Live Session.',
+  'The player count does not match the seat records. Review the tables before moving.': 'The Player Count Does Not Match The Seat Records. Review The Tables Before Moving.',
+  'Unknown assignment.': 'Unknown Assignment.',
+  'The tournament is no longer available in this room.': 'The Tournament Is No Longer Available In This Room.',
+  // 20261211022000_commander_floor_staff_transitions
+  'Unknown dealer action.': 'Unknown Dealer Action.',
+  'Choose a table for the assignment.': 'Choose A Table For The Assignment.',
+  'Dealer not found in this room.': 'Dealer Not Found In This Room.',
+  'The dealer assignment changed. Refresh the roster.': 'The Dealer Assignment Changed. Refresh The Roster.',
+  'The dealer is at a table. Refresh the roster.': 'The Dealer Is At A Table. Refresh The Roster.',
+  'The destination dealer changed. Review the table.': 'The Destination Dealer Changed. Review The Table.',
+  'The feeder chain changed. Refresh before promoting.': 'The Feeder Chain Changed. Refresh Before Promoting.',
+  'Choose a feeder from this chain.': 'Choose A Feeder From This Chain.',
+  // 20261211022100_commander_safe_cash_close
+  'Game Not Found': 'Game Not Found',
+  'The Table Assignment Changed. Refresh Before Closing The Game.': 'The Table Assignment Changed. Refresh Before Closing The Game.',
+  'The Game Still Has Players Or Live Sessions. Review The Table Break Before Closing.': 'The Game Still Has Players Or Live Sessions. Review The Table Break Before Closing.',
+  // 20261211033000_commander_atomic_table_break
+  'Review the table break before confirming.': 'Review The Table Break Before Confirming.',
+  'Game not found in this room.': 'Game Not Found In This Room.',
+  'The source table changed. Refresh before breaking it.': 'The Source Table Changed. Refresh Before Breaking It.',
+  'The source count exceeds its seat records. Review the table.': 'The Source Count Exceeds Its Seat Records. Review The Table.',
+  'The reviewed players or open seats changed. Review the break again.': 'The Reviewed Players Or Open Seats Changed. Review The Break Again.',
+  'A destination has a live session. Review the break again.': 'A Destination Has A Live Session. Review The Break Again.',
+  'A target game seat changed.': 'A Target Game Seat Changed.',
+  'A target physical seat changed.': 'A Target Physical Seat Changed.',
+  'The timed player changed. Review the break again.': 'The Timed Player Changed. Review The Break Again.',
+  'Settle unused time on the tablet first.': 'Settle Unused Time On The Tablet First.',
+  // Raised by the API layer itself.
+  'Invalid Operation ID.': 'Invalid Operation ID.',
+};
+
+export const FLOOR_ERROR_MESSAGES = Object.keys(FLOOR_ERROR_TEXT);
+const normalize = text => String(text ?? '').replace(/\u2019/g, "'").trim().toLowerCase();
+const FIXED = new Map(Object.entries(FLOOR_ERROR_TEXT).map(([raw, text]) => [normalize(raw), text]));
+
+// Messages with names or numbers in them. Captured values are kept as written.
+const PATTERNS = [
+  [/^Table (\S+) changed\. Review the assignment again\.$/i, m => `Table ${m[1]} Changed. Review The Assignment Again.`],
+  [/^Table (\S+) still has tournament players\. Break it from the tournament console\.$/i,
+    m => `Table ${m[1]} Still Has Tournament Players. Break It From The Tournament Console.`],
+  [/^Table (\S+) is unavailable for reassignment\.$/i, m => `Table ${m[1]} Is Unavailable For Reassignment.`],
+  [/^Table (\S+) has players or live sessions\. Close them before bulk allocation\.$/i,
+    m => `Table ${m[1]} Has Players Or Live Sessions. Close Them Before Bulk Allocation.`],
+  [/^Review the held seat or conflicting session at Table (\S+) seat (\S+)\.$/i,
+    m => `Review The Held Seat Or Conflicting Session At Table ${m[1]} Seat ${m[2]}.`],
+  [/^Confirm the occupant of Table (\S+) seat (\S+) before breaking\.$/i,
+    m => `Confirm The Occupant Of Table ${m[1]} Seat ${m[2]} Before Breaking.`],
+  [/^No open seat for timed player\(s\) (.+)\. Settle unused time on the tablet first\.$/i,
+    m => `No Open Seat For Timed Player(s) ${m[1]}. Settle Unused Time On The Tablet First.`],
+  [/^(.+) has a recorded buy-in and no destination\. Open a (\S+) (.+) table with available seats, then review this break again\.$/i,
+    m => `${m[1]} Has A Recorded Buy-In And No Destination. Open A ${m[2].toUpperCase()} ${m[3]} Table With Available Seats, Then Review This Break Again.`],
+  [/^Review the existing waitlist entry for (.+) before breaking\.$/i,
+    m => `Review The Existing Waitlist Entry For ${m[1]} Before Breaking.`],
+];
+
+/** Title Case staff wording for a floor transaction message; never raw SQL text. */
+export function floorErrorMessage(message, fallback = FLOOR_ERROR_FALLBACK) {
+  const text = String(message ?? '').replace(/’/g, "'").trim();
+  if (!text) return fallback;
+  const fixed = FIXED.get(text.toLowerCase());
+  if (fixed) return fixed;
+  for (const [pattern, render] of PATTERNS) {
+    const match = text.match(pattern);
+    if (match) return render(match);
+  }
+  return fallback;
+}
