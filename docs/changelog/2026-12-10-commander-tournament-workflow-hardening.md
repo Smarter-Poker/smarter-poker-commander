@@ -1,0 +1,12 @@
+# Commander tournament workflow hardening
+
+- Dashboard tool dialogs duplicated the dashboard history entry when closed. The tool opener now owns a single in-app history entry, and Close steps back to it. A directly opened dialog keeps its URL filters when dismissed. Chromium covers both entry paths and nested Back through the original tool category.
+- Scheduling used the browser zone or added 168 elapsed hours to copy a week. Director maintenance, Manager and Free Rolls use venue wall time for the affected edits. Unit and Chromium coverage cross a daylight saving transition. Calendar reads belong to the selected month, with a delayed-response regression.
+- League standings previously appeared current after reopening a cached panel. The selected panel now reloads on open and existing change signals. Superseded reads cannot replace the current panel, and stale or failed data cannot be exported as current.
+- Open clocks skipped edits to the same preset, retained rotation after it was turned off, and could stay offline after an initial read failure. The staff and paired feeds distinguish cleared settings from failed reads. Chromium covers live preset updates, leaving auto-rotation, and recovery.
+- Director floor data, closeout and export trusted capped reads. Reads now cover the complete result in stable ID order and reject known incomplete results. The browser keeps a previously confirmed roster visible when a refresh fails. Tests cover 1,080 tickets, partial pages and a stalled cursor.
+- Director corrections accepted a well-formed response without an acknowledgement, and Tables could retain an obsolete break plan. The UI now requires a positive correction receipt and clears supplemental state the server no longer confirms. Chromium covers both failure paths.
+- Table consolidation and alternate seating compared the configured registration limit against clock rows, which include breaks. Both now use the existing playing-level calculation. Rebuy rules and the no-cutoff behavior are unchanged.
+- Name-only cash-outs could count twice when two paid entries shared a name. Exact entry IDs take precedence and ambiguous cash-outs are flagged for review even when aggregate totals agree. The regression checks both paths. No ledger records or payout rules are changed.
+
+The protected upstream parity check required synchronizing the exact member draft modal and two form-exit helpers from shared commit `b2a5f5ae`. No shared layout or design changes are included in this sync.

@@ -15,12 +15,16 @@ const ACCOUNT_LINKS = [
 
 /** Presentation only. Shared CommanderLayout owns staff access, the menu,
  * portrait, session expiry and sign-out. The page supplies permitted card IDs. */
-export default function CobaltDashboardHeader({ profileAvatar, onOpenMenu, availableCardIds = [] }) {
+export default function CobaltDashboardHeader({ profileAvatar, onOpenMenu, onOpenTools, availableCardIds = [] }) {
   const router = useRouter();
   const canOpenWaitlist = availableCardIds.includes('waitlist');
   const canOpenFloor = availableCardIds.includes('floor');
   const canOpenReports = availableCardIds.includes('reports');
   const bottomColumns = 2 + Number(canOpenWaitlist) + Number(canOpenFloor);
+  const openFromLink = (cardId) => (event) => {
+    event.preventDefault();
+    onOpenTools(cardId);
+  };
 
   return (
     <>
@@ -34,7 +38,7 @@ export default function CobaltDashboardHeader({ profileAvatar, onOpenMenu, avail
           <nav className={styles.navigation} aria-label="Commander Navigation">
             <Link href="/commander/dashboard" shallow scroll={false} className={styles.navLink} aria-current="page"><LayoutGrid size={16} aria-hidden="true" />Dashboard</Link>
             <button type="button" className={styles.navLink} onClick={onOpenMenu}>Room Tools</button>
-            {canOpenReports && <Link href="/commander/dashboard?card=reports" shallow scroll={false} className={styles.navLink}>Reports</Link>}
+            {canOpenReports && <Link href="/commander/dashboard?card=reports" onNavigate={openFromLink('reports')} shallow scroll={false} className={styles.navLink}>Reports</Link>}
           </nav>
           <div className={styles.utilities}>
             <button type="button" className={`${styles.iconButton} ${styles.desktopUtility}`} onClick={() => router.back()} aria-label="Go Back"><ArrowLeft size={18} aria-hidden="true" /></button>
@@ -56,8 +60,8 @@ export default function CobaltDashboardHeader({ profileAvatar, onOpenMenu, avail
       </header>
       <nav className={styles.bottomNav} style={{ '--cobalt-nav-columns': bottomColumns }} aria-label="Mobile Commander Navigation">
         <Link href="/commander/dashboard" shallow scroll={false} className={styles.bottomLink} aria-current="page"><LayoutGrid size={21} aria-hidden="true" /><span>Dashboard</span></Link>
-        {canOpenWaitlist && <Link href="/commander/dashboard?card=waitlist" shallow scroll={false} className={styles.bottomLink}><ClipboardList size={21} aria-hidden="true" /><span>Waitlist</span></Link>}
-        {canOpenFloor && <Link href="/commander/dashboard?card=floor" shallow scroll={false} className={styles.bottomLink}><Table2 size={21} aria-hidden="true" /><span>Floor</span></Link>}
+        {canOpenWaitlist && <Link href="/commander/dashboard?card=waitlist" onNavigate={openFromLink('waitlist')} shallow scroll={false} className={styles.bottomLink}><ClipboardList size={21} aria-hidden="true" /><span>Waitlist</span></Link>}
+        {canOpenFloor && <Link href="/commander/dashboard?card=floor" onNavigate={openFromLink('floor')} shallow scroll={false} className={styles.bottomLink}><Table2 size={21} aria-hidden="true" /><span>Floor</span></Link>}
         <button type="button" className={styles.bottomLink} onClick={onOpenMenu}><MoreHorizontal size={24} aria-hidden="true" /><span>More</span></button>
       </nav>
     </>
