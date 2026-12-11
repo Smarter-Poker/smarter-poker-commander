@@ -29,9 +29,13 @@ jobs:
   #   build     the required check: waits for all three (if: always()) and
   #             fails unless every one of them succeeded. A failed, cancelled
   #             or skipped job is red here, so nothing can merge around it.
+  # Measured 2026-12-11 (runs 48875226787 and 48875236558): verify about
+  # 3 minutes, postgres under 1, the slowest browser shard 5m27s; the whole
+  # run about 5.5 minutes against a 17m52s median for the old single job.
+  # Each job's timeout-minutes is 15, about three times its measured time.
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     outputs:
       driftlog: ${{ steps.drift.outputs.log }}
     steps:
@@ -248,7 +252,7 @@ jobs:
 
   postgres:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -280,7 +284,7 @@ jobs:
   browser:
     name: browser (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
