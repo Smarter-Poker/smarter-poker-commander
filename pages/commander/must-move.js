@@ -297,7 +297,7 @@ export default function MustMoveManager() {
 
   const reviewMove = (gameId, targetId, seat, targetSeat, tableNumber) => {
     if (!seat?.id || !targetSeat) return;
-    requestConfirm(`Move ${seat.player_name || 'player'} From Seat ${seat.seat_number} To Table ${tableNumber}, Seat ${targetSeat}?`,
+    requestConfirm(`Move ${seat.player_name || 'Player'} From Seat ${seat.seat_number} To Table ${tableNumber}, Seat ${targetSeat}?`,
       () => movePlayer(gameId, targetId, seat, targetSeat), { confirmLabel: 'Move Player', cancelLabel: 'Cancel' });
   };
 

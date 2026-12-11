@@ -281,7 +281,7 @@ export default function LobbyDisplay() {
       `} />
 
       <div onClick={isPreview ? undefined : goFullscreen}
-        className="h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] select-none flex flex-col">
+        className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col">
 
         {/* Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">

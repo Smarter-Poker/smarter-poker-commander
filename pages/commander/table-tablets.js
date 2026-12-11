@@ -26,6 +26,7 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { playSuccess, playClockWarning } from '../../src/lib/commander/soundEngine';
+import { floorAttentionRows, floorFeeds, formatLastSeen } from '../../src/lib/commander/floorAttention';
 
 const TableTabletModals = dynamic(
     () => import('../../src/components/commander/tablets/TableTabletModals'),
@@ -303,13 +304,15 @@ export default function TableTabletsPage() {
     useEffect(() => {
         const id = router.query.tableId;
         if (!id || !venueId || loading || loadError || lockedTable) return;
+        // Needs Attention links straight to the Tablet Assignment row instead.
+        if (router.query.panel === 'tablets') return;
         const key = `${venueId}:${id}`;
         if (openedLink.current === key) return;
         openedLink.current = key;
         const table = tables.find(t => String(t.id) === String(id) && (!t.venue_id || String(t.venue_id) === String(venueId)));
         if (table) setFullscreenTable(table);
         else setToast({ type: 'error', text: 'Table Is Unavailable In This Room' });
-    }, [router.query.tableId, venueId, loading, loadError, lockedTable, tables]);
+    }, [router.query.tableId, router.query.panel, venueId, loading, loadError, lockedTable, tables]);
 
     // When locked table is set, also set it as the fullscreen table
     useEffect(() => {
@@ -629,6 +632,34 @@ const headers = { };
         }
     }, [venueId]);
 
+    // Tablet Assignment opens on its own for a ?tableId= link and whenever a
+    // paired tablet on an open table has stopped checking in (the same rule
+    // as the Needs Attention feed). It opens once; a collapse is respected.
+    const tabletAttention = useMemo(() => {
+        if (!displayStatus || !tables.length) return [];
+        const feed = floorFeeds.find(f => f.key === 'tablets');
+        try {
+            return floorAttentionRows(feed, { devices: Object.values(displayStatus).flat(), tables }, false, Date.now());
+        } catch { return []; }
+    }, [displayStatus, tables]);
+    const focusTableId = router.query.tableId ? String(router.query.tableId) : null;
+    const autoOpened = useRef(false);
+    useEffect(() => {
+        if (autoOpened.current || loading) return;
+        if (focusTableId || tabletAttention.length) {
+            autoOpened.current = true;
+            setShowAssignPanel(true);
+        }
+    }, [focusTableId, tabletAttention.length, loading]);
+    const scrolledTo = useRef(null);
+    useEffect(() => {
+        if (!showAssignPanel || !focusTableId || scrolledTo.current === focusTableId) return;
+        const row = typeof document !== 'undefined' && document.getElementById('tablet-row-' + focusTableId);
+        if (!row) return;
+        scrolledTo.current = focusTableId;
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, [showAssignPanel, focusTableId, tables]);
+
     useEffect(() => {
         if (!venueId) return;
         const controller = new AbortController();
@@ -678,7 +709,7 @@ const headers = { };
             setCopiedTable(tableNum);
             setTimeout(() => setCopiedTable(null), 2000);
         } catch {
-            setToast({ type: 'error', text: 'Could not copy the link. Open the tablet preview and copy its address.' });
+            setToast({ type: 'error', text: 'Could Not Copy The Link. Open The Tablet Preview And Copy Its Address.' });
         }
     };
 
@@ -1649,6 +1680,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                     {/* ── Tablet Assignment Panel ────────── */}
                     <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14, marginBottom: 16, overflow: 'hidden' }}>
                         <button
+                            type="button"
                             aria-expanded={showAssignPanel}
                             onClick={() => setShowAssignPanel(!showAssignPanel)}
                             style={{
@@ -1672,7 +1704,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                         onClick={unpairAllTablets}
                                         disabled={unpairing}
                                         style={{
-                                            padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 600,
+                                            minHeight: 44, padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 600,
                                             background: 'transparent', color: '#EF4444',
                                             border: '1px solid rgba(239,68,68,0.5)', cursor: unpairing ? 'default' : 'pointer' }}
                                     >
@@ -1685,10 +1717,14 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                         const devices = displayStatus?.[tNum] || [];
                                         const isOnline = devices.some(d => d.is_online);
                                         const isCopied = copiedTable === tNum;
+                                        const isFocused = Boolean(focusTableId && String(table.id) === focusTableId);
                                         return (
-                                            <div key={tNum} style={{
+                                            <div key={tNum} id={table.id ? `tablet-row-${table.id}` : undefined}
+                                                aria-current={isFocused ? 'true' : undefined}
+                                                style={{
                                                 display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
-                                                background: '#1a1b1d', border: '1px solid #2A4560', borderRadius: 10 }}>
+                                                background: '#1a1b1d', border: isFocused ? '2px solid #1981EC' : '1px solid #2A4560', borderRadius: 10,
+                                                boxShadow: isFocused ? '0 0 0 3px rgba(25, 129, 236, 0.35)' : 'none' }}>
                                                 {/* Online indicator */}
                                                 <div style={{
                                                     width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
@@ -1702,16 +1738,17 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                             devices.length ? devices.map(d => (
                                                                 <div key={d.device_id}>
                                                                     {d.pairing_label && `Tablet ${d.pairing_label} · `}Paired · {d.is_online ? 'Online' : 'Offline'}
-                                                                    {' · Last Seen '}{new Date(d.last_heartbeat).toLocaleString()}
+                                                                    {' · '}{formatLastSeen(d.last_heartbeat)}
                                                                 </div>
                                                             )) : 'No Paired Tablet Has Checked In'}
                                                     </div>
                                                 </div>
                                                 {/* Actions */}
                                                 <button
+                                                    type="button"
                                                     onClick={() => copyTabletUrl(tNum)}
                                                     style={{
-                                                        padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 600,
+                                                        minHeight: 44, padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 600,
                                                         background: isCopied ? '#5AA9FF' : '#2A4560',
                                                         color: isCopied ? '#fff' : '#BDD0E2',
                                                         border: 'none', cursor: 'pointer',
@@ -1724,7 +1761,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                     href={`/commander/tablet/${tNum}?venue=${encodeURIComponent(venueId)}&preview=1`}
                                                     target="_blank" rel="noopener noreferrer"
                                                     style={{
-                                                        padding: '6px 10px', borderRadius: 8,
+                                                        minHeight: 44, minWidth: 44, justifyContent: 'center', padding: '6px 10px', borderRadius: 8,
                                                         background: 'rgba(25, 129, 236,0.1)', border: '1px solid rgba(25, 129, 236,0.3)',
                                                         color: '#1981EC', textDecoration: 'none',
                                                         display: 'flex', alignItems: 'center' }}

@@ -988,7 +988,7 @@ export default function TDClock() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div ref={containerRef} className={`min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col ${isFullscreen ? '' : 'pb-20'}`}>
+      <div ref={containerRef} className={`min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col ${isFullscreen ? '' : 'pb-20'}`}>
 
         {/* Fullscreen header bar */}
         {!isFullscreen && (

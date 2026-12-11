@@ -208,8 +208,10 @@ describe('Page wiring (source)', () => {
 
   it('comp rate form sets the unit with the type; KPI rows are read newest first', () => {
     expect(compsSrc).toContain('unit_label: unitLabelForRateType(e.target.value)');
+    // Since 2026-12-11 the KPI rows are read in pages (readEveryCompLogRow),
+    // still newest first; promotions-displays-backlog.test.js runs it.
     const agg = balancesSrc.slice(balancesSrc.indexOf(".select('id, amount, type, notes, created_at')"));
-    expect(agg.slice(0, agg.indexOf('.limit(5000)'))).toContain(".order('created_at', { ascending: false })");
+    expect(agg.slice(0, agg.indexOf('.range(from, from + COMP_LOG_PAGE_SIZE - 1)'))).toContain(".order('created_at', { ascending: false })");
   });
 
   it('high hands: controls follow the roles the routes answer', () => {

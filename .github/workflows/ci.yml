@@ -14,9 +14,27 @@ permissions:
   pull-requests: read
 
 jobs:
-  build:
+  # JOB LAYOUT (2026-12-11, r3 ci-speed). Branch protection on main requires
+  # ONE check, `build` (ruleset 21185144). Until today `build` was a single
+  # 16-19 minute job, 13 of those minutes two browser steps run one after the
+  # other. Now:
+  #   verify    every guardrail, install, lint, unit tests, the build, the
+  #             first-load budget, the login-bridge probe, entry recovery and
+  #             the ZAP scan (the old `build` job minus the steps below);
+  #   postgres  the recorded room opening PostgreSQL invariants;
+  #   browser   six shards, each building this commit and running its share
+  #             of the Playwright specs (--shard) and of the API resilience
+  #             routes (RESILIENCE_SHARD);
+  #   build     the required check: waits for all three (if: always()) and
+  #             fails unless every one of them succeeded. A failed, cancelled
+  #             or skipped job is red here, so nothing can merge around it.
+  # Measured 2026-12-11 (runs 48875226787 and 48875236558): verify about
+  # 3 minutes, postgres under 1, the slowest browser shard 5m27s; the whole
+  # run about 5.5 minutes against a 17m52s median for the old single job.
+  # Each job's timeout-minutes is 15, about three times its measured time.
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     outputs:
       driftlog: ${{ steps.drift.outputs.log }}
     steps:
@@ -27,7 +45,8 @@ jobs:
       # request adds is scanned with a pinned, checksum-verified gitleaks and
       # .gitleaks.toml, after the script proves it refuses a freshly generated
       # key. Byte-identical to World Hub CHECK 31a and Club Arena's
-      # credential_gate. Inside the required `build` job, so it has a reader.
+      # credential_gate. Inside `verify`, which the required `build` check
+      # waits on, so it has a reader.
       - name: No secret in the commits this pull request adds (gitleaks)
         if: github.event_name == 'pull_request'
         env:
@@ -157,22 +176,6 @@ jobs:
       # forgery, the login-bridge law) and this step gates on it.
       - name: Test
         run: npm test
-      - name: Install PostgreSQL 17 for the isolated opening proof
-        timeout-minutes: 10
-        run: bash scripts/ci/install-room-opening-postgres.sh
-      - name: Recorded room opening PostgreSQL invariants
-        env:
-          PG_BIN: /usr/lib/postgresql/17/bin
-          TMPDIR: ${{ runner.temp }}
-        run: |
-          node scripts/ci/test-room-opening-invariants.mjs
-          node scripts/ci/test-waitlist-deadlines.mjs
-          bash scripts/ci/test-floor-operations.sh
-          bash scripts/ci/test-venue-membership-rewards.sh
-          bash scripts/ci/test-audit-chain-and-export-purge.sh
-          bash scripts/ci/test-tournament-operations.sh
-          node scripts/ci/test-tournament-schedule.mjs
-          node scripts/qualification/card-time-receipts.mjs
       - name: Global header ownership
         run: npm run test:global-header
       - name: Build
@@ -213,39 +216,6 @@ jobs:
             echo "::error::next start did not answer /api/health in 30s"; cat /tmp/next-start.log; exit 1
           fi
           node scripts/probe-login-bridge.mjs
-      - name: Dashboard, room opening and waitlist browser checks
-        env:
-          CI: '1'
-          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3199
-        run: |
-          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
-          if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the Cobalt dashboard check"; exit 1; fi
-          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-director-operations.spec.ts tests/e2e/tournament-operations-review.spec.ts tests/e2e/tournament-setup.spec.ts tests/e2e/tournament-clock-screen.spec.ts tests/e2e/tournament-schedule.spec.ts tests/e2e/member-directory.spec.ts tests/e2e/commander-forms.spec.ts tests/e2e/commander-metrics.spec.ts tests/e2e/reports-systems-lane-a.spec.ts tests/e2e/reports-systems-lane-b.spec.ts tests/e2e/reports-systems-lane-c.spec.ts tests/e2e/reports-systems-lane-d.spec.ts tests/e2e/reports-systems-lane-e.spec.ts tests/e2e/reports-systems-lane-f.spec.ts --project=chromium --reporter=line
-      # 2026-11-28: no staff page white-screens on a bad API answer. The same
-      # `next start` build (still running from the step above) opens every
-      # route in the header registry with every /api answer replaced by an
-      # empty array, an empty object, data: null, an error body, a 500 and a
-      # 401; each page must draw its image header (or the PIN gate, or send a
-      # 401 to sign-in) with no uncaught error. Uses the runner's Google Chrome:
-      # Playwright ships no browser build for the current ubuntu-latest.
-      - name: Every staff page survives a bad API answer
-        env:
-          COMMANDER_ORIGIN: http://127.0.0.1:3199
-        run: |
-          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
-          if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the API resilience check"; exit 1; fi
-          PRIORITY_ROUTES=""
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            PRIORITY_ROUTES="$(git diff --name-only "origin/${{ github.base_ref || 'main' }}...HEAD" -- pages/commander \
-              | grep -E '\.(js|jsx)$' \
-              | sed -E 's#^pages##; s#/index\.jsx?$##; s#\.jsx?$##' \
-              | grep -v '\[' \
-              | paste -sd '|' - || true)"
-          fi
-          if [ -n "$PRIORITY_ROUTES" ]; then
-            echo "Prioritizing PR-changed Commander routes first: $PRIORITY_ROUTES"
-          fi
-          RESILIENCE_PRIORITY_ROUTES="$PRIORITY_ROUTES" CHROME_PATH="$CHROME_PATH" node scripts/check-api-resilience.mjs
       - name: Entry recovery and short-screen dialogs stay usable
         env:
           CI: '1'
@@ -279,6 +249,134 @@ jobs:
             -autorun /zap/wrk/scripts/security/zap-plan.yaml
           node scripts/security/zap-gate.mjs zap-out/zap-report.json
 
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20'
+      - name: Install
+        run: npm install --legacy-peer-deps
+      - name: Install PostgreSQL 17 for the isolated opening proof
+        timeout-minutes: 10
+        run: bash scripts/ci/install-room-opening-postgres.sh
+      - name: Recorded room opening PostgreSQL invariants
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          node scripts/ci/test-room-opening-invariants.mjs
+          node scripts/ci/test-waitlist-deadlines.mjs
+          bash scripts/ci/test-floor-operations.sh
+          bash scripts/ci/test-venue-membership-rewards.sh
+          bash scripts/ci/test-audit-chain-and-export-purge.sh
+          bash scripts/ci/test-tournament-operations.sh
+          node scripts/ci/test-tournament-schedule.mjs
+          node scripts/qualification/card-time-receipts.mjs
+
+  # Browser shards: each builds this commit (the same command and env as
+  # verify's Build step), starts it on :3199 with the same session secret the
+  # probe uses, and runs shard N of 6 of both browser suites. Together the six
+  # shards run every spec and every route; fail-fast is off so every shard
+  # reports.
+  browser:
+    name: browser (${{ matrix.shard }}/6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20'
+      - name: Install
+        run: npm install --legacy-peer-deps
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://kuklfnapbkmacvwxktbh.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy
+          SUPABASE_SERVICE_ROLE_KEY: dummy
+          SUPABASE_JWT_SECRET: dummy
+      - name: Start the build
+        env:
+          COMMANDER_PIN_SESSION_SECRET: local-commander-metrics-test-only
+        run: |
+          npx next start -p 3199 -H 127.0.0.1 > /tmp/next-start.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf --max-time 3 http://127.0.0.1:3199/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+          if ! curl -sf --max-time 3 http://127.0.0.1:3199/api/health > /dev/null; then
+            echo "::error::next start did not answer /api/health in 30s"; cat /tmp/next-start.log; exit 1
+          fi
+      - name: Dashboard, room opening and waitlist browser checks
+        env:
+          CI: '1'
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3199
+        run: |
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the Cobalt dashboard check"; exit 1; fi
+          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-director-operations.spec.ts tests/e2e/tournament-operations-review.spec.ts tests/e2e/tournament-setup.spec.ts tests/e2e/tournament-clock-screen.spec.ts tests/e2e/tournament-schedule.spec.ts tests/e2e/member-directory.spec.ts tests/e2e/commander-forms.spec.ts tests/e2e/commander-metrics.spec.ts tests/e2e/reports-systems-lane-a.spec.ts tests/e2e/reports-systems-lane-b.spec.ts tests/e2e/reports-systems-lane-c.spec.ts tests/e2e/reports-systems-lane-d.spec.ts tests/e2e/reports-systems-lane-e.spec.ts tests/e2e/reports-systems-lane-f.spec.ts --project=chromium --reporter=line --shard=${{ matrix.shard }}/6
+      # 2026-11-28: no staff page white-screens on a bad API answer. The same
+      # `next start` build (started in this shard above) opens every
+      # route in the header registry with every /api answer replaced by an
+      # empty array, an empty object, data: null, an error body, a 500 and a
+      # 401; each page must draw its image header (or the PIN gate, or send a
+      # 401 to sign-in) with no uncaught error. Uses the runner's Google Chrome:
+      # Playwright ships no browser build for the current ubuntu-latest.
+      - name: Every staff page survives a bad API answer
+        # Runs even when this shard's Playwright step failed, so both report.
+        if: ${{ !cancelled() }}
+        env:
+          COMMANDER_ORIGIN: http://127.0.0.1:3199
+          RESILIENCE_SHARD: ${{ matrix.shard }}/6
+        run: |
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the API resilience check"; exit 1; fi
+          PRIORITY_ROUTES=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            PRIORITY_ROUTES="$(git diff --name-only "origin/${{ github.base_ref || 'main' }}...HEAD" -- pages/commander \
+              | grep -E '\.(js|jsx)$' \
+              | sed -E 's#^pages##; s#/index\.jsx?$##; s#\.jsx?$##' \
+              | grep -v '\[' \
+              | paste -sd '|' - || true)"
+          fi
+          if [ -n "$PRIORITY_ROUTES" ]; then
+            echo "Prioritizing PR-changed Commander routes first: $PRIORITY_ROUTES"
+          fi
+          RESILIENCE_PRIORITY_ROUTES="$PRIORITY_ROUTES" CHROME_PATH="$CHROME_PATH" node scripts/check-api-resilience.mjs
+
+  # THE REQUIRED CHECK. Branch protection on main requires `build`; this job
+  # is it. if: always() makes it run (and report) whatever happened above, so
+  # a failed, cancelled or skipped job can never leave `build` skipped (a
+  # skipped required check counts as passing). It is green only when every
+  # job it needs succeeded; a count other than three is "could not tell" and
+  # fails too.
+  build:
+    needs: [verify, postgres, browser]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: verify, postgres and every browser shard passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          count="$(echo "$NEEDS" | jq 'length')"
+          if [ "$count" != "3" ]; then echo "::error::expected 3 needed jobs, saw $count"; exit 2; fi
+          bad="$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')"
+          if [ -n "$bad" ]; then echo "::error::not green: $bad"; exit 1; fi
+          echo "verify, postgres and all browser shards succeeded"
+
   # Auto-file (or refresh) a GitHub Issue when CI fails on main — ported from
   # World Hub's Build Safety Gate. Private-repo Actions results are otherwise
   # invisible to the MCP tooling agents use to verify a push landed green.
@@ -286,14 +384,14 @@ jobs:
   # read bodies but not comments.
   notify-failure:
     name: Failure Notification
-    needs: [build]
+    needs: [verify, build]
     if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Create or refresh GitHub Issue on Failure
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
-          DRIFT_LOG: ${{ needs.build.outputs.driftlog }}
+          DRIFT_LOG: ${{ needs.verify.outputs.driftlog }}
         with:
           script: |
             const { owner, repo } = context.repo;

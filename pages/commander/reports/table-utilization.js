@@ -235,7 +235,7 @@ export default function TableUtilization() {
         description="Club Commander Table Utilization And 7x24 Venue Heatmap."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Table Utilization"
           summary="True Merged Table-Open Hours, Seat Hours, Seat Occupancy Percentage, Average Seated Players, Revenue Per Table-Hour, And A Full 7x24 Venue-Timezone Heatmap. Filter By Date Range Or Table Mode."

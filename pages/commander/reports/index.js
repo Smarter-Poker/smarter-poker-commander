@@ -332,7 +332,7 @@ export default function ReportsHubPage() {
         description="Club Commander Poker Room Reporting And Analytics Hub."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Reports Hub"
           summary="All 13 Club Commander Reports, Live Intelligence Feeds, And Data Exports In One Place. Pick A Period To Compare Performance Against The Previous Window Or Export A Shift Summary Packet."
