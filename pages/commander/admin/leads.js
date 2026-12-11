@@ -324,7 +324,7 @@ export default function LeadManagementPage() {
         noindex={true}
       />
 
-      <div className="cmd-page min-h-screen font-['Inter']">
+      <div className="cmd-page min-h-screen font-sans">
         {/* Controls Bar */}
         <div className="max-w-7xl mx-auto px-4 pt-5 pb-2 flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[220px] max-w-sm">

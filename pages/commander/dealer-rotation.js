@@ -12,14 +12,14 @@ import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander
  * - Send dealers On Break, Return From Break, or Clock Off consistently
  * - Inspect today's accurate rotation history & shift summary
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   RefreshCw, Clock, Users, ArrowRightLeft, Coffee,
   CheckCircle2, AlertTriangle, RotateCcw, ChevronDown, ChevronUp,
-  History, Play, ArrowLeft, ArrowRight, Power, ShieldAlert, Settings2, X, Scale
+  History, Play, ArrowRight, Power, ShieldAlert, X, Scale
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 const SkeletonDark = dynamic(() => import('../../src/components/ui/SkeletonDark'), { ssr: false });
@@ -37,8 +37,10 @@ import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/c
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { pickIncomingDealer } from '../../src/lib/commander/dealerString';
+import { DEALER_PUSH_DUE_MINUTES } from '../../src/lib/commander/floorAttention';
 
-const PUSH_THRESHOLD = 30; // minutes before Push Due crimson alert
+// Shared with Needs Attention so both screens call a dealer Push Due at the same point.
+const PUSH_THRESHOLD = DEALER_PUSH_DUE_MINUTES;
 const PUSH_WARNING = 25;   // minutes before Push Soon cyan warning
 
 /* ─── Pure Helpers ───────────────────────────────────────────── */
@@ -113,11 +115,14 @@ export default function DealerRotation() {
   const [pushTarget, setPushTarget] = useState(null);      // dealerId expanding Push picker
   const [dealerQuery, setDealerQuery] = useState('');
   const [assignTarget, setAssignTarget] = useState(null);  // dealerId expanding Assign picker
-  const [actionLoading, setActionLoading] = useState(null); // dealerId or 'push_string'
+  const [actionLoading, setActionLoading] = useState(null); // dealerId
   const [showHistory, setShowHistory] = useState(false);
   const [showOffDuty, setShowOffDuty] = useState(false);
-  const [editingString, setEditingString] = useState(false);
-  const [stringOrderIds, setStringOrderIds] = useState([]);
+  // The push string advances through PushStringPanel only (server slot order,
+  // one request shape, one operation key). The page-level button calls the
+  // panel's own handler through this ref.
+  const pushAdvanceRef = useRef(null);
+  const [pushAdvance, setPushAdvance] = useState({ block: null, canAdvance: false, advancing: false });
   const [showFairnessOptimizer, setShowFairnessOptimizer] = useState(false);
   const [panelRefreshKey, setPanelRefreshKey] = useState(0);
   const [toast, setToast] = useState(null);
@@ -147,18 +152,6 @@ export default function DealerRotation() {
       router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
     }
   }, [router]);
-
-  // Restore saved string order for this venue
-  useEffect(() => {
-    if (!venueId || typeof window === 'undefined') return;
-    try {
-      const saved = window.localStorage.getItem(`cmd_dealer_string_${venueId}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) setStringOrderIds(parsed);
-      }
-    } catch { /* ignore storage errors */ }
-  }, [venueId]);
 
   const fetchData = useCallback(async (signal) => {
     if (!venueId) return;
@@ -258,35 +251,8 @@ export default function DealerRotation() {
 
   const focusedTable = activeTables.find(t => String(t.id) === router.query?.tableId);
 
-  // Keep string order synced with active tables
-  const orderedStringTables = useMemo(() => {
-    if (activeTables.length === 0) return [];
-    const activeById = new Map(activeTables.map(t => [String(t.id), t]));
-    const kept = stringOrderIds.map(id => activeById.get(String(id))).filter(Boolean);
-    const keptIds = new Set(kept.map(t => String(t.id)));
-    const added = activeTables.filter(t => !keptIds.has(String(t.id)));
-    return [...kept, ...added];
-  }, [activeTables, stringOrderIds]);
-
-  const persistStringOrder = (nextIds) => {
-    setStringOrderIds(nextIds);
-    if (venueId && typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(`cmd_dealer_string_${venueId}`, JSON.stringify(nextIds));
-      } catch { /* ignore */ }
-    }
-  };
-
-  const moveStringTable = (index, direction) => {
-    const ids = orderedStringTables.map(t => t.id);
-    const target = index + direction;
-    if (target < 0 || target >= ids.length) return;
-    const copy = [...ids];
-    const tmp = copy[index];
-    copy[index] = copy[target];
-    copy[target] = tmp;
-    persistStringOrder(copy);
-  };
+  // The string runs in table order, the same order the server advances it in.
+  const orderedStringTables = activeTables;
 
   // Current rotation lookup
   const getActiveRotation = useCallback((dealerId) => rotations.find(r => {
@@ -418,23 +384,20 @@ export default function DealerRotation() {
   /* ─── Actions ──────────────────────────────────────────────── */
 
   const callAction = async (action, dealerId, tableId = null, extraPayload = {}) => {
-    const lockKey = action === 'push_string' ? 'push_string' : dealerId;
     if (actionLoading) return;
-    setActionLoading(lockKey);
+    setActionLoading(dealerId);
     try {
       const body = { venue_id: venueId, dealer_id: dealerId || undefined, table_id: tableId || undefined,
         action: action || undefined, ...extraPayload };
-      if (action !== 'push_string') {
-        body.expected_rotation = getActiveRotation(dealerId)?.id || null;
-        if (tableId) {
-          const table = tables.find(row => row.id === tableId);
-          body.expected_target_rotation = rotations.find(row => (row.table_id || row.commander_tables?.id) === tableId ||
-            (table && String(row.table_number ?? row.commander_tables?.table_number) === String(table.table_number)))?.id || null;
-        }
-        const dealer = dealers.find(row => String(row.id) === String(dealerId));
-        if (dealer) body.expected_status = dealer.current_status ?? null;
-        body.request_id = floorOperationKey(venueId, 'dealer', body);
+      body.expected_rotation = getActiveRotation(dealerId)?.id || null;
+      if (tableId) {
+        const table = tables.find(row => row.id === tableId);
+        body.expected_target_rotation = rotations.find(row => (row.table_id || row.commander_tables?.id) === tableId ||
+          (table && String(row.table_number ?? row.commander_tables?.table_number) === String(table.table_number)))?.id || null;
       }
+      const dealer = dealers.find(row => String(row.id) === String(dealerId));
+      if (dealer) body.expected_status = dealer.current_status ?? null;
+      body.request_id = floorOperationKey(venueId, 'dealer', body);
       const res = await commanderFetch('/api/commander/dealers/rotations', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
@@ -444,7 +407,7 @@ export default function DealerRotation() {
         setToast({ type: 'error', text: msg });
         return;
       }
-      finishFloorOperation(venueId, action === 'push_string' ? 'push' : 'dealer');
+      finishFloorOperation(venueId, 'dealer');
       setPushTarget(null);
       setAssignTarget(null);
       await fetchData();
@@ -488,31 +451,12 @@ export default function DealerRotation() {
     );
   };
 
+  // Push String on the page is the panel's Advance Entire String: same handler,
+  // same confirm, same request. It never builds its own plan or key.
   const handlePushString = () => {
-    if (orderedStringTables.length === 0) {
-      setToast({ type: 'error', text: 'No Active Tables In Rotation String' });
-      return;
-    }
-    const summaryParts = [];
-    if (nextIncomingDealer) summaryParts.push(`${nextIncomingDealer.name} Onto T${orderedStringTables[0].table_number}`);
-    if (lastStringDealer) summaryParts.push(`${lastStringDealer.name} To Break`);
-    const slots = orderedStringTables.map((table, index) => {
-      const rotation = rotations.find(r => (r.table_id || r.commander_tables?.id) === table.id ||
-        String(r.table_number ?? r.commander_tables?.table_number) === String(table.table_number));
-      if (rotation && index + 1 < orderedStringTables.length) {
-        summaryParts.push(`${getDealerOnTable(table)?.name || 'Dealer'} To T${orderedStringTables[index + 1].table_number}`);
-      }
-      return { table_id: table.id, rotation_id: rotation?.id || null, dealer_id: rotation?.dealer_id || rotation?.commander_dealers?.id || null };
-    });
-    const plan = { table_ids: orderedStringTables.map(t => t.id), slots, incoming_dealer_id: nextIncomingDealer?.id || null };
-    plan.request_id = floorOperationKey(venueId, 'push', plan);
-    const summary = summaryParts.length > 0 ? ` (${summaryParts.join(', ')})` : '';
-    requestConfirm(
-      `Push All ${orderedStringTables.length} Table${orderedStringTables.length > 1 ? 's' : ''} Forward Along The String${summary}?`,
-      () => callAction('push_string', null, null, plan),
-      { confirmLabel: 'Push String', cancelLabel: 'Cancel', variant: 'info' }
-    );
+    if (typeof pushAdvanceRef.current === 'function') pushAdvanceRef.current();
   };
+  const handlePushAdvanceState = useCallback((next) => setPushAdvance(next), []);
 
   /* ─── Loading / Auth Guards ────────────────────────────────── */
 
@@ -659,11 +603,18 @@ export default function DealerRotation() {
         ) : (
           <>
             <div style={{ padding: '16px 16px 0 16px' }}>
-              {focusedTable && <p className="text-sm">Table {focusedTable.table_number} · {getDealerOnTable(focusedTable)?.name || "Needs A Dealer"}</p>}
+              {focusedTable && (
+                <p className="text-sm mb-2" role="status">
+                  <span className="font-bold text-[#86DAFF]">Table {focusedTable.table_number}</span> · {getDealerOnTable(focusedTable)?.name || "Needs A Dealer"} · Highlighted In The Push String Below
+                </p>
+              )}
               <PushStringPanel
                 venueId={venueId}
                 requestConfirm={requestConfirm}
                 refreshKey={panelRefreshKey}
+                focusTableId={focusedTable ? focusedTable.id : null}
+                advanceRef={pushAdvanceRef}
+                onAdvanceStateChange={handlePushAdvanceState}
                 onRotated={() => {
                   fetchData();
                   setToast({ type: 'success', text: 'Dealer Push String Advanced' });
@@ -706,68 +657,63 @@ export default function DealerRotation() {
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <button
                         type="button"
-                        onClick={() => setEditingString(!editingString)}
-                        style={{
-                          height: 40, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
-                          background: editingString ? '#132A42' : '#040D18',
-                          border: `1px solid ${editingString ? '#1981EC' : '#2A4560'}`,
-                          color: '#BDD0E2', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
-                        }}
-                      >
-                        <Settings2 style={{ width: 14, height: 14 }} /> {editingString ? 'Done Order' : 'Order'}
-                      </button>
-                      <button
-                        type="button"
                         onClick={handlePushString}
-                        disabled={actionLoading === 'push_string'}
+                        disabled={!pushAdvance.canAdvance}
                         style={{
-                          height: 40, padding: '0 16px', borderRadius: 8, fontSize: 13, fontWeight: 700,
+                          minHeight: 44, padding: '0 16px', borderRadius: 8, fontSize: 13, fontWeight: 700,
                           background: 'linear-gradient(135deg, #1981EC, #0A4AA8)',
-                          border: 'none', color: '#fff', cursor: 'pointer',
+                          border: 'none', color: '#fff', cursor: pushAdvance.canAdvance ? 'pointer' : 'not-allowed',
                           display: 'inline-flex', alignItems: 'center', gap: 6,
-                          opacity: actionLoading === 'push_string' ? 0.6 : 1,
+                          opacity: pushAdvance.canAdvance ? 1 : 0.6,
                         }}
                       >
                         <Play style={{ width: 14, height: 14 }} />
-                        {actionLoading === 'push_string' ? 'Pushing...' : 'Push String'}
+                        {pushAdvance.advancing ? 'Pushing...' : 'Push String'}
                       </button>
                     </div>
                   </div>
+
+                  {pushAdvance.block && pushAdvance.block.code !== 'loading' && (
+                    <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-[#BDD0E2]" style={{ marginBottom: 10 }}>
+                      <span>{pushAdvance.block.text}</span>
+                      {pushAdvance.block.actions.map((item) => (item.href ? (
+                        <Link
+                          key={item.label}
+                          href={item.href}
+                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1981EC] bg-[#040D18] px-3 text-xs font-bold text-[#86DAFF] hover:bg-[#132A42]"
+                        >
+                          {item.label}
+                        </Link>
+                      ) : (
+                        <button
+                          key={item.label}
+                          type="button"
+                          onClick={() => {
+                            fetchData();
+                            setPanelRefreshKey((k) => k + 1);
+                          }}
+                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1981EC] bg-[#040D18] px-3 text-xs font-bold text-[#86DAFF] hover:bg-[#132A42]"
+                        >
+                          {item.label}
+                        </button>
+                      )))}
+                    </div>
+                  )}
 
                   <div className="dr-string-pills">
                     <span className="dr-string-pill incoming">
                       In: {nextIncomingDealer ? nextIncomingDealer.name.split(' ')[0] : 'Open'}
                     </span>
-                    {orderedStringTables.map((tbl, idx) => {
+                    {orderedStringTables.map((tbl) => {
                       const d = getDealerOnTable(tbl);
                       return (
                         <div key={tbl.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                           <ArrowRight style={{ width: 12, height: 12, color: '#9FB3C8' }} />
                           <span className="dr-string-pill">
-                            {editingString && idx > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => moveStringTable(idx, -1)}
-                                aria-label={`Move Table ${tbl.table_number} Earlier`}
-                                style={{ background: 'none', border: 'none', color: '#86DAFF', cursor: 'pointer', padding: 2 }}
-                              >
-                                <ArrowLeft style={{ width: 12, height: 12 }} />
-                              </button>
-                            )}
                             <span>T{tbl.table_number}</span>
                             <span style={{ color: '#86DAFF', fontWeight: 500 }}>
                               {d ? `(${d.name.split(' ')[0]})` : '(Open)'}
                             </span>
-                            {editingString && idx < orderedStringTables.length - 1 && (
-                              <button
-                                type="button"
-                                onClick={() => moveStringTable(idx, 1)}
-                                aria-label={`Move Table ${tbl.table_number} Later`}
-                                style={{ background: 'none', border: 'none', color: '#86DAFF', cursor: 'pointer', padding: 2 }}
-                              >
-                                <ArrowRight style={{ width: 12, height: 12 }} />
-                              </button>
-                            )}
                           </span>
                         </div>
                       );

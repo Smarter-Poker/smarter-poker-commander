@@ -639,7 +639,7 @@ export default function MemberProfile() {
             </div>
           </div>
         ) : (
-          <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] pb-12">
+          <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans pb-12">
             {/* Header Bar */}
             <PageBar
               title={memberName || 'Member'}

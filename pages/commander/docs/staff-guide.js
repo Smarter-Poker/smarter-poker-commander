@@ -226,7 +226,7 @@ export default function StaffGuidePage() {
         noindex={true}
       />
 
-      <div className="cmd-page min-h-screen font-['Inter']">
+      <div className="cmd-page min-h-screen font-sans">
         <div className="max-w-6xl mx-auto px-4 py-6">
           {/* Role Filter Pills + Search + Print Cheat Sheet */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6 print:hidden">

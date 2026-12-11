@@ -317,7 +317,7 @@ export default function AnalyticsDailyReport() {
         description="Club Commander Daily Rollup Analytics And Day-Of-Week Trends."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Analytics Daily"
           summary="View Daily Rollup Metrics, Compare Day-Of-Week Averages, Inspect Full-Range Session And Revenue Trends, Run On-Demand Analytics Calculations, Or Export CSV."

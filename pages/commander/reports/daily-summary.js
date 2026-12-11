@@ -343,7 +343,7 @@ export default function DailySummaryReport() {
   return (
     <CommanderLayout title="Daily Summary" backHref="/commander/reports">
       <SEOHead title="Commander - Daily Summary" description="Shift Z-Report With Cashier Reconciliation And Floor Operations." noindex={true} />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Shift / Daily Summary"
           summary="Complete Shift Z-Report Uniting Cash Drawer Reconciliation (Buy-Ins, Cash-Outs, Net Drop, Time Sales, Memberships, Voids) With Floor Operations, Tournaments, And Comps. Step Through Business Days, Filter By Shift, Print, Or Export CSV."

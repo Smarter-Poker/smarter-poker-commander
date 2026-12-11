@@ -170,7 +170,7 @@ export default function TvTakeoverOverlay({ venueId }) {
         role="alert"
         aria-live="assertive"
         onClick={(e) => e.stopPropagation()}
-        className="fixed inset-0 z-[90] flex items-center justify-center p-6 sm:p-10 bg-[#040D18]/95 backdrop-blur-md font-['Inter'] select-none"
+        className="fixed inset-0 z-[90] flex items-center justify-center p-6 sm:p-10 bg-[#040D18]/95 backdrop-blur-md font-sans select-none"
       >
         <div
           className="tv-takeover-card relative w-full max-w-5xl rounded-3xl bg-[#0A1829] overflow-hidden text-center"
