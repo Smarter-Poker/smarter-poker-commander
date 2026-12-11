@@ -28,6 +28,7 @@ import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { prizesToFormRows, serializePrizes } from '../../src/lib/commander/leaderboardPrizes';
+import { canChangeLeaderboardEntries, LEADERBOARD_ENTRY_ROLE_REASON } from '../../src/lib/commander/leaderboardRoles';
 
 const SeriesPoyPanel = dynamic(
   () => import('../../src/components/commander/tournaments/SeriesPoyPanel'),
@@ -124,6 +125,8 @@ export default function LeaderboardBuilder() {
   useEffect(() => { busEmit.sessionStart('commander-leaderboard-builder'); }, []);
 
   const [venueId, setVenueId] = useState(null);
+  // Entries, finalize and delete are owner and manager only on the server.
+  const [canEditEntries, setCanEditEntries] = useState(false);
   const [boards, setBoards] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -184,6 +187,7 @@ export default function LeaderboardBuilder() {
         return;
       }
       setVenueId(s.venue_id);
+      setCanEditEntries(canChangeLeaderboardEntries(s.role));
     } catch {
       setLoading(false);
       router.push('/commander/login').catch(() => {});
@@ -622,7 +626,7 @@ export default function LeaderboardBuilder() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] p-4 sm:p-5">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans p-4 sm:p-5">
         {/* Toast */}
         {toast && (
           <div className={`fixed top-20 right-5 z-50 px-5 py-3 rounded-xl font-semibold text-sm shadow-2xl border ${
@@ -1067,7 +1071,8 @@ export default function LeaderboardBuilder() {
                         </button>
                         <button
                           type="button"
-                          disabled={isBusy}
+                          disabled={isBusy || !canEditEntries}
+                          title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                           onClick={() => handleDeleteBoard(board)}
                           className="min-w-[44px] min-h-[44px] rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/35 text-[#EF4444] flex items-center justify-center disabled:opacity-50"
                           aria-label={`Delete ${board.name}`}
@@ -1133,13 +1138,17 @@ export default function LeaderboardBuilder() {
                           {!prizesPaidAt && (
                             <button
                               type="button"
-                              disabled={isBusy}
+                              disabled={isBusy || !canEditEntries}
+                              title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                               onClick={() => handleFinalizeBoard(board)}
                               className="min-h-[44px] px-3.5 rounded-xl bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold flex items-center gap-1.5 ml-auto disabled:opacity-50"
                             >
                               <CheckCircle2 className="w-4 h-4" />
                               Finalize And Mark Prizes Paid
                             </button>
+                          )}
+                          {!canEditEntries && !isCompleted && (
+                            <p role="note" className="basis-full text-xs text-[#9FB3C8]">{LEADERBOARD_ENTRY_ROLE_REASON}.</p>
                           )}
                           {lastCalc && (
                             <span className="text-xs text-[#9FB3C8]">
@@ -1187,7 +1196,8 @@ export default function LeaderboardBuilder() {
                                           <div className="inline-flex items-center gap-1.5">
                                             <button
                                               type="button"
-                                              disabled={rowBusy}
+                                              disabled={rowBusy || !canEditEntries}
+                                              title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                               onClick={() => handleAdjustEntry(board.id, entry, 10)}
                                               className="min-w-[36px] min-h-[36px] px-2 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/35 text-[#5AA9FF] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Add 10 Points"
@@ -1196,7 +1206,8 @@ export default function LeaderboardBuilder() {
                                             </button>
                                             <button
                                               type="button"
-                                              disabled={rowBusy}
+                                              disabled={rowBusy || !canEditEntries}
+                                              title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                               onClick={() => handleAdjustEntry(board.id, entry, -10)}
                                               className="min-w-[36px] min-h-[36px] px-2 rounded-lg bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Subtract 10 Points"
@@ -1205,7 +1216,8 @@ export default function LeaderboardBuilder() {
                                             </button>
                                             <button
                                               type="button"
-                                              disabled={rowBusy}
+                                              disabled={rowBusy || !canEditEntries}
+                                              title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                               onClick={() => handleDeleteEntry(board.id, entry)}
                                               className="min-w-[36px] min-h-[36px] rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/35 text-[#EF4444] inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Remove Entry"
@@ -1331,7 +1343,8 @@ export default function LeaderboardBuilder() {
                                   />
                                   <button
                                     type="button"
-                                    disabled={addingEntry || !addEntry.player_id}
+                                    disabled={addingEntry || !addEntry.player_id || !canEditEntries}
+                                    title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                     onClick={() => handleAddEntry(board.id)}
                                     className="min-h-[44px] px-4 rounded-xl bg-[#1981EC] text-white text-sm font-bold whitespace-nowrap disabled:opacity-50"
                                   >

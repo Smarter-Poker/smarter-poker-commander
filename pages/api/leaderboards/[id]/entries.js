@@ -277,42 +277,16 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
       if (!who) {
         return res.status(400).json({ success: false, error: 'Player ID Required' });
       }
-      const { data: current, error: currentErr } = await getSupabase()
-        .from('commander_leaderboard_entries')
-        .select('*')
-        .eq('leaderboard_id', leaderboardId)
-        .eq('player_key', who.player_key)
-        .maybeSingle();
-      if (currentErr) {
-        console.error('[leaderboards/entries] current entry lookup error:', currentErr.message || currentErr);
-        throw currentErr;
+      const result = await adjustEntryCompareAndSet(leaderboardId, who, {
+        score: Number(score_delta || 0),
+        hours: Number(hours_delta || 0),
+        sessions: Number(sessions_delta || 0),
+      });
+      if (result.conflict) {
+        return res.status(409).json({ success: false, error: 'Score Changed While Adjusting. Refresh And Try Again.' });
       }
-
-      const nextScore = Math.max(0, Number(current?.score || 0) + Number(score_delta || 0));
-      const nextHours = Math.max(0, Number(current?.hours_played || 0) + Number(hours_delta || 0));
-      const nextSessions = Math.max(0, Number(current?.sessions_count || 0) + Number(sessions_delta || 0));
-
-      const { data: entry, error } = await getSupabase()
-        .from('commander_leaderboard_entries')
-        .upsert({
-          leaderboard_id: leaderboardId,
-          player_key: who.player_key,
-          player_id: who.player_id,
-          member_id: who.member_id,
-          player_name: who.player_name || current?.player_name || null,
-          score: Math.round(nextScore * 100) / 100,
-          hours_played: Math.round(nextHours * 100) / 100,
-          sessions_count: Math.round(nextSessions),
-          points_earned: Math.round(nextScore * 100) / 100,
-          qualifying_events: current?.qualifying_events || 0,
-          last_updated: new Date().toISOString(),
-        }, { onConflict: 'leaderboard_id,player_key' })
-        .select('*')
-        .maybeSingle();
-
-      if (error) throw error;
       await updateRankings(leaderboardId);
-      return res.status(200).json({ success: true, entry, data: { entry } });
+      return res.status(200).json({ success: true, entry: result.entry, data: { entry: result.entry } });
     }
 
     // Manual entry add / update
@@ -367,6 +341,90 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
     console.warn('Add/update entry error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
+}
+
+/**
+ * +10 / -10 (2026-12-11). The adjust read the score and wrote back the sum,
+ * so two adjustments of one player at the same moment could both read 100
+ * and both write 110: one was lost. The client library cannot send
+ * "score = score + 10", so this is a compare-and-set: the write only lands
+ * where the row still holds the values that were read, and a write that
+ * matched nothing reads again and retries. A row that does not exist yet is
+ * inserted, and an insert that loses to another insert retries as an update.
+ * After ADJUST_ATTEMPTS the caller answers 409 and nothing was written.
+ */
+const ADJUST_ATTEMPTS = 5;
+
+function sameAs(query, column, value) {
+  return value === null || value === undefined ? query.is(column, null) : query.eq(column, value);
+}
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+async function adjustEntryCompareAndSet(leaderboardId, who, delta) {
+  for (let attempt = 0; attempt < ADJUST_ATTEMPTS; attempt += 1) {
+    const { data: current, error: currentErr } = await getSupabase()
+      .from('commander_leaderboard_entries')
+      .select('*')
+      .eq('leaderboard_id', leaderboardId)
+      .eq('player_key', who.player_key)
+      .maybeSingle();
+    if (currentErr) {
+      console.error('[leaderboards/entries] current entry lookup error:', currentErr.message || currentErr);
+      throw currentErr;
+    }
+
+    const nextScore = round2(Math.max(0, Number(current?.score || 0) + delta.score));
+    const nextHours = round2(Math.max(0, Number(current?.hours_played || 0) + delta.hours));
+    const nextSessions = Math.round(Math.max(0, Number(current?.sessions_count || 0) + delta.sessions));
+    const nowIso = new Date().toISOString();
+
+    if (!current) {
+      const { data: inserted, error: insErr } = await getSupabase()
+        .from('commander_leaderboard_entries')
+        .insert({
+          leaderboard_id: leaderboardId,
+          player_key: who.player_key,
+          player_id: who.player_id,
+          member_id: who.member_id,
+          player_name: who.player_name || null,
+          score: nextScore,
+          hours_played: nextHours,
+          sessions_count: nextSessions,
+          points_earned: nextScore,
+          qualifying_events: 0,
+          last_updated: nowIso,
+        })
+        .select('*');
+      if (insErr) {
+        // Another write created the row first: read it and add to it.
+        if (String(insErr.code) === '23505') continue;
+        throw insErr;
+      }
+      return { entry: Array.isArray(inserted) ? inserted[0] || null : inserted };
+    }
+
+    let write = getSupabase()
+      .from('commander_leaderboard_entries')
+      .update({
+        player_name: who.player_name || current.player_name || null,
+        score: nextScore,
+        hours_played: nextHours,
+        sessions_count: nextSessions,
+        points_earned: nextScore,
+        last_updated: nowIso,
+      })
+      .eq('id', current.id);
+    write = sameAs(write, 'score', current.score);
+    write = sameAs(write, 'hours_played', current.hours_played);
+    write = sameAs(write, 'sessions_count', current.sessions_count);
+    const { data: updated, error: updErr } = await write.select('*');
+    if (updErr) throw updErr;
+    const row = Array.isArray(updated) ? updated[0] : updated;
+    if (row) return { entry: row };
+    // The row changed between the read and the write: read it again.
+  }
+  return { conflict: true };
 }
 
 async function deleteEntry(req, res, leaderboardId, staff) {

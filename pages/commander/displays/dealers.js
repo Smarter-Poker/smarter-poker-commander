@@ -221,7 +221,7 @@ export default function DealerRotationDisplay() {
 
       <div
         onClick={goFullscreen}
-        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col`}
+        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
       >
         {/* Header */}
         <div className="bg-[#132A42] px-4 sm:px-8 py-4 flex flex-wrap gap-3 items-center justify-between flex-shrink-0">

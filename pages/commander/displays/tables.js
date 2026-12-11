@@ -1445,7 +1445,7 @@ export default function TablesDisplay() {
       />
       <div
         onClick={goFullscreen}
-        className={`${isPreview ? 'min-h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col`}
+        className={`${isPreview ? 'min-h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
       >
         {/* Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">

@@ -454,7 +454,7 @@ export default function TournamentPublic() {
         <meta name="twitter:title" content={pageTitle} />
         <meta name="twitter:description" content={pageDesc} />
       </Head>
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] pb-12">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans pb-12">
 
         {/* Header */}
         <div className="px-6 py-6 text-center" style={{ backgroundColor: `${sc.bg}10` }}>

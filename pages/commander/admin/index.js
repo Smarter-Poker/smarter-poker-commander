@@ -981,7 +981,7 @@ export default function AdminDashboard() {
         noindex={true}
       />
 
-      <div className="cmd-page font-['Inter']">
+      <div className="cmd-page font-sans">
         {/* Tabs + Admin Controls */}
         <div className="border-b border-[#445E77] bg-[#0F1D32]">
           <div className="max-w-7xl mx-auto px-4 flex flex-wrap items-center justify-between gap-2">

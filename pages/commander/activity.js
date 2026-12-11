@@ -461,7 +461,7 @@ export default function ActivityFeed() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Activity Feed"
           summary="Real-Time Room Events. Filter By Category, Table, Or Search Keyword, Pause Live Updates, Or Export To CSV."

@@ -459,7 +459,7 @@ export default function SystemInfoPage() {
           description="Club Commander Poker Room Management Tool."
           noindex={true}
         />
-        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
           <PageBar
             title="System Information"
             summary="Version, Platform And Health Details For Your Commander Setup. Share This Page With Support When Something Is Not Working. Refresh Reloads The Latest Details."
