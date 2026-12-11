@@ -571,7 +571,7 @@ describe('pages/api/membership-plans.js (Manager Auth, Allowlist & Subscriber Co
     expect(upd.secret_flag).toBeUndefined();
   });
 
-  it('attaches active_member_count per tier on GET', async () => {
+  it('counts paid plans and excludes legacy rewards stock on GET', async () => {
     const { default: handler } = await import('../../pages/api/membership-plans.js');
     mockTables.commander_membership_plans = {
       data: [
@@ -593,7 +593,8 @@ describe('pages/api/membership-plans.js (Manager Auth, Allowlist & Subscriber Co
     await handler(req, res);
     expect(res.statusCode).toBe(200);
     expect(res.body.data.plans.find((p) => p.tier === 'monthly').active_member_count).toBe(2);
-    expect(res.body.data.plans.find((p) => p.tier === 'vip').active_member_count).toBe(1);
+    expect(res.body.data.plans.find((p) => p.tier === 'vip')).toBeUndefined();
+    expect(res.body.data.member_counts.vip).toBe(1);
   });
 });
 

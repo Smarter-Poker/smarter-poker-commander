@@ -17,6 +17,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import PlanBillingPanel from '../../src/components/commander/settings/PlanBillingPanel';
+import { VenueRewardRules } from '../../src/components/commander/members/VenueRewards';
 import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
 
@@ -1643,6 +1644,8 @@ export default function CommanderSettingsPage() {
             
 </div>
 <div role="tabpanel" id="settings-panel-billing" aria-labelledby="settings-tab-billing" hidden={currentTab.id !== 'billing'} className="space-y-5">
+{/* Earned venue rewards (#348) keep their own Save: the rules are revisioned on the server. */}
+{venueId && <VenueRewardRules key={venueId} venueId={venueId} />}
 {/* Time Billing & Per-Game Overrides */}
             <section id="time-billing" className="cmd-panel scroll-mt-40">
               <div className="p-4 border-b border-[#445E77]">
@@ -2085,7 +2088,7 @@ export default function CommanderSettingsPage() {
 <div role="tabpanel" id="settings-panel-more" aria-labelledby="settings-tab-more" hidden={currentTab.id !== 'more'} className="space-y-5">
 <div className={s.linkGrid}>
   {[
-    { label: 'Membership Plans', sub: 'Daily, Weekly, Monthly And Yearly Pricing Per Tier', href: '/commander/membership-plans' },
+    { label: 'Membership Plans', sub: 'Pricing For Daily, Weekly, Monthly And Yearly Access', href: '/commander/membership-plans' },
     { label: 'Game Types', sub: 'Games, Stakes, Buy-Ins And Rake', href: '/commander/game-types' },
     { label: 'Room Presets', sub: 'Saved Room Setups For A Quick Start', href: '/commander/room-presets' },
     { label: 'Tables', sub: 'Add, Rename And Arrange Tables', href: '/commander/tables' },

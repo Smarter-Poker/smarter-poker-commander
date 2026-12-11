@@ -2,7 +2,8 @@
  * Membership Plans - /commander/membership-plans
  *
  * Full Table Captain 1:1+ Membership Plan management:
- * - Default tiers (Daily, Weekly, Monthly, Yearly) + Custom/VIP tiers
+ * - Standard Billing Periods And Custom Access Plans
+ * - Separate Earned Rewards Rules
  * - Live active subscriber counts per tier
  * - Inline full plan editor (name, description, decimal pricing, perks, discounts, color swatch, active toggle)
  * - Add Custom Plan modal with #SMARTERDESIGN SdSwatchPicker
@@ -28,9 +29,12 @@ import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
+import { STANDARD_MEMBERSHIP_PERIODS, isEarnedRewardPlan } from '../../src/lib/commander/venueRewards';
+import { VenueRewardRules } from '../../src/components/commander/members/VenueRewards';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 
-const DEFAULT_TIER_ORDER = ['daily', 'weekly', 'monthly', 'yearly'];
+const DEFAULT_TIER_ORDER = STANDARD_MEMBERSHIP_PERIODS;
+const ACCESS_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
 const INTERVAL_LABELS = {
   daily: 'Per Day',
   weekly: 'Per Week',
@@ -241,7 +245,7 @@ export default function MembershipPlansPage() {
         return;
       }
       const list = asArray(apiData(data).plans);
-      setPlans(sortPlans(list));
+      setPlans(sortPlans(list.filter((plan) => !isEarnedRewardPlan(plan))));
 
       // Load auto-renew enrollment configs & self-renewal portal metadata (non-blocking)
       try {
@@ -420,7 +424,7 @@ export default function MembershipPlansPage() {
 
     if (!nextActive && (plan.active_member_count || 0) > 0) {
       requestConfirm(
-        `${plan.name || plan.tier} Currently Has ${plan.active_member_count} Active Members. Deactivate This Plan For New Sign-Ups?`,
+        `${plan.name || ACCESS_LABELS[plan.tier] || 'Custom Access'} Currently Has ${plan.active_member_count} Active Members. Deactivate This Plan For New Sign-Ups?`,
         doToggle,
         { confirmLabel: 'Deactivate Plan', variant: 'warning' }
       );
@@ -574,7 +578,7 @@ export default function MembershipPlansPage() {
 
       <PageBar
         title="Membership Plans"
-        summary="Configure Club Membership Tiers, Pricing, Comp Multipliers, Discounts, Auto-Renew Rules, And VIP Perks. Create Custom Tiers, View Active Subscriber Counts, And Activate Or Deactivate Plans."
+        summary="Manage Daily, Weekly, Monthly, And Yearly Access, Custom Plans, And Earned Rewards."
         status={`${activePlansCount} Active Plans · ${totalActiveSubscribers} Active Subscribers · ${autoRenewEnabledCount} Auto-Renew`}
         className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         innerClassName="max-w-4xl mx-auto"
@@ -605,6 +609,7 @@ export default function MembershipPlansPage() {
       </PageBar>
 
       <div className="mp-page">
+        {venueId && <VenueRewardRules key={venueId} venueId={venueId} />}
         {success && <div className="mp-toast ok" role="status">{success}</div>}
         {actionError && !editingId && !showCreateModal && (
           <div className="mp-toast err" role="alert">{actionError}</div>
@@ -656,7 +661,7 @@ export default function MembershipPlansPage() {
                         <span className="mp-plan__dot" style={{ background: accent }} aria-hidden="true" />
                         <h2 className="mp-plan__name">{plan.name || plan.tier}</h2>
                         <span className="mp-plan__tier-tag" style={{ borderColor: `${accent}66`, color: accent }}>
-                          {plan.tier}
+                          {ACCESS_LABELS[plan.tier] || 'Custom Access'}
                         </span>
                         {isInactive && <span className="mp-plan__state">Inactive</span>}
                       </div>

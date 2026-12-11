@@ -589,7 +589,7 @@ describe('pages/commander/cashier.js P0 & P1 structural invariants', () => {
     expect(src).toMatch(/useCommanderSync\(\s*venueId,\s*\(\)\s*=>/);
     expect(src).toMatch(/entities:\s*\[[^\]]*'settings'/);
     expect(src).toContain('setMembershipPlans(pricedMembershipTiers(plans))');
-    expect(read('src/components/commander/cashier/cashierUtils.js')).toMatch(/\[\.\.\.membershipPlans\]\s*\.sort\(/);
+    expect(read('src/components/commander/cashier/cashierUtils.js')).toMatch(/const availablePlans = membershipPlans\.filter\([\s\S]*?return availablePlans\s*\.sort\(/);
   });
 
   it('P1: lazy-loads all heavy cage components via next/dynamic with ssr: false', () => {

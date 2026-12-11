@@ -53,6 +53,7 @@ function buildPinOverrideHeaders(verifiedStaff) {
 
 const MemberCard = dynamic(() => import('../../../src/components/commander/members/MemberCard'), { ssr: false });
 const PlayerAiInsightsCard = dynamic(() => import('../../../src/components/commander/members/PlayerAiInsightsCard'), { ssr: false });
+const MemberPlayRewards = dynamic(() => import('../../../src/components/commander/members/VenueRewards').then((m) => m.MemberPlayRewards), { ssr: false });
 const LoyaltyWalletPassCard = dynamic(() => import('../../../src/components/commander/members/LoyaltyWalletPassCard'), { ssr: false });
 
 const TIER_COLORS = {
@@ -69,7 +70,7 @@ const TIER_LABELS = {
   weekly: 'Weekly',
   monthly: 'Monthly',
   yearly: 'Yearly',
-  vip: 'VIP',
+  vip: 'Legacy VIP Access',
   standard: 'No Plan',
 };
 
@@ -642,7 +643,7 @@ export default function MemberProfile() {
             {/* Header Bar */}
             <PageBar
               title={memberName || 'Member'}
-              summary="Complete 360-Degree Member Profile: Membership Tier, Status, Responsible Gaming Checks, Time And Comp Balances, Session History, Cashier Transactions, Tournament Results, And Editable Staff Notes."
+              summary="Complete 360-Degree Member Profile: Membership Access, Earned Rewards, Status, Responsible Gaming Checks, Time And Comp Balances, Session History, Cashier Transactions, Tournament Results, And Editable Staff Notes."
               className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
               innerClassName="max-w-4xl mx-auto"
             >
@@ -931,6 +932,8 @@ export default function MemberProfile() {
                         broadcastChange('members');
                       }}
                     />
+
+                    <MemberPlayRewards key={m.id} venueId={venueId} memberId={m.id} />
 
                     <LoyaltyWalletPassCard
                       memberId={m.id}
