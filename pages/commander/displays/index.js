@@ -26,6 +26,11 @@ import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { takeoverMsLeft } from '../../../src/lib/commander/takeoverExpiry';
 import { DISPLAY_MODE_OPTIONS as DISPLAY_MODES, ROTATION_SCREEN_OPTIONS, displayModeOptions } from '../../../src/lib/commander/displayHubOptions';
+import { SendToTvControl, TvScheduleEditor, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
+import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
+import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
+import { getStaffData } from '../../../src/lib/commander/clientAuth';
+import { MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 
 const DISPLAY_STEPS = [
   {
@@ -36,6 +41,22 @@ const DISPLAY_STEPS = [
   {
     title: 'Pair Room TVs',
     body: 'Register Each HDMI Stick Or Tablet Under Connected TVs & Devices To Monitor Live Heartbeats And Assign Rotation Playlists Remotely.',
+  },
+  {
+    title: 'Send A Screen To A TV',
+    body: 'Use Send To TV On Any Screen Row And Pick A Paired TV. The TV Switches Within About A Minute. Link-Only Screens Have No TV Mode; Copy Their Link Instead.',
+  },
+  {
+    title: 'Offline TVs',
+    body: 'A TV That Has Not Checked In For Two Minutes Shows Offline Since The Time It Was Last Seen, And The Dashboard Shows An Alert Linking Here.',
+  },
+  {
+    title: 'Standard Screen And Reset',
+    body: 'Save As Standard Records What A TV Shows Now. Reset All TVs To Standard (Owners And Managers) Clears Any Takeover And Returns Every TV To Its Standard, Or To The Default Playlist If None Was Saved.',
+  },
+  {
+    title: 'Time-Of-Day Schedule',
+    body: 'Open A TV\'s Schedule To Show Different Screens At Different Times Of Day, In The Room\'s Local Time. Mark Closed Hours And Turn On Dim When Room Is Closed To Dim The TV Overnight. Sending A Screen By Hand Holds Until The Current Time Range Ends.',
   },
   {
     title: 'Open The Display',
@@ -87,6 +108,14 @@ export default function DisplayManagement() {
   const [showPairForm, setShowPairForm] = useState(false);
   const [pairSubmitting, setPairSubmitting] = useState(false);
   const [updatingDeviceId, setUpdatingDeviceId] = useState(null);
+  // Lane 2 (2026-12-11): Send To TV, Reset All TVs, Save As Standard.
+  const timeZone = useVenueTimeZone();
+  const [staffRole, setStaffRole] = useState(null);
+  const [sendState, setSendState] = useState({});
+  const sendInFlight = useRef(false);
+  const [resetState, setResetState] = useState(null);
+  const resetInFlight = useRef(false);
+  const deviceInFlight = useRef(false);
   const [pairDraft, setPairDraft] = useState({
     device_name: '',
     device_id: '',
@@ -102,6 +131,7 @@ export default function DisplayManagement() {
     } catch {
       setVenueId(null);
     }
+    try { setStaffRole(String(getStaffData()?.role || '').toLowerCase() || null); } catch { setStaffRole(null); }
   }, []);
 
   useEffect(() => {
@@ -367,7 +397,9 @@ export default function DisplayManagement() {
     }
   };
 
-  const handleUpdateDeviceConfig = async (deviceId, updates) => {
+  const handleUpdateDeviceConfig = async (deviceId, updates, successText = 'TV Display Configuration Updated') => {
+    if (deviceInFlight.current) return;
+    deviceInFlight.current = true;
     setUpdatingDeviceId(deviceId);
     try {
       const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
@@ -379,13 +411,118 @@ export default function DisplayManagement() {
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractError(json, 'Failed To Update TV Assignment') });
       } else {
-        setToast({ type: 'success', text: 'TV Display Configuration Updated' });
+        setToast({ type: 'success', text: successText });
         await fetchData();
       }
     } catch {
       setToast({ type: 'error', text: 'Network Error Updating TV Device' });
     } finally {
+      deviceInFlight.current = false;
       setUpdatingDeviceId(null);
+    }
+  };
+
+  // A schedule save answers its own editor (inline result) as well as a toast.
+  const patchDeviceQuiet = async (deviceId, updates) => {
+    try {
+      const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        const message = extractError(json, 'Failed To Save Schedule');
+        setToast({ type: 'error', text: message });
+        return { ok: false, message };
+      }
+      setToast({ type: 'success', text: updates.tv_schedule ? 'TV Schedule Saved' : 'TV Schedule Cleared' });
+      await fetchData();
+      return { ok: true };
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Saving TV Schedule' });
+      return { ok: false, message: 'Network Error. Try Again.' };
+    }
+  };
+
+  const handleSendToTv = async (key, screen, tournamentId, title, deviceId) => {
+    if (sendInFlight.current || !screen) return;
+    const target = devices.find(d => d.device_id === deviceId);
+    const deviceName = target?.device_name || deviceId;
+    sendInFlight.current = true;
+    setSendState(prev => ({ ...prev, [key]: { status: 'sending', deviceName } }));
+    try {
+      const updates = { display_mode: screen };
+      if (screen === 'clock') updates.clock_tournament_id = tournamentId || null;
+      const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        const message = extractError(json, 'Failed To Send Screen');
+        setSendState(prev => ({ ...prev, [key]: { status: 'failed', deviceName, message } }));
+        setToast({ type: 'error', text: `${title} Not Sent To ${deviceName}: ${message}` });
+      } else {
+        setSendState(prev => ({ ...prev, [key]: { status: 'sent', deviceName } }));
+        setToast({ type: 'success', text: `${title} Sent To ${deviceName}` });
+        broadcastChange('displays');
+        fetchData();
+      }
+    } catch {
+      setSendState(prev => ({ ...prev, [key]: { status: 'failed', deviceName, message: 'Network Error' } }));
+      setToast({ type: 'error', text: `Network Error Sending ${title} To ${deviceName}` });
+    } finally {
+      sendInFlight.current = false;
+      setTimeout(() => setSendState(prev => {
+        if (prev[key]?.status === 'sending') return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }), 6000);
+    }
+  };
+
+  const handleResetAllTvs = async () => {
+    if (!venueId || resetInFlight.current || takeoverBusy) return;
+    const ok = await requestConfirm({
+      title: 'Reset All TVs To Standard',
+      message: 'Clear Any Active Takeover And Return Every Paired TV To Its Standard Screen? TVs With No Saved Standard Go To The Default Playlist (Waitlist, High Hand, Promotions). Schedules Stay On.',
+      confirmLabel: 'Reset All TVs',
+      destructive: true,
+    });
+    if (!ok || resetInFlight.current) return;
+    resetInFlight.current = true;
+    setTakeoverBusy('reset_all_tvs');
+    setResetState({ status: 'working' });
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, action: 'reset_all_tvs' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        const message = extractError(json, 'Failed To Reset TVs');
+        setResetState({ status: 'failed', message });
+        setToast({ type: 'error', text: message });
+      } else {
+        const d = apiData(json);
+        const list = asArray(d.devices);
+        const failed = list.filter(r => !r.ok).length;
+        setActiveTakeover(null);
+        setResetState({ status: failed ? 'partial' : 'done', devices: list });
+        setToast({ type: failed ? 'error' : 'success', text: failed ? `${list.length - failed} Of ${list.length} TVs Reset. ${failed} Failed.` : `${list.length} ${list.length === 1 ? 'TV' : 'TVs'} Reset To Standard` });
+        broadcastChange('displays');
+        await fetchData();
+      }
+    } catch {
+      setResetState({ status: 'failed', message: 'Network Error Resetting TVs' });
+      setToast({ type: 'error', text: 'Network Error Resetting TVs' });
+    } finally {
+      resetInFlight.current = false;
+      setTakeoverBusy(null);
     }
   };
 
@@ -437,6 +574,30 @@ export default function DisplayManagement() {
 
   const combinedTournamentId = selectedTournamentId || activeTournaments[0]?.id || '';
   const onlineCount = devices.filter(d => d.is_online).length;
+  const offlineCount = devices.length - onlineCount;
+  const tvList = devices.filter(isTvDevice);
+  const canResetTvs = !staffRole || MANAGER_ROLES.includes(staffRole);
+  const formatSeen = (iso) => {
+    const t = iso ? new Date(iso) : null;
+    if (!t || Number.isNaN(t.getTime())) return null;
+    try {
+      return t.toLocaleString('en-US', { timeZone: timeZone || undefined, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    } catch {
+      return t.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    }
+  };
+  // Every screen row's Send To TV control. `screen` null: link-only row.
+  const sendProps = (key, screen, title, tournamentId = null) => ({
+    send: {
+      controlId: key,
+      title,
+      screen,
+      tvs: tvList,
+      state: sendState[key],
+      busy: Boolean(Object.values(sendState).some(v => v?.status === 'sending')),
+      onSend: (deviceId) => handleSendToTv(key, screen, tournamentId, title, deviceId),
+    },
+  });
 
   return (
     <CommanderLayout title={clockOnly ? 'Tournament Clocks' : 'TV Displays'} backHref="/commander/dashboard?card=displays">
@@ -669,6 +830,35 @@ export default function DisplayManagement() {
                 {takeoverBusy === 'reload_all' ? 'Reloading Displays...' : 'Remote Reload All Displays'}
               </button>
             </div>
+
+            <div className="pt-2 border-t border-[#445E77]/40 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[#9FB3C8] max-w-md">Clears Any Takeover And Returns Every Paired TV To Its Standard Screen. Owners And Managers.</p>
+                <button
+                  type="button"
+                  disabled={Boolean(takeoverBusy) || !venueId || !canResetTvs || tvList.length === 0}
+                  title={!canResetTvs ? 'Owners And Managers Only' : tvList.length === 0 ? 'No TV Is Paired' : undefined}
+                  onClick={handleResetAllTvs}
+                  className="px-3.5 py-2 rounded-lg bg-[#132A42] border border-[#EF4444]/60 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
+                >
+                  {takeoverBusy === 'reset_all_tvs' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4 text-[#EF4444]" />}
+                  {takeoverBusy === 'reset_all_tvs' ? 'Resetting TVs...' : 'Reset All TVs To Standard'}
+                </button>
+              </div>
+              {!canResetTvs && <p className="text-xs text-[#BDD0E2]">Reset All TVs Is For Owners And Managers.</p>}
+              {resetState?.status === 'failed' && <p role="alert" className="text-xs font-semibold text-[#EF4444]">Reset Failed: {resetState.message}</p>}
+              {(resetState?.status === 'done' || resetState?.status === 'partial') && (
+                <ul role="status" aria-label="TV Reset Results" className="text-xs space-y-1">
+                  {resetState.devices.length === 0 && <li className="text-[#BDD0E2]">No Paired TVs To Reset</li>}
+                  {resetState.devices.map(r => (
+                    <li key={r.device_id} className={`flex items-center gap-1.5 ${r.ok ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+                      {r.ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+                      {r.device_name}: {r.ok ? `Reset To ${modeLabel(r.standard)}` : (r.error || 'Could Not Be Reset')}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </details>
         </div>
 
@@ -682,6 +872,11 @@ export default function DisplayManagement() {
               <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF] font-semibold">
                 {onlineCount}/{devices.length} Online
               </span>
+              {devices.length > 0 && offlineCount > 0 && (
+                <span data-testid="tv-offline-count" className="text-xs px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#EF4444] font-semibold">
+                  {offlineCount} Offline
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -821,7 +1016,7 @@ export default function DisplayManagement() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
                         <span
-                          className={`w-3 h-3 rounded-full shrink-0 ${dev.is_online ? 'bg-[#0C55C0]' : 'bg-[#7F97B0]'}`}
+                          className={`w-3 h-3 rounded-full shrink-0 ${dev.is_online ? 'bg-[#0C55C0]' : 'bg-[#EF4444]'}`}
                           aria-label={dev.is_online ? 'Online' : 'Offline'}
                         />
                         <div className="min-w-0">
@@ -829,7 +1024,7 @@ export default function DisplayManagement() {
                           <p className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
                             {dev.is_online
                               ? <><Wifi className="w-3.5 h-3.5 text-[#5AA9FF]" /> Online</>
-                              : <><WifiOff className="w-3.5 h-3.5 text-[#7F97B0]" /> Offline</>}
+                              : <><WifiOff className="w-3.5 h-3.5 text-[#EF4444]" /> <span className="text-[#EF4444] font-semibold">{formatSeen(dev.last_heartbeat) ? `Offline Since ${formatSeen(dev.last_heartbeat)}` : 'Offline: Never Connected'}</span></>}
                             <span>&middot;</span>
                             <span className="font-mono">{dev.device_id}</span>
                           </p>
@@ -892,6 +1087,27 @@ export default function DisplayManagement() {
                         })}
                       </div>
                     )}
+
+                    {isTv && (() => {
+                      const std = standardFor(dev);
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
+                          <span className="text-xs text-[#BDD0E2]">Standard: {std.saved ? modeLabel(std.display_mode) : 'Default Playlist (Not Saved)'}</span>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleUpdateDeviceConfig(dev.device_id, { save_as_standard: true }, `${dev.device_name || 'TV'} Standard Saved: ${modeLabel(dev.display_mode || 'rotation')}`)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
+                            aria-label={`Save Current Screen As Standard For ${dev.device_name || dev.device_id}`}
+                          >
+                            {updatingDeviceId === dev.device_id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                            Save As Standard
+                          </button>
+                        </div>
+                      );
+                    })()}
+
+                    {isTv && <TvScheduleEditor device={dev} timeZone={timeZone} disabled={isBusy} onSave={patchDeviceQuiet} />}
                   </div>
                 );
               })}
@@ -910,6 +1126,7 @@ export default function DisplayManagement() {
             description="Shows Active Games, Estimated Wait Times, Live High Hand, Scan-To-Join QR, And Waiting Players"
             url={`${getBaseUrl()}/commander/displays/waitlist`}
             path="/commander/displays/waitlist"
+              {...sendProps('waitlist', 'waitlist', 'Waitlist Board')}
             copied={copied}
             onCopy={copyUrl}
             onOpen={openDisplay}
@@ -974,6 +1191,7 @@ export default function DisplayManagement() {
                   description={`${t.status === 'running' ? 'Running' : t.status === 'paused' ? 'Paused' : t.status} - Level ${(t.current_level || 0) + 1}`}
                   url={`${getBaseUrl()}/commander/tournaments/${t.id}/clock-display`}
                   path={`/commander/tournaments/${t.id}/clock-display`}
+              {...sendProps(`clock-${t.id}`, 'clock', t.name, t.id)}
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
@@ -1003,6 +1221,7 @@ export default function DisplayManagement() {
               description="All Room Tables, Open Seats, Waitlist Counts, Tap-To-Lock Single Table Kiosk Mode"
               url={`${getBaseUrl()}/commander/displays/tables`}
               path="/commander/displays/tables"
+              {...sendProps('tables', 'tables', 'Live Table Status')}
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
@@ -1014,6 +1233,7 @@ export default function DisplayManagement() {
               description="Active Promotions, Live High Hand Hero Slide, Bad Beat Jackpot Ticker - Auto-Rotates"
               url={`${getBaseUrl()}/commander/displays/promotions`}
               path="/commander/displays/promotions"
+              {...sendProps('promotions', 'promotions', 'Promotions Board')}
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
@@ -1025,6 +1245,7 @@ export default function DisplayManagement() {
               description="Room-Wide Messages, Urgent Alerts, Room Open/Closed Status"
               url={`${getBaseUrl()}/commander/displays/announcements`}
               path="/commander/displays/announcements"
+              {...sendProps('announcements', 'announcements', 'Announcements')}
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
@@ -1063,6 +1284,7 @@ export default function DisplayManagement() {
                     description={`Live Countdown Timers For Seated Players At Table ${tNum}`}
                     url={`${getBaseUrl()}${tablePath}`}
                     path={tablePath}
+              {...sendProps(`player-${tNum}`, null, `Table ${tNum} Player View`)}
                     copied={copied}
                     onCopy={copyUrl}
                     onOpen={openDisplay}
@@ -1087,6 +1309,7 @@ export default function DisplayManagement() {
               description="Live Table Assignments, 30-Min Down Countdown, Push Queue, And Break Timers"
               url={`${getBaseUrl()}/commander/displays/dealers`}
               path="/commander/displays/dealers"
+              {...sendProps('dealers', 'dealers', 'Dealer Rotation')}
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
@@ -1107,6 +1330,7 @@ export default function DisplayManagement() {
               description="Walk-In Player View: Running Games, Open Seats, Waitlist Counts, Upcoming Tournaments"
               url={`${getBaseUrl()}/commander/lobby`}
               path="/commander/lobby"
+              {...sendProps('lobby', null, 'Lobby Display')}
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
@@ -1118,6 +1342,7 @@ export default function DisplayManagement() {
               description="Full-Field Player Rankings, Prize Pool Ladder, Tournament Leagues - Auto-Rotates"
               url={`${getBaseUrl()}/commander/displays/leaderboard`}
               path="/commander/displays/leaderboard"
+              {...sendProps('leaderboard', 'leaderboard', 'Leaderboard')}
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
@@ -1141,6 +1366,7 @@ export default function DisplayManagement() {
                     description="Full Blind Schedule With Current Level Highlighted And Auto-Scroll"
                     url={`${getBaseUrl()}/commander/tournaments/${t.id}/structure-display`}
                     path={`/commander/tournaments/${t.id}/structure-display`}
+              {...sendProps(`structure-${t.id}`, null, `${t.name} Structure`)}
                     copied={copied}
                     onCopy={copyUrl}
                     onOpen={openDisplay}
@@ -1153,6 +1379,7 @@ export default function DisplayManagement() {
                     description="All Tables With Player Seat Assignments, Chip Counts"
                     url={`${getBaseUrl()}/commander/tournaments/${t.id}/seating-display`}
                     path={`/commander/tournaments/${t.id}/seating-display`}
+              {...sendProps(`seating-${t.id}`, null, `${t.name} Seating Chart`)}
                     copied={copied}
                     onCopy={copyUrl}
                     onOpen={openDisplay}
@@ -1197,6 +1424,7 @@ export default function DisplayManagement() {
                   description="Flagship Table Captain Split: Live Waitlist, High Hand Winner, And Tournament Clock"
                   url={`${getBaseUrl()}/commander/displays/combined?layout=waitlist+high_hand+clock&tournament=${combinedTournamentId}`}
                   path={`/commander/displays/combined?layout=waitlist+high_hand+clock&tournament=${combinedTournamentId}`}
+                  {...sendProps(`combined-1`, null, null)}
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
@@ -1208,6 +1436,7 @@ export default function DisplayManagement() {
                   description="Split-Screen: Tournament Clock Left, Waitlist Right"
                   url={`${getBaseUrl()}/commander/displays/combined?layout=clock+waitlist&tournament=${combinedTournamentId}`}
                   path={`/commander/displays/combined?layout=clock+waitlist&tournament=${combinedTournamentId}`}
+                  {...sendProps(`combined-2`, null, null)}
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
@@ -1219,6 +1448,7 @@ export default function DisplayManagement() {
                   description="Split-Screen: Tournament Clock Left, Promotions Right"
                   url={`${getBaseUrl()}/commander/displays/combined?layout=clock+promotions&tournament=${combinedTournamentId}`}
                   path={`/commander/displays/combined?layout=clock+promotions&tournament=${combinedTournamentId}`}
+                  {...sendProps(`combined-3`, null, null)}
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
@@ -1230,6 +1460,7 @@ export default function DisplayManagement() {
                   description="Clock + Waitlist + Promotions On One Screen"
                   url={`${getBaseUrl()}/commander/displays/combined?layout=clock+waitlist+promotions&tournament=${combinedTournamentId}`}
                   path={`/commander/displays/combined?layout=clock+waitlist+promotions&tournament=${combinedTournamentId}`}
+                  {...sendProps(`combined-4`, null, null)}
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
@@ -1243,6 +1474,7 @@ export default function DisplayManagement() {
               description="Split-Screen: Waitlist Board Left, Live High Hand Right"
               url={`${getBaseUrl()}/commander/displays/combined?layout=waitlist+high_hand`}
               path="/commander/displays/combined?layout=waitlist+high_hand"
+                  {...sendProps(`combined-5`, null, null)}
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
@@ -1254,6 +1486,7 @@ export default function DisplayManagement() {
               description="Split-Screen: Waitlist Board Left, Promotions Right"
               url={`${getBaseUrl()}/commander/displays/combined?layout=waitlist+promotions`}
               path="/commander/displays/combined?layout=waitlist+promotions"
+                  {...sendProps(`combined-6`, null, null)}
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
@@ -1268,7 +1501,7 @@ export default function DisplayManagement() {
   );
 }
 
-function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy, onOpen, color }) {
+function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy, onOpen, color, send }) {
   const previewPath = buildPreviewPath(path);
   const isCopied = copied === url;
   // One row per screen: what it is on the left, the three things staff do
@@ -1288,7 +1521,8 @@ function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy
           <code className="block text-[11px] text-[#7F97B0] truncate mt-1" title={url}>{url}</code>
         </div>
       </div>
-      <div className="flex items-center gap-2 md:shrink-0">
+      <div className="flex flex-wrap md:flex-nowrap items-start gap-2 md:shrink-0">
+        {send && <SendToTvControl {...send} title={send.title || title} />}
         <button
           type="button"
           onClick={() => onCopy(url)}
