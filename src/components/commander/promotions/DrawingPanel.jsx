@@ -22,7 +22,10 @@ function money(n) {
   return `$${v.toLocaleString('en-US')}`;
 }
 
-export default function DrawingPanel({ promotions = [], venueId, canDraw = false, onChanged }) {
+// The award route (`/api/promotions/[id]/awards/[awardId]`) pays an award
+// for an owner or manager only; the drawing route also lets an admin draw.
+// An admin sees Pay Winner disabled with the reason instead of a refusal.
+export default function DrawingPanel({ promotions = [], venueId, canDraw = false, canPay = false, onChanged }) {
   const drawings = promotions.filter((p) => p.promotion_type === 'drawing');
   const [selectedId, setSelectedId] = useState('');
   const [state, setState] = useState(null);
@@ -367,14 +370,18 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                       ) : award.status === 'void' ? (
                         <span className="text-xs px-2.5 py-1 rounded-full bg-[#132A42] text-[#9FB3C8] font-semibold">Voided</span>
                       ) : canDraw ? (
-                        <button
-                          type="button"
-                          disabled={!!busy}
-                          onClick={() => payAward(award.id, d.winner?.player_name, d.prize_value)}
-                          className="min-h-[44px] px-3 rounded-xl bg-[#1981EC] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
-                        >
-                          <DollarSign className="w-4 h-4" aria-hidden="true" /> Pay Winner
-                        </button>
+                        <span className="inline-flex flex-col items-end gap-1">
+                          <button
+                            type="button"
+                            disabled={!!busy || !canPay}
+                            title={canPay ? undefined : 'An Owner Or Manager Pays The Winner'}
+                            onClick={() => payAward(award.id, d.winner?.player_name, d.prize_value)}
+                            className="min-h-[44px] px-3 rounded-xl bg-[#1981EC] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <DollarSign className="w-4 h-4" aria-hidden="true" /> Pay Winner
+                          </button>
+                          {!canPay && <span className="text-[11px] text-[#9FB3C8]">An Owner Or Manager Pays The Winner</span>}
+                        </span>
                       ) : null)}
                     </li>
                   );

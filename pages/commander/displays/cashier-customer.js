@@ -279,7 +279,7 @@ export default function CashierCustomerDisplay() {
       </Head>
 
       <div
-        className="min-h-screen h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col overflow-hidden select-none"
+        className="min-h-screen h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col overflow-hidden select-none"
       >
         {/* Top Header Bar */}
         <header className="cmd-device-band bg-[#0A1829] border-b border-[#2A4560] px-4 py-3 sm:px-8 sm:py-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 shrink-0">

@@ -11,7 +11,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Plus, Trophy, CheckCircle2, Loader2, RefreshCw, Trash2, Star, X, Crown,
   Clock, DollarSign, Tv, Download, Search, Calendar, AlertTriangle, RotateCcw,
-  Spade, Heart, Diamond, Club, ShieldCheck, Vault, ChevronDown, ChevronUp
+  Spade, Heart, Diamond, Club, ShieldCheck, Vault, ChevronDown, ChevronUp, Ban
 } from 'lucide-react';
 import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -25,6 +25,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { computeIntervalCountdown } from '../../src/lib/commander/highHandCountdown';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
+import { minimumReportingAmount } from '../../src/lib/commander/w2gRules';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
@@ -309,7 +310,11 @@ function formatRankBadge(handRank) {
   return entry ? displayHandRank(entry[0]) : '';
 }
 
-const W2G_THRESHOLD = 600;
+// The general W-2G minimum for the year the prize is paid: $600 through 2025,
+// $2,000 for 2026 (src/lib/commander/w2gRules.js). Was a fixed $600.
+function w2gThresholdFor(when) {
+  return minimumReportingAmount(when || new Date()).amount;
+}
 
 // The same roles the API routes answer (pages/api/high-hands, promotions/[id]):
 // recording a verified hand or a prize, and verifying, is the floor's call;
@@ -712,7 +717,7 @@ export default function HighHands() {
     const payoutAmt = Number(hand.prize_amount || activePrizePool || 0);
     const ok = await requestConfirm({
       title: 'Mark High Hand Paid',
-      message: `Mark ${hand.player_name || 'Winner'} As Paid${payoutAmt > 0 ? ` ($${payoutAmt.toLocaleString()})` : ''}?${payoutAmt >= W2G_THRESHOLD ? ' W-2G Tax Form Required ($600+).' : ''}`,
+      message: `Mark ${hand.player_name || 'Winner'} As Paid${payoutAmt > 0 ? ` ($${payoutAmt.toLocaleString()})` : ''}?${payoutAmt >= w2gThresholdFor() ? ` W-2G Tax Form Required ($${w2gThresholdFor().toLocaleString()}+).` : ''}`,
       confirmLabel: 'Mark Paid',
     });
     if (!ok) return;
@@ -738,6 +743,39 @@ export default function HighHands() {
       fetchData();
     } catch (err) {
       setMessage({ type: 'error', text: err?.message || 'Payout Failed. Please Try Again.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // Void Hand: a verified hand that was verified by mistake and is not paid
+  // leaves the board and the TVs. Owner or manager; the row is kept.
+  const handleVoid = async (hand) => {
+    const ok = await requestConfirm({
+      title: 'Void High Hand',
+      message: `Void The Verified Hand For ${hand.player_name || 'This Player'}? It Comes Off The Board And Every TV. A Voided Hand Cannot Be Paid Or Verified Again.`,
+      confirmLabel: 'Void Hand',
+      destructive: true,
+    });
+    if (!ok) return;
+
+    setBusyId(hand.id);
+    try {
+      const res = await commanderFetch(`/api/commander/high-hands/${hand.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'void' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        setMessage({ type: 'error', text: extractError(json, `Void Failed (${res.status})`) });
+        return;
+      }
+      setMessage({ type: 'success', text: 'High Hand Voided' });
+      broadcastChange('settings');
+      fetchData();
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Action Failed. Please Check Your Connection And Try Again.' });
     } finally {
       setBusyId(null);
     }
@@ -951,7 +989,7 @@ export default function HighHands() {
         h.prize_amount || 0,
         h.verified_at ? 'Yes' : 'No',
         h.is_paid ? 'Yes' : 'No',
-        Number(h.prize_amount || 0) >= W2G_THRESHOLD ? 'Required' : 'No',
+        Number(h.prize_amount || 0) >= w2gThresholdFor(h.paid_at || h.created_at) ? 'Required' : 'No',
       ]),
     });
   };
@@ -960,8 +998,9 @@ export default function HighHands() {
     const hole = normalizeCardsList(h.hand_cards || h.cards);
     const board = normalizeCardsList(h.board_cards);
     const prize = Number(h.prize_amount || 0);
-    const needsW2G = prize >= W2G_THRESHOLD;
+    const needsW2G = prize >= w2gThresholdFor(h.paid_at || h.created_at);
     const isBusy = busyId === h.id;
+    const isVoided = String(h.status || '') === 'rejected';
 
     return (
       <div key={h.id} className="px-4 py-3 flex flex-wrap sm:flex-nowrap items-center gap-3">
@@ -984,6 +1023,11 @@ export default function HighHands() {
                 Paid
               </span>
             )}
+            {isVoided && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#9FB3C8] text-xs font-bold">
+                Voided
+              </span>
+            )}
           </div>
           <p className="text-xs text-[#BDD0E2] mt-0.5">
             {h.player_name || h.profiles?.display_name || 'Unknown'}
@@ -1002,7 +1046,7 @@ export default function HighHands() {
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          {!h.verified_at && canSupervise && (
+          {!h.verified_at && !isVoided && canSupervise && (
             <button
               type="button"
               onClick={() => handleVerify(h.id)}
@@ -1033,7 +1077,20 @@ export default function HighHands() {
               Verified
             </span>
           )}
-          {!h.verified_at && !canSupervise && (
+          {h.verified_at && !h.is_paid && (
+            <button
+              type="button"
+              onClick={() => handleVoid(h)}
+              disabled={isBusy || !canPayOut}
+              title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
+              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/30 text-[#EF4444] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#EF4444]/25 disabled:opacity-50"
+              aria-label="Void Hand"
+            >
+              <Ban className="w-4 h-4" />
+              <span className="hidden sm:inline">Void Hand</span>
+            </button>
+          )}
+          {!h.verified_at && !isVoided && !canSupervise && (
             <span className="text-xs text-[#BDD0E2] font-semibold px-2.5 py-1 bg-[#132A42] rounded-full">
               Awaiting Floor Verification
             </span>
@@ -1065,7 +1122,7 @@ export default function HighHands() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="High Hands"
           summary="Record A Hand, Verify It, And Review The Current Period Before Paying A Winner."
@@ -1222,10 +1279,10 @@ export default function HighHands() {
                       {currentBoard.map(c => <CardPill key={`cb-${c}`} code={c} fourColor={fourColorDeck} />)}
                     </div>
                   )}
-                  {Number(currentHigh.prize_amount || 0) >= W2G_THRESHOLD && (
+                  {Number(currentHigh.prize_amount || 0) >= w2gThresholdFor() && (
                     <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-bold">
                       <AlertTriangle className="w-3.5 h-3.5" />
-                      W-2G Tax Reporting Required ($600+)
+                      W-2G Tax Reporting Required (${w2gThresholdFor().toLocaleString()}+)
                     </div>
                   )}
                   <div className="mt-3 flex justify-center">

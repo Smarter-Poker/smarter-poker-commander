@@ -1113,7 +1113,7 @@ export default function PrintStation() {
           <meta name="viewport" content="width=device-width, initial-scale=1" />
         </Head>
 
-        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
           {/* Header */}
           <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-start gap-2" data-page-bar="">
             <h1 className="sr-only">{station.name ? station.name : 'Print Station'}</h1>

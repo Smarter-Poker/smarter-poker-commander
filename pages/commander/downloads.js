@@ -171,7 +171,7 @@ export default function DownloadsPage() {
 
   return (
     <CommanderLayout title="Download Club Commander - Desktop App" backHref="/commander/dashboard?card=reports">
-      <main className="min-h-screen bg-[#040D18] font-['Inter']">
+      <main className="min-h-screen bg-[#040D18] font-sans">
         <SEOHead
           title="Commander - Downloads"
           description="Club Commander Poker Room Management Tool."

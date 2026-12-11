@@ -959,3 +959,26 @@ export async function guardStaffSecondFactor(req, res, staff, deps) {
 export async function guardCageSecondFactor(req, res, staff, deps) {
   return guardStaffSecondFactor(req, res, staff, deps);
 }
+
+/**
+ * What the staff member's own Settings panel shows (2026-12-11): which policy
+ * row governs their role, whether it is ON, and whether their staff profile
+ * is linked to a Smarter.Poker account (a factor can only live on an account).
+ * It describes the caller only and moves nothing. `required` is null when the
+ * policy could not be read.
+ */
+export async function staffSecondFactorStatus(staff, deps = {}) {
+  const now = deps.now ? deps.now() : Date.now();
+  const role = String(staff?.role || '').toLowerCase();
+  const scope = STAFF_SECOND_FACTOR_SCOPES[role] || null;
+  const linked = Boolean(staff?.linked_user_id || staff?.user_id);
+  if (!scope) return { role, scope: null, required: false, linked };
+  try {
+    const rows = await (deps.loadPolicy
+      ? deps.loadPolicy()
+      : loadStaffSecondFactorPolicy(deps.db || getAdminClient(), now));
+    return { role, scope, required: rows[scope] === true, linked };
+  } catch {
+    return { role, scope, required: null, linked };
+  }
+}

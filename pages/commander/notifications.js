@@ -55,6 +55,8 @@ import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/ap
 import { toDateTimeLocalValue } from '../../src/lib/commander/businessDate';
 import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow';
 import useDebounce from '../../src/hooks/useDebounce';
+import useEscapeToClose from '../../src/hooks/useEscapeToClose';
+import { announcementCountLabel } from '../../src/lib/commander/announcementForm';
 
 const TYPE_CONFIG = {
   seat_available: { icon: Users, color: '#5AA9FF', label: 'Seat Available' },
@@ -482,6 +484,21 @@ export default function NotificationCenter() {
     setShowComposer(false);
   };
 
+  const closeAnnouncementForm = () => {
+    // Same rule as the composer: a save in flight keeps its form open.
+    if (savingAnnouncement) return;
+    setShowCreateForm(false);
+    setEditingAnnouncement(null);
+  };
+
+  // Escape closes the composer and the announcement form, as on the stream
+  // settings modal. A confirm opened over the composer takes the Escape for
+  // itself; closeComposer refuses while a send is in flight.
+  useEscapeToClose([
+    [showCreateForm, closeAnnouncementForm],
+    [showComposer, closeComposer],
+  ], { yieldToConfirm: true });
+
   const handleSendComposer = async () => {
     if (composerBusyRef.current || !venueId) return;
     if (!composerData.message.trim()) {
@@ -822,7 +839,7 @@ export default function NotificationCenter() {
           title="Notifications & Announcements"
           summary="Inspect Venue Alerts, Retry Failed SMS Or Push Deliveries, And Manage Room TV & Tablet Announcements."
           steps={HELP_STEPS}
-          status={activeTab === 'notifications' ? `${unreadCount} Unread` : `${announcements.length} Active Announcements`}
+          status={activeTab === 'notifications' ? `${unreadCount} Unread` : (nowMs == null ? `${announcements.length} Announcements` : announcementCountLabel(announcements, nowMs))}
         >
           <button
             type="button"
@@ -1108,7 +1125,9 @@ export default function NotificationCenter() {
             <>
               <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs font-semibold text-[#BDD0E2]">
-                  {filteredAnnouncements.length} Active Announcement{filteredAnnouncements.length !== 1 ? 's' : ''}
+                  {nowMs == null
+                    ? `${filteredAnnouncements.length} Announcement${filteredAnnouncements.length !== 1 ? 's' : ''}`
+                    : announcementCountLabel(filteredAnnouncements, nowMs)}
                 </p>
                 <div className="flex items-center gap-2">
                   <button

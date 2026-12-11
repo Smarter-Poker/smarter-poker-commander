@@ -358,7 +358,7 @@ export default function TableSeating() {
         description="Club Commander Poker Room Table Seating."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         {/* Top Page Bar */}
         <div
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-center justify-between gap-2 flex-wrap"

@@ -17,6 +17,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import PlanBillingPanel from '../../src/components/commander/settings/PlanBillingPanel';
+import StaffTwoFactorPanel from '../../src/components/commander/security/StaffTwoFactorPanel';
 import { VenueRewardRules } from '../../src/components/commander/members/VenueRewards';
 import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
@@ -37,7 +38,7 @@ export const SETTINGS_TABS = [
     keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'kiosk_exit_pin', 'floor_call_types'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
-  { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
+  { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
     keys: ['dual_approval_thresholds'], profile: [] },
   { id: 'plan', label: 'Plan & Billing', title: 'Plan & Billing', sub: 'Your Club Commander Plan', ownerOnly: true, keys: [], profile: [] },
   { id: 'more', label: 'Related Pages', title: 'Related Pages', sub: 'Other Places Where This Room Is Set Up', keys: [], profile: [] },
@@ -1982,6 +1983,10 @@ export default function CommanderSettingsPage() {
             
 </div>
 <div role="tabpanel" id="settings-panel-security" aria-labelledby="settings-tab-security" hidden={currentTab.id !== 'security'} className="space-y-5">
+            {/* Staff two-factor (2026-12-11): enrol an authenticator and confirm
+                this sign-in; the cage and staff routes ask for it once their
+                role's policy row is ON. */}
+            {currentTab.id === 'security' && <StaffTwoFactorPanel />}
 {/* Security Gate Toggle (OWNER ONLY) */}
             {staff.role === 'owner' && (
               <section className="cmd-panel">

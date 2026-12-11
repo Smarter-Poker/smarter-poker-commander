@@ -642,7 +642,7 @@ export default function ExportsHub() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Data Exports"
           summary="Download Venue Data As CSV Or JSON, Stream Completed Exports, Or Generate Hendon Mob Tournament Files."
