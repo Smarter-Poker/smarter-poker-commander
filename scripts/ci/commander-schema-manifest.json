@@ -421,6 +421,7 @@
       "responded_by": "string | null",
       "status": "string | null",
       "table_number": "number",
+      "urgent_alert_stage": "number",
       "venue_id": "number"
     },
     "commander_floor_operation_receipts": {

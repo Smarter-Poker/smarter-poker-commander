@@ -25,6 +25,7 @@ import {
   CheckCircle2, Timer, Utensils, ArrowLeftRight, Undo2, Download, AlertTriangle, BookOpen, Coins, QrCode
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import FloorPhoneAlerts from '../../src/components/commander/floor/FloorPhoneAlerts';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { resilientWrite } from '../../src/lib/commander/resilientWrite';
@@ -671,6 +672,7 @@ export default function FloorCalls() {
             >
               <Plus size={16} /> New Call
             </button>
+            <FloorPhoneAlerts venueId={venueId} staff={staff} calls={calls} onNotice={setToast} />
             <button type="button" onClick={() => setSoundOn(!soundOn)} style={iconBtnStyle} title={soundOn ? 'Mute Alerts' : 'Unmute Alerts'} aria-label={soundOn ? 'Mute Alerts' : 'Unmute Alerts'}>
               {soundOn ? <Volume2 size={18} color="#5AA9FF" /> : <VolumeX size={18} color="#9FB3C8" />}
             </button>
