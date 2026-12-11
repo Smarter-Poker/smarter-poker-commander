@@ -30,6 +30,7 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { useFocusParam } from '../../src/lib/commander/useFocusParam';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -250,6 +251,8 @@ export default function DealerRotation() {
   }, [tables, games]);
 
   const focusedTable = activeTables.find(t => String(t.id) === router.query?.tableId);
+  // ?focus=push or ?focus=assign-dealer lands on that control (Needs Attention).
+  useFocusParam();
 
   // The string runs in table order, the same order the server advances it in.
   const orderedStringTables = activeTables;
@@ -981,6 +984,7 @@ export default function DealerRotation() {
                           {activeTables.length > 0 && (
                             <button
                               type="button"
+                              data-focus="assign-dealer"
                               onClick={() => {
                                 if (focusedTable || unassignedTables.length === 1) {
                                   assignDealer(d, focusedTable || unassignedTables[0]);

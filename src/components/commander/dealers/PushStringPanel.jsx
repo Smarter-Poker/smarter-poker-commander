@@ -431,6 +431,7 @@ export default function PushStringPanel({
           {/* 1-Tap Advance Entire String Button */}
           <button
             type="button"
+            data-focus="push"
             onClick={handleAdvanceClick}
             disabled={!canAdvance}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1981EC] px-4 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#0C55C0] disabled:cursor-not-allowed disabled:opacity-45"
