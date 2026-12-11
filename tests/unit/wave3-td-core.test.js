@@ -105,7 +105,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
     },
     rpc: vi.fn(async (name, params) => {
       mockRpcCalls.push({ name, params });
-      if (name === 'commander_clock_write') {
+      if (name === 'commander_record_clock_correction') {
         const updated = {
           ...mockTournament,
           ...(params.p_updates || {}),
@@ -203,7 +203,7 @@ describe('P0-01: clock.js supports ALL clock actions during final_table and pres
     await clockHandler({ method: 'POST', query: { id: 'tourney-1' }, body: { action: 'pause' } }, res);
     expect(res.statusCode).toBe(200);
     expect(res.body.success).toBe(true);
-    const write = mockRpcCalls.find(c => c.name === 'commander_clock_write');
+    const write = mockRpcCalls.find(c => c.name === 'commander_record_clock_correction');
     expect(write.params.p_updates.status).toBe('paused');
     expect(write.params.p_clock_state.isRunning).toBe(false);
     expect(write.params.p_clock_state.pre_break_status).toBe('final_table');
@@ -221,7 +221,7 @@ describe('P0-01: clock.js supports ALL clock actions during final_table and pres
     const res = createMockRes();
     await clockHandler({ method: 'POST', query: { id: 'tourney-1' }, body: { action: 'resume' } }, res);
     expect(res.statusCode).toBe(200);
-    const write = mockRpcCalls.find(c => c.name === 'commander_clock_write');
+    const write = mockRpcCalls.find(c => c.name === 'commander_record_clock_correction');
     expect(write.params.p_updates.status).toBe('final_table');
     expect(write.params.p_clock_state.isRunning).toBe(true);
     expect(write.params.p_clock_state.pre_break_status).toBeNull();

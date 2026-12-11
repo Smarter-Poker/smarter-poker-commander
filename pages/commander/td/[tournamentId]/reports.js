@@ -265,6 +265,8 @@ export default function TDReports() {
     const [activityFilter, setActivityFilter] = useState('all');
     const [activityLimit, setActivityLimit] = useState(100);
     const latestRequest = useRef(0);
+    const activeReport = useRef({ tournamentId, tab });
+    activeReport.current = { tournamentId, tab };
 
     useEffect(() => {
         if (!toast) return;
@@ -276,7 +278,8 @@ export default function TDReports() {
         if (!tournamentId) return;
         const safeOpts = signal instanceof AbortSignal ? { signal } : {};
         const request = ++latestRequest.current;
-        const isCurrent = () => request === latestRequest.current && !safeOpts.signal?.aborted;
+        const isCurrent = () => request === latestRequest.current && !safeOpts.signal?.aborted &&
+            activeReport.current.tournamentId === tournamentId && activeReport.current.tab === type;
         setLoading(true);
         try {
             const apiType = type === 'bounties' ? 'registration' : type;
@@ -338,7 +341,9 @@ export default function TDReports() {
             setToast({ type: 'error', text: 'Outcome unavailable. Check the current ticket or seat before trying again.' });
         } finally {
             setConfirmRestore(null);
-            await fetchReport('corrections');
+            if (activeReport.current.tournamentId === tournamentId && activeReport.current.tab === 'corrections') {
+                await fetchReport('corrections');
+            }
             setRestoring(null);
         }
     }

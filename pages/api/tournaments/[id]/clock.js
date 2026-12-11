@@ -17,7 +17,6 @@ import {
   isOneSignalConfigured
 } from '../../../../src/lib/commander/pushNotifications';
 import { checkAndExecuteAutoBreak } from '../../../../src/lib/commander/tournamentAutoBreak';
-import { recordTournamentCorrection } from '../../../../src/lib/commander/tournamentCorrectionAudit';
 // Shared payout math so the public Payouts tab always matches the TD screen.
 import {
   effectivePrizePool,
@@ -1313,16 +1312,29 @@ async function handleClockAction(req, res, tournamentId, staff) {
       clockState = { ...carried, ...clockState };
     }
 
-    // Persist status/level updates AND clock_state together in ONE atomic
-    // statement (commander_clock_write RPC uses jsonb_set on settings.clock_state,
-    // so concurrent writes from a second TD tablet cannot lose updates).
+    // Keep the comparison, commander_clock_write, and audit row together.
+    // An outdated clock change must fail before updating the event.
     const { data: updatedRow, error: updateError } = await getSupabase()
-      .rpc('commander_clock_write', {
+      .rpc('commander_record_clock_correction', {
         p_tournament_id: tournamentId,
         p_clock_state: clockState,
-        p_updates: updates
+        p_updates: updates,
+        p_expected: {
+          clock_state: settings.clock_state ?? null,
+          status: tournament.status,
+          current_level: tournament.current_level ?? null
+        },
+        p_actor_id: staff.id ?? null,
+        p_actor_name: staff.display_name || staff.name || null,
+        p_action: action
       });
 
+    if (updateError?.code === '40001') {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'CLOCK_CONFLICT', message: 'Clock Changed On Another Device. Review The Current Clock Before Retrying.' }
+      });
+    }
     if (updateError) {
       console.warn('[clock.js] Update error:', JSON.stringify(updateError, null, 2));
       return res.status(500).json({
@@ -1423,18 +1435,6 @@ async function handleClockAction(req, res, tournamentId, staff) {
         console.warn('[clock.js] social auto-post warning:', spErr?.message || spErr);
       }
     }
-
-    await recordTournamentCorrection(getSupabase(), {
-      staff, req, tournamentId, action: `clock_${action}`,
-      changes: {
-        current_level: { old: tournament.current_level, new: updated.current_level },
-        status: { old: tournament.status, new: updated.status },
-        level_started_at: { old: settings.clock_state?.levelStartedAt ?? null, new: clockState?.levelStartedAt ?? null },
-        paused_at: { old: settings.clock_state?.pausedAt ?? null, new: clockState?.pausedAt ?? null },
-        running: { old: Boolean(settings.clock_state?.isRunning), new: Boolean(clockState?.isRunning) }
-      },
-      metadata: { action, level: updates.current_level }
-    });
 
     const postNowMs = Date.now();
     const postBlindStructure = parseBlindStructure(updated?.blind_structure ?? tournament.blind_structure);

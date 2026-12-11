@@ -527,10 +527,12 @@ export default function TDClock() {
         body: JSON.stringify(body)
       });
       if (res.status === 409) {
-        // Another display already advanced the level, just refresh state
+        const conflict = await readJson(res);
         await fetchFloor();
         broadcastChange('tournaments');
-        return true;
+        if (conflict?.error?.code === 'LEVEL_CONFLICT') return true;
+        setToast({ type: 'error', text: extractErrorMessage(conflict?.error, 'Clock Changed. Review The Current Time.') });
+        return false;
       }
       const json = await readJson(res);
       if (res.ok && json?.success) {

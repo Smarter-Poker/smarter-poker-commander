@@ -2494,6 +2494,18 @@
         "p_day"
       ]
     },
+    "commander_record_clock_correction": {
+      "params": [
+        "p_tournament_id",
+        "p_clock_state",
+        "p_updates",
+        "p_expected",
+        "p_actor_id",
+        "p_actor_name",
+        "p_action"
+      ],
+      "sourceMigration": "20261211013000_commander_record_clock_correction.sql"
+    },
     "commander_seat_waitlist_atomic": {
       "params": [
         "p_buyin",

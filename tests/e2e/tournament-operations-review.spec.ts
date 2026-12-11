@@ -151,4 +151,3 @@ test('staff can review handoff and closeout and handle a superseded correction o
   expect(liveClock).toBe(143);
   expect(clockFloorReads).toBe(readsBeforeAdjustment);
 });
-

@@ -71,7 +71,7 @@ it('runs six registrations through seat draw, clock, five eliminations, winner a
     return builder;
   };
   const event = db.tables.commander_tournaments[0];
-  db.rpcHandlers.commander_clock_write = ({ p_clock_state, p_updates }) => {
+  db.rpcHandlers.commander_record_clock_correction = ({ p_clock_state, p_updates }) => {
     Object.assign(event, p_updates); event.settings.clock_state = p_clock_state;
     return { data: event, error: null };
   };
