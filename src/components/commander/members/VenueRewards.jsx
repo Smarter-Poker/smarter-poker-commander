@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { REWARD_RULE_FIELDS, REWARD_TIERS } from '../../../lib/commander/venueRewards';
+import { DEFAULT_REWARD_RULES, REWARD_RULE_FIELDS, REWARD_TIERS } from '../../../lib/commander/venueRewards';
 
 const fieldStyle = 'w-full rounded-md border border-[#445E77] bg-[#0A1829] px-3 py-2 text-white';
 const buttonStyle = 'rounded-md border border-[#5AA9FF] bg-[#163D69] px-3 py-2 text-sm font-semibold text-white';
@@ -49,7 +49,9 @@ export function VenueRewardRules({ venueId }) {
     setSaving(true);
     setFeedback(null);
     try {
-      const body = Object.fromEntries(REWARD_RULE_FIELDS.map(({ key }) => [key, Number(draft[key])]));
+      const body = Object.fromEntries(REWARD_RULE_FIELDS
+        .filter(({ key }) => draft[key] !== undefined && draft[key] !== null && draft[key] !== '')
+        .map(({ key }) => [key, Number(draft[key])]));
       const result = await loadRewards(path, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...body, enabled: draft.enabled, expected_revision: draft.revision }),
@@ -67,7 +69,7 @@ export function VenueRewardRules({ venueId }) {
   return (
     <section className="sd-panel mb-4 space-y-3 p-4" aria-label="Earned Venue Rewards">
       <h2 className="text-lg font-bold text-white">Earned Venue Rewards</h2>
-      <p className="text-sm text-[#BDD0E2]">Players Earn Points For Completed, Member-Linked Play At This Venue. The Hourly Rate Recalculates Lifetime Points. Changes To Thresholds Update Member Tier Status.</p>
+      <p className="text-sm text-[#BDD0E2]">Players Earn Points For Completed, Member-Linked Play At This Venue. The Hourly Rate Recalculates Lifetime Points. Changes To Thresholds Update Member Tier Status. A Single Sitting Never Counts For Longer Than The Limit Set Here.</p>
       <p className="text-sm text-[#86DAFF]">{REWARD_TIERS.join(' · ')}</p>
       {error && <div role="alert" className="space-x-2"><span>{error}</span><button type="button" className={buttonStyle} onClick={read}>Retry</button></div>}
       {!active && !error && <p role="status">Loading Rewards Rules</p>}
@@ -78,11 +80,11 @@ export function VenueRewardRules({ venueId }) {
               <input type="checkbox" checked={active.enabled} onChange={(e) => setDraft({ ...active, enabled: e.target.checked })} />
               Enable Earned Rewards
             </label>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               {REWARD_RULE_FIELDS.map(({ key, label, max }) => (
                 <label key={key} className="text-sm">
                   {label}
-                  <input type="number" className={fieldStyle} required min={1} max={max} step={1} value={active[key]} onChange={(e) => setDraft({ ...active, [key]: e.target.value })} />
+                  <input type="number" className={fieldStyle} required min={1} max={max} step={1} value={active[key] ?? DEFAULT_REWARD_RULES[key]} onChange={(e) => setDraft({ ...active, [key]: e.target.value })} />
                 </label>
               ))}
             </div>

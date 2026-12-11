@@ -2163,17 +2163,17 @@ test.describe('Earned Rewards For Home Game Operators', () => {
 
   test('Settings saves venue reward rules and reads the updated values on reload', async ({ page, dashboard }) => {
     expect(dashboard).toBeDefined(); // Installs the isolated Home Game fixture.
-    let rules = { enabled: true, points_per_hour: 10, gold_points: 100, platinum_points: 250, vip_points: 500, revision: null as string | null };
+    let rules = { enabled: true, points_per_hour: 10, gold_points: 100, platinum_points: 250, vip_points: 500, max_session_hours: 24, revision: null as string | null };
     let saves = 0;
     await page.route(/\/api\/(?:commander\/)?memberships\/rewards\?/, async route => {
       const request = route.request();
       expect(new URL(request.url()).searchParams.get('venue_id')).toBe('990001');
       if (request.method() === 'PUT') {
         expect(request.postDataJSON()).toEqual({
-          enabled: true, points_per_hour: 20, gold_points: 100, platinum_points: 250, vip_points: 500, expected_revision: null,
+          enabled: true, points_per_hour: 20, gold_points: 100, platinum_points: 250, vip_points: 500, max_session_hours: 12, expected_revision: null,
         });
         saves += 1;
-        rules = { ...rules, points_per_hour: 20, revision: '10000000-0000-4000-8000-000000000002' };
+        rules = { ...rules, points_per_hour: 20, max_session_hours: 12, revision: '10000000-0000-4000-8000-000000000002' };
       }
       await route.fulfill({ json: { success: true, data: { rules, can_edit: true } } });
     });
@@ -2188,10 +2188,13 @@ test.describe('Earned Rewards For Home Game Operators', () => {
     await expect(rewards.getByText('Standard · Gold · Platinum · VIP')).toBeVisible();
     await expect(rewards.getByRole('spinbutton', { name: 'Points Per Hour' })).toHaveValue('10');
     await rewards.getByRole('spinbutton', { name: 'Points Per Hour' }).fill('20');
+    await expect(rewards.getByRole('spinbutton', { name: 'Longest Sitting Counted (Hours)' })).toHaveValue('24');
+    await rewards.getByRole('spinbutton', { name: 'Longest Sitting Counted (Hours)' }).fill('12');
     await rewards.getByRole('button', { name: 'Save Rewards Rules' }).click();
     await expect(rewards.getByRole('status')).toHaveText('Rewards Rules Saved');
     await page.reload();
     await expect(rewards.getByRole('spinbutton', { name: 'Points Per Hour' })).toHaveValue('20');
+    await expect(rewards.getByRole('spinbutton', { name: 'Longest Sitting Counted (Hours)' })).toHaveValue('12');
     expect(saves).toBe(1);
   });
 });

@@ -23,7 +23,11 @@ describe('venue rewards and paid membership boundary', () => {
       { enabled: 1 }, { points_per_hour: '10' }, { points_per_hour: 0 },
       { points_per_hour: 1.25 }, { points_per_hour: 10001 }, { gold_points: 250 },
       { platinum_points: 501 }, { vip_points: 1000000001 },
+      { max_session_hours: 0 }, { max_session_hours: 73 }, { max_session_hours: 7.5 }, { max_session_hours: '24' },
     ]) expect(parseRewardRules({ ...DEFAULT_REWARD_RULES, ...invalid })).toBeNull();
+    const { max_session_hours: _cap, ...beforeTheCapExisted } = DEFAULT_REWARD_RULES;
+    expect(parseRewardRules(beforeTheCapExisted)).toEqual(beforeTheCapExisted);
+    expect(parseRewardRules({ ...DEFAULT_REWARD_RULES, max_session_hours: 72 }).max_session_hours).toBe(72);
   });
 
   it('never offers a legacy status row in the cash sale selector', () => {
