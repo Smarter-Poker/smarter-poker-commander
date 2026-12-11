@@ -112,6 +112,21 @@ describe('Expand-and-contract migration column-safety law', () => {
     expect(checkFreshness({ manifest, migrationsDir })).toEqual([]);
   });
 
+  it('rejects stale counts when merged branches add independent schema entries', () => {
+    const manifest = JSON.parse(
+      readFileSync(join(ROOT, 'scripts', 'ci', 'commander-schema-manifest.json'), 'utf8')
+    );
+    const merged = {
+      ...manifest,
+      tables: { ...manifest.tables, another_room_table: {} },
+      rpcs: { ...manifest.rpcs, another_room_operation: {} },
+    };
+    expect(checkFreshness({ manifest: merged })).toEqual([
+      'STALE MANIFEST: tableCount does not match the number of tables',
+      'STALE MANIFEST: rpcCount does not match the number of RPCs',
+    ]);
+  });
+
   it('honors explicit -- column-drop-verified-unused annotations', () => {
     const ops = extractDestructiveColumnOps(
       '-- column-drop-verified-unused: poker_venues.legacy_col\nALTER TABLE poker_venues DROP COLUMN legacy_col;'
