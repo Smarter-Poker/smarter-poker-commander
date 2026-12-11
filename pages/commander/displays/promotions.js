@@ -381,7 +381,7 @@ export default function PromotionsDisplay() {
           ) : currentSlide?.kind === 'high_hand' ? (
             <div
               key={currentSlide.id}
-              className="slide-in w-full bg-gradient-to-br from-cyan-950/70 to-slate-950/90 rounded-3xl text-center border-2 border-[#22D3EE]/50 pulse-glow"
+              className="slide-in w-full cmd-tv-panel cmd-tv-panel--hero rounded-3xl text-center pulse-glow"
               style={{ padding: '40px 56px', maxWidth: '100%' }}
             >
               <div className="inline-flex items-center gap-3 px-8 py-3 rounded-full mb-5" style={{ backgroundColor: 'rgba(34, 211, 238, 0.18)', border: '2px solid rgba(34, 211, 238, 0.55)' }}>

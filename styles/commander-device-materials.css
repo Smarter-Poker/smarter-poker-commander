@@ -126,3 +126,45 @@
     filter: grayscale(1) sepia(.8) saturate(2.4) hue-rotate(165deg);
   }
 }
+
+/* Room TV stage (#SmarterDesign, 2026-12-11). The wall screens were flat black
+   with unframed content. The stage is ink under a cobalt top light; content
+   sits in satin panels with the same lip and cast shadow as the staff pages.
+   Scoped to the public-screen wrapper, so chroma overlays, the waitlist's
+   saved desk theme and printed boards are untouched. */
+@media screen and (forced-colors: none) {
+  .commander-public-screen > .bg-black {
+    background-color: var(--sd-ink);
+    background-image:
+      radial-gradient(ellipse 95% 58% at 50% -10%, #1d4f8494, transparent 64%),
+      radial-gradient(ellipse 70% 38% at 50% 114%, #0c55c03d, transparent 62%),
+      linear-gradient(180deg, #071729, #030b15 72%);
+  }
+  .commander-public-screen > .bg-black .bg-black { background-color: transparent; }
+  .commander-public-screen .cmd-tv-panel {
+    background-color: var(--sd-surface);
+    background-image: var(--sd-navy);
+    border: 1px solid #4b6983;
+    border-radius: 18px;
+    box-shadow: var(--sd-panel-depth), 0 16px 36px #0109168c;
+  }
+  .commander-public-screen .cmd-tv-panel--hero {
+    border-color: #5fb6e8;
+    box-shadow: var(--sd-panel-depth), 0 0 0 1px #22d3ee33, 0 22px 60px #0b3f7880;
+  }
+  .commander-public-screen .cmd-tv-grid { gap: 12px; padding: 12px; background: transparent; }
+  .commander-public-screen .cmd-tv-row {
+    background-image: linear-gradient(178deg, #5d83a62e, #1c33501f 42%, #06111f59);
+    border: 1px solid #2f4a64;
+    box-shadow: var(--sd-row-depth);
+  }
+  .commander-public-screen .cmd-tv-row[data-rank="1"] {
+    background-image: linear-gradient(178deg, #8bd5ff3d, #168eff2e 40%, #012063a6);
+    border-color: #5fb6e8;
+  }
+  .commander-public-screen .cmd-tv-rail {
+    border-top: 1px solid #4b6983;
+    background-image: var(--sd-grain), linear-gradient(180deg, #132a42, #06121f);
+    box-shadow: inset 0 1px 0 #a0c4e14d;
+  }
+}
