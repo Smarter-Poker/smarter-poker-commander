@@ -20,6 +20,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow';
 import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
+import FloorAttention from '../../src/components/commander/floor/FloorAttention';
 import { currentClubOfflineActions, OFFLINE_QUEUE_EVENT } from '../../src/lib/commander/offlineQueue';
 import { useConfirmationClub, CLUB_CHANGED } from '../../src/lib/commander/clubConfirmation';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -73,6 +74,7 @@ export default function ShiftHandoff() {
     };
   }, []);
   const [staff, setStaff] = useState(null);
+  const [tier, setTier] = useState('home_game');
   const [mode, setMode] = useState('menu'); // menu | create | history
   const [handoffs, setHandoffs] = useState([]);
   const [livePreview, setLivePreview] = useState(null);
@@ -124,6 +126,10 @@ export default function ShiftHandoff() {
         return undefined;
       }
       setStaff(s);
+      try {
+        const subscription = JSON.parse(localStorage.getItem('commander_subscription') || '{}');
+        setTier(String(subscription.venue_id) === String(s.venue_id) ? subscription.tier || 'home_game' : 'home_game');
+      } catch { setTier('home_game'); }
     } catch {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
     }
@@ -462,6 +468,8 @@ export default function ShiftHandoff() {
               <ArrowLeft size={16} /> Back To Menu
             </button>
           )}
+
+          {mode === 'menu' && <FloorAttention staff={staff} tier={tier} handoff />}
 
           {/* Menu Mode */}
           {mode === 'menu' && (

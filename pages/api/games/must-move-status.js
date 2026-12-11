@@ -1,3 +1,4 @@
+import { floorTransaction } from '../../../src/lib/commander/floorOperationServer';
 /**
  * Must-Move Games Management API - Chain-Based
  * GET /api/commander/games/must-move-status?venue_id=X
@@ -11,7 +12,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, denyUnlessAnyPermission, SUPERVISOR_ROLES, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
-import { logAction } from '../../../src/lib/commander/audit';
+
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -93,6 +94,10 @@ async function handleGet(req, res, staff) {
     if (error) throw error;
 
     const activeGames = games || [];
+    const alertsOnly = req.query.view === 'attention';
+    if (alertsOnly && !activeGames.some(game => game.is_must_move && game.parent_game_id)) {
+      return res.status(200).json({ success: true, data: { move_alerts: [] } });
+    }
 
     // 2. Get table info
     const tableIds = [...new Set(activeGames.filter(g => g.table_id).map(g => g.table_id))];
@@ -101,6 +106,7 @@ async function handleGet(req, res, staff) {
       const { data: tables, error: tablesErr } = await getSupabase()
         .from('commander_tables')
         .select('id, table_number, table_name, max_seats')
+        .eq('venue_id', venue_id)
         .in('id', tableIds);
       if (tablesErr) throw tablesErr;
       (tables || []).forEach(t => { tablesMap[t.id] = t; });
@@ -114,7 +120,7 @@ async function handleGet(req, res, staff) {
         .from('commander_seats')
         .select('id, game_id, seat_number, player_id, player_name, status, seated_at, buyin_amount, created_at')
         .in('game_id', gameIds)
-        .eq('status', 'occupied')
+        .in('status', ['occupied', 'away', 'reserved'])
         .order('seated_at', { ascending: true, nullsFirst: false })
         .order('created_at', { ascending: true });
       if (seatsErr) throw seatsErr;
@@ -127,43 +133,43 @@ async function handleGet(req, res, staff) {
 
     // Also inspect commander_table_seats so open-seat detection reflects physical table occupancy too
     const tableSeatsByNum = {};
-    try {
+    if (tableIds.length) {
       const { data: tblSeats, error: tblSeatsErr } = await getSupabase()
         .from('commander_table_seats')
         .select('table_number, seat_number, player_name, seated_at, status')
         .eq('venue_id', venue_id)
-        .eq('status', 'occupied')
-        .limit(5000);
-      if (tblSeatsErr) console.error('[games/must-move-status] table seats lookup failed:', tblSeatsErr.message || tblSeatsErr);
+        .in('table_number', Object.values(tablesMap).map(table => table.table_number))
+        .neq('status', 'empty');
+      if (tblSeatsErr) throw tblSeatsErr;
       (tblSeats || []).forEach(ts => {
         if (!tableSeatsByNum[ts.table_number]) tableSeatsByNum[ts.table_number] = [];
         tableSeatsByNum[ts.table_number].push(ts);
       });
-    } catch { /* non-critical */ }
+    }
 
     // 4. Waitlist counts per normalized game_type + stakes
     const waitlistCounts = {};
-    try {
+    if (!alertsOnly) {
       const { data: wlEntries, error: wlEntriesErr } = await getSupabase()
         .from('commander_waitlist')
         .select('game_type, stakes, notes')
         .eq('venue_id', venue_id)
         .in('status', ['waiting', 'called']);
-      if (wlEntriesErr) console.error('[games/must-move-status] waitlist lookup failed:', wlEntriesErr.message || wlEntriesErr);
+      if (wlEntriesErr) throw wlEntriesErr;
       // A table-change request ([TC:...]) is a player who already holds a seat
       // in this game; they are not waiting to be called into it (QA wave 2 A25).
       (wlEntries || []).filter(w => !isTableChangeRequest(w)).forEach(w => {
         const key = `${(w.game_type || '').toLowerCase()}|${normalizeStakes(w.stakes)}`;
         waitlistCounts[key] = (waitlistCounts[key] || 0) + 1;
       });
-    } catch { /* non-critical */ }
+    }
 
     // 5. Enrich games with seats, open_seats, and table info
     const activeGameIds = new Set(activeGames.map(g => g.id));
     const enriched = activeGames.map(g => {
       const tableInfo = tablesMap[g.table_id] || null;
       const tableNum = tableInfo?.table_number ?? null;
-      const maxSeats = tableInfo?.max_seats || g.max_players || 9;
+      const maxSeats = Math.min(tableInfo?.max_seats || 10, g.max_players || 9, 10);
       const gameSeats = seatsMap[g.id] || [];
       const physSeats = tableNum !== null ? (tableSeatsByNum[tableNum] || []) : [];
 
@@ -186,8 +192,8 @@ async function handleGet(req, res, staff) {
         table_number: tableNum,
         table_name: tableInfo?.table_name || null,
         max_seats: maxSeats,
-        player_count: Math.max(gameSeats.length, occupiedNums.size),
-        seats: gameSeats,
+        player_count: new Set([...gameSeats, ...physSeats].filter(s => s.status === 'occupied' || s.status === 'away').map(s => Number(s.seat_number))).size,
+        seats: gameSeats.filter(s => s.status === 'occupied'),
         open_seats: openSeats
       };
     });
@@ -260,6 +266,7 @@ async function handleGet(req, res, staff) {
               target_game_id: targetGame.id,
               from_table: feeder.table_number,
               to_table: targetGame.table_number,
+              seat: nextPlayer,
               player_name: nextPlayer.player_name || 'Unknown',
               from_seat: nextPlayer.seat_number,
               suggested_seat: targetGame.open_seats[0],
@@ -286,6 +293,7 @@ async function handleGet(req, res, staff) {
       group.waitlist_count = waitlistCounts[group.key] || 0;
     }
 
+    if (alertsOnly) return res.status(200).json({ success: true, data: { move_alerts: moveAlerts } });
     const singles = Object.values(groups).filter(g => g.all.length === 1);
 
     return res.status(200).json({
@@ -452,311 +460,14 @@ async function handlePost(req, res, staff) {
       });
     }
 
-    const { data: scopedGames, error: scopedGamesErr } = await getSupabase()
-      .from('commander_games')
-      .select('id, venue_id, table_id, status, current_players, max_players')
-      .eq('venue_id', staff.venue_id)
-      .in('id', [must_move_game_id, actualTargetId]);
-    if (scopedGamesErr) throw scopedGamesErr;
-
-    if ((scopedGames || []).length !== 2) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-      });
-    }
-
-    const mmGame = scopedGames.find(g => String(g.id) === String(must_move_game_id));
-    const targetGame = scopedGames.find(g => String(g.id) === String(actualTargetId));
-
-    // Fetch occupied seats on the must-move game (FIFO ordered)
-    const { data: seats, error: seatsErr } = await getSupabase()
-      .from('commander_seats')
-      .select('id, game_id, seat_number, player_id, player_name, buyin_amount, seated_at, created_at')
-      .eq('game_id', must_move_game_id)
-      .eq('status', 'occupied')
-      .order('seated_at', { ascending: true, nullsFirst: false })
-      .order('created_at', { ascending: true });
-    if (seatsErr) throw seatsErr;
-
-    if (!seats || seats.length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'NO_PLAYERS', message: 'No Players At Must-Move Table' }
-      });
-    }
-
-    // Pick specific player if requested, otherwise oldest-seated player (index 0)
-    let playerToMove = seats[0];
-    if (seat_id) {
-      const matched = seats.find(s => String(s.id) === String(seat_id));
-      if (!matched) {
-        return res.status(404).json({
-          success: false,
-          error: { code: 'NOT_FOUND', message: 'Selected Player Seat Not Found' }
-        });
-      }
-      playerToMove = matched;
-    } else if (source_seat_number !== undefined && source_seat_number !== null) {
-      const matched = seats.find(s => Number(s.seat_number) === parseInt(source_seat_number, 10));
-      if (!matched) {
-        return res.status(404).json({
-          success: false,
-          error: { code: 'NOT_FOUND', message: 'Selected Player Seat Not Found' }
-        });
-      }
-      playerToMove = matched;
-    }
-
-    // Fetch source & target physical tables
-    const [{ data: targetTable, error: targetTableErr }, { data: mmTable, error: mmTableErr }] = await Promise.all([
-      getSupabase()
-        .from('commander_tables')
-        .select('id, table_number, max_seats')
-        .eq('id', targetGame.table_id)
-        .maybeSingle(),
-      getSupabase()
-        .from('commander_tables')
-        .select('id, table_number, max_seats')
-        .eq('id', mmGame.table_id)
-        .maybeSingle()
-    ]);
-    if (targetTableErr) throw targetTableErr;
-    if (mmTableErr) throw mmTableErr;
-
-    if (!targetTable) {
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Target Table Not Found' }
-      });
-    }
-
-    const fromTable = mmTable?.table_number ?? null;
-    const toTable = targetTable.table_number;
-    const maxSeats = targetTable.max_seats || targetGame.max_players || 9;
-
-    // Determine occupied seats at target across BOTH commander_seats and commander_table_seats
-    const [{ data: targetSeats, error: targetSeatsErr }, { data: targetTableSeats, error: targetTableSeatsErr }] = await Promise.all([
-      getSupabase()
-        .from('commander_seats')
-        .select('seat_number')
-        .eq('game_id', actualTargetId)
-        .eq('status', 'occupied'),
-      getSupabase()
-        .from('commander_table_seats')
-        .select('seat_number')
-        .eq('venue_id', staff.venue_id)
-        .eq('table_number', toTable)
-        .eq('status', 'occupied')
-    ]);
-    if (targetSeatsErr) throw targetSeatsErr;
-    if (targetTableSeatsErr) throw targetTableSeatsErr;
-
-    const occupiedSeats = new Set();
-    (targetSeats || []).forEach(s => occupiedSeats.add(Number(s.seat_number)));
-    (targetTableSeats || []).forEach(s => occupiedSeats.add(Number(s.seat_number)));
-
-    let openSeat = null;
-    if (target_seat_number !== undefined && target_seat_number !== null && target_seat_number !== '') {
-      const requestedSeat = parseInt(target_seat_number, 10);
-      if (!Number.isInteger(requestedSeat) || requestedSeat < 1 || requestedSeat > maxSeats) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'INVALID_SEAT', message: `Seat Must Be Between 1 And ${maxSeats}` }
-        });
-      }
-      if (occupiedSeats.has(requestedSeat)) {
-        return res.status(409).json({
-          success: false,
-          error: { code: 'SEAT_TAKEN', message: `Seat ${requestedSeat} At Table ${toTable} Is Already Occupied` }
-        });
-      }
-      openSeat = requestedSeat;
-    } else {
-      for (let i = 1; i <= maxSeats; i++) {
-        if (!occupiedSeats.has(i)) { openSeat = i; break; }
-      }
-    }
-
-    if (openSeat === null) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'TABLE_FULL', message: 'No Open Seats At Target Table' }
-      });
-    }
-
-    const now = new Date().toISOString();
-
-    // 1. P0-26 FIX: Use .upsert() with onConflict: 'game_id,seat_number' so pre-created
-    //    'empty' seat rows from POST /api/games do NOT collide with a 500 unique-key error!
-    const { error: upsertError } = await getSupabase()
-      .from('commander_seats')
-      .upsert({
-        game_id: actualTargetId,
-        seat_number: openSeat,
-        player_id: playerToMove.player_id || null,
-        player_name: playerToMove.player_name || 'Player',
-        buyin_amount: playerToMove.buyin_amount || null,
-        status: 'occupied',
-        seated_at: now
-      }, { onConflict: 'game_id,seat_number' });
-
-    if (upsertError) {
-      console.warn('Must-move upsert error:', upsertError);
-      return res.status(500).json({
-        success: false,
-        error: { code: 'SEAT_WRITE_FAILED', message: 'Failed To Seat Player At Target Table' }
-      });
-    }
-
-    // 2. Vacate source seat in commander_seats (check error & roll back target if vacate fails so player is never duplicated!)
-    const { error: vacateError } = await getSupabase()
-      .from('commander_seats')
-      .update({
-        status: 'empty',
-        player_id: null,
-        player_name: null,
-        buyin_amount: null,
-        seated_at: null
-      })
-      .eq('id', playerToMove.id);
-
-    if (vacateError) {
-      console.warn('Must-move vacate error, rolling back target seat:', vacateError);
-      const { error: rbTargetErr } = await getSupabase()
-        .from('commander_seats')
-        .update({
-          status: 'empty',
-          player_id: null,
-          player_name: null,
-          buyin_amount: null,
-          seated_at: null
-        })
-        .eq('game_id', actualTargetId)
-        .eq('seat_number', openSeat);
-      if (rbTargetErr) console.warn('Must-move rollback target seat error:', rbTargetErr);
-      return res.status(500).json({
-        success: false,
-        error: { code: 'SEAT_VACATE_FAILED', message: 'Failed To Vacate Source Seat During Move' }
-      });
-    }
-
-    // 3. Sync commander_table_seats (vacate source, occupy target) — explicitly inspect { error }
-    if (fromTable !== null) {
-      const { error: tsVacateErr } = await getSupabase()
-        .from('commander_table_seats')
-        .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
-        .eq('venue_id', staff.venue_id)
-        .eq('table_number', fromTable)
-        .eq('seat_number', playerToMove.seat_number);
-      if (tsVacateErr) {
-        console.warn('Must-move commander_table_seats vacate warning:', tsVacateErr?.message || tsVacateErr);
-      }
-    }
-
-    const { error: tsUpsertErr } = await getSupabase()
-      .from('commander_table_seats')
-      .upsert({
-        venue_id: staff.venue_id,
-        table_number: toTable,
-        seat_number: openSeat,
-        status: 'occupied',
-        player_name: playerToMove.player_name || 'Player',
-        seated_at: now
-      }, { onConflict: 'venue_id,table_number,seat_number' });
-    if (tsUpsertErr) {
-      console.warn('Must-move commander_table_seats upsert warning:', tsUpsertErr?.message || tsUpsertErr);
-    }
-
-    // 4. Migrate any active/paused/meal_break commander_table_sessions row so player's timer moves with them
-    if (fromTable !== null) {
-      const { error: sessErr } = await getSupabase()
-        .from('commander_table_sessions')
-        .update({
-          table_number: toTable,
-          seat_number: openSeat,
-          updated_at: now
-        })
-        .eq('venue_id', staff.venue_id)
-        .eq('table_number', fromTable)
-        .eq('seat_number', playerToMove.seat_number)
-        .in('status', ['active', 'paused', 'meal_break']);
-      if (sessErr) {
-        console.warn('Must-move session migration warning:', sessErr?.message || sessErr);
-      }
-    }
-
-    // 5. Recompute actual player counts for both games
-    const [{ count: sourceCount, error: srcCountErr }, { count: targetCount, error: tgtCountErr }] = await Promise.all([
-      getSupabase()
-        .from('commander_seats')
-        .select('id', { count: 'exact', head: true })
-        .eq('game_id', must_move_game_id)
-        .eq('status', 'occupied'),
-      getSupabase()
-        .from('commander_seats')
-        .select('id', { count: 'exact', head: true })
-        .eq('game_id', actualTargetId)
-        .eq('status', 'occupied')
-    ]);
-    if (srcCountErr) console.warn('Must-move source count warning:', srcCountErr?.message || srcCountErr);
-    if (tgtCountErr) console.warn('Must-move target count warning:', tgtCountErr?.message || tgtCountErr);
-
-    const nextSourceCount = typeof sourceCount === 'number' ? sourceCount : Math.max(0, (mmGame.current_players || 1) - 1);
-    const nextTargetCount = typeof targetCount === 'number' ? targetCount : (targetGame.current_players || 0) + 1;
-
-    const targetGameUpdate = { current_players: nextTargetCount };
-    if (targetGame.status === 'waiting') {
-      targetGameUpdate.status = 'running';
-      targetGameUpdate.started_at = now;
-    }
-
-    const [{ error: srcGameUpdErr }, { error: tgtGameUpdErr }] = await Promise.all([
-      getSupabase()
-        .from('commander_games')
-        .update({ current_players: nextSourceCount })
-        .eq('id', must_move_game_id),
-      getSupabase()
-        .from('commander_games')
-        .update(targetGameUpdate)
-        .eq('id', actualTargetId)
-    ]);
-    if (srcGameUpdErr) console.warn('Must-move source game update warning:', srcGameUpdErr?.message || srcGameUpdErr);
-    if (tgtGameUpdErr) console.warn('Must-move target game update warning:', tgtGameUpdErr?.message || tgtGameUpdErr);
-
-    // Audit log (non-blocking)
-    try {
-      await logAction({ action: 'must_move_transfer', category: 'games' }, {
-        venueId: staff.venue_id,
-        staffId: staff.id,
-        targetId: actualTargetId,
-        targetType: 'commander_games',
-        targetName: playerToMove.player_name || 'Player',
-        metadata: {
-          from_game_id: must_move_game_id,
-          to_game_id: actualTargetId,
-          from_table: fromTable,
-          from_seat: playerToMove.seat_number,
-          to_table: toTable,
-          to_seat: openSeat
-        },
-        req
-      });
-    } catch { /* audit non-blocking */ }
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        player_name: playerToMove.player_name,
-        from_table: fromTable ?? '?',
-        from_seat: playerToMove.seat_number,
-        to_table: toTable,
-        to_seat: openSeat,
-        source_players: nextSourceCount,
-        target_players: nextTargetCount,
-        message: `${playerToMove.player_name || 'Player'} Moved From Table ${fromTable ?? '?'} To Table ${toTable} Seat ${openSeat}`
-      }
-    });
+    return await floorTransaction(res, body.request_id, p_key => getSupabase().rpc('commander_floor_move', { p_key,
+      p_venue: staff.venue_id,
+      p_move: {
+        actor: staff.id, source: must_move_game_id, target: actualTargetId, seat_id: seat_id || null,
+        source_seat_number: source_seat_number ?? null, target_seat_number: target_seat_number ?? null,
+        ...(body.expected ? { expected: body.expected } : {}),
+      },
+    }));
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Must-move transfer error:', err);

@@ -70,6 +70,7 @@ function makeV2Builder(resultOrFn) {
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
+    rpc: (...args) => mockState.rpc(...args),
     from: (table) => {
       if (mockState.fromImpl) return mockState.fromImpl(table);
       return makeV2Builder({ data: [], error: null });
@@ -275,7 +276,7 @@ describe('pages/api/floor-calls.js', () => {
         capturedUpdate = upd[1];
         return { data: { id: 'fc-42', venue_id: 42, status: 'pending', responded_by: null }, error: null };
       }
-      return { data: { id: 'fc-42', venue_id: 42, created_at: new Date().toISOString(), responded_at: new Date().toISOString() }, error: null };
+      return { data: { id: 'fc-42', venue_id: 42, status: 'acknowledged', responded_by: mockState.staff.id, created_at: new Date().toISOString(), responded_at: new Date().toISOString() }, error: null };
     });
     const release = mockReqRes({ method: 'PUT', body: { id: 'fc-42', status: 'pending' } });
     await handler(release.req, release.res);
@@ -440,6 +441,8 @@ describe('pages/api/dealers/rotations.js', () => {
       return makeV2Builder({ data: [], error: null });
     };
 
+    mockState.rpc = vi.fn(async () => ({ data: { moves: [], to_break: { id: 'd2', name: 'Bob' },
+      incoming_dealer: { id: 'd3', name: 'Charlie' } } }));
     const { req, res } = mockReqRes({
       method: 'POST',
       body: { venue_id: 42, action: 'push_string', table_ids: ['t1', 't2'] },
@@ -449,11 +452,14 @@ describe('pages/api/dealers/rotations.js', () => {
     expect(res.statusCode).toBe(201);
     expect(res.body.success).toBe(true);
     // Charlie (longest resting) -> T1, Alice (T1) -> T2, Bob (T2) -> Break
-    expect(insertedRows).toEqual(expect.arrayContaining([
-      expect.objectContaining({ dealer_id: 'd3', table_id: 't1', table_number: 1 }),
-      expect.objectContaining({ dealer_id: 'd1', table_id: 't2', table_number: 2 }),
-    ]));
-    expect(breakUpdates).toEqual(['d2']);
+    expect(mockState.rpc).toHaveBeenCalledWith('commander_floor_push', expect.objectContaining({
+      p_venue: 42, p_plan: expect.objectContaining({
+        incoming_id: 'd3', slots: [
+          { table_id: 't1', rotation_id: 'r1', dealer_id: 'd1' },
+          { table_id: 't2', rotation_id: 'r2', dealer_id: 'd2' },
+        ],
+      }),
+    }));
     expect(res.body.data.to_break).toEqual({ id: 'd2', name: 'Bob' });
     expect(res.body.data.incoming_dealer).toEqual({ id: 'd3', name: 'Charlie' });
   });

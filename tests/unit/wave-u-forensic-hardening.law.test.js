@@ -244,54 +244,11 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     vi.resetModules();
   });
 
-  it('LAW U.5: launch-interest rolls back newly inserted commander_games row and returns 500 when commander_tables update fails', async () => {
-    const deletedGameIds = [];
-    let waitlistTouched = false;
-
+  it('LAW U.5: an atomic launch rejection never starts a second game or calls the waitlist separately', async () => {
     const fakeSupabase = {
-      from(table) {
-        if (table === 'commander_tables') {
-          return {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({
-                  data: { id: 'tbl-1', venue_id: 10, table_number: 7, status: 'available' },
-                  error: null,
-                }),
-              }),
-            }),
-            update: () => ({
-              eq: () => ({
-                eq: async () => ({ error: { message: 'table lock conflict' } }),
-              }),
-            }),
-          };
-        }
-        if (table === 'commander_games') {
-          return {
-            insert: () => ({
-              select: () => ({
-                maybeSingle: async () => ({
-                  data: { id: 'game-999', venue_id: 10, table_id: 'tbl-1', game_type: 'nlh', stakes: '1/3', max_players: 9, status: 'running' },
-                  error: null,
-                }),
-              }),
-            }),
-            delete: () => ({
-              eq: (_col, id) => {
-                deletedGameIds.push(id);
-                return { eq: async () => ({ error: null }) };
-              },
-            }),
-          };
-        }
-        if (table === 'commander_waitlist') {
-          waitlistTouched = true;
-        }
-        return {};
-      },
+      rpc: vi.fn(async () => ({ error: { code: 'XX000', message: 'table update failed' } })),
+      from: vi.fn(() => { throw new Error('Unexpected separate write'); }),
     };
-
     vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => fakeSupabase }));
     vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }), guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
     vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { write: {} } }));
@@ -309,8 +266,37 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
 
     expect(res.statusCode).toBe(500);
     expect(res.body?.success).toBe(false);
-    expect(deletedGameIds).toEqual(['game-999']);
-    expect(waitlistTouched).toBe(false);
+    expect(fakeSupabase.rpc).toHaveBeenCalledTimes(1);
+    expect(fakeSupabase.from).not.toHaveBeenCalled();
+  });
+
+  it('an interest launch dispatches each new claim through the seat-call service once and reports actual notifications', async () => {
+    const claimed = { id: 'wl-1', last_called_at: '2026-12-10T12:00:00Z', previous_called_at: null, call_count: 1 };
+    const opened = { game: { id: 'game-1' }, table_number: 9, called_players: [claimed], called_count: 1 };
+    const builder = { select: () => builder, eq: () => builder, maybeSingle: async () => ({ data: { id: 'wl-1', ...claimed }, error: null }) };
+    const client = { from: () => builder, rpc: vi.fn().mockResolvedValueOnce({ data: opened })
+      .mockResolvedValueOnce({ data: { ...opened, replayed: true } }) };
+    const notify = vi.fn(async () => ({ notifications_sent: 0, call_delivery: { sms_status: 'failed' } }));
+    vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => client }));
+    vi.doMock('../../src/lib/commander/auth', () => ({ guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
+    vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { write: {} } }));
+    vi.doMock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => null) }));
+    vi.doMock('../../src/lib/commander/socialAutoPost', () => ({ publishVenueSocialEvent: vi.fn(async () => ({ published: false })) }));
+    vi.doMock('../../pages/api/waitlist/[id]/call', () => ({ deliverClaimedSeatCall: notify }));
+    const { default: handler } = await import('../../pages/api/games/launch-interest.js');
+    const req = { method: 'POST', headers: { 'x-idempotency-key': 'test-claim' },
+      body: { table_id: 'tbl-1', game_type: 'nlh', stakes: '1/3', waitlist_ids: ['wl-1'] } };
+    const first = createMockRes();
+    await handler(req, first);
+    expect(first.statusCode).toBe(200);
+    expect(first.body.data).toMatchObject({ called_count: 1, players_notified: 0, delivery: [{ sms_status: 'failed' }] });
+    const replay = createMockRes();
+    await handler(req, replay);
+    expect(replay.body.data.replayed).toBe(true);
+    expect(client.rpc.mock.calls[0][1]).toEqual(client.rpc.mock.calls[1][1]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ resolvedTableNumber: 9, nextCallCount: 1, id: 'wl-1' }));
+    vi.doUnmock('../../pages/api/waitlist/[id]/call');
   });
 
   it('LAW U.6a: regulatory-packet fails closed with HTTP 500 when core compliance DB query fails (never returns fake $0 packet)', async () => {

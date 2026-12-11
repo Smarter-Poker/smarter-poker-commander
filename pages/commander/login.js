@@ -33,10 +33,12 @@ import { Loader2 } from 'lucide-react';
 import { supabase } from '../../src/lib/supabase';
 import {
   completeCommanderLogin,
+  consumeReturnUrl,
   isStaffSessionHealthy,
   readStaffSession,
 } from '../../src/lib/commander/staffSession';
 import { reportLoginFailure } from '../../src/lib/authFlowMonitor';
+import { dashboardBridgeQuery, restoreDashboardCategory } from '../../src/lib/commander/dashboardReturn';
 import { staleStaffSessionRejected } from '../../src/lib/commander/staleStaffSession';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
@@ -78,7 +80,7 @@ function autoBridgeThroughHub() {
     // No sessionStorage means no loop breaker - never auto-redirect blind.
     return false;
   }
-  window.location.replace(`${HUB_ORIGIN}/commander/login?bridge=1`);
+  window.location.replace(`${HUB_ORIGIN}/commander/login?bridge=1${dashboardBridgeQuery(sessionStorage)}`);
   return true;
 }
 
@@ -178,6 +180,7 @@ export default function CommanderLogin() {
     // running before isReady could miss the expired branch, redirect to the
     // dashboard with the stale staff session, and re-enter the bounce loop.
     if (!router.isReady) return;
+    restoreDashboardCategory(window.sessionStorage, document.referrer, window.location.origin);
     // Show a manual reset button if stuck for > 4s
     const stuckTimeout = setTimeout(() => setShowReset(true), 4000);
     // Force stop checking if stuck for > 8s
@@ -196,6 +199,10 @@ export default function CommanderLogin() {
         // hop straight back with a one-time SSO token. If it is not, the user
         // is signed out of the platform entirely - show the form.
         if (router.query.bridge === '1' && isHubOrigin()) {
+          const category = router.query.card;
+          if (typeof category === 'string' && /^[a-z]{1,32}$/.test(category)) {
+            try { sessionStorage.setItem('commander_return_url', '/commander/dashboard?card=' + category); } catch { /* Storage may be unavailable. */ }
+          }
           try {
             const bridged = await bridgeToCommanderOrigin();
             if (bridged) { stopTimers(); return; }
@@ -278,7 +285,7 @@ export default function CommanderLogin() {
           // Supabase user - a different account signed in on the same device
           // must get its own session, not the previous owner's venue.
           if (isStaffSessionHealthy() && readStaffSession()?.user_id === session.user.id && !readDeviceClubPreference(session.user.id)) {
-            window.location.href = '/commander/dashboard';
+            window.location.href = consumeReturnUrl();
             return;
           }
           const ok = await completeLogin(session.user, session.access_token).catch(() => false);
@@ -292,7 +299,7 @@ export default function CommanderLogin() {
         if (refreshed?.user) {
           stopTimers();
           if (isStaffSessionHealthy() && readStaffSession()?.user_id === refreshed.user.id && !readDeviceClubPreference(refreshed.user.id)) {
-            window.location.href = '/commander/dashboard';
+            window.location.href = consumeReturnUrl();
             return;
           }
           const ok = await completeLogin(refreshed.user, refreshed.access_token).catch(() => false);
@@ -381,8 +388,7 @@ export default function CommanderLogin() {
       }
 
       if (!isHubOrigin()) {
-        try { sessionStorage.setItem('commander_return_url', window.location.pathname); } catch { /* ignore */ }
-        window.location.href = `${HUB_ORIGIN}/commander/login?bridge=1`;
+        window.location.href = `${HUB_ORIGIN}/commander/login?bridge=1${dashboardBridgeQuery(sessionStorage)}`;
         return;
       }
 

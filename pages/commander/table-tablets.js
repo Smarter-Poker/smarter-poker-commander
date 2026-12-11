@@ -208,7 +208,9 @@ export default function TableTabletsPage() {
     const [tickCounter, setTickCounter] = useState(0);
     // Tablet assignment panel
     const [showAssignPanel, setShowAssignPanel] = useState(false);
-    const [displayStatus, setDisplayStatus] = useState({}); // table_number -> { is_online, last_heartbeat }
+    const [displayStatus, setDisplayStatus] = useState(null);
+    const [registryError, setRegistryError] = useState(false);
+    const [canUnpair, setCanUnpair] = useState(false);
     const [copiedTable, setCopiedTable] = useState(null);
     // Tablet lock mode
     const [lockedTable, setLockedTable] = useState(null); // table_number that is locked
@@ -261,6 +263,7 @@ export default function TableTabletsPage() {
             if (!staff) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
             const parsed = JSON.parse(staff);
             setVenueId(parsed.venue_id);
+            setCanUnpair(['owner', 'manager', 'admin'].includes(parsed.role));
             if (parsed.venue_name) setVenueName(parsed.venue_name);
             try {
                 const saved = JSON.parse(localStorage.getItem('tablet_locked_table') || 'null');
@@ -268,6 +271,18 @@ export default function TableTabletsPage() {
             } catch { setLockedTable(null); }
         } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
     }, [router]);
+
+    const openedLink = useRef(null);
+    useEffect(() => {
+        const id = router.query.tableId;
+        if (!id || !venueId || loading || loadError || lockedTable) return;
+        const key = `${venueId}:${id}`;
+        if (openedLink.current === key) return;
+        openedLink.current = key;
+        const table = tables.find(t => String(t.id) === String(id) && (!t.venue_id || String(t.venue_id) === String(venueId)));
+        if (table) setFullscreenTable(table);
+        else setToast({ type: 'error', text: 'Table Is Unavailable In This Room' });
+    }, [router.query.tableId, venueId, loading, loadError, lockedTable, tables]);
 
     // When locked table is set, also set it as the fullscreen table
     useEffect(() => {
@@ -569,29 +584,33 @@ const headers = { };
     }, [venueId]);
 
     // Fetch tablet online status from commander_table_displays
-    const fetchDisplayStatus = useCallback(async () => {
+    const fetchDisplayStatus = useCallback(async (signal) => {
         if (!venueId) return;
         try {
-            const json = await commanderFetchJSON(`/api/commander/displays/status?venue_id=${venueId}`, {});
-            if (json.success && json.data) {
-                const map = {};
-                asArray(json.data).forEach(d => {
-                    const tNum = d.device_id?.match(/table-(\d+)/)?.[1];
-                    if (tNum) map[parseInt(tNum, 10)] = { is_online: d.is_online, last_heartbeat: d.last_heartbeat };
-                });
-                setDisplayStatus(map);
+            const json = await commanderFetchJSON(`/api/commander/displays/status?venue_id=${venueId}&kind=paired_tablets`, { signal });
+            if (signal?.aborted) return;
+            if (!json.success) throw new Error('Device Status Unavailable');
+            const map = {};
+            for (const device of asArray(json.data)) {
+                const number = device.device_id?.match(/-table-(\d+)-v/)?.[1];
+                if (number) (map[number] ||= []).push(device);
             }
-        } catch (e) { console.warn('[table-tablets.js]', e); }
+            setRegistryError(false);
+            setDisplayStatus(map);
+        } catch {
+            if (!signal?.aborted) setRegistryError(true);
+        }
     }, [venueId]);
 
     useEffect(() => {
         if (!venueId) return;
         const controller = new AbortController();
         fetchAll(controller.signal);
-        fetchDisplayStatus();
+        setDisplayStatus(null);
+        fetchDisplayStatus(controller.signal);
         const statusPoll = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
-            fetchDisplayStatus();
+            fetchDisplayStatus(controller.signal);
         }, 30000);
         return () => {
             controller.abort();
@@ -614,6 +633,7 @@ const headers = { };
             const json = await parseApiResponse(res);
             if (res.ok && json.success) {
                 setToast({ type: 'success', text: 'All Tablets Unpaired' });
+                await fetchDisplayStatus();
             } else {
                 const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
                 setToast({ type: 'error', text: msg || 'Could Not Unpair Tablets' });
@@ -1591,7 +1611,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                     <PageBar
                         title="Table Tablets"
                         summary="The Dealer Tablet For Every Table. Tap A Table To Expand Its Controls. Tablet Assignment Gives Each Table A Unique URL: Open It In The Tablet Browser And That Table Shows Fullscreen. Tablets Register Themselves And Show As Online While The Page Is Open."
-                        status={`${tables.length} Tables - ${activeTables.length} Active`}
+                        status={loading ? 'Loading Tables' : loadError ? 'Tables Unavailable' : `${tables.length} Tables · ${activeTables.length} Active`}
                         style={{ marginBottom: 16 }}
                     />
 
@@ -1620,7 +1640,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     <div style={{ fontSize: 11, color: '#BDD0E2', flex: 1, minWidth: 220 }}>
                                         A Tablet Shows Full Names Once It Is Paired: Open Its Link While Signed In, Or Enter Any Staff PIN On The Tablet.
                                     </div>
-                                    <button
+                                    {canUnpair && <button
                                         type="button"
                                         onClick={unpairAllTablets}
                                         disabled={unpairing}
@@ -1630,14 +1650,13 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                             border: '1px solid rgba(239,68,68,0.5)', cursor: unpairing ? 'default' : 'pointer' }}
                                     >
                                         {unpairing ? 'Unpairing...' : confirmUnpair ? 'Tap Again To Unpair Every Tablet' : 'Unpair All Tablets'}
-                                    </button>
+                                    </button>}
                                 </div>
                                 <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 8 }}>
                                     {tables.map(table => {
                                         const tNum = table.table_number || table.number;
-                                        const status = displayStatus[tNum];
-                                        const isOnline = status?.is_online && status?.last_heartbeat &&
-                                            (Date.now() - new Date(status.last_heartbeat).getTime()) < 120000; // 2 min threshold
+                                        const devices = displayStatus?.[tNum] || [];
+                                        const isOnline = devices.some(d => d.is_online);
                                         const isCopied = copiedTable === tNum;
                                         return (
                                             <div key={tNum} style={{
@@ -1651,8 +1670,14 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                 {/* Table info */}
                                                 <div style={{ flex: 1, minWidth: 0 }}>
                                                     <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>Table {tNum}</div>
-                                                    <div style={{ fontSize: 10, color: '#6B7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                        /commander/tablet/{tNum}
+                                                    <div style={{ fontSize: 12, color: '#BDD0E2', lineHeight: 1.5 }}>
+                                                        {registryError ? 'Connection Status Unavailable' : !displayStatus ? 'Checking Pairing…' :
+                                                            devices.length ? devices.map(d => (
+                                                                <div key={d.device_id}>
+                                                                    {d.pairing_label && `Tablet ${d.pairing_label} · `}Paired · {d.is_online ? 'Online' : 'Offline'}
+                                                                    {' · Last Seen '}{new Date(d.last_heartbeat).toLocaleString()}
+                                                                </div>
+                                                            )) : 'No Paired Tablet Has Checked In'}
                                                     </div>
                                                 </div>
                                                 {/* Actions */}
@@ -1669,7 +1694,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                     {isCopied ? <><CheckCircle size={12} /> Copied</> : <><Copy size={12} /> Copy URL</>}
                                                 </button>
                                                 <a
-                                                    href={`/commander/tablet/${tNum}${venueId ? `?venue=${venueId}` : ''}`}
+                                                    href={`/commander/tablet/${tNum}?venue=${encodeURIComponent(venueId)}&preview=1`}
                                                     target="_blank" rel="noopener noreferrer"
                                                     style={{
                                                         padding: '6px 10px', borderRadius: 8,
