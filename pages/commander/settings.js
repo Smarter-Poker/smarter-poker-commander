@@ -896,7 +896,7 @@ export default function CommanderSettingsPage() {
 <div className={s.content}>
 <header className={s.panelHead}>
   <div>
-    <h1 className={s.panelTitle}>{currentTab.title}</h1>
+    <h2 className={s.panelTitle}>{currentTab.title}</h2>
     <p className={s.panelSub}>{currentTab.sub}</p>
   </div>
   <p className={s.saveModelInline}>Switches Save Instantly. Everything Else Waits For Save Changes.</p>

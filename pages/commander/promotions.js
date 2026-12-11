@@ -1458,7 +1458,6 @@ export default function PromotionsPage() {
             maxWidth: 960, margin: '0 auto', padding: '6px 20px',
             display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap',
           }}>
-            <h1 className="sr-only">Promotions</h1>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, minHeight: 44 }}>
               <span role="status" style={{ fontSize: 13, color: '#9FB3C8', fontWeight: 600 }}>
                 {headerStatusText}

@@ -313,8 +313,6 @@ export default function PilotVenuesPage() {
       />
 
       <div className="cmd-page min-h-screen font-['Inter']">
-        <h1 className="sr-only">Pilot Venues</h1>
-
         {/* Controls Bar */}
         <div className="max-w-7xl mx-auto px-4 pt-5 pb-2 flex flex-wrap items-center justify-end gap-2">
           <button

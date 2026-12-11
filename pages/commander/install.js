@@ -230,7 +230,7 @@ export default function CommanderInstall() {
               </div>
             )}
 
-            <h1 className="text-2xl md:text-3xl font-extrabold text-white mb-2">Install Club Commander</h1>
+            <h2 className="text-2xl md:text-3xl font-extrabold text-white mb-2">Install Club Commander</h2>
             <p className="text-[#BDD0E2] text-sm max-w-md mx-auto">
               Add Commander To Your Tablet Home Screen For A Full-Screen, Standalone Management Experience.
             </p>
