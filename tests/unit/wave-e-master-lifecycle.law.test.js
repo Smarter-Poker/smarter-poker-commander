@@ -95,7 +95,7 @@ describe('Wave E — End-to-End Poker Room Lifecycle Integration', () => {
     const callHeat = getTableHeatmapStyle('floor_calls', { status: 'in_use', floorCallCount: 2, openSeats: 1, occupiedSeats: 8, maxSeats: 9, lowTimeCount: 0 });
     expect(callHeat.borderColor).toBe('#EF4444');
     const openHeat = getTableHeatmapStyle('open_seats', { status: 'in_use', floorCallCount: 0, openSeats: 3, occupiedSeats: 6, maxSeats: 9, lowTimeCount: 0 });
-    expect(openHeat.borderColor).toBe('#10B981');
+    expect(openHeat.borderColor).toBe('#5AA9FF');
 
     // 4. Cashier counts chip tray + evaluates Title 31 MTL ($3,500) & CTR ($11,000)
     const tray = calculateDenominationTotal({ 1: 50, 5: 100, 25: 40, 100: 20, 500: 2 });

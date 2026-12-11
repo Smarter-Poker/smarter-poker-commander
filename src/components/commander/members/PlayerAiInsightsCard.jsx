@@ -21,8 +21,8 @@ const OFFER_AMOUNTS = [10, 25, 50];
 const RISK_BADGE_MAP = {
   low: {
     label: 'Low Risk',
-    color: '#10B981',
-    bgClass: 'bg-[#10B981]/15 border-[#10B981]/40 text-[#10B981]',
+    color: '#5AA9FF',
+    bgClass: 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]',
   },
   watch: {
     label: 'Watch',
@@ -293,7 +293,7 @@ export default function PlayerAiInsightsCard({
             {riskMeta.label}
           </span>
           {offerSentAmount !== null && (
-            <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981]">
+            <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-[#0C55C0]/15 border border-[#5AA9FF]/40 text-[#5AA9FF]">
               <CheckCircle2 className="w-3.5 h-3.5" />
               Offer Sent
             </span>
@@ -392,7 +392,7 @@ export default function PlayerAiInsightsCard({
           role="status"
           className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold flex items-center gap-2 border ${
             offerFeedback.type === 'success'
-              ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#10B981]'
+              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
               : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -482,7 +482,7 @@ export default function PlayerAiInsightsCard({
                 type="button"
                 onClick={handleSendComeBackOffer}
                 disabled={sendingOffer}
-                className="flex-1 py-2.5 px-4 rounded-lg bg-[#10B981] hover:bg-[#31A24C] text-[#040D18] text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                className="flex-1 py-2.5 px-4 rounded-lg bg-[#0C55C0] hover:bg-[#0C55C0] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {sendingOffer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                 <span>Issue ${selectedAmount} Offer</span>

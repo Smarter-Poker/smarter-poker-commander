@@ -905,7 +905,7 @@ export default function CommanderPowerHost() {
       {isOnline && reconnectToast && (
         <div
           role="status"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-[75] max-w-[92vw] px-4 py-2 rounded-full bg-[#31A24C] border border-[#F2F7FF]/25 text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[75] max-w-[92vw] px-4 py-2 rounded-full bg-[#0C55C0] border border-[#F2F7FF]/25 text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>{reconnectToast}</span>
@@ -1012,7 +1012,7 @@ export default function CommanderPowerHost() {
                   type="button"
                   disabled={ackingId === call.id}
                   onClick={() => handleAckUrgent(call.id)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#31A24C] text-white text-xs font-bold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-bold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Ack</span>
@@ -1035,7 +1035,7 @@ export default function CommanderPowerHost() {
         <div
           role="status"
           className="fixed top-16 right-4 z-[70] px-4 py-2.5 rounded-xl text-white text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
-          style={{ background: bannerToast.type === 'success' ? '#31A24C' : '#EF4444' }}
+          style={{ background: bannerToast.type === 'success' ? '#0C55C0' : '#EF4444' }}
         >
           <span>{bannerToast.text}</span>
           <button type="button" onClick={() => setBannerToast(null)} aria-label="Dismiss Notice" className="p-0.5">
@@ -1108,7 +1108,7 @@ export default function CommanderPowerHost() {
                           {item.kind === 'rulebook_action' || item.kind === 'tda_rule' ? (
                             <BookOpen className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
                           ) : item.kind === 'member' ? (
-                            <Users className="w-4 h-4 text-[#10B981]" aria-hidden="true" />
+                            <Users className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
                           ) : item.kind === 'table' ? (
                             <Table2 className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
                           ) : (
@@ -1325,9 +1325,9 @@ export default function CommanderPowerHost() {
       {wedgeScan && (
         <div
           role="status"
-          className="fixed top-4 right-4 z-[86] rounded-xl bg-[#0A1829] border border-[#10B981]/70 px-3.5 py-2 shadow-xl flex items-center gap-2 print:hidden"
+          className="fixed top-4 right-4 z-[86] rounded-xl bg-[#0A1829] border border-[#5AA9FF]/70 px-3.5 py-2 shadow-xl flex items-center gap-2 print:hidden"
         >
-          <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" aria-hidden="true" />
+          <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" aria-hidden="true" />
           <span className="text-xs font-bold text-[#F2F7FF]">
             Scanned ({wedgeScan.kind.replace(/_/g, ' ')}): {wedgeScan.lookupQuery || wedgeScan.raw}
           </span>

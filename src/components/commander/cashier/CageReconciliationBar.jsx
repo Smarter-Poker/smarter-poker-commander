@@ -94,7 +94,7 @@ export default function CageReconciliationBar({
       <div className="grid grid-cols-3 sm:grid-cols-6 gap-px bg-[#445E77]/40">
         <div className="bg-[#0A1829] px-2.5 py-2">
           <p className="text-[10px] font-semibold text-[#BDD0E2] uppercase truncate">Buy-Ins</p>
-          <p className="text-sm font-bold text-[#31A24C]">{formatCurrency(rec.buyIns)}</p>
+          <p className="text-sm font-bold text-[#5AA9FF]">{formatCurrency(rec.buyIns)}</p>
         </div>
         <div className="bg-[#0A1829] px-2.5 py-2">
           <p className="text-[10px] font-semibold text-[#BDD0E2] uppercase truncate">Cash-Outs</p>
@@ -152,7 +152,7 @@ export default function CageReconciliationBar({
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
                 <div className="flex justify-between">
                   <span className="text-[#BDD0E2]">Cash In</span>
-                  <span className="font-bold text-[#31A24C]">{formatCurrency(rec.cashIn)}</span>
+                  <span className="font-bold text-[#5AA9FF]">{formatCurrency(rec.cashIn)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#BDD0E2]">Cash Out</span>
@@ -185,7 +185,7 @@ export default function CageReconciliationBar({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#BDD0E2]">Table Credits (In)</span>
-                  <span className="font-bold text-[#31A24C]">{formatCurrency(rec.tableCredits)}</span>
+                  <span className="font-bold text-[#5AA9FF]">{formatCurrency(rec.tableCredits)}</span>
                 </div>
                 <div className="flex justify-between border-t border-[#445E77]/40 pt-1">
                   <span className="text-[#BDD0E2]">Net Table Chips</span>

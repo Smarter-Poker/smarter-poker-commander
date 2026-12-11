@@ -17,7 +17,7 @@ const TYPE_META = {
   food: { label: 'Food Service', icon: Utensils, color: '#38BDF8' },
   deck: { label: 'Deck Change', icon: Layers, color: '#5AA9FF' },
   deck_change: { label: 'Deck Change', icon: Layers, color: '#5AA9FF' },
-  brush: { label: 'Brush / Wash', icon: Sparkles, color: '#10B981' },
+  brush: { label: 'Brush / Wash', icon: Sparkles, color: '#5AA9FF' },
 };
 
 function formatElapsed(createdAt, nowMs) {
@@ -184,7 +184,7 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
                     type="button"
                     disabled={busyId === req.id}
                     onClick={() => updateStatus(req.id, 'completed')}
-                    className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md text-xs font-semibold bg-[#31A24C] hover:bg-[#2B8A3E] text-white disabled:opacity-50"
+                    className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md text-xs font-semibold bg-[#0C55C0] hover:bg-[#285681] text-white disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     Complete

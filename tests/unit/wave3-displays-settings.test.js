@@ -100,7 +100,7 @@ describe('P0-22 & P0-02: TV Clock Display (clock-display.js)', () => {
   it('maps tournament clock_color keys to approved #SMARTERDESIGN dark backgrounds', () => {
     const { CLOCK_COLOR_BACKGROUNDS } = clockHelpers;
     expect(CLOCK_COLOR_BACKGROUNDS.navy).toBe('#0D192E');
-    expect(CLOCK_COLOR_BACKGROUNDS.green).toBe('#0A3D0A');
+    expect(CLOCK_COLOR_BACKGROUNDS.green).toBe('#122B46');
     expect(CLOCK_COLOR_BACKGROUNDS.red).toBe('#2A0A0A');
     expect(CLOCK_COLOR_BACKGROUNDS.royal).toBe('#10264A');
     expect(CLOCK_COLOR_BACKGROUNDS.ice).toBe('#1E3A52');

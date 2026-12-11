@@ -125,7 +125,7 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
       <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <DollarSign className="w-4 h-4 text-[#31A24C]" />
+          <DollarSign className="w-4 h-4 text-[#5AA9FF]" />
           <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">{title}</h3>
         </div>
         <span className="text-[10px] text-[#BDD0E2]">
@@ -137,7 +137,7 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
       <div className="grid grid-cols-2 divide-x divide-[#445E77] border-b border-[#445E77]">
         <div className="px-4 py-3 text-center">
           <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Paid Out</p>
-          <p className="text-lg font-bold text-[#31A24C]">{formatMoney(summary.paidTotal)}</p>
+          <p className="text-lg font-bold text-[#5AA9FF]">{formatMoney(summary.paidTotal)}</p>
         </div>
         <div className="px-4 py-3 text-center">
           <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Still Owed</p>
@@ -166,7 +166,7 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
               <button
                 onClick={() => setPaySheetRow(r)}
                 disabled={busy}
-                className="h-11 px-3 rounded-xl bg-[#31A24C]/15 border border-[#31A24C]/40 text-[#31A24C] text-xs font-bold flex items-center gap-1.5 flex-shrink-0 active:bg-[#31A24C]/25 disabled:opacity-50"
+                className="h-11 px-3 rounded-xl bg-[#0C55C0]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold flex items-center gap-1.5 flex-shrink-0 active:bg-[#0C55C0]/25 disabled:opacity-50"
               >
                 <CheckCircle2 className="w-4 h-4" /> Paid
               </button>
@@ -193,7 +193,7 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
             <button
               onClick={() => setConfirmPayAll(true)}
               disabled={busy}
-              className="w-full h-12 rounded-xl bg-[#31A24C] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
+              className="w-full h-12 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
             >
               <DollarSign className="w-5 h-5" />
               Pay All Remaining, {formatMoney(remainingTotal)}
@@ -220,7 +220,7 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
                 <button
                   onClick={runPayAll}
                   disabled={busy}
-                  className="flex-1 h-12 rounded-xl bg-[#31A24C] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
+                  className="flex-1 h-12 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
                 >
                   {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
                   Yes, Pay All
@@ -233,8 +233,8 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
 
       {summary.unpaidCount === 0 && summary.paidCount > 0 && (
         <div className="px-4 py-3 border-t border-[#445E77] flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-[#31A24C] flex-shrink-0" />
-          <p className="text-xs text-[#31A24C] font-medium">
+          <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
+          <p className="text-xs text-[#5AA9FF] font-medium">
             Every Finisher Has Been Paid. The Drawer Reconciliation Will Balance On Payouts.
           </p>
         </div>

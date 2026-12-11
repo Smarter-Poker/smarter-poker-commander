@@ -44,9 +44,9 @@ export default function PlayerHistoryModal({
         ) : list.length > 0 ? (
           <>
             <div className="grid grid-cols-3 gap-2 mb-4">
-              <div className="bg-[#31A24C]/10 border border-[#31A24C]/25 rounded-lg px-3 py-2 text-center">
-                <p className="text-[10px] text-[#31A24C] font-semibold uppercase">Total In</p>
-                <p className="text-base font-black text-[#31A24C]">{formatCurrency(totalIn)}</p>
+              <div className="bg-[#0C55C0]/10 border border-[#5AA9FF]/25 rounded-lg px-3 py-2 text-center">
+                <p className="text-[10px] text-[#5AA9FF] font-semibold uppercase">Total In</p>
+                <p className="text-base font-black text-[#5AA9FF]">{formatCurrency(totalIn)}</p>
               </div>
               <div className="bg-[#EF4444]/10 border border-[#EF4444]/25 rounded-lg px-3 py-2 text-center">
                 <p className="text-[10px] text-[#EF4444] font-semibold uppercase">Cash-Outs</p>
@@ -75,7 +75,7 @@ export default function PlayerHistoryModal({
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className={`text-sm font-bold ${isVoidOrOut ? 'text-[#EF4444]' : 'text-[#31A24C]'}`}>
+                      <span className={`text-sm font-bold ${isVoidOrOut ? 'text-[#EF4444]' : 'text-[#5AA9FF]'}`}>
                         {isVoidOrOut ? '-' : ''}{formatCurrency(parseFloat(tx.amount) || 0)}
                       </span>
                       {onPreviewReceipt && (

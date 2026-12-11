@@ -178,7 +178,7 @@ export default function TableChangeDrawer({
                     onClick={() => onSeat(entry)}
                     style={{
                       flex: 1, minWidth: '100px', padding: '8px 10px', borderRadius: '6px',
-                      background: '#31A24C', border: 'none', color: '#FFFFFF',
+                      background: '#0C55C0', border: 'none', color: '#FFFFFF',
                       fontSize: '12px', fontWeight: 700, cursor: 'pointer',
                       display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px'
                     }}

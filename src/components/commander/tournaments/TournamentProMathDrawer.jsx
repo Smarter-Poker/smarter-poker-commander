@@ -35,8 +35,8 @@ const STATUS_BADGES = {
   },
   covered: {
     label: 'Guarantee Covered',
-    classes: 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40',
-    barColor: '#31A24C',
+    classes: 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40',
+    barColor: '#5AA9FF',
     Icon: CheckCircle2,
   },
   on_track: {
@@ -363,7 +363,7 @@ export default function TournamentProMathDrawer({
                     <p className="text-xs text-[#BDD0E2]">Current Overlay</p>
                     <p
                       className={`text-lg font-bold mt-0.5 ${
-                        radar.overlayAmount > 0 ? 'text-[#EF4444]' : 'text-[#31A24C]'
+                        radar.overlayAmount > 0 ? 'text-[#EF4444]' : 'text-[#5AA9FF]'
                       }`}
                     >
                       {formatMoney(radar.overlayAmount)}
@@ -397,7 +397,7 @@ export default function TournamentProMathDrawer({
                     <p className="text-xs text-[#BDD0E2]">Projected Overlay</p>
                     <p
                       className={`text-lg font-bold mt-0.5 ${
-                        radar.projectedOverlayAmount > 0 ? 'text-[#22D3EE]' : 'text-[#31A24C]'
+                        radar.projectedOverlayAmount > 0 ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'
                       }`}
                     >
                       {formatMoney(radar.projectedOverlayAmount)}
@@ -646,7 +646,7 @@ export default function TournamentProMathDrawer({
                   </div>
                   <div className="bg-[#0D192E] border border-[#445E77] rounded-xl p-3 print:bg-white print:border-black">
                     <p className="text-xs text-[#BDD0E2] print:text-black">Starting Racks (100/Rack)</p>
-                    <p className="text-lg font-bold text-[#31A24C] print:text-black">
+                    <p className="text-lg font-bold text-[#5AA9FF] print:text-black">
                       {inventory.totalRacks.toLocaleString()}
                     </p>
                   </div>
@@ -700,7 +700,7 @@ export default function TournamentProMathDrawer({
                           <td className="py-2.5 px-3 text-right font-mono font-bold text-[#FFFFFF] print:text-black">
                             {row.totalChipsNeeded.toLocaleString()}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold text-[#31A24C] print:text-black">
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-[#5AA9FF] print:text-black">
                             {row.racksNeeded.toLocaleString()}
                           </td>
                         </tr>
@@ -745,7 +745,7 @@ export default function TournamentProMathDrawer({
                           <p className="text-sm font-bold text-[#86DAFF] print:text-black">
                             {res.chipsNeeded.toLocaleString()} Chips
                           </p>
-                          <p className="text-xs text-[#31A24C] font-semibold print:text-black">
+                          <p className="text-xs text-[#5AA9FF] font-semibold print:text-black">
                             {res.racksNeeded.toLocaleString()} Rack{res.racksNeeded === 1 ? '' : 's'}
                           </p>
                         </div>

@@ -139,7 +139,7 @@ export default function TabletFloorToolsBar({
                     type="button"
                     disabled={busyKey === `${alert.session_id}:60`}
                     onClick={() => handleQuickTopUp(alert.session_id, 60)}
-                    className="ml-1 px-1.5 py-0.5 rounded bg-[#31A24C] hover:bg-[#2B8A3E] text-[10px] font-bold text-white inline-flex items-center gap-0.5"
+                    className="ml-1 px-1.5 py-0.5 rounded bg-[#0C55C0] hover:bg-[#285681] text-[10px] font-bold text-white inline-flex items-center gap-0.5"
                   >
                     <PlusCircle className="w-3 h-3" />
                     +1h
@@ -150,7 +150,7 @@ export default function TabletFloorToolsBar({
           })
         ) : (
           <span className="inline-flex items-center gap-1 text-xs text-[#9CA3AF]">
-            <Clock className="w-3.5 h-3.5 text-[#10B981]" />
+            <Clock className="w-3.5 h-3.5 text-[#5AA9FF]" />
             All Active Seat Clocks Healthy
           </span>
         )}
@@ -158,7 +158,7 @@ export default function TabletFloorToolsBar({
 
       <div className="flex items-center gap-2">
         {feedback && (
-          <span className="inline-flex items-center gap-1 text-xs text-[#86EFAC]">
+          <span className="inline-flex items-center gap-1 text-xs text-[#86DAFF]">
             <CheckCircle2 className="w-3.5 h-3.5" />
             {feedback}
           </span>
@@ -256,7 +256,7 @@ export default function TabletFloorToolsBar({
                 type="button"
                 disabled={busyKey === 'seat-change'}
                 onClick={handleSubmitSeatChange}
-                className="px-4 py-2 rounded-lg bg-[#31A24C] hover:bg-[#2B8A3E] text-xs font-bold text-white disabled:opacity-50"
+                className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#285681] text-xs font-bold text-white disabled:opacity-50"
               >
                 Send To Podium
               </button>

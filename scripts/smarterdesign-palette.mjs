@@ -90,9 +90,23 @@ const FAMILY = {
   text: 'text', placeholder: 'text', decoration: 'text', caret: 'text', accent: 'text', shadow: 'other',
 };
 
+// A green-dominant source colour uses the same blue family on charts, controls and gradients.
+// Keep dark surfaces dark and give solid action backgrounds a legible white foreground.
+function greenReplacement(r, g, b, family) {
+  if (g <= r || g <= b) return null;
+  if (g - Math.min(r, b) < 10) return g > 180 ? 'DFE9F2' : null;
+  if (g < 85) return '132A42';
+  if (g < 150) return '285681';
+  if (family === 'bg') return '0C55C0';
+  return g < 205 ? '5AA9FF' : '86DAFF';
+}
+
 function pick(hex, family) {
   const m = MAP[hex.toUpperCase()];
-  if (!m) return null;
+  if (!m) {
+    const [r, g, b] = hex.match(/../g).map((pair) => parseInt(pair, 16));
+    return greenReplacement(r, g, b, family);
+  }
   return m.all || m[family] || m.other || null;
 }
 
@@ -112,8 +126,8 @@ const RGBA = [
   [/rgba?\(\s*255\s*,\s*51\s*,\s*102\b/g, 'rgba(56, 189, 248'],
 ];
 
-const NAMED = { yellow: 'cyan', amber: 'cyan', purple: 'sky', violet: 'sky', fuchsia: 'sky', pink: 'sky' };
-const NAMED_RE = /\b((?:[a-z-]+:)*)(text|bg|border|from|to|via|ring|fill|stroke|decoration|placeholder|accent|outline|divide|shadow|caret)-(yellow|amber|purple|violet|fuchsia|pink)-(\d{2,3})\b/g;
+const NAMED = { yellow: 'cyan', amber: 'cyan', purple: 'sky', violet: 'sky', fuchsia: 'sky', pink: 'sky', green: 'sky', emerald: 'sky', lime: 'sky', teal: 'sky' };
+const NAMED_RE = /\b((?:[a-z-]+:)*)(text|bg|border|from|to|via|ring|fill|stroke|decoration|placeholder|accent|outline|divide|shadow|caret)-(yellow|amber|purple|violet|fuchsia|pink|green|emerald|lime|teal)-(\d{2,3})\b/g;
 
 export function migrate(src) {
   let out = src;
@@ -129,6 +143,37 @@ export function migrate(src) {
     const to = pick(hex, 'other');
     return to ? `#${to}${alpha || ''}` : all;
   });
+  // Short hex colours only in colour-literal contexts, preserving issue numbers in prose.
+  out = out.replace(/(["'`:(,\[=]\s*)#([\da-f]{3})([\da-f])?(?![\da-z])/gi, (all, lead, rgb, alpha) => {
+    const [r, g, b] = rgb.split('').map((c) => parseInt(c + c, 16));
+    const to = greenReplacement(r, g, b, 'other');
+    return to ? lead + '#' + to + (alpha ? alpha + alpha : '') : all;
+  });
+  out = out.replace(/(rgba?\(\s*)(\d+)\s*(,\s*|\s+)(\d+)\s*(,\s*|\s+)(\d+)(?=[\s,/)])/gi,
+    (all, lead, r, sep, g, sep2, b) => {
+      const to = greenReplacement(+r, +g, +b, 'other');
+      if (!to) return all;
+      const vals = to.match(/../g).map((pair) => parseInt(pair, 16));
+      return lead + vals[0] + sep + vals[1] + sep2 + vals[2];
+    });
+  // CSS and JSX colour declarations may use names without a Tailwind utility.
+  // Scope to paint properties so physical chip colour names and API enum keys survive.
+  out = out.replace(/(\b(?:color|background(?:-color|Color)?|border(?:-color|Color)|fill|stroke|outline-color)\s*:\s*["']?)(green|forestgreen|darkgreen|lightgreen|palegreen|limegreen|seagreen|mediumseagreen|springgreen|mediumspringgreen|mediumaquamarine|aquamarine|teal|turquoise|lime|chartreuse|greenyellow|yellowgreen|olivedrab|darkolivegreen|lawngreen)\b/gi,
+    (all, lead) => lead + (lead.toLowerCase().includes('background') ? '#0C55C0' : '#5AA9FF'));
+  out = out.replace(/\bhsla?\(\s*(-?[\d.]+)(deg|turn|grad|rad)?([,\s]+)([\d.]+)%([,\s]+)([\d.]+)%/gi,
+    (all, angle, unit, sep, saturation, sep2, lightness) => {
+      const factor = { deg: 1, turn: 360, grad: 0.9, rad: 180 / Math.PI }[unit || 'deg'];
+      const hue = (((Number(angle) * factor) % 360) + 360) % 360;
+      if (hue < 72 || hue > 180 || +saturation === 0) return all;
+      return all.replace(angle + (unit || ''), '211');
+    });
+  out = out.replace(/(rgba?\(\s*)([\d.]+)%([,\s]+)([\d.]+)%([,\s]+)([\d.]+)%/gi,
+    (all, lead, r, sep, g, sep2, b) => {
+      const to = greenReplacement(r * 2.55, g * 2.55, b * 2.55, 'other');
+      if (!to) return all;
+      const vals = to.match(/../g).map((pair) => parseInt(pair, 16));
+      return lead + vals[0] + sep + vals[1] + sep2 + vals[2];
+    });
   // 3. rgba() of prohibited hues and the old accent.
   for (const [re, to] of RGBA) out = out.replace(re, to);
   // 4. Named Tailwind prohibited hues.

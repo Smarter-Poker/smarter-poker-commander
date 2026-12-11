@@ -112,7 +112,7 @@ export default function TableBalanceAdvisorDrawer({ venueId, onClose } = {}) {
         <div style={{ fontSize: 12, color: '#9FB3C8', padding: '8px 0' }}>Evaluating Floor Table Balance...</div>
       ) : recommendations.length === 0 ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 10, background: '#040D18', border: '1px solid #2A4560' }}>
-          <CheckCircle2 size={16} color="#31A24C" />
+          <CheckCircle2 size={16} color="#5AA9FF" />
           <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
             All Active Tables Are Balanced ({summaries.length} Running)
           </span>

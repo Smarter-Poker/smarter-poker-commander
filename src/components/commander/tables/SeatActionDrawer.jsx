@@ -601,9 +601,9 @@ export default function SeatActionDrawer({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               <span style={{
                 padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700,
-                background: sessionStatus === 'active' ? 'rgba(49,162,76,0.18)' : 'rgba(34,211,238,0.18)',
-                color: sessionStatus === 'active' ? '#31A24C' : '#22D3EE',
-                border: `1px solid ${sessionStatus === 'active' ? '#31A24C50' : '#22D3EE50'}`,
+                background: sessionStatus === 'active' ? 'rgba(90,169,255,0.18)' : 'rgba(34,211,238,0.18)',
+                color: sessionStatus === 'active' ? '#5AA9FF' : '#22D3EE',
+                border: `1px solid ${sessionStatus === 'active' ? '#5AA9FF50' : '#22D3EE50'}`,
               }}>
                 {sessionStatus === 'meal_break' ? 'Meal Break' : sessionStatus === 'paused' ? 'Paused' : 'Active'}
               </span>
@@ -679,7 +679,7 @@ export default function SeatActionDrawer({
                     type="button"
                     disabled={busy}
                     onClick={() => handleSessionAction('resume', {}, `Resumed Timer For ${session.player_name || `Seat ${seatNumber}`}`)}
-                    style={{ ...actionBtn('rgba(49,162,76,0.18)', '#31A24C', '#31A24C50', busy), gridColumn: '1 / -1' }}
+                    style={{ ...actionBtn('rgba(90,169,255,0.18)', '#5AA9FF', '#5AA9FF50', busy), gridColumn: '1 / -1' }}
                   >
                     <Play size={15} /> Resume Timer
                   </button>
@@ -906,14 +906,14 @@ export default function SeatActionDrawer({
             {!heldInfo && (
               <div style={{
                 background: '#040D18',
-                border: '1px solid #10B98160',
+                border: '1px solid #5AA9FF60',
                 borderRadius: 12,
                 padding: 12,
-                boxShadow: '0 0 16px rgba(16, 185, 129, 0.12)',
+                boxShadow: '0 0 16px rgba(90, 169, 255, 0.12)',
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                  <span style={{ fontSize: 13, fontWeight: 800, color: '#10B981', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Zap size={14} color="#10B981" /> Quick Seat From Waitlist
+                  <span style={{ fontSize: 13, fontWeight: 800, color: '#5AA9FF', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Zap size={14} color="#5AA9FF" /> Quick Seat From Waitlist
                   </span>
                   <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
                     {tableGameType ? `${tableGameType} ${tableStakes}`.trim() : 'All Waiting'}
@@ -984,8 +984,8 @@ export default function SeatActionDrawer({
                               minHeight: 44,
                               padding: '0 14px',
                               borderRadius: 8,
-                              background: '#10B981',
-                              border: '1px solid #10B981',
+                              background: '#5AA9FF',
+                              border: '1px solid #5AA9FF',
                               color: '#040D18',
                               fontSize: 12,
                               fontWeight: 800,

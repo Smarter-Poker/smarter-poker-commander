@@ -41,7 +41,7 @@ import LoadError from '../shared/LoadError';
 export const JACKPOT_POOL_DEFS = [
   { key: 'primary_bbj', label: 'Primary Bad Beat', accent: '#22D3EE' },
   { key: 'backup_bbj', label: 'Backup Seed Pool', accent: '#86DAFF' },
-  { key: 'high_hand_pool', label: 'High Hand Fund', accent: '#10B981' },
+  { key: 'high_hand_pool', label: 'High Hand Fund', accent: '#5AA9FF' },
   { key: 'splash_pot_pool', label: 'Splash Pot Fund', accent: '#1981EC' },
 ];
 
@@ -135,7 +135,7 @@ export function applyJackpotLedgerEntry(pools = {}, entry = {}) {
 
 function getActionBadgeClasses(entryType) {
   if (entryType === 'drop') {
-    return 'bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981]';
+    return 'bg-[#0C55C0]/15 border border-[#5AA9FF]/40 text-[#5AA9FF]';
   }
   if (entryType === 'seed') {
     return 'bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE]';
@@ -361,7 +361,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
       {/* Header Row With Total Promo Reserves Badge & Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 flex-wrap">
-          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold">
+          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0C55C0]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold">
             <ShieldCheck className="w-4 h-4" />
             Total Promo Reserves: {formatMoney(totalPromoFunds)}
           </span>
@@ -401,7 +401,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
         <div
           className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
             feedback.type === 'success'
-              ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#10B981]'
+              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
               : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -702,7 +702,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                             ? 'text-[#EF4444]'
                             : row.entry_type === 'transfer'
                               ? 'text-[#86DAFF]'
-                              : 'text-[#10B981]'
+                              : 'text-[#5AA9FF]'
                         }`}
                       >
                         {row.entry_type === 'payout' ? '-' : row.entry_type === 'transfer' ? '' : '+'}

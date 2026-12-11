@@ -225,8 +225,8 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
           {mode === 'forgot' ? (
             resetSent ? (
               <div className="text-center py-4 space-y-4">
-                <div className="w-14 h-14 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/40 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-7 h-7 text-[#31A24C]" />
+                <div className="w-14 h-14 rounded-full bg-[#0C55C0]/15 border border-[#5AA9FF]/40 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-7 h-7 text-[#5AA9FF]" />
                 </div>
                 <div>
                   <p className="text-[#F2F7FF] font-semibold text-base mb-1">Reset Link Sent</p>

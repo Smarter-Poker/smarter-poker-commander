@@ -152,7 +152,7 @@ export default function SystemSecurityOpsPanel() {
         <div
           className={`rounded-xl px-4 py-3 text-sm font-medium border flex items-center gap-2 ${
             notice.type === 'success'
-              ? 'bg-[#31A24C]/15 border-[#31A24C]/50 text-[#31A24C]'
+              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/50 text-[#5AA9FF]'
               : 'bg-[#2A0A0A] border-red-500/50 text-red-400'
           }`}
         >
@@ -212,8 +212,8 @@ export default function SystemSecurityOpsPanel() {
       {/* 2. Daily Regulatory & Audit Packet Bundle (ZIP) */}
       <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
         <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-          <div className="w-10 h-10 bg-[#31A24C]/10 rounded-lg flex items-center justify-center">
-            <Shield className="w-5 h-5 text-[#31A24C]" aria-hidden="true" />
+          <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
+            <Shield className="w-5 h-5 text-[#5AA9FF]" aria-hidden="true" />
           </div>
           <div>
             <h2 className="font-semibold text-white">Daily Regulatory &amp; Audit Packet (ZIP)</h2>
@@ -305,7 +305,7 @@ export default function SystemSecurityOpsPanel() {
                           className={`px-2 py-0.5 rounded-full text-xs font-bold uppercase ${
                             revoked
                               ? 'bg-[#EF4444]/20 text-[#FCA5A5]'
-                              : 'bg-[#31A24C]/20 text-[#31A24C]'
+                              : 'bg-[#0C55C0]/20 text-[#5AA9FF]'
                           }`}
                         >
                           {revoked ? 'Revoked' : 'Active'}
@@ -321,7 +321,7 @@ export default function SystemSecurityOpsPanel() {
                       onClick={() => handleToggleRevoke(dev)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 ${
                         revoked
-                          ? 'bg-[#31A24C]/20 border border-[#31A24C]/60 text-[#31A24C]'
+                          ? 'bg-[#0C55C0]/20 border border-[#5AA9FF]/60 text-[#5AA9FF]'
                           : 'bg-[#EF4444]/20 border border-[#EF4444]/60 text-[#FCA5A5]'
                       }`}
                     >

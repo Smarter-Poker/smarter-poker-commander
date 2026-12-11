@@ -159,7 +159,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
         <div
           className={`rounded-xl px-4 py-3 text-sm font-semibold border flex items-center gap-2 ${
             notice.type === 'success'
-              ? 'bg-[#31A24C]/15 border-[#31A24C]/60 text-[#31A24C]'
+              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/60 text-[#5AA9FF]'
               : 'bg-[#2A0A0A] border-red-500/50 text-red-400'
           }`}
         >
@@ -189,7 +189,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
               <span className="px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
                 {pool.remaining_envelopes}/{pool.total_envelopes} Left
               </span>
-              <span className="px-2.5 py-1 rounded-full bg-[#31A24C]/20 border border-[#31A24C]/50 text-[#31A24C]">
+              <span className="px-2.5 py-1 rounded-full bg-[#0C55C0]/20 border border-[#5AA9FF]/50 text-[#5AA9FF]">
                 Top Prize: ${Number(pool.top_remaining_usd || 0).toLocaleString()}
               </span>
             </div>
@@ -332,7 +332,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
       <section className="rounded-2xl bg-[#0A1829] border border-[#445E77] p-5 space-y-3">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2.5">
-            <Calculator className="w-5 h-5 text-[#10B981]" aria-hidden="true" />
+            <Calculator className="w-5 h-5 text-[#5AA9FF]" aria-hidden="true" />
             <div>
               <h3 className="text-base font-bold text-white">Live Chip-Count Audit &amp; Color-Up Calculator</h3>
               <p className="text-xs text-[#BDD0E2]">
@@ -371,7 +371,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
             <div className="text-xs text-[#BDD0E2]">Discrepancy</div>
             <div
               className={`text-base font-bold font-mono mt-1 ${
-                chipAudit.within_tolerance ? 'text-[#31A24C]' : 'text-[#EF4444]'
+                chipAudit.within_tolerance ? 'text-[#5AA9FF]' : 'text-[#EF4444]'
               }`}
             >
               {chipAudit.discrepancy_chips >= 0 ? '+' : ''}

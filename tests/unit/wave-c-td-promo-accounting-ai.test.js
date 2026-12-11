@@ -321,7 +321,7 @@ describe('Wave C UI Integration & Lazy-Loading Contracts', () => {
     expect(src).toContain('Low Risk');
     expect(src).toContain('Watch');
     expect(src).toContain('At Risk');
-    expect(src).toContain('#10B981');
+    expect(src).toContain('#5AA9FF');
     expect(src).toContain('#22D3EE');
     expect(src).toContain('#EF4444');
     expect(src).not.toMatch(/\bfetch\s*\(/);

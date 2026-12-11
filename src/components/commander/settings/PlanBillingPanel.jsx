@@ -119,7 +119,7 @@ export default function PlanBillingPanel() {
         </div>
 
         {notice && (
-          <div role="status" className={`rounded-xl p-4 text-sm border ${notice.ok ? 'bg-[#31A24C]/10 border-[#31A24C]/40 text-[#BBF7D0]' : 'bg-[#1981EC]/10 border-[#1981EC]/40 text-[#BDD0E2]'}`}>{notice.text}</div>
+          <div role="status" className={`rounded-xl p-4 text-sm border ${notice.ok ? 'bg-[#0C55C0]/10 border-[#5AA9FF]/40 text-[#86DAFF]' : 'bg-[#1981EC]/10 border-[#1981EC]/40 text-[#BDD0E2]'}`}>{notice.text}</div>
         )}
         {error && (
           <div role="alert" className="rounded-xl p-4 text-sm border bg-[#EF4444]/10 border-[#EF4444]/40 text-[#FCA5A5] flex gap-2">
