@@ -11,7 +11,7 @@ import secretKeyModule from '../../src/lib/supabaseSecretKey.cjs';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 const { resolveSupabaseSecretKey, installSupabaseSecretKey } = secretKeyModule;
-const SECRET = 'sb_secret_fixture_synthetic_example_0000';
+const SECRET = 'sb_secret_example_fixture_synthetic_0000';
 const LEGACY = 'eyJunit.legacy.jwt';
 const quiet = { error() {} };
 const saved = { s: process.env.SUPABASE_SECRET_KEY, l: process.env.SUPABASE_SERVICE_ROLE_KEY };
