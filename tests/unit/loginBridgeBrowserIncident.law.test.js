@@ -208,15 +208,24 @@ describe('the CI browser pass keeps its evidence on failure', () => {
   const ci = read('.github/workflows/ci.yml');
   const config = read('playwright.config.ts');
 
-  it('uploads the report and test-results with the same pinned upload-artifact', () => {
-    const at = ci.indexOf('Upload browser report, traces and screenshots on failure');
-    expect(at).toBeGreaterThan(ci.indexOf('Entry recovery and short-screen dialogs stay usable'));
-    const step = ci.slice(at, ci.indexOf('\n      - ', at + 10));
-    expect(step).toMatch(/if: failure\(\)/);
+  it('every job that runs Playwright uploads the report and test-results on failure, with the same pinned action', () => {
     const pinned = read('.github/workflows/login-bridge-probe.yml').match(/actions\/upload-artifact@([0-9a-f]{40}) # (v[\d.]+)/);
-    expect(step).toContain(`actions/upload-artifact@${pinned[1]} # ${pinned[2]}`);
-    expect(step).toMatch(/playwright-report\//);
-    expect(step).toMatch(/test-results\//);
+    const jobs = ci.split(/\n  (?=[a-z_-]+:\n)/).filter((j) => /npx playwright test/.test(j));
+    expect(jobs.length).toBeGreaterThanOrEqual(2);
+    const names = [];
+    for (const job of jobs) {
+      const at = job.indexOf('Upload browser report, traces and screenshots on failure');
+      expect(at, 'a Playwright job without the failure upload').toBeGreaterThan(job.lastIndexOf('npx playwright test'));
+      const step = job.slice(at, job.indexOf('\n      - ', at + 10) === -1 ? undefined : job.indexOf('\n      - ', at + 10));
+      expect(step).toMatch(/if: failure\(\)/);
+      expect(step).toContain(`actions/upload-artifact@${pinned[1]} # ${pinned[2]}`);
+      expect(step).toMatch(/playwright-report\//);
+      expect(step).toMatch(/test-results\//);
+      names.push(step.match(/name: (.+)/)[1].trim());
+    }
+    // upload-artifact v4 refuses a second artifact with the same name in one run.
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.some((n) => n.includes('${{ matrix.shard }}'))).toBe(true);
   });
 
   it('the browser steps write an HTML report as well as the line output', () => {

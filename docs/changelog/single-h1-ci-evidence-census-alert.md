@@ -30,10 +30,12 @@ qr-code fullscreen screen (returns without CommanderLayout).
 
 The post-merge browser pass once failed on an admin-metric timeout and kept
 nothing. `ci.yml` now runs the Playwright steps with `--reporter=line,html`
-and on failure uploads `playwright-report/` and `test-results/` (traces,
-screenshots and videos that `playwright.config.ts` retains on failure, plus
-the `next start` log) as `ci-browser-evidence-<attempt>`, with the same pinned
-upload-artifact used by login-bridge-probe.yml.
+and, in each job that runs Playwright (`verify` and every `browser` shard), on
+failure uploads `playwright-report/` and `test-results/` (traces, screenshots
+and videos that `playwright.config.ts` retains on failure, plus the
+`next start` log) as `ci-browser-evidence-verify-<attempt>` or
+`ci-browser-evidence-shard<N>-<attempt>`, with the same pinned upload-artifact
+used by login-bridge-probe.yml.
 
 ## Census failures file the incident
 

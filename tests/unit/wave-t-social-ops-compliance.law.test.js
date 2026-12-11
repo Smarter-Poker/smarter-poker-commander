@@ -583,7 +583,8 @@ describe('Wave T.5 — Table Balance, Dealer Rotation, W-2G/Title 31, Room Intel
     expect(w2gHit.net_win_usd).toBe(5000);
     expect(w2gHit.w2g_required).toBe(true);
     expect(w2gHit.filing_code).toBe('W2G_REQUIRED');
-    expect(w2gHit.backup_withholding_usd).toBe(1200);
+    // 24% of the FULL tournament winnings ($5,500), not the net (IRS W-2G instructions, Jan 2026).
+    expect(w2gHit.backup_withholding_usd).toBe(1320);
 
     const w2gMiss = evaluateW2GTournamentPayout({ grossPayout: 5200, buyIn: 500, playerName: 'Runner Up' });
     expect(w2gMiss.net_win_usd).toBe(4700);
