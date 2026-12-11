@@ -235,8 +235,9 @@ describe('O-8: a new member starts with no paid plan', () => {
     const src = read(`${VENDOR}/components/commander/members/AddMemberModal.jsx`);
     expect(src).toMatch(/const TIERS = \[\n\s*\{ value: 'standard', label: 'No Plan'/);
     expect(src).not.toMatch(/membership_tier: 'daily'/);
-    expect(src).toMatch(/const EMPTY_FORM = \{[^}]*membership_tier: 'standard'/);
-    expect(src).toContain('useState(EMPTY_FORM)');
-    expect(src).toContain('setForm(EMPTY_FORM)');
+    const defaults = src.match(/const EMPTY_FORM = \{([\s\S]*?)\n\};/)?.[1] || '';
+    expect(defaults).toMatch(/membership_tier: 'standard'/);
+    expect(src).toMatch(/const \[form, setForm\] = useState\(EMPTY_FORM\)/);
+    expect(src).toMatch(/setForm\(EMPTY_FORM\)/);
   });
 });

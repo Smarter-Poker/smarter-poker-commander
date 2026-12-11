@@ -641,13 +641,19 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       }
     }
 
+    // Null means the assignment was cleared or its row is gone. On
+    // store failure, omit the field so TVs retain the last preset.
     let screenPreset;
-    if (include.includes('preset') && tournament.settings?.clock_preset_id) {
+    const wantsPreset = include.includes('preset');
+    const presetId = wantsPreset ? tournament.settings?.clock_preset_id : null;
+    if (wantsPreset && !presetId) screenPreset = null;
+    if (presetId) {
       const { data, error } = await getSupabase().from('commander_clock_presets')
         .select('id,theme,display_options').eq('venue_id', tournament.venue_id)
-        .eq('id', tournament.settings.clock_preset_id).maybeSingle();
+        .eq('id', presetId).maybeSingle();
       if (error) console.warn('[clock] Could not load screen preset:', error.message);
-      if (data) {
+      else if (!data) screenPreset = null;
+      else {
         // This endpoint is public. Only expose the selected TV's rendering options.
         const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
         screenPreset = {

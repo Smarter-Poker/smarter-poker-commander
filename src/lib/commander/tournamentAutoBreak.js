@@ -10,6 +10,7 @@
  * docs/upstream-patches/2026-12-09-commander-shared-no-anon-fallback.patch.
  */
 import { checkAndExecuteAutoBreak as sharedCheckAndExecuteAutoBreak } from '@smarter-poker/commander-shared/lib/commander/tournamentAutoBreak';
+import { isWithinConfiguredRegistrationWindow } from '../parseBlindStructure';
 import { requireServiceRoleKey } from './serviceRoleKey';
 
 export * from '@smarter-poker/commander-shared/lib/commander/tournamentAutoBreak';
@@ -20,5 +21,9 @@ export async function checkAndExecuteAutoBreak(tournamentId, tournament) {
   } catch {
     return null;
   }
+  // The shared module's rebuy rule uses the clock index. The configured
+  // registration cutoff is expressed in playing levels, so enforce it here
+  // before either a clock advance or a bust can consolidate tables.
+  if (isWithinConfiguredRegistrationWindow(tournament)) return null;
   return sharedCheckAndExecuteAutoBreak(tournamentId, tournament);
 }

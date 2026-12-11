@@ -240,6 +240,7 @@ const ROTATABLE_SCREENS = [
   { key: SCREENS.SEATING, label: 'Seating' },
   { key: SCREENS.SCHEDULE, label: 'Schedule' },
 ];
+const CLOCK_SYNC_FAST_MS = 3000;
 
 export default function ClockDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-tournaments-id-clock-display'); }, []);
@@ -303,6 +304,7 @@ export default function ClockDisplay() {
     SCREENS.SEATING,
   ]);
   const rotationUserTouchedRef = useRef(false);
+  const presetRotationRef = useRef(false);
 
   // Editable ICM/Chop state
   const [editableStacks, setEditableStacks] = useState([]);
@@ -328,9 +330,12 @@ export default function ClockDisplay() {
   const presetRef = useRef(null);
   const autoAdvanceRetryRef = useRef(null);
 
-  useEffect(() => {
-    presetRef.current = preset;
-  }, [preset]);
+  const applyPreset = useCallback((row) => {
+    const next = row ? normalizeClockPreset(row) : null;
+    if (JSON.stringify(presetRef.current) === JSON.stringify(next)) return;
+    presetRef.current = next;
+    setPreset(next);
+  }, []);
 
   useEffect(() => {
     if (!actionError) return;
@@ -408,18 +413,21 @@ export default function ClockDisplay() {
 
   // Hydrate default rotation settings from clock preset unless staff customized them live
   useEffect(() => {
-    if (!preset || rotationUserTouchedRef.current) return;
-    const opts = preset.display_options || {};
-    if (opts.screen_cycle_enabled) {
-      const list = [SCREENS.CLOCK];
-      if (opts.show_payouts !== false) list.push(SCREENS.PAYOUTS);
-      list.push(SCREENS.LEADERS);
-      if (opts.show_seating) list.push(SCREENS.SEATING);
-      if (opts.show_schedule_preview) list.push(SCREENS.SCHEDULE);
-      setRotationScreens(list);
-      setRotationIntervalSec(Number(opts.screen_cycle_interval) || 15);
-      setRotationEnabled(true);
-    }
+    if (rotationUserTouchedRef.current) return;
+    const opts = preset?.display_options || {};
+    const enabled = Boolean(opts.screen_cycle_enabled);
+    if (!enabled && presetRotationRef.current) setActiveScreen(SCREENS.CLOCK);
+    presetRotationRef.current = enabled;
+    setRotationEnabled(enabled);
+    if (!enabled) return;
+
+    const list = [SCREENS.CLOCK];
+    if (opts.show_payouts !== false) list.push(SCREENS.PAYOUTS);
+    list.push(SCREENS.LEADERS);
+    if (opts.show_seating) list.push(SCREENS.SEATING);
+    if (opts.show_schedule_preview) list.push(SCREENS.SCHEDULE);
+    setRotationScreens(prev => prev.length === list.length && prev.every((screen, i) => screen === list[i]) ? prev : list);
+    setRotationIntervalSec(Number(opts.screen_cycle_interval) || 15);
   }, [preset]);
 
   // Configurable multi-screen auto-rotation
@@ -442,30 +450,26 @@ export default function ClockDisplay() {
   // Fetch clock preset
   const loadingPresetRef = useRef(null);
   const fetchPreset = useCallback(async (presetId) => {
+    const request = { id: presetId };
+    loadingPresetRef.current = request;
     try {
-      loadingPresetRef.current = presetId;
       const json = await commanderFetchJSON('/api/commander/clock-presets', {});
-      if (loadingPresetRef.current !== presetId) return;
-      if (json?.success) {
-        const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).presets);
-        const found = list.find(p => p.id === presetId);
-        // Saved colours are read through normalizeSdColor (#SMARTERDESIGN).
-        if (found) setPreset(normalizeClockPreset(found));
-        else loadingPresetRef.current = null;
-      } else {
-        loadingPresetRef.current = null;
-      }
+      if (loadingPresetRef.current !== request || !json?.success) return;
+      const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).presets);
+      const found = list.find(p => p.id === presetId);
+      if (found) applyPreset(found);
     } catch (err) {
-      loadingPresetRef.current = null;
       console.warn(err);
+    } finally {
+      if (loadingPresetRef.current === request) loadingPresetRef.current = null;
     }
-  }, []);
+  }, [applyPreset]);
 
   // Load explicit ?preset=<id> query parameter if provided
   useEffect(() => {
-    if (router.isReady && presetQueryParam) {
-      fetchPreset(presetQueryParam);
-    }
+    if (!router.isReady || !presetQueryParam) return;
+    fetchPreset(presetQueryParam);
+    return () => { loadingPresetRef.current = null; };
   }, [router.isReady, presetQueryParam, fetchPreset]);
 
   // Fetch floor-view data with unauthenticated public TV fallback on 401/403
@@ -496,7 +500,7 @@ export default function ClockDisplay() {
         return;
       }
       const res = await commanderFetch(
-        `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables`,
+        `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables${presetQueryParam ? '' : ',preset'}`,
         fetchOpts
       );
       const json = await res.json().catch(() => null);
@@ -506,7 +510,6 @@ export default function ClockDisplay() {
 
       if (res.ok && json?.success) {
         payload = apiData(json);
-        setIsPublicMode(false);
       } else if (res.status === 401 || res.status === 403) {
         // Unauthenticated wall/lobby TV fallback using public endpoints
         const fallbackStartMs = Date.now();
@@ -522,10 +525,7 @@ export default function ClockDisplay() {
         const mergedTourney = { ...cTourney, ...tObj };
         if (cRes?.success && (mergedTourney.id || mergedTourney.name)) {
           publicFallbackUsed = true;
-          setIsPublicMode(true);
           if (signal?.aborted || readNumber < appliedRead.current) return;
-          loadingPresetRef.current = null;
-          setPreset(cData.preset ? normalizeClockPreset(cData.preset) : null);
           const clockInfo = asObject(cData.clock);
           const curBlind = cData.currentBlind || null;
           const nxtBlind = cData.nextBlind || null;
@@ -587,6 +587,7 @@ export default function ClockDisplay() {
               final_table: mergedTourney.status === 'final_table',
             },
             currentMessage: cData.currentMessage || null,
+            preset: cData.preset,
             tables: [],
           };
         }
@@ -602,6 +603,15 @@ export default function ClockDisplay() {
         return;
       }
 
+      setIsPublicMode(publicFallbackUsed);
+      if ((publicFallbackUsed || !presetQueryParam) && payload.preset !== undefined) {
+        // Explicit null clears a removed preset. Omission preserves the
+        // last confirmed preset while its store is unavailable.
+        loadingPresetRef.current = null;
+        applyPreset(payload.preset);
+      } else if (!publicFallbackUsed && presetQueryParam && presetRef.current?.id !== presetQueryParam && loadingPresetRef.current?.id !== presetQueryParam) {
+        fetchPreset(presetQueryParam);
+      }
       rememberClock(payload, reqEndMs);
       setData(payload);
       setLoadError(null);
@@ -714,20 +724,6 @@ export default function ClockDisplay() {
       }
       prevFinalTableRef.current = isFinalTableNow;
       prevLevelRef.current = currentLevel;
-
-      // Load preset if tournament has clock_preset_id and no ?preset query override (staff mode only)
-      const presetId = presetQueryParam || tourney.clock_preset_id || tourney.settings?.clock_preset_id;
-      // Wave 2: a preset chosen (or changed) while the TV is on now applies on
-      // the next poll. It used to load once, so a live clock kept the old look
-      // until somebody reloaded the screen.
-      if (!publicFallbackUsed && !presetId) {
-        loadingPresetRef.current = null;
-        if (presetRef.current) setPreset(null);
-      }
-      if (!publicFallbackUsed && presetId && presetRef.current?.id !== presetId && loadingPresetRef.current !== presetId) {
-        loadingPresetRef.current = presetId;
-        fetchPreset(presetId);
-      }
     } catch (err) {
       if (!signal?.aborted && readNumber >= appliedRead.current && err.name !== 'AbortError') {
         appliedRead.current = readNumber;
@@ -735,7 +731,7 @@ export default function ClockDisplay() {
         setLoadError('Connection Error Loading Tournament Clock.');
       }
     }
-  }, [id, rehearsalScene, presetQueryParam, fetchPreset, playAlert, rememberClock]);
+  }, [id, rehearsalScene, presetQueryParam, applyPreset, fetchPreset, playAlert, rememberClock]);
 
   // Initial fetch
   useEffect(() => {
@@ -760,10 +756,26 @@ export default function ClockDisplay() {
     };
   }, [router.isReady, id, previewParam, fetchData]);
 
-  // Instant Real-Time Synchronization + adaptive fallback poll
+  // A cold start can fail before the response identifies the venue. Retry
+  // while it is unknown, then hand polling to the established venue sync.
+  useEffect(() => {
+    if (!router.isReady || !id || rehearsalScene || venueId || !loadError) return;
+    const controller = new AbortController();
+    let inFlight = false;
+    const timer = setInterval(() => {
+      if (!navigator.onLine || inFlight) return;
+      inFlight = true;
+      fetchData(controller.signal).finally(() => { inFlight = false; });
+    }, CLOCK_SYNC_FAST_MS);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [router.isReady, id, rehearsalScene, venueId, loadError, fetchData]);
+
   useCommanderSync(rehearsalScene ? null : venueId, () => { if (!rehearsalScene) fetchData(); }, {
     entities: ['tournaments'],
-    poll: { fastMs: 3000, slowMs: 15000 }
+    poll: { fastMs: CLOCK_SYNC_FAST_MS, slowMs: 15000 }
   });
 
   // Drift-corrected countdown tick (anchored to server_now_ms when available so multi-TV boards stay locked to the exact second)

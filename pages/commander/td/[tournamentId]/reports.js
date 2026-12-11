@@ -323,6 +323,10 @@ export default function TDReports() {
         const correction = priorCorrectionRequest(row);
         if (!correction || restoring) return;
         setRestoring(row.id);
+        const unconfirmed = () => setToast({
+            type: 'error',
+            text: 'Outcome Unavailable. Check The Current Ticket Or Seat Before Trying Again.'
+        });
         try {
             const url = `/api/commander/tournaments/${tournamentId}/entries/${row.entry_id}/${correction.endpoint}`;
             const res = await commanderFetch(url, {
@@ -331,15 +335,15 @@ export default function TDReports() {
                 body: JSON.stringify(correction.fields)
             });
             const payload = await readJson(res);
-            if (apiFailed(res, payload)) {
-                setToast({ type: 'error', text: res.status >= 500
-                    ? 'Outcome Unavailable. Check The Current Ticket Or Seat Before Trying Again.'
-                    : apiError(res, payload, 'Previous Value') });
-            } else {
+            if (res.ok && payload?.success === true) {
                 setToast({ type: 'success', text: 'Previous Value Restored' });
+            } else if (res.status >= 500 || res.status === 408 || (res.ok && payload?.success !== false)) {
+                unconfirmed();
+            } else {
+                setToast({ type: 'error', text: apiError(res, payload, 'Previous Value') });
             }
         } catch {
-            setToast({ type: 'error', text: 'Outcome Unavailable. Check The Current Ticket Or Seat Before Trying Again.' });
+            unconfirmed();
         } finally {
             setConfirmRestore(null);
             if (activeReport.current.tournamentId === tournamentId && activeReport.current.tab === 'corrections') {
