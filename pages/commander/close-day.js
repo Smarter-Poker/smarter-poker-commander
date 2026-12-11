@@ -28,6 +28,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import CurrencyReportsPanel from '../../src/components/commander/reports/CurrencyReportsPanel';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -184,6 +185,7 @@ export default function CloseDay() {
 
   // Toast notification state
   const [toast, setToast] = useState(null);
+  const [currencyRefresh, setCurrencyRefresh] = useState(0);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -248,6 +250,7 @@ export default function CloseDay() {
         return;
       }
       setLoadError('');
+      setCurrencyRefresh((n) => n + 1);
 
       // Tables
       const tablesPayload = apiData(tablesJson);
@@ -1211,6 +1214,11 @@ export default function CloseDay() {
                   actionLabel={pendingHandoffs.length > 0 ? 'Review' : null}
                   onAction={() => router.push('/commander/shift-handoff')}
                 />
+
+                {/* Title 31: a CTR due blocks nothing, but it is listed here. */}
+                {venueId && currencyRefresh > 0 && (
+                  <CurrencyReportsPanel venueId={venueId} variant="checklist" refreshKey={currencyRefresh} />
+                )}
               </div>
 
               <button

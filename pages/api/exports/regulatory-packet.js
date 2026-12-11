@@ -2,7 +2,7 @@
  * One-Click Daily Regulatory & Audit Packet Bundle API
  * GET /api/commander/exports/regulatory-packet?date=YYYY-MM-DD&format=json|zip
  *
- * Packages End-of-Day Cash Summary, Title 31 (CTR >= $10k / MTL >= $3k),
+ * Packages End-of-Day Cash Summary, Title 31 (CTR > $10k cash in or out / MTL >= $3k),
  * W-2G reportable tournament payouts, cage vault/marker snapshot, and
  * SHA-256 tamper-evident audit manifest into either JSON or a downloadable
  * standard `.zip` archive with PII masked by default.
@@ -16,7 +16,7 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/c
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { createServerTimer, redactRecordPii } from '../../../src/lib/commander/concurrencyAndSchema';
 import { buildZipArchive } from '../../../src/lib/commander/zipBuilder';
-import { buildComplianceSummary } from '../../../src/lib/commander/complianceGuard';
+import { buildComplianceSummary, evaluateTitle31DailyCash } from '../../../src/lib/commander/complianceGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -174,23 +174,16 @@ export default async function handler(req, res) {
       .filter((r) => r.type === 'cash_out')
       .reduce((s, r) => s + (Number(r.amount) || 0), 0);
 
-    // Aggregate per-player daily cash totals for Title 31 MTL (>= $3,000) and CTR (>= $10,000)
-    const byPlayer = new Map();
-    for (const tx of activeCash) {
-      if (String(tx.payment_method || 'cash').toLowerCase() !== 'cash') continue;
-      const key = String(tx.player_name || 'Walk-In').trim();
-      byPlayer.set(key, (byPlayer.get(key) || 0) + (Number(tx.amount) || 0));
-    }
-    const title31Flags = [];
-    for (const [player, total] of byPlayer.entries()) {
-      if (total >= 3000) {
-        title31Flags.push({
-          player_name: player,
-          total_cash_usd: Math.round(total * 100) / 100,
-          filing_level: total >= 10000 ? 'CTR_REQUIRED' : 'MTL_LOG',
-        });
-      }
-    }
+    // Title 31 per player per business day, cash in and cash out judged
+    // separately: CTR over $10,000 on a side, MTL at $3,000 (complianceGuard).
+    const title31Day = evaluateTitle31DailyCash(activeCash);
+    const title31Flags = [...title31Day.ctr_entries, ...title31Day.mtl_entries].map((entry) => ({
+      player_name: entry.player_name,
+      cash_in_usd: entry.cash_in_usd,
+      cash_out_usd: entry.cash_out_usd,
+      total_cash_usd: Math.max(entry.cash_in_usd, entry.cash_out_usd),
+      filing_level: entry.filing_level,
+    }));
 
     const tcConfig = settingsRes.data?.desk_customization?.tc_config || {};
     const vaultSnapshot = tcConfig.vault_state || null;
