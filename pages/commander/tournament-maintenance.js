@@ -3,7 +3,7 @@
  * Venue-timezone bucketed schedule with month-scoped date-range queries,
  * inline Reschedule, Clone, Cancel, Create-On-Date, Print Schedule, and CSV Export.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -21,10 +21,11 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import {
-    businessDateKey, addDaysToKey, endOfMonthKey, formatDateKey, toDateTimeLocalValue
+    businessDateKey, addDaysToKey, endOfMonthKey, formatDateKey
 } from '../../src/lib/commander/businessDate';
 import { downloadCsv, openPrintReport } from '../../src/lib/commander/reportExport';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
+import { nextVenueLocalStart, parseVenueLocalStart, venueLocalStart } from '../../src/lib/commander/tournamentSchedule';
 
 const MAINT_STEPS = [
     {
@@ -150,20 +151,19 @@ export default function TournamentMaintenance() {
     );
     const monthEndKey = useMemo(() => endOfMonthKey(monthStartKey) || monthStartKey, [monthStartKey]);
 
-    const fetchTournaments = useCallback(async (signal = undefined) => {
-        if (!staff?.venue_id || !monthAnchor) return;
+    const calendarScope = useRef(null);
+    const fetchTournaments = useCallback(async () => {
+        const scope = calendarScope.current;
+        if (!scope) return;
+        scope.request?.abort();
+        const controller = new AbortController();
+        scope.request = controller;
+        const isCurrent = () => calendarScope.current === scope && scope.request === controller && !controller.signal.aborted;
         setLoading(true);
         try {
-            const fromKey = addDaysToKey(monthStartKey, -1) || monthStartKey;
-            const toKey = addDaysToKey(monthEndKey, 1) || monthEndKey;
-            const params = new URLSearchParams({
-                venue_id: String(staff.venue_id),
-                from_date: fromKey,
-                to_date: toKey,
-                limit: '250',
-            });
-            const res = await commanderFetch(`/api/commander/tournaments?${params}`, signal ? { signal } : {});
+            const res = await commanderFetch(`/api/commander/tournaments?${scope.params}`, { signal: controller.signal });
             const json = await readJson(res);
+            if (!isCurrent()) return;
             if (apiFailed(res, json)) {
                 setLoadError(extractError(json, 'Could Not Load Schedule'));
                 return;
@@ -171,22 +171,36 @@ export default function TournamentMaintenance() {
             setLoadError(null);
             setTournaments(asArray(apiData(json).tournaments));
         } catch (err) {
-            if (err?.name === 'AbortError') return;
+            if (!isCurrent() || err?.name === 'AbortError') return;
             console.warn(err);
             setLoadError('Could Not Load Schedule');
         } finally {
-            setLoading(false);
+            if (isCurrent()) setLoading(false);
         }
-    }, [staff, monthAnchor, monthStartKey, monthEndKey]);
+    }, []);
 
+    const venueId = staff?.venue_id;
+    const hasMonth = monthAnchor !== null;
     useEffect(() => {
-        if (!staff || !monthAnchor) return;
-        const controller = new AbortController();
-        fetchTournaments(controller.signal);
-        return () => controller.abort();
-    }, [staff, monthAnchor, fetchTournaments]);
+        if (!venueId || !hasMonth) return;
+        const params = new URLSearchParams({
+            venue_id: String(venueId),
+            from_date: addDaysToKey(monthStartKey, -1) || monthStartKey,
+            to_date: addDaysToKey(monthEndKey, 1) || monthEndKey,
+            limit: '250',
+        });
+        const scope = { params, request: null };
+        calendarScope.current = scope;
+        setLoadError(null);
+        fetchTournaments();
+        return () => {
+            scope.request?.abort();
+            calendarScope.current = null;
+        };
+    }, [venueId, hasMonth, monthStartKey, monthEndKey, fetchTournaments]);
 
-    useCommanderSync(staff?.venue_id || '', () => { fetchTournaments(); }, { entities: ['tournaments'] });
+    // Mutation completions, retries and device sync all refresh the currently visible month.
+    useCommanderSync(venueId || '', fetchTournaments, { entities: ['tournaments'] });
 
     // Bucket tournaments by VENUE business date (P0-10: eliminates UTC day-shift!)
     const tournamentsByDateKey = useMemo(() => {
@@ -248,14 +262,14 @@ export default function TournamentMaintenance() {
     /* ── Inline Actions (P1-05) ── */
     const openReschedule = (t) => {
         setRescheduleTarget(t);
-        setRescheduleValue(toDateTimeLocalValue(t.scheduled_start));
+        setRescheduleValue(venueLocalStart(t.scheduled_start, venueTz));
     };
 
     const submitReschedule = async () => {
         if (!rescheduleTarget || !rescheduleValue || rescheduling) return;
-        const dt = new Date(rescheduleValue);
-        if (Number.isNaN(dt.getTime())) {
-            setToast({ type: 'error', text: 'Enter A Valid Date And Time.' });
+        const dt = parseVenueLocalStart(rescheduleValue, venueTz, rescheduleTarget.scheduled_start);
+        if (!dt) {
+            setToast({ type: 'error', text: 'Enter A Valid Start Date And Time At The Venue.' });
             return;
         }
         setRescheduling(true);
@@ -283,18 +297,16 @@ export default function TournamentMaintenance() {
     };
 
     const openClone = (t) => {
-        const base = t?.scheduled_start ? new Date(t.scheduled_start) : new Date();
-        const next = new Date((Number.isNaN(base.getTime()) ? new Date() : base).getTime() + 7 * 24 * 60 * 60 * 1000);
         setCloneTarget(t);
-        setCloneValue(toDateTimeLocalValue(next));
+        setCloneValue(nextVenueLocalStart(t?.scheduled_start, venueTz));
         setCloneCount(1);
     };
 
     const submitClone = async () => {
         if (!cloneTarget || !cloneValue || cloning) return;
-        const dt = new Date(cloneValue);
-        if (Number.isNaN(dt.getTime())) {
-            setToast({ type: 'error', text: 'Enter A Valid Start Date And Time.' });
+        const dt = parseVenueLocalStart(cloneValue, venueTz);
+        if (!dt) {
+            setToast({ type: 'error', text: 'Enter A Valid Start Date And Time At The Venue.' });
             return;
         }
         setCloning(true);
@@ -680,8 +692,9 @@ export default function TournamentMaintenance() {
                         </div>
                         <p className="text-xs text-[#9FB3C8] truncate">{rescheduleTarget.name || 'Tournament'}</p>
                         <div>
-                            <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">New Start Date And Time</label>
+                            <label htmlFor="reschedule-start" className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">New Start Date And Time ({venueTz})</label>
                             <input
+                                id="reschedule-start"
                                 type="datetime-local"
                                 value={rescheduleValue}
                                 onChange={e => setRescheduleValue(e.target.value)}
@@ -713,8 +726,9 @@ export default function TournamentMaintenance() {
                         </div>
                         <p className="text-xs text-[#9FB3C8] truncate">{cloneTarget.name || 'Tournament'}</p>
                         <div>
-                            <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Start Date And Time</label>
+                            <label htmlFor="calendar-clone-start" className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Start Date And Time ({venueTz})</label>
                             <input
+                                id="calendar-clone-start"
                                 type="datetime-local"
                                 value={cloneValue}
                                 onChange={e => setCloneValue(e.target.value)}

@@ -3,9 +3,9 @@ import GlobalHeader from './GlobalHeader';
 
 const renderGlobalHeader = (props) => <GlobalHeader {...props} />;
 
-export default function CommanderLayout({ dashboardCardIds, ...props }) {
+export default function CommanderLayout({ dashboardCardIds, dashboardOpenTools, ...props }) {
   const renderHeader = dashboardCardIds
-    ? (headerProps) => <GlobalHeader {...headerProps} showDashboardNav availableCardIds={dashboardCardIds} />
+    ? (headerProps) => <GlobalHeader {...headerProps} showDashboardNav availableCardIds={dashboardCardIds} onOpenTools={dashboardOpenTools} />
     : renderGlobalHeader;
   return <SharedCommanderLayout {...props} renderGlobalHeader={renderHeader} />;
 }

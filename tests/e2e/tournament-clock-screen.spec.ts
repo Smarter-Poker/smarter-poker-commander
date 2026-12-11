@@ -15,7 +15,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic screen fixtures require a local server.');
   const device = { device_id: 'rail-tv', device_type: 'tv', device_name: 'Rail TV', venue_id: 990001, display_mode: 'clock', clock_tournament_id: a, reported_screen: 'clock', reported_tournament_id: b as string | null, reported_at: new Date().toISOString(), is_online: true, last_heartbeat: new Date().toISOString() };
   const observedEvents: string[] = [];
-  const state = { offline: false, feedUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null };
+  const state = { offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', cycle: false };
   const writes: string[] = [];
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.addInitScript(({ origin, publicScreen }) => {
@@ -35,7 +35,8 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       let data: unknown = {};
       if (req.method() !== 'GET') writes.push(path);
       if (path === '/tournaments') data = { tournaments: events };
-      if (path === '/clock-presets') data = [{ id: 'navy', name: 'Navy', is_default: true, theme: { text: '#86DAFF' }, display_options: {} }];
+      const currentPreset = { id: state.presetId, name: 'Screen Theme', is_default: true, theme: { text: state.presetColor }, display_options: { screen_cycle_enabled: state.cycle, screen_cycle_interval: 5 } };
+      if (path === '/clock-presets') data = [currentPreset];
       if (state.feedUnavailable && (path === '/displays' || path === '/displays/status')) {
         return route.fulfill({status:503, headers, json:{success:false}});
       }
@@ -52,6 +53,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
         Object.assign(device, { reported_tournament_id: body.tournament_id, reported_screen: body.screen, reported_at: new Date().toISOString() });
       }
       const event = events.find(t => path === '/tournaments/' + t.id || path === '/tournaments/' + t.id + '/floor-view');
+      if (state.floorUnavailable && path.endsWith('/floor-view')) return route.fulfill({status:503, headers, json:{success:false}});
       if (publicScreen && path.endsWith('/floor-view')) return route.fulfill({status:403,headers,json:{success:false}});
       if (publicScreen && path === '/tournaments/' + b + '/clock' && url.searchParams.get('include')?.includes('preset')) {
         data = {tournament:events[1],server_now_ms:Date.now(),clock:{isPaused:true,timeRemaining:43},
@@ -59,7 +61,8 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
           preset:{id:'navy',theme:{text:'#86DAFF'},display_options:{}}};
       }
       if (event) data = path.endsWith('/floor-view') ? {
-        server_now_ms: Date.now(), tournament: event,
+        server_now_ms: Date.now(), tournament: { ...event, settings: { clock_preset_id: state.presetId } },
+        ...(url.searchParams.get('include')?.split(',').includes('preset') ? { preset: currentPreset } : {}),
         clock: { current_level: state.level, current_blinds: blinds[state.level], next_blinds: blinds[state.level+1], clock_state: { status: state.status, remaining_seconds: state.seconds } },
         alerts: { on_break: Boolean(state.breakEnd), break_ends_at: state.breakEnd }, stats: {},
       } : { tournament: event };
@@ -186,4 +189,44 @@ test('reload during a clock service outage recovers only the last confirmed even
   state.offline = false;
   await page.getByRole('button', {name:'Try Again'}).click();
   await expect(page.getByText('Thursday Open',{exact:true})).toBeVisible();
+});
+
+test('changing the assigned preset in place updates an already open staff clock', async ({page,context,baseURL}) => {
+  const {state} = await screens(context, baseURL);
+  await page.goto('/commander/tournaments/' + a + '/clock-display');
+  const countdown = page.getByRole('timer', {name:'Tournament Countdown'});
+  await expect(countdown).toHaveCSS('color','rgb(134, 218, 255)');
+  state.presetColor = '#FFFFFF';
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(countdown).toHaveCSS('color','rgb(255, 255, 255)');
+});
+
+test('turning off preset rotation returns an already rotating screen to the clock', async ({page,context,baseURL}) => {
+  const {state} = await screens(context, baseURL);
+  state.cycle = true;
+  await page.clock.install();
+  await page.goto('/commander/tournaments/' + a + '/clock-display');
+  const countdown = page.getByRole('timer', {name:'Tournament Countdown'});
+  await expect(countdown).toHaveCSS('color','rgb(134, 218, 255)');
+  await page.clock.runFor(5100);
+  await expect(countdown).toHaveCount(0);
+  state.presetId = 'silver';
+  state.presetColor = '#FFFFFF';
+  state.cycle = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(countdown).toHaveCSS('color','rgb(255, 255, 255)');
+  await page.clock.runFor(5100);
+  await expect(countdown).toBeVisible();
+});
+
+test('a cold paired clock automatically recovers after the clock feed returns', async ({page,context,baseURL}) => {
+  const {state, observedEvents, writes} = await screens(context, baseURL);
+  state.floorUnavailable = true;
+  await page.goto('/commander/tournaments/' + a + '/clock-display?device_id=rail-tv&venue_id=990001');
+  await expect(page.getByText('Clock Display Unavailable')).toBeVisible();
+  expect(observedEvents).toEqual([]);
+  state.floorUnavailable = false;
+  await expect(page.getByRole('timer', {name:'Tournament Countdown'})).toBeVisible();
+  await expect.poll(() => observedEvents).toContain(a);
+  expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
 });

@@ -490,6 +490,41 @@ test('all 63 launcher tools are reachable through their category dialogs', async
   }
 });
 
+test('closing an opened tools menu leaves one Back step to the previous visit', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await dashboard.open('/commander/dashboard?visit=previous');
+  await page.getByRole('navigation', { name: 'Commander Navigation', exact: true }).getByRole('link', { name: 'Dashboard', exact: true }).click();
+  await expect(page).toHaveURL(dashboardUrl);
+  for (const [trigger, category] of [
+    [roomTrigger(page, 'Tournaments & Events'), 'Tournaments & Events'],
+    [page.getByRole('navigation', { name: 'Commander Navigation', exact: true }).getByRole('link', { name: 'Reports', exact: true }), 'Reports & System'],
+  ] as const) {
+    await trigger.click();
+    const menu = roomDialog(page, category);
+    await expect(menu).toBeVisible();
+    if (category === 'Tournaments & Events') {
+      await menu.getByRole('button', { name: 'Free Rolls', exact: true }).click();
+      await expect(page).toHaveURL(/leagues\?tab=freerolls$/);
+      await page.getByRole('button', { name: 'Go Back', exact: true }).first().click();
+      await expect(menu).toBeVisible();
+    }
+    await menu.getByRole('button', { name: 'Close Tools', exact: true }).click();
+    await expect(menu).toHaveCount(0);
+    await expect(page).toHaveURL(dashboardUrl);
+  }
+  await page.getByRole('button', { name: 'Go Back', exact: true }).first().click();
+  await expect(page).toHaveURL(/dashboard\?visit=previous$/);
+});
+
+test('closing a directly opened menu stays on the current dashboard visit', async ({ page, dashboard }) => {
+  await dashboard.open('/commander/dashboard?visit=previous');
+  await dashboard.open('/commander/dashboard?card=tournaments&visit=bookmarked');
+  await roomDialog(page, 'Tournaments & Events').getByRole('button', { name: 'Close Tools', exact: true }).click();
+  await expect(page).toHaveURL(/dashboard\?visit=bookmarked$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/dashboard\?visit=previous$/);
+});
+
 test('the header Back restores tournament tools and query-specific pages', async ({ page, dashboard }) => {
   await dashboard.open();
   await roomTrigger(page, 'Tournaments & Events').click();
@@ -1394,6 +1429,8 @@ test('two Back presses restore a filtered subpage and its originating tool menu'
   await dashboard.open('/commander/dashboard?card=tournaments');
   const menu = roomDialog(page, 'Tournaments & Events');
   await menu.getByRole('button', { name: 'Free Rolls', exact: true }).click();
+  await expect(page).toHaveURL(/\/commander\/leagues\?tab=freerolls$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Free Rolls', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Leagues', exact: true }).click();
   await expect(page).toHaveURL(/\/commander\/leagues$/);
   const back = page.getByRole('button', { name: 'Go Back', exact: true }).first();
