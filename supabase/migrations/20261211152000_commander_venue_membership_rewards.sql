@@ -31,9 +31,6 @@ alter table public.commander_membership_plans
     )
   ) not valid;
 
-create index commander_table_sessions_ended_member_venue_idx
-  on public.commander_table_sessions (venue_id, member_id) where status in ('ended','active','paused','meal_break');
-
 -- Record exact service-authorized occupied periods for untimed rooms. No
 -- history is inferred from a name, an unverified user, or a preexisting seat.
 create table public.commander_reward_seat_intervals (
