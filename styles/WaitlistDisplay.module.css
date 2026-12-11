@@ -1,7 +1,7 @@
 .board {
   box-sizing: border-box;
-  height: 100vh;
-  height: 100dvh;
+  height: var(--commander-public-viewport, 100vh);
+  height: var(--commander-public-viewport, 100dvh);
   min-height: min-content;
   padding: var(--shift-y) var(--shift-x) calc(2px - var(--shift-y)) calc(2px - var(--shift-x));
   display: flex;

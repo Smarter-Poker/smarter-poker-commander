@@ -155,9 +155,10 @@ type DashboardHarness = {
   open: (path?: string, options?: { waitForPulse?: boolean }) => Promise<void>;
   updateProfile: (profile: unknown) => Promise<void>;
 };
-const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
+const test = base.extend<{ staffRole: string; staffUserId: string | null; dashboard: DashboardHarness }>({
   staffRole: ['owner', { option: true }],
-  dashboard: async ({ page, context, baseURL, staffRole }, use) => {
+  staffUserId: [null, { option: true }],
+  dashboard: async ({ page, context, baseURL, staffRole, staffUserId }, use) => {
     const origin = localOrigin(baseURL);
     const localUrl = new URL(origin);
     let venueProfile: unknown = { id: 990001, name: 'Cobalt Verified Room' };
@@ -190,6 +191,8 @@ const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
         const key = url.pathname.replace(/^\/api(?:\/commander)?/, '');
         const json = key === '/social/pages'
           ? { success: true, data: [], pages: [] }
+          : key === '/my-commander-accounts'
+          ? { clubs: [{ venue_id: 990001, venue: { name: 'Cobalt Fixture Room' } }], staff_venues: [] }
           : { success: true, ok: true, data: key === '/settings'
             ? { ...(API_FIXTURES[key] as Record<string, unknown>), venue_profile: venueProfile }
             : API_FIXTURES[key] ?? {} };
@@ -221,12 +224,13 @@ const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
     });
 
     await page.clock.setFixedTime(new Date('2026-12-09T18:00:00Z'));
-    await context.addInitScript(({ role, fixtureOrigin }) => {
+    await context.addInitScript(({ role, userId, fixtureOrigin }) => {
       if (window.location.origin !== fixtureOrigin) return;
       if (sessionStorage.getItem('isolated-signed-out-entry')) return;
       const now = Date.now();
       localStorage.setItem('commander_staff', JSON.stringify({
         id: `local-fixture-${role}`, venue_id: 990001, role,
+        ...(userId ? { user_id: userId } : {}),
         display_name: 'Local Fixture Staff', venue_name: 'Cobalt Fixture Room',
         auth_type: 'pin', pin_verified: true,
         sig: 'local-fixture-signature-never-valid-on-a-server',
@@ -242,7 +246,7 @@ const test = base.extend<{ staffRole: string; dashboard: DashboardHarness }>({
         venue_id: 990001, time_zone: 'America/Chicago',
       }));
       sessionStorage.removeItem('commander_explicit_logout');
-    }, { role: staffRole, fixtureOrigin: origin });
+    }, { role: staffRole, userId: staffUserId, fixtureOrigin: origin });
 
     await use({
       updateProfile: async profile => {
@@ -321,8 +325,11 @@ for (const width of [320, 375, 393, 430, 1440]) {
     await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toBeVisible();
 
     for (const card of EXPECTED_CARDS) {
-      const artwork = page.locator(`[data-room-card="${card.id}"] img`);
-      await artwork.scrollIntoViewIfNeeded();
+      const cardSection = page.locator(`[data-room-card="${card.id}"]`);
+      const artwork = cardSection.locator('img');
+      // The neutral desk image is deliberately replaced after compositing.
+      // Scroll its persistent card instead of the image node being replaced.
+      await cardSection.scrollIntoViewIfNeeded();
       if (card.id === 'waitlist') {
         await expect(page.locator('[data-venue-desk-artwork]')).toHaveAttribute('data-venue-desk-artwork', 'personalized');
         await expect.poll(() => artwork.evaluate((image: HTMLImageElement) =>
@@ -887,7 +894,11 @@ test('switching venues updates tier locks and hides the prior room closing time 
   });
   await expect(venueHeading(page)).toHaveText('Switched Home Game');
   await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Revenue Report (Upgrade Required)', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Revenue Report (Upgrade Required)', exact: true }).click();
+  const upgrade = page.getByRole('dialog', { name: 'Upgrade Required', exact: true });
+  await expect(upgrade).toContainText('Revenue Report Requires The Charity Plan At $199/month');
+  await upgrade.getByRole('button', { name: 'Maybe Later' }).click();
+  await expect(dialog).toBeVisible();
 
   await page.evaluate(() => {
     const staff = JSON.parse(localStorage.getItem('commander_staff')!);
@@ -1572,6 +1583,67 @@ test('members, CSV, tournaments and live tables honor the test data selector', a
   await page.getByLabel('Filter Test Data').selectOption('hide');
   await expect(page.getByText(/Regular Table/).first()).toBeVisible();
   await expect(page.getByText(/Fixture Table/)).toHaveCount(0);
+});
+
+test.describe('shared Smarter.Poker header', () => {
+  test.use({ staffUserId: 'fixture-account-owner' });
+
+  test('one global Smarter.Poker header covers the dashboard, staff subpages and public screens safely', async ({ page, dashboard }) => {
+    test.setTimeout(120_000);
+    await dashboard.open();
+    const header = page.locator('[data-cobalt-global-header]');
+    await expect(header).toHaveCount(1);
+    await expect(header.getByText('Smarter.Poker', { exact: true })).toBeVisible();
+
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const path of ['/commander/cashier', '/commander/waitlist/desk', '/commander/reports/daily-summary', '/commander/displays/tables?preview=1']) {
+        await page.goto(path, { waitUntil: 'domcontentloaded' });
+        await expect(header).toHaveCount(1);
+        await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
+        await expect(header.getByRole('link', { name: 'My Profile', exact: true })).toBeVisible();
+        await expect(page.getByRole('navigation', { name: 'Mobile Commander Navigation' })).toHaveCount(0);
+        await header.getByRole('button', { name: 'Open Menu', exact: true }).click();
+        const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
+        await expect(drawer).toBeVisible();
+        await drawer.getByRole('button', { name: 'Change Accounts' }).click();
+        await expect(drawer.getByRole('button', { name: 'Cobalt Fixture Room (current)' })).toBeDisabled();
+        await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
+        await expect(drawer).toBeHidden();
+      }
+      for (const path of ['/commander/kiosk?lock=1', '/commander/displays/cashier-customer?venue_id=990001']) {
+        await page.goto(path);
+        await expect(header).toHaveCount(1);
+        await expect(header).toHaveAttribute('data-public-commander-header', '');
+        await expect(header.getByText('Smarter.Poker', { exact: true })).toBeVisible();
+        await expect(header.getByRole('button')).toHaveCount(0);
+        await expect(header.getByRole('link')).toHaveCount(0);
+      }
+    }
+    await page.goto('/commander/tournaments/example/clock-display?preview=1');
+    await expect(header).toHaveCount(0);
+  });
+
+  test('direct player and TV routes use one branding-only header', async ({ page, dashboard }) => {
+    test.setTimeout(120_000);
+    await dashboard.open();
+    const routes = [
+      'lobby', 'check-in/example', 'waitlist/status/example', 'player/1', 'tablet/1', 'dealer/1',
+      'tournaments/example/public', 'tournaments/example/clock-display', 'tournaments/example/seating-display',
+      'tournaments/example/structure-display',
+      ...['announcements', 'combined', 'dealers', 'leaderboard', 'promotions', 'tables', 'waitlist'].map(name => `displays/${name}`),
+    ];
+    for (const route of routes) {
+      await test.step(route, async () => {
+        await page.goto(`/commander/${route}?venue_id=990001`, { waitUntil: 'domcontentloaded' });
+        const header = page.locator('[data-cobalt-global-header]');
+        await expect(header).toHaveCount(1);
+        await expect(header).toHaveAttribute('data-public-commander-header', '');
+        await expect(header.getByText('Smarter.Poker', { exact: true })).toBeVisible();
+        await expect(header.locator('a, button, img')).toHaveCount(0);
+      });
+    }
+  });
 });
 
 test('cashier full-screen forms carry the satin surface on phone and desktop', async ({ page, dashboard }) => {

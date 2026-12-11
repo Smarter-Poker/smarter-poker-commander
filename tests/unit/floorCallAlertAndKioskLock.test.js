@@ -33,9 +33,12 @@ describe('floor call alert steps aside', () => {
 
 describe('locked kiosk', () => {
   const kiosk = fs.readFileSync('pages/commander/kiosk.js', 'utf8');
-  it('?lock=1 makes the site header untappable and remembers it on the device', () => {
+  it('?lock=1 is remembered and the public kiosk header has no account controls', () => {
     expect(kiosk).toMatch(/params\.get\('lock'\) === '1'\) window\.localStorage\.setItem\('commander_kiosk_locked', '1'\)/);
-    expect(kiosk).toMatch(/\{kioskLocked && \(\s*<InlineStyle css=\{`\.standalone-approved-header, \[data-page-image-header\] \{ pointer-events: none !important; \}`\} \/>/);
+    const app = fs.readFileSync('pages/_app.js', 'utf8');
+    const publicRoutes = app.slice(app.indexOf('const PUBLIC_SCREEN_ROUTES'), app.indexOf('export function isPublicScreenRoute'));
+    expect(publicRoutes).toContain("'/commander/kiosk'");
+    expect(app).toContain('<GlobalHeader publicScreen />');
   });
   it('the header stays visible and ?lock=0 asks the server (Kiosk Exit PIN) before releasing the device', () => {
     expect(kiosk).not.toMatch(/kioskLocked[\s\S]{0,200}display: none/);

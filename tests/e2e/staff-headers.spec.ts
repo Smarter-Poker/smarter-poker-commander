@@ -107,6 +107,7 @@ async function signIn(page: Page) {
     await page.context().addInitScript(() => {
       localStorage.setItem('commander_staff', JSON.stringify({
         id: 'probe', user_id: 'probe', venue_id: 1, role: 'owner',
+        auth_type: 'pin', pin_verified: true, sig: 'local-only-probe-fixture', session_ts: Date.now(),
         expires_at: new Date(Date.now() + 6 * 864e5).toISOString(),
       }));
       localStorage.setItem('commander_subscription', JSON.stringify({ tier: 'enterprise', status: 'active' }));
@@ -265,6 +266,10 @@ test.describe('signed-in staff pages', () => {
           visited += 1;
         });
       }
+
+      const globalHeader = page.locator('[data-cobalt-global-header]');
+      await expect.soft(globalHeader, `${path}: exactly one Smarter.Poker global header`).toHaveCount(1);
+      await expect.soft(globalHeader, `${path}: Smarter.Poker global header is visible`).toBeVisible();
 
       if (route === '/commander/members' || route === '/commander/waitlist/desk') {
         for (const width of [390, 1280]) {

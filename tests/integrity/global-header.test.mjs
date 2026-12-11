@@ -69,35 +69,54 @@ test('all discovered Commander staff routes own the shared layout or the app-roo
   assert.deepEqual(uncovered, []);
 });
 
-test('both Commander owners use the approved row, a live avatar, and eight wired controls', () => {
-  for (const source of [fallbackHeader, sharedLayout]) {
-    assert.match(source, /global-header-desktop\.png/);
-    assert.match(source, /aspect-ratio: 1648 \/ 168/);
-    assert.match(source, /profileAvatar/);
-    assert.match(source, /approved-header__avatar-slot/);
-    assert.match(source, /contain: layout paint/);
-    // 2026-11-27: the hub's disc + 0.5px hairline geometry (same artwork file),
-    // and the photo from the profiles row via the shared hook, which owns the
-    // profile-updated / smarter_poker_avatar_sync listeners.
-    assert.match(source, /top: 14\.58%/);
-    assert.match(source, /left: 66\.98%/);
-    assert.match(source, /width: 6\.8%/);
-    assert.match(source, /width: 72%/);
-    assert.match(source, /border: 0\.5px solid rgba\(0, 0, 0, 0\.94\)/);
-    assert.doesNotMatch(source, /aspect-ratio: \.78/);
-    assert.match(source, /useHeaderPortrait\(supabase\)/);
-    assert.doesNotMatch(source, /user_metadata\?\.avatar_url/);
-    for (const label of [
-      'Open Menu',
-      'Go Back',
-      'Go To The Hub',
-      'My Profile',
-      'Diamond Wallet',
-      'VIP',
-      'Messages',
-      'Notifications',
-    ]) {
-      assert.match(source, new RegExp(`aria-label="${label}"`));
-    }
+test('Commander shares the dashboard bar and keeps the original menu owners', () => {
+  const read = (file) => readFileSync(join(root, file), 'utf8');
+  const layout = read('src/components/commander/shared/CommanderLayout.jsx');
+  const dashboard = read('pages/commander/dashboard.js');
+  const bar = read('src/components/commander/dashboard/CobaltDashboardHeader.jsx');
+  const loader = read('src/components/commander/shared/GlobalHeader.jsx');
+  assert.match(layout, /renderGlobalHeader=\{renderHeader\}/);
+  assert.match(layout, /import GlobalHeader from '\.\/GlobalHeader'/);
+  assert.match(loader, /import\('\.\.\/dashboard\/CobaltDashboardHeader'\)/);
+  assert.match(appRoot, /<GlobalHeader publicScreen/);
+  assert.match(dashboard, /dashboardCardIds=\{availableCardIds\}/);
+  assert.doesNotMatch(dashboard, /import\([^)]*CobaltDashboardHeader/);
+  const liveProbe = read('.github/workflows/login-bridge-probe.yml');
+  for (const path of ['CommanderLayout.jsx', 'GlobalHeader.jsx', 'StandaloneGlobalHeader.jsx']) {
+    assert.ok(liveProbe.includes(`- 'src/components/commander/shared/${path}'`), `${path} triggers signed-in production header coverage`);
   }
+  assert.match(fallbackHeader, /<GlobalHeader profileAvatar=\{profileAvatar\} onOpenMenu=/);
+  for (const source of [fallbackHeader, sharedLayout]) {
+    assert.match(source, /useHeaderPortrait\(supabase\)/);
+    assert.match(source, /<AccountSwitcher/);
+    assert.doesNotMatch(source, /user_metadata\?\.avatar_url/);
+  }
+  assert.match(bar, /profileAvatar \|\| DEFAULT_AVATAR/);
+  assert.match(bar, /Smarter<span[^>]*>\.Poker<\/span>/);
+  for (const label of [
+    'Open Menu', 'Go Back', 'Go To The Hub', 'My Profile',
+    'Diamond Wallet', 'VIP', 'Messages', 'Notifications',
+  ]) assert.ok(bar.includes(`"${label}"`) || bar.includes(`'${label}'`), label);
+  const publicBranch = bar.slice(bar.indexOf('if (publicScreen)'), bar.indexOf('  return ('));
+  assert.ok(publicBranch.includes('data-public-commander-header'));
+  assert.doesNotMatch(publicBranch, /<button|<nav|<a |<Link|<img/);
+});
+
+test('public pages brand their direct view and leave embedded output clean', () => {
+  const set = (name) => appRoot.match(new RegExp(`^const ${name} = new Set\\(\\[[\\s\\S]*?\\]\\);$`, 'm'))[0];
+  const predicate = (name) => appRoot.match(new RegExp(`^export function ${name}\\([\\s\\S]*?^\\}`, 'm'))[0].replace(/^export /, '');
+  const shouldShow = runInNewContext(
+    [...['PUBLIC_SCREEN_ROUTES', 'DISPLAY_PREVIEW_LAYOUT_ROUTES', 'OUTPUT_ONLY_ROUTES'].map(set),
+      ...['isPublicScreenRoute', 'shouldShowPublicHeader'].map(predicate), 'shouldShowPublicHeader'].join('\n')
+  );
+  assert.equal(shouldShow('/commander/cashier'), false);
+  assert.equal(shouldShow('/commander/displays'), false);
+  assert.equal(shouldShow('/commander/displays/cashier-customer'), true);
+  assert.equal(shouldShow('/commander/tournaments/[id]/clock-display'), true);
+  assert.equal(shouldShow('/commander/tournaments/[id]/clock-display', { preview: '1' }), false);
+  assert.equal(shouldShow('/commander/displays/tables'), true);
+  assert.equal(shouldShow('/commander/displays/tables', { preview: '1' }), false);
+  assert.equal(shouldShow('/commander/displays/announcements', { manage: '1' }), false);
+  assert.equal(shouldShow('/commander/displays/embed'), false);
+  assert.equal(shouldShow('/commander/displays/stream-overlay'), false);
 });

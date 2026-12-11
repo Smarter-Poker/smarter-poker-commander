@@ -1,8 +1,5 @@
 .dashboard { width: 100%; max-width: 1600px; margin: 0 auto; padding: 14px 12px 110px; box-sizing: border-box; color: #f2f7fc; }
 .loading { display: flex; align-items: center; justify-content: center; min-height: 100dvh; background: #050a10; color: #c1d1df; font-size: 14px; }
-.headerLoading { display: flex; align-items: center; min-height: calc(61px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 24px 0; box-sizing: border-box; border-bottom: 1px solid #1d374a; background: #060b10; color: #f7fafc; font: 800 20px/1.1 Arial, sans-serif; letter-spacing: -.8px; }
-.headerLoading span { color: #00aeff; }
-@media (min-width: 768px) { .headerLoading { min-height: calc(69px + env(safe-area-inset-top, 0px)); font-size: 24px; } }
 .pageHeading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .pageHeading p { margin: 0 0 2px; color: #b5c9d8; font-size: 12px; font-weight: 500; }
 .pageHeading > div { min-width: 0; }

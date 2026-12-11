@@ -490,7 +490,7 @@ export default function LeaderboardDisplay() {
       <div
         onClick={goFS}
         className="bg-black text-white font-['Inter'] select-none flex flex-col"
-        style={{ height: isPreview ? 'calc(100vh - 56px)' : '100vh' }}
+        style={{ height: isPreview ? 'calc(100vh - 56px)' : 'var(--commander-public-viewport, 100vh)' }}
       >
         {/* HEADER */}
         <div className="bg-gradient-to-r from-[#0C55C0] to-[#3B82F6] px-8 py-4 flex items-center justify-between flex-shrink-0 gap-4">
