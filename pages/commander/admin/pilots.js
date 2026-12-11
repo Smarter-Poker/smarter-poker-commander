@@ -847,7 +847,7 @@ function MetricCard({ label, value, unit, target, targetUnit, status }) {
   return (
     <div className="cmd-metric-card bg-[#132A42] rounded-lg p-4 border border-[#445E77]/60">
       <div className="flex items-center justify-center gap-2 mb-2">
-        <span className="text-sm text-[#BDD0E2]">{label}</span>
+        <span className="text-2xl text-[#BDD0E2]">{label}</span>
         {status === 'pass' ? (
           <CheckCircle className="w-5 h-5 text-[#31A24C]" />
         ) : status === 'fail' ? (

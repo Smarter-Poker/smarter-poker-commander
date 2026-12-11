@@ -27,6 +27,20 @@ describe('called table on a room display', () => {
     expect(await withCalledTables(db, 12, [called])).toEqual([called]);
   });
 
+  it('will not lose current tables when a full board exceeds the audit filter size', async () => {
+    const entries = Array.from({ length: 220 }, (_, i) => ({
+      ...called, id: `player-${i}`, last_called_at: new Date(Date.parse(calledAt) + i).toISOString(),
+    }));
+    const db = auditDatabase([]);
+    db.query.in.mockImplementation(async (_, times) => times.length > 100
+      ? { error: { code: 'URI_TOO_LONG' } }
+      : { data: entries.filter(e => times.includes(e.last_called_at)).map(e => ({
+        target_id: e.id, metadata: { called_at: e.last_called_at, call_count: 2, table_number: 5 },
+      })) });
+    const result = await withCalledTables(db, 12, entries);
+    expect(result.map(e => e.called_table_number)).toEqual(entries.map(() => 5));
+  });
+
   it('skips the audit lookup for a board without calls', async () => {
     const db = auditDatabase([]);
     expect(await withCalledTables(db, 12, [waiting])).toEqual([waiting]);

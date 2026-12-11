@@ -140,6 +140,7 @@ export default function WaitlistStatus() {
   const [reliability, setReliability] = useState(null);
   const [lang, setLang] = useState('en');
   const prevStatusRef = useRef(null);
+  const statusRead = useRef(0);
 
   useEffect(() => {
     setLang(getCommanderLang());
@@ -151,6 +152,8 @@ export default function WaitlistStatus() {
 
   const fetchStatus = useCallback(async (signal) => {
     if (!router.isReady || !id) return;
+    const request = ++statusRead.current;
+    const isCurrent = () => request === statusRead.current && !signal?.aborted;
     try {
       // Public player page: use plain fetch with optional player Bearer token (never commanderFetch)
       const headers = {};
@@ -165,8 +168,9 @@ export default function WaitlistStatus() {
 
       const res = await fetch(`/api/commander/waitlist/${id}`, fetchOpts);
       const json = await res.json().catch(() => ({}));
+      if (!isCurrent()) return;
       if (!res.ok || !json.success) {
-        setError(extractErr(json, 'Entry Not Found'));
+        setError(extractErr(json, res.status === 404 ? 'Entry Not Found' : 'Failed To Load Status'));
         setLoading(false);
         return;
       }
@@ -192,20 +196,26 @@ export default function WaitlistStatus() {
       }
       prevStatusRef.current = nextEntry.status || null;
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (isCurrent() && err?.name !== 'AbortError') {
         setError('Failed To Load Status');
       }
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [router.isReady, id, selfKey]);
 
   useEffect(() => {
     if (!router.isReady || !id) return;
     const ctrl = new AbortController();
+    setEntry(null);
+    setPosition(null);
+    setError(null);
+    setLoading(true);
+    prevStatusRef.current = null;
     fetchStatus(ctrl.signal);
     const poll = setInterval(() => fetchStatus(ctrl.signal), 15000);
     return () => {
+      statusRead.current++;
       ctrl.abort();
       clearInterval(poll);
     };
@@ -442,6 +452,7 @@ export default function WaitlistStatus() {
         return;
       }
       setConfirmLeave(false);
+      statusRead.current++;
       setEntry(prev => prev ? { ...prev, status: 'removed' } : prev);
       setNotice({ type: 'success', text: 'You Have Been Removed From The Waitlist.' });
     } catch {

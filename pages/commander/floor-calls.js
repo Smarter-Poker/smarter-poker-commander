@@ -1519,7 +1519,7 @@ function StatCard({ label, value, color }) {
       padding: '10px 16px', minWidth: 120, flexShrink: 0,
     }}>
       <div style={{ fontSize: 20, fontWeight: 800, color }}>{value}</div>
-      <div style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', marginTop: 2 }}>{label}</div>
+      <div style={{ fontSize: 20, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', marginTop: 2 }}>{label}</div>
     </div>
   );
 }
