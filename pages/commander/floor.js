@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { hasPermission } from '../../src/lib/commander/roleGuard';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
@@ -103,6 +104,8 @@ export default function FloorMap() {
   useEffect(() => { busEmit.sessionStart('commander-floor'); }, []);
 
   const canvasRef = useRef(null);
+  const handledTableLink = useRef(null);
+  const latestRead = useRef(0);
   const dirtyIdsRef = useRef(new Set());
   const hasChangesRef = useRef(false);
   const savedLayout = useRef({ positions: {}, rotations: {} });
@@ -115,10 +118,12 @@ export default function FloorMap() {
   const [floorCallsMap, setFloorCallsMap] = useState({}); // table_number -> active calls[]
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
+  const [missingFeeds, setMissingFeeds] = useState([]);
   const [editMode, setEditMode] = useState(false);
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [canEdit, setCanEdit] = useState(false);
   const [venueId, setVenueId] = useState(null);
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [zoom, setZoom] = useState(1);
@@ -158,6 +163,7 @@ export default function FloorMap() {
         router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
         return;
       }
+      setCanEdit(hasPermission(parsed, 'manage_games'));
       setVenueId(parsed.venue_id);
     } catch {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
@@ -166,6 +172,8 @@ export default function FloorMap() {
 
   const fetchAll = useCallback(async (signal) => {
     if (!venueId) return;
+    const read = ++latestRead.current;
+    const outdated = () => read !== latestRead.current || signal?.aborted;
     const sigOpt = signal instanceof AbortSignal ? { signal } : {};
     try {
       const [tablesRes, waitlistRes, gamesRes, rotRes, fcRes, dealersRes] = await Promise.all([
@@ -181,7 +189,7 @@ export default function FloorMap() {
         commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, sigOpt)
           .then((r) => r.json().catch(() => ({ success: false })))
           .catch(() => ({ success: false })),
-        commanderFetch(`/api/commander/floor-calls?venue_id=${venueId}&status=pending`, sigOpt)
+        commanderFetch(`/api/commander/floor-calls?venue_id=${venueId}`, sigOpt)
           .then((r) => r.json().catch(() => ({ success: false })))
           .catch(() => ({ success: false })),
         commanderFetch(`/api/commander/dealers?venue_id=${venueId}`, sigOpt)
@@ -189,11 +197,18 @@ export default function FloorMap() {
           .catch(() => ({ success: false })),
       ]);
 
-      if (tablesRes?.success === false) {
-        setLoadError(extractErr(tablesRes, 'Failed To Load Floor Map'));
+      if (outdated()) return;
+      if (!tablesRes?.success || !gamesRes?.success) {
+        setLoadError(extractErr(!tablesRes?.success ? tablesRes : gamesRes, 'Could Not Refresh The Floor Map.'));
+        return;
       } else {
         setLoadError(null);
       }
+
+      const unavailable = [];
+      if (!fcRes?.success) unavailable.push('floor calls');
+      if (!waitlistRes?.success) unavailable.push('waitlist');
+      if (!rotRes?.success || !dealersRes?.success) unavailable.push('dealers');
 
       let rawTables = Array.isArray(tablesRes?.data)
         ? tablesRes.data
@@ -204,8 +219,9 @@ export default function FloorMap() {
       const gamesArr = wrappedGames.length > 0 ? wrappedGames : asArray(gamesRes?.data);
       const activeGames = gamesArr.filter((g) => g.status === 'running' || g.status === 'waiting');
 
+      const gamesByTable = new Map(activeGames.map(game => [game.table_id, game]));
       rawTables = rawTables.map((t) => {
-        const game = activeGames.find((g) => g.table_id === t.id);
+        const game = gamesByTable.get(t.id);
         const seatsLen = Array.isArray(t.seats) ? t.seats.length : 0;
         const baseSeated = Math.max(t.seated_count || 0, seatsLen);
         if (game) {
@@ -318,20 +334,22 @@ export default function FloorMap() {
             `/api/commander/dealer/sessions-batch?tables=${activeNums.join(',')}&venue_id=${venueId}`,
             sigOpt
           );
+          if (outdated()) return;
           if (batchJson?.success && batchJson.data && typeof batchJson.data === 'object') {
             setSessionsMap(batchJson.data);
-          }
-        } catch { /* non-critical */ }
+          } else unavailable.push('seat sessions');
+        } catch { unavailable.push('seat sessions'); }
       } else {
         setSessionsMap({});
       }
+      if (!outdated()) setMissingFeeds(unavailable);
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (!outdated() && err?.name !== 'AbortError') {
         console.warn('Floor fetch error:', err);
         setLoadError('Failed To Load Floor Map. Tap To Retry.');
       }
     } finally {
-      setLoading(false);
+      if (!outdated()) setLoading(false);
     }
   }, [venueId]);
 
@@ -341,6 +359,7 @@ export default function FloorMap() {
     fetchAll(controller.signal);
     const poll = setInterval(() => fetchAll(), 30000);
     return () => {
+      latestRead.current += 1;
       controller.abort();
       clearInterval(poll);
     };
@@ -530,6 +549,30 @@ export default function FloorMap() {
 
   const selectedTable = tables.find((t) => t.id === selectedTableId) || null;
 
+  // Resolve incoming IDs only against the authenticated room's current table list.
+  useEffect(() => {
+    const id = router.query.tableId;
+    if (!id) { handledTableLink.current = null; return; }
+    if (loading || loadError || !router.isReady || typeof id !== 'string') return;
+    if (handledTableLink.current === id) return;
+    handledTableLink.current = id;
+    const match = tables.find(table => String(table.id) === id);
+    if (match) setSelectedTableId(match.id);
+    else setToast({ type: 'error', text: 'Table Unavailable In This Room.' });
+  }, [router.query.tableId, router.isReady, tables, loading, loadError]);
+
+  useEffect(() => {
+    if (!selectedTableId) return;
+    const node = document.getElementById(`floor-table-${selectedTableId}`);
+    const canvas = canvasRef.current;
+    if (canvas && node) {
+      canvas.scrollTo({
+        left: node.offsetLeft - (canvas.clientWidth - node.offsetWidth) / 2,
+        top: node.offsetTop - (canvas.clientHeight - node.offsetHeight) / 2,
+      });
+    }
+  }, [selectedTableId, zoom]);
+
   const getElapsed = (startedAt) => {
     if (!startedAt || !now) return '';
     const diff = Math.floor((now - new Date(startedAt)) / 1000);
@@ -551,23 +594,29 @@ export default function FloorMap() {
         .map((s) => Number(s.seat_number))
     );
 
+    const knownOccupied = new Set([...occupiedSeatsFallback, ...tableSessions.map(session => Number(session.seat_number))]);
+    const seatsUnconfirmed = knownOccupied.size < (table.current_players || 0) || missingFeeds.includes('seat sessions');
     const dots = [];
     for (let s = 1; s <= maxSeats; s++) {
       const sess = tableSessions.find((item) => Number(item.seat_number) === s);
-      let color = '#31A24C'; // Open (Emerald)
+      let seatState = seatsUnconfirmed ? 'Unconfirmed' : 'Open';
+      let color = seatsUnconfirmed ? '#9FB3C8' : '#31A24C';
       if (sess) {
         const st = sess.session_status || sess.status || 'active';
-        if (st === 'meal_break' || st === 'paused') color = '#22D3EE'; // Meal/Paused (Cyan)
-        else if (sess.is_expired || sess.is_critical) color = '#EF4444'; // Expired/Critical (Crimson)
-        else color = '#1981EC'; // Active Occupied (Cobalt)
+        if (st === 'meal_break' || st === 'paused') { color = '#22D3EE'; seatState = 'Break'; }
+        else if (sess.is_expired || sess.is_critical) { color = '#EF4444'; seatState = 'Alert'; }
+        else { color = '#1981EC'; seatState = 'Seated'; }
       } else if (occupiedSeatsFallback.has(s)) {
         color = '#1981EC';
+        seatState = 'Seated';
       } else if (heldMap[String(s)]) {
-        color = '#22D3EE'; // Held (Cyan)
+        color = '#22D3EE';
+        seatState = 'Held';
       }
       const angle = ((s - 1) / maxSeats) * 2 * Math.PI - Math.PI / 2;
       dots.push({
         seat: s,
+        state: seatState,
         color,
         leftPct: 50 + 49 * Math.cos(angle),
         topPct: 50 + 49 * Math.sin(angle),
@@ -579,6 +628,13 @@ export default function FloorMap() {
   const canvasWidth = Math.max(1060, ...Object.values(positions || {}).map((p) => p.x + TABLE_WIDTH + 80));
   const canvasHeight = Math.max(640, ...Object.values(positions || {}).map((p) => p.y + TABLE_HEIGHT + 80));
 
+  const fitRoom = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    setZoom(Math.min(1, canvas.clientWidth / canvasWidth, canvas.clientHeight / canvasHeight));
+    canvas.scrollTo(0, 0);
+  };
+
   return (
     <CommanderLayout title="Floor Map" backHref="/commander/dashboard?card=floor">
       <SEOHead title="Commander - Floor Map" description="Spatial Poker Room Floor Map." noindex={true} />
@@ -589,11 +645,14 @@ export default function FloorMap() {
           <h1 className="sr-only">Floor Map</h1>
           <p role="status" style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
             <Activity size={14} color="#31A24C" aria-hidden="true" />
-            {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })} · {tables.length} Tables
+            {loading ? 'Loading Floor Map…' : loadError ? 'Floor Map Unavailable' : <>{formatClientTime(now, { hour: 'numeric', minute: '2-digit' })} · {tables.length} Tables</>}
           </p>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button type="button" disabled={!tables.length} onClick={fitRoom} style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}>
+              Fit Room
+            </button>
             {/* Zoom controls (44px touch targets) */}
-            <button type="button" onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.1).toFixed(1)))} aria-label="Zoom Out" style={btnStyle}>
+            <button type="button" onClick={() => setZoom((z) => Math.min(z, Math.max(0.1, +(z - 0.1).toFixed(1))))} aria-label="Zoom Out" style={btnStyle}>
               <ZoomOut size={16} color="#BDD0E2" />
             </button>
             <button
@@ -644,9 +703,9 @@ export default function FloorMap() {
             )}
 
             {/* Edit/View toggle */}
-            <button
+            {canEdit && <button
               type="button"
-              disabled={saving || (editMode && hasChanges)}
+              disabled={loading || Boolean(loadError) || saving || (editMode && hasChanges)}
               onClick={() => { setEditMode(!editMode); setSelectedTableId(null); }}
               title={editMode ? 'Lock Layout' : 'Unlock To Edit'}
               aria-label={editMode ? 'Lock Layout' : 'Unlock To Edit'}
@@ -658,7 +717,7 @@ export default function FloorMap() {
             >
               {editMode ? <Unlock size={18} color="#22D3EE" /> : <Lock size={18} color="#9FB3C8" />}
               {editMode ? 'Lock Layout' : 'Edit Layout'}
-            </button>
+            </button>}
 
             {editMode && hasChanges && (
               <button type="button" disabled={saving} style={{ ...btnStyle, width: 'auto', padding: '0 12px' }}
@@ -679,7 +738,7 @@ export default function FloorMap() {
               <button
                 type="button"
                 onClick={savePositions}
-                disabled={saving}
+                disabled={saving || Boolean(loadError)}
                 style={{ ...btnStyle, width: 'auto', background: '#1981EC', border: '1px solid #1981EC', padding: '0 14px', gap: 5 }}
               >
                 {saving ? <Loader2 size={14} color="#fff" style={{ animation: 'spin 1s linear infinite' }} /> : <Save size={14} color="#fff" />}
@@ -742,14 +801,18 @@ export default function FloorMap() {
           </div>
         </div>
 
-        {!editMode && tables.length > 0 && <label className="px-4 py-2 flex items-center gap-3 text-sm text-[#BDD0E2]">
+        {!loadError && !editMode && tables.length > 0 && <label className="px-4 py-2 flex items-center gap-3 text-sm text-[#BDD0E2]">
           Find Table
-          <select value={selectedTableId ?? ''} onChange={event => setSelectedTableId(tables.find(t => String(t.id) === event.target.value)?.id ?? null)} className="rounded-lg border border-[#445E77] bg-[#10263a] px-3 py-2 text-white">
+          <select style={{ maxWidth: '100%', minWidth: 0, minHeight: 44 }} value={selectedTableId ?? ''} onChange={event => setSelectedTableId(tables.find(t => String(t.id) === event.target.value)?.id ?? null)} className="rounded-lg border border-[#445E77] bg-[#10263a] px-3 py-2 text-white">
             <option value="">Select A Table</option>
-            {tables.map(t => <option key={t.id} value={t.id}>Table {t.table_number ?? t.number}{t.table_name && t.table_name !== `Table ${t.table_number ?? t.number}` ? ` · ${t.table_name}` : ''}</option>)}
+            {tables.map(t => <option key={t.id} value={t.id}>{t.table_number ?? t.number}{t.table_name && t.table_name !== `Table ${t.table_number ?? t.number}` ? ` · ${t.table_name}` : ''}</option>)}
           </select>
         </label>}
 
+        {missingFeeds.length > 0 && !loadError && <p role="status" className="px-4 py-2 text-sm text-white">
+          Could Not Refresh {missingFeeds.join(', ')}. Refresh The Floor Map To Retry.
+        </p>}
+        {!loading && !loadError && <>
         {/* Stats & Legend strip */}
         <div style={{ padding: '8px 16px', display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -774,11 +837,12 @@ export default function FloorMap() {
         </div>
 
         {/* Heatmap Controls & Live Room Summary */}
-        <FloorHeatmapBar
+        {!missingFeeds.length && <FloorHeatmapBar
           mode={heatmapMode}
           onModeChange={setHeatmapMode}
           summary={heatmapSummary}
-        />
+        />}
+        </>}
 
         {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
         {showDemandAdvisor && venueId && (
@@ -823,12 +887,15 @@ export default function FloorMap() {
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Loader2 size={32} color="#86DAFF" style={{ animation: 'spin 1s linear infinite' }} />
           </div>
+        ) : loadError ? null : !tables.length ? (
+          <p className="p-4">No Tables In This Room Yet.</p>
         ) : (
           <div
+            aria-label="Room Layout" role="region"
             ref={canvasRef}
             style={{
-              flex: 1, overflow: 'auto', position: 'relative',
-              touchAction: editMode ? 'none' : 'auto', overscrollBehavior: 'none',
+              flex: 'none', height: 'clamp(280px, 62vh, 850px)', width: '100%', minWidth: 0, overflow: 'auto', position: 'relative',
+              overscrollBehaviorX: 'contain',
               background: `
                 radial-gradient(circle at 50% 50%, rgba(25, 129, 236,0.06) 0%, transparent 70%),
                 linear-gradient(rgba(134, 218, 255, 0.04) 1px, transparent 1px),
@@ -880,6 +947,7 @@ export default function FloorMap() {
                 return (
                   <div
                     key={table.id}
+                    id={`floor-table-${table.id}`}
                     role={editMode ? undefined : 'button'}
                     tabIndex={editMode ? undefined : 0}
                     aria-label={editMode ? undefined : `Table ${table.table_number ?? table.number} Details`}
@@ -899,6 +967,7 @@ export default function FloorMap() {
                     }}
                     style={{
                       position: 'absolute',
+                      touchAction: editMode ? 'none' : 'auto',
                       left: pos.x * zoom,
                       top: pos.y * zoom,
                       width: TABLE_WIDTH * zoom,
@@ -917,7 +986,7 @@ export default function FloorMap() {
                     {seatDots.map((dot) => (
                       <div
                         key={dot.seat}
-                        title={`Seat ${dot.seat}`}
+                        title={`Seat ${dot.seat}: ${dot.state}`}
                         style={{
                           position: 'absolute',
                           left: `${dot.leftPct}%`,
@@ -925,7 +994,7 @@ export default function FloorMap() {
                           transform: 'translate(-50%, -50%)',
                           width: Math.max(6, 9 * zoom),
                           height: Math.max(6, 9 * zoom),
-                          borderRadius: '50%',
+                          borderRadius: dot.state === 'Held' || dot.state === 'Break' ? 0 : '50%',
                           background: dot.color,
                           border: '1.5px solid #040D18',
                           boxShadow: dot.color === '#EF4444' ? '0 0 6px #EF4444' : 'none',
@@ -1031,7 +1100,7 @@ export default function FloorMap() {
                           pointerEvents: 'none',
                         }}
                       >
-                        <Bell size={Math.max(8, 9 * zoom)} /> {formatCallBadge(activeCalls[0]?.reason)}{activeCalls.length > 1 ? ` (${activeCalls.length})` : ''}
+                        <Bell size={Math.max(8, 9 * zoom)} /> {(activeCalls.some(call => call.priority === 'urgent') ? 'Urgent · ' : '') + formatCallBadge(activeCalls[0]?.reason)}{activeCalls.length > 1 ? ` (${activeCalls.length})` : ''}
                       </div>
                     )}
 
@@ -1103,13 +1172,15 @@ export default function FloorMap() {
         )}
 
         {/* Lazy-loaded Quick Table Action Sheet (keyed by table ID so switching tables resets internal state) */}
-        {selectedTable && !editMode && (
+        {selectedTable && !loadError && !editMode && (
           <FloorTableActionSheet
             key={selectedTable.id}
             table={selectedTable}
             venueId={venueId}
             dealerName={dealerMap[selectedTable.table_number ?? selectedTable.number] || ''}
+            dealerFeedAvailable={!missingFeeds.includes('dealers')}
             dealers={dealersList}
+            heldSeats={Object.keys(selectedTable.features?.held_seats || {}).filter(seat => selectedTable.features.held_seats[seat])}
             activeCalls={floorCallsMap[selectedTable.table_number ?? selectedTable.number] || []}
             elapsed={selectedTable.status === 'in_use' ? getElapsed(selectedTable.game_started_at) : ''}
             statusConfig={STATUS_CONFIG}

@@ -296,7 +296,8 @@ describe('Wave 1B Page P0 Fixes & Table Captain 1:1+ Upgrades', () => {
     // P1-5 & First-Load JS Budget: dynamic import of SeatActionDrawer
     expect(src).toMatch(/dynamic\(\(\) => import\('\.\.\/\.\.\/src\/components\/commander\/tables\/SeatActionDrawer'\)/);
     // P1-6: Dynamic game types
-    expect(src).toContain('/api/commander/game-types');
+    expect(src).toContain("pathname: '/commander/open-game'");
+    expect(read('pages/commander/open-game.js')).toContain('/api/commander/game-types');
     // P1-7: Active floor calls badge
     expect(src).toContain('/api/commander/floor-calls');
   });

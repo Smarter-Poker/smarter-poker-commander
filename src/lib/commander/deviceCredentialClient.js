@@ -112,7 +112,7 @@ export async function pairDevice({ venueId, tableNumber, staffSession, bearer, k
     const all = readAll();
     all[key] = { token: data.token, expires_at: data.expires_at || null };
     writeAll(all);
-    return true;
+    return getDeviceCredential(data.venue_id, kind === 'tablet' ? data.table_number : null) === data.token;
   } catch {
     return false;
   }
