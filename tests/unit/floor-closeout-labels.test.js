@@ -128,7 +128,11 @@ describe('table tools and small links', () => {
   });
 
   it('Manage Must-Move is a client-side link and the move fallback is Title Case', () => {
-    expect(read('pages/commander/tables.js')).toMatch(/<Link href="\/commander\/must-move"/);
+    const tables = read('pages/commander/tables.js');
+    // A plain click goes through the router the page already has; next/link would
+    // push /commander/tables over its first-load budget.
+    expect(tables).toMatch(/href="\/commander\/must-move"[\s\S]{0,600}router\.push\('\/commander\/must-move'\)/);
+    expect(tables).not.toContain("from 'next/link'");
     expect(read('pages/commander/must-move.js')).not.toContain("|| 'player'");
   });
 });

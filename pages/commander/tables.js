@@ -6,7 +6,6 @@
  */
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
@@ -543,9 +542,20 @@ export default function CommanderTablesPage() {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               {hasMatchingGames && (
-                <Link href="/commander/must-move" className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]">
+                <a
+                  href="/commander/must-move"
+                  onClick={(event) => {
+                    // Client-side jump without pulling next/link into this page's first load
+                    // (the Tables first-load budget has no room for it). Modified clicks still
+                    // open a new tab through the ordinary href.
+                    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    router.push('/commander/must-move').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+                  }}
+                  className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]"
+                >
                   Manage Must-Move
-                </Link>
+                </a>
               )}
               <button
                 type="button"
