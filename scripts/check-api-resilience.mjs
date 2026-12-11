@@ -132,34 +132,38 @@ async function main() {
   for (const mode of modes) {
     const answer = MODES[mode];
     if (!answer) throw new Error(`unknown mode ${mode}`);
-    const ctx = await browser.newContext({ viewport: answer.viewport || { width: 1280, height: 900 } });
-    await ctx.addInitScript(() => {
-      localStorage.setItem('commander_staff', JSON.stringify({ id: 'probe', user_id: 'probe', venue_id: 1, role: 'owner', expires_at: new Date(Date.now() + 5e8).toISOString(), venue_name: 'Probe Club' }));
-      // A newly activated club keeps the unrelated marketing reminder out of the Back test.
-      localStorage.setItem('commander_subscription', JSON.stringify({ tier: 'enterprise', status: 'active', created_at: new Date().toISOString() }));
-      localStorage.setItem('commander_venue_id', '1');
-      localStorage.setItem('commander_security_gate', 'off');
-      const user = { id: 'probe', email: 'probe@example.com', aud: 'authenticated', role: 'authenticated', user_metadata: {} };
-      localStorage.setItem('smarter-poker-auth', JSON.stringify({ access_token: 'probe.probe.probe', refresh_token: 'probe', token_type: 'bearer', expires_in: 432000, expires_at: Math.floor(Date.now() / 1000) + 432000, user }));
-    });
-    const user = { id: 'probe', email: 'probe@example.com', aud: 'authenticated', role: 'authenticated', user_metadata: {} };
-    await ctx.route('**/auth/v1/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(user) }));
-    await ctx.route('**/rest/v1/**', (r) => r.fulfill({ status: answer.status === 200 ? 200 : answer.status, contentType: 'application/json', body: answer.status === 200 ? '[]' : JSON.stringify({ message: 'x' }) }));
-    await ctx.route('**/realtime/v1/**', (r) => r.abort());
-    await ctx.route(`${ORIGIN}/api/**`, (r) => r.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) }));
     const queue = [...routes];
     const worker = async () => {
-      while (queue.length) {
-        if (FAIL_FAST && failures.length > 0) break;
-        const route = queue.shift();
-        const res = await visit(ctx, route, mode);
-        runs += 1;
-        if (!res.ok) failures.push(res);
-        if (res.overflow > PHONE_TOLERANCE_PX) phoneOverflowing.push(route);
+      // Staff and club state is shared across tabs. Parallel fixture workers need independent sessions.
+      const ctx = await browser.newContext({ viewport: answer.viewport || { width: 1280, height: 900 } });
+      await ctx.addInitScript(() => {
+        localStorage.setItem('commander_staff', JSON.stringify({ id: 'probe', user_id: 'probe', venue_id: 1, role: 'owner', expires_at: new Date(Date.now() + 5e8).toISOString(), venue_name: 'Probe Club' }));
+        // A newly activated club keeps the unrelated marketing reminder out of the Back test.
+        localStorage.setItem('commander_subscription', JSON.stringify({ tier: 'enterprise', status: 'active', created_at: new Date().toISOString() }));
+        localStorage.setItem('commander_venue_id', '1');
+        localStorage.setItem('commander_security_gate', 'off');
+        const user = { id: 'probe', email: 'probe@example.com', aud: 'authenticated', role: 'authenticated', user_metadata: {} };
+        localStorage.setItem('smarter-poker-auth', JSON.stringify({ access_token: 'probe.probe.probe', refresh_token: 'probe', token_type: 'bearer', expires_in: 432000, expires_at: Math.floor(Date.now() / 1000) + 432000, user }));
+      });
+      const user = { id: 'probe', email: 'probe@example.com', aud: 'authenticated', role: 'authenticated', user_metadata: {} };
+      await ctx.route('**/auth/v1/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(user) }));
+      await ctx.route('**/rest/v1/**', (r) => r.fulfill({ status: answer.status === 200 ? 200 : answer.status, contentType: 'application/json', body: answer.status === 200 ? '[]' : JSON.stringify({ message: 'x' }) }));
+      await ctx.route('**/realtime/v1/**', (r) => r.abort());
+      await ctx.route(`${ORIGIN}/api/**`, (r) => r.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) }));
+      try {
+        while (queue.length) {
+          if (FAIL_FAST && failures.length > 0) break;
+          const route = queue.shift();
+          const res = await visit(ctx, route, mode);
+          runs += 1;
+          if (!res.ok) failures.push(res);
+          if (res.overflow > PHONE_TOLERANCE_PX) phoneOverflowing.push(route);
+        }
+      } finally {
+        await ctx.close();
       }
     };
     await Promise.all(Array.from({ length: Number(process.env.RESILIENCE_CONCURRENCY || 3) }, worker));
-    await ctx.close();
     if (FAIL_FAST && failures.length > 0) break;
   }
   await browser.close();
