@@ -3,31 +3,36 @@
  * paid text to any number for an anonymous caller, limited only by counters in
  * one server instance's memory. The limits are now also counted in the
  * database and a limiter that cannot answer refuses.
- * Real handler; Twilio and the in-memory limiter are stubbed; the database
+ * Real handler; Prelude and the in-memory limiter are stubbed; the database
  * limiter is emulated.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, installPinLimiter } from './helpers/w2cHarness';
 
 const sent = [];
-vi.mock('twilio', () => ({ default: () => ({ messages: { create: async (m) => { sent.push(m.to); return { sid: 'SM1' }; } } }) }));
+const signals = [];
+// Prelude Verify is the only provider (2026-12-11); its endpoint is stubbed.
+vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+  const body = JSON.parse(init.body);
+  sent.push(body.target.value);
+  signals.push(body.signals || null);
+  return { ok: true, status: 200, json: async () => ({ id: 'vf_1', status: 'success' }) };
+}));
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
 // The per-instance limiter is waved through: this test is about what remains
 // when it is not there (a fresh instance, another instance, after a deploy).
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { auth: {}, read: {}, write: {} } }));
 
-process.env.TWILIO_ACCOUNT_SID = 'ACtest';
-process.env.TWILIO_AUTH_TOKEN = 'twilio-test-token';
-process.env.TWILIO_PHONE_NUMBER = '+15005550006';
-process.env.COMMANDER_SMS_VERIFY_SECRET = 'sms-test-secret';
-delete process.env.PRELUDE_API_KEY;
+process.env.PRELUDE_API_KEY = 'prelude-test-key';
+process.env.COMMANDER_SMS_HMAC_SECRET = 'sms-test-secret';
 
 const { default: handler } = await import(process.env.W2C_SMS || '../../pages/api/commander/verify-sms.js');
 
 let limiter;
 beforeEach(() => {
   sent.length = 0;
+  signals.length = 0;
   harness.reset({});
   limiter = installPinLimiter(harness.db);
 });

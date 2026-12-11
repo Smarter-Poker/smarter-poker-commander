@@ -7,16 +7,22 @@
  *  - Enforces 10-minute HMAC expiry timestamp (`${expiresAt}.${digest}`)
  *  - Verifies HMAC digest with crypto.timingSafeEqual
  *  - Derives a dedicated domain-separated HMAC signing key
- *  - Fails closed with HTTP 503 when Twilio is unconfigured
+ *  - Fails closed with HTTP 503 when Prelude is unconfigured
  *  - Applies IP + per-phone rate limits and sets `Cache-Control: private, no-store`
+ *
+ * 2026-12-11 (security lane X1, SMS pumping): codes go through Prelude only
+ * (the Twilio fallback is retired), after the platform send guard
+ * (src/lib/commander/smsSendGuard.js): allowed country and line type, durable
+ * per-number (10 minutes and day) and per-address (hour and day) counters,
+ * and the platform-wide ceiling shared with the World Hub. Prelude receives
+ * the caller's address and user agent as anti-fraud signals.
  *  - Sanitizes HTTP 500 error responses
  */
 import crypto from 'crypto';
-import twilio from 'twilio';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { smsStatusCallbackUrl } from '../../../src/lib/commander/smsSafety';
+import { checkSmsDestination, globalSendAllowed, preludeSignalsFor } from '../../../src/lib/commander/smsSendGuard';
 import { normalizePhone, signPhoneProof } from '../../../src/lib/commander/phoneProof';
 
 const SMS_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -26,17 +32,6 @@ const PRELUDE_API_BASE = 'https://api.prelude.dev';
 
 function getPreludeApiKey() {
   return (process.env.PRELUDE_API_KEY || '').trim();
-}
-
-let _twilioClient = null;
-function getTwilioClient() {
-  if (_twilioClient) return _twilioClient;
-  const sid = process.env.TWILIO_ACCOUNT_SID;
-  const token = process.env.TWILIO_AUTH_TOKEN;
-  if (sid && token) {
-    _twilioClient = twilio(sid, token);
-  }
-  return _twilioClient;
 }
 
 /**
@@ -49,7 +44,6 @@ function getSmsHmacKey() {
   }
   const fallbackBase =
     process.env.COMMANDER_STAFF_SESSION_SECRET ||
-    process.env.TWILIO_AUTH_TOKEN ||
     process.env.SUPABASE_JWT_SECRET;
   if (!fallbackBase) return null;
   return crypto.createHmac('sha256', fallbackBase).update('commander:verify-sms:v1').digest();
@@ -70,7 +64,7 @@ function computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt) {
     .digest('hex');
 }
 
-async function sendPreludeOtp(apiKey, formattedPhone) {
+async function sendPreludeOtp(apiKey, formattedPhone, signals = {}) {
   const res = await fetch(`${PRELUDE_API_BASE}/v2/verification`, {
     method: 'POST',
     headers: {
@@ -80,6 +74,7 @@ async function sendPreludeOtp(apiKey, formattedPhone) {
     body: JSON.stringify({
       target: { type: 'phone_number', value: formattedPhone },
       options: { code_size: 6, preferred_channel: 'sms' },
+      ...(Object.keys(signals).length > 0 ? { signals } : {}),
     }),
     signal: AbortSignal.timeout(10000),
   });
@@ -128,7 +123,9 @@ async function checkPreludeOtp(apiKey, formattedPhone, cleanCode) {
 // under and a script walking a number range does not.
 export const SMS_SEND_LIMITS = Object.freeze({
   phone: { endpoint: 'commander/verify-sms:send:phone', max: 3, windowMinutes: 10, lockoutMinutes: 10 },
+  phoneDay: { endpoint: 'commander/verify-sms:send:phone-day', max: 8, windowMinutes: 1440, lockoutMinutes: 1440 },
   address: { endpoint: 'commander/verify-sms:send:address', max: 10, windowMinutes: 60, lockoutMinutes: 60 },
+  addressDay: { endpoint: 'commander/verify-sms:send:address-day', max: 20, windowMinutes: 1440, lockoutMinutes: 1440 },
 });
 
 let _limiterClient = null;
@@ -142,14 +139,20 @@ function limiterClient() {
 
 /** { ok: true } | { ok: false, retry } | { unavailable: true } */
 async function durableSendLimit(req, formattedPhone) {
+  // The platform-set address: x-real-ip, else the rightmost forwarded hop
+  // (the leftmost x-forwarded-for value is whatever the client wrote).
+  const realIp = typeof req.headers?.['x-real-ip'] === 'string' ? req.headers['x-real-ip'].trim() : '';
   const fwd = req.headers?.['x-forwarded-for'];
-  const address = (typeof fwd === 'string' && fwd.split(',')[0].trim()) || req.socket?.remoteAddress || 'unknown';
+  const lastHop = typeof fwd === 'string' ? fwd.split(',').pop().trim() : '';
+  const address = realIp || lastHop || req.socket?.remoteAddress || 'unknown';
   const phoneKey = crypto.createHash('sha256').update(`sms-send|${formattedPhone}`).digest('hex').slice(0, 32);
   try {
     const client = limiterClient();
     const checks = [
       ['phone', phoneKey, SMS_SEND_LIMITS.phone],
+      ['phone', phoneKey, SMS_SEND_LIMITS.phoneDay],
       ['address', address, SMS_SEND_LIMITS.address],
+      ['address', address, SMS_SEND_LIMITS.addressDay],
     ];
     let worst = 0;
     for (const [kind, identifier, limit] of checks) {
@@ -166,7 +169,11 @@ async function durableSendLimit(req, formattedPhone) {
       }
       if (data.allowed === false) worst = Math.max(worst, Number(data.retry_after) || limit.lockoutMinutes * 60);
     }
-    return worst > 0 ? { ok: false, retry: worst } : { ok: true };
+    if (worst > 0) return { ok: false, retry: worst };
+    const global = await globalSendAllowed(client);
+    if (global === 'unavailable') return { unavailable: true };
+    if (global !== 'ok') return { ok: false, retry: 3600, global: true };
+    return { ok: true };
   } catch (e) {
     console.error('[verify-sms] send limiter unavailable:', e?.message || e);
     return { unavailable: true };
@@ -202,6 +209,16 @@ export default async function handler(req, res) {
 
   try {
     if (action === 'send') {
+      // Destination first: refused numbers cost nothing and count nothing.
+      const destination = checkSmsDestination(formattedPhone);
+      if (!destination.ok) {
+        return res.status(400).json({
+          error: destination.reason === 'invalid'
+            ? 'Invalid Phone Number Format.'
+            : 'This Number Cannot Receive Verification Codes. Please Use A Personal Mobile Number In A Supported Country.',
+        });
+      }
+
       // Additional per-phone throttle to prevent SMS toll pumping
       if (!applyRateLimit(req, res, { max: 3, windowMs: 10 * 60_000, scope: `:sms-send:${formattedPhone}` })) {
         return;
@@ -224,34 +241,14 @@ export default async function handler(req, res) {
       }
 
       const preludeApiKey = getPreludeApiKey();
-      if (preludeApiKey) {
-        const expiresAt = Date.now() + SMS_CODE_TTL_MS;
-        const digest = computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt);
-        const tokenHash = `prelude.${expiresAt}.${digest}`;
-        await sendPreludeOtp(preludeApiKey, formattedPhone);
-        return res.status(200).json({ hash: tokenHash, expires_in_seconds: SMS_CODE_TTL_MS / 1000 });
-      }
-
-      const twilioClient = getTwilioClient();
-      const fromNumber = process.env.TWILIO_PHONE_NUMBER;
-      if (!twilioClient || !fromNumber) {
-        console.warn('[verify-sms] Neither Prelude nor Twilio is configured — failing closed');
+      if (!preludeApiKey) {
+        console.warn('[verify-sms] PRELUDE_API_KEY is not configured; failing closed');
         return res.status(503).json({ error: 'SMS Verification Service Is Unavailable.' });
       }
-
-      // Cryptographically secure 6-digit OTP
-      const verificationCode = crypto.randomInt(100000, 1000000).toString();
       const expiresAt = Date.now() + SMS_CODE_TTL_MS;
-      const digest = computeVerificationDigest(hmacKey, verificationCode, formattedPhone, expiresAt);
-      const tokenHash = `${expiresAt}.${digest}`;
-
-      await twilioClient.messages.create({
-        body: `Your Smarter.Poker Commander verification code is: ${verificationCode}. It expires in 10 minutes.`,
-        from: fromNumber,
-        to: formattedPhone,
-        statusCallback: smsStatusCallbackUrl(),
-      });
-
+      const digest = computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt);
+      const tokenHash = `prelude.${expiresAt}.${digest}`;
+      await sendPreludeOtp(preludeApiKey, formattedPhone, preludeSignalsFor(req));
       return res.status(200).json({ hash: tokenHash, expires_in_seconds: SMS_CODE_TTL_MS / 1000 });
     }
 

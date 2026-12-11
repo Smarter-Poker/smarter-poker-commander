@@ -31,3 +31,6 @@
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
 
 .featureArtwork { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 6px; object-fit: contain; }
+
+.artwork[data-display-wall] { position: relative; }
+.artwork[data-display-wall] svg { position: absolute; inset: 0; width: 100%; height: 100%; }

@@ -21,6 +21,7 @@ import { redactPlayerNameForSocial } from '../../../src/lib/commander/socialAuto
 import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { buildDisplayFloorStatus } from '../../../src/lib/commander/displayFloorStatus';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -159,6 +160,15 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Room Board Display')) return;
 
     const supabase = getSupabase();
+    if (req.query.section === 'floor') {
+      const [tables, games, rotations] = await Promise.all([
+        supabase.from('commander_tables').select('id, table_number, status').eq('venue_id', venueId),
+        supabase.from('commander_games').select('table_id, status').eq('venue_id', venueId).eq('status', 'breaking'),
+        supabase.from('commander_dealer_rotations').select('table_id, table_number').eq('venue_id', venueId).is('ended_at', null),
+      ]);
+      for (const result of [tables, games, rotations]) if (result.error) throw result.error;
+      return res.status(200).json({ success: true, data: buildDisplayFloorStatus(tables.data, games.data, rotations.data) });
+    }
     const [jackpotsRes, tablesRes, gamesRes, highHandsRes] = await Promise.all([
       supabase
         .from('commander_progressive_jackpots')

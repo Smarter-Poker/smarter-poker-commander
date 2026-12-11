@@ -1,3 +1,4 @@
+import { leaderboardDateError } from '../../../src/lib/commander/leaderboardDateRange';
 /**
  * Single Leaderboard API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 5
@@ -122,7 +123,7 @@ async function updateLeaderboard(req, res, id, staff) {
   try {
     const { data: existing, error: existingErr } = await getSupabase()
       .from('commander_leaderboards')
-      .select('id, venue_id')
+      .select('id, venue_id, start_date, end_date')
       .eq('id', id)
       .maybeSingle();
 
@@ -158,14 +159,27 @@ async function updateLeaderboard(req, res, id, staff) {
       return res.status(400).json({ success: false, error: 'No Updates Provided' });
     }
 
-    const { data: leaderboard, error } = await getSupabase()
+    const changingStart = Object.hasOwn(updates, 'start_date');
+    const changingEnd = Object.hasOwn(updates, 'end_date');
+    if (changingStart || changingEnd) {
+      const dateError = leaderboardDateError(
+        changingStart ? updates.start_date : existing.start_date,
+        changingEnd ? updates.end_date : existing.end_date
+      );
+      if (dateError) return res.status(400).json({ success: false, error: dateError });
+    }
+
+    let query = getSupabase()
       .from('commander_leaderboards')
       .update(updates)
       .eq('id', id)
-      .select()
-      .maybeSingle();
+      .eq('venue_id', existing.venue_id);
+    if (changingStart && !changingEnd) query = query.gte('end_date', updates.start_date);
+    if (changingEnd && !changingStart) query = query.lte('start_date', updates.end_date);
+    const { data: leaderboard, error } = await query.select().maybeSingle();
 
     if (error) throw error;
+    if (!leaderboard) return res.status(409).json({ success: false, error: 'Board Changed. Refresh And Review The Dates.' });
 
     return res.status(200).json({
       success: true,

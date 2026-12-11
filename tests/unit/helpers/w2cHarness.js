@@ -100,6 +100,16 @@ export function installPinLimiter(db) {
     const now = Date.now();
     return { data: r && r.blockedUntil > now ? Math.max(1, Math.ceil((r.blockedUntil - now) / 1000)) : 0, error: null };
   };
+  // check_rate_limit_strict (fixed window, never decremented): the
+  // platform-wide SMS ceiling shared with the World Hub (2026-12-11).
+  const strict = new Map();
+  limiter.strict = strict;
+  db.rpcHandlers.check_rate_limit_strict = (a) => {
+    if (limiter.down) return { data: null, error: { message: 'limiter down' } };
+    const n = (strict.get(a.p_key) || 0) + 1;
+    strict.set(a.p_key, n);
+    return { data: n <= a.p_limit, error: null };
+  };
   db.rpcHandlers.fn_verify_staff_pin = (a) => {
     limiter.pinChecks += 1;
     const hit = (db.tables.commander_staff || []).find((s) => String(s.venue_id) === String(a.p_venue_id) && s.pin && s.pin === a.p_pin && s.is_active !== false);
