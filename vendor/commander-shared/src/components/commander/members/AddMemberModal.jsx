@@ -13,6 +13,7 @@ import {
     FileText, Shield, ChevronRight, ChevronLeft, Check, AlertCircle, Loader2,
     ScanLine, Keyboard, ShieldCheck
 } from 'lucide-react';
+import { useFormExitGuard, useFormViewport } from '../../../hooks/useFormExitGuard';
 import IdCaptureModal from './IdCaptureModal';
 import { parseAamva, looksLikeAamva, ageOn, isExpired } from '../../../lib/idscan/aamva.mjs';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -70,6 +71,25 @@ const TIERS = [
     { value: 'yearly', label: 'Yearly', desc: 'Full Year Membership', color: '#5AA9FF' },
 ];
 
+const EMPTY_FORM = {
+    first_name: '',
+    last_name: '',
+    date_of_birth: '',
+    id_type: 'drivers_license',
+    id_number: '',
+    id_state: '',
+    id_expiry: '',
+    email: '',
+    phone: '',
+    address_street: '',
+    address_city: '',
+    address_state: '',
+    address_zip: '',
+    membership_tier: 'standard',
+    notes: '',
+    photo_url: '',
+};
+
 export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
     const [step, setStep] = useState(1);
     const [submitting, setSubmitting] = useState(false);
@@ -83,24 +103,12 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
     const streamRef = useRef(null);
     const wedgeRef = useRef(null);
 
-    const [form, setForm] = useState({
-        first_name: '',
-        last_name: '',
-        date_of_birth: '',
-        id_type: 'drivers_license',
-        id_number: '',
-        id_state: '',
-        id_expiry: '',
-        email: '',
-        phone: '',
-        address_street: '',
-        address_city: '',
-        address_state: '',
-        address_zip: '',
-        membership_tier: 'standard',
-        notes: '',
-        photo_url: '',
-    });
+    const [form, setForm] = useState(EMPTY_FORM);
+    const saving = useRef(false);
+    const requestId = useRef(null);
+    const dirty = Object.keys(EMPTY_FORM).some(key => form[key] !== EMPTY_FORM[key]);
+    const canLeave = useFormExitGuard(isOpen && dirty, isOpen && submitting);
+    const overlay = useFormViewport(isOpen);
 
     const updateForm = (field, value) => {
         setForm(prev => ({ ...prev, [field]: value }));
@@ -240,12 +248,16 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
     };
 
     const handleSubmit = async () => {
+        if (saving.current) return;
+        saving.current = true;
         setSubmitting(true);
         setError('');
 
         try {
+            requestId.current ??= window.crypto.randomUUID();
             const res = await commanderFetch('/api/commander/members', {
                 method: 'POST',
+                headers: { 'Idempotency-Key': requestId.current },
                 body: JSON.stringify({
                     venue_id: venueId,
                     first_name: form.first_name.trim(),
@@ -285,15 +297,17 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
             }
 
             onSubmit?.(payload.member);
-            handleClose();
+            resetAndClose();
         } catch (err) {
             setError(err?.message || 'Failed To Create Member');
         } finally {
+            saving.current = false;
             setSubmitting(false);
         }
     };
 
-    const handleClose = () => {
+    const resetAndClose = () => {
+        requestId.current = null;
         stopCamera();
         setShowIdCapture(false);
         setWedgeOpen(false);
@@ -301,23 +315,31 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
         setIdSource(null);
         if (wedgeRef.current) wedgeRef.current.value = '';
         setStep(1);
-        setForm({
-            first_name: '', last_name: '', date_of_birth: '', id_type: 'drivers_license',
-            id_number: '', id_state: '', id_expiry: '', email: '', phone: '',
-            address_street: '', address_city: '', address_state: '', address_zip: '',
-            membership_tier: 'standard', notes: '', photo_url: '',
-        });
+        setForm(EMPTY_FORM);
         setError('');
         onClose();
     };
 
+    const handleClose = () => {
+        if (!saving.current && canLeave()) resetAndClose();
+    };
+
+    useEffect(() => {
+        if (!isOpen || showIdCapture) return;
+        function onKey(event) {
+            if (event.key === 'Escape' && !event.defaultPrevented) handleClose();
+        }
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    });
+
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
+        <div ref={overlay} className="fixed inset-0 z-50 flex items-center justify-center p-2">
             <div className="absolute inset-0 bg-black/60" onClick={handleClose} />
 
-            <div className="relative bg-[#0A1829] rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-[#445E77] shadow-2xl">
+            <div role="dialog" aria-modal="true" aria-label="New Club Member" className="relative bg-[#0A1829] rounded-xl w-full max-w-lg max-h-full overflow-y-auto border border-[#445E77] shadow-2xl">
                 {/* Header */}
                 <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] p-4 flex items-center justify-between z-10">
                     <div className="flex items-center gap-3">
@@ -329,7 +351,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                             <p className="text-xs text-[#BDD0E2]">Step {step} Of 4</p>
                         </div>
                     </div>
-                    <button onClick={handleClose} className="p-2 hover:bg-[#132A42] rounded-lg">
+                    <button aria-label="Close Add Member" disabled={submitting} onClick={handleClose} className="p-2 hover:bg-[#132A42] rounded-lg">
                         <X className="w-5 h-5 text-[#BDD0E2]" />
                     </button>
                 </div>
@@ -346,7 +368,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
 
                 {/* Error */}
                 {error && (
-                    <div className="mx-4 mt-3 p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2">
+                    <div role="alert" className="mx-4 mt-3 p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2">
                         <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
                         <p className="text-sm text-[#EF4444]">{error}</p>
                     </div>
@@ -662,7 +684,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                 {/* Footer / Navigation */}
                 <div className="sticky bottom-0 bg-[#0A1829] border-t border-[#445E77] p-4 flex items-center justify-between">
                     {step > 1 ? (
-                        <button onClick={prevStep} className="flex items-center gap-1 px-4 py-2.5 text-[#BDD0E2] hover:bg-[#132A42] rounded-lg text-sm font-medium">
+                        <button disabled={submitting} onClick={prevStep} className="flex items-center gap-1 px-4 py-2.5 text-[#BDD0E2] hover:bg-[#132A42] rounded-lg text-sm font-medium">
                             <ChevronLeft className="w-4 h-4" /> Back
                         </button>
                     ) : (
@@ -677,7 +699,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                         <button onClick={handleSubmit} disabled={submitting}
                             className="flex items-center gap-2 px-6 py-2.5 bg-[#31A24C] hover:bg-[#2b8f43] disabled:bg-[#132A42] text-white rounded-lg text-sm font-medium">
                             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                            {submitting ? 'Creating...' : 'Create Member'}
+                            {submitting ? 'Saving…' : 'Create Member'}
                         </button>
                     )}
                 </div>
