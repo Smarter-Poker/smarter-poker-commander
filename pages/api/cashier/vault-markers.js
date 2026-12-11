@@ -11,7 +11,7 @@
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardCageSecondFactor, guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, CASHIER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { openPinGate } from '../../../src/lib/commander/pinGuessBudget';
@@ -285,6 +285,9 @@ export default async function handler(req, res) {
         : await guardWriteStaff(req, res);
     if (!staff) return;
     if (denyUnlessRole(res, staff, CASHIER_ROLES, 'The Vault')) return;
+    // Cage money asks for the second factor when the role's policy row is ON
+    // (all Commander rows installed OFF; 2026-12-11, security lane X3).
+    if (req.method !== 'GET' && !(await guardCageSecondFactor(req, res, staff))) return;
 
     const venue_id =
       (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || staff.venue_id;

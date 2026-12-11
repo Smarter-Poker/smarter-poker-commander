@@ -41,8 +41,11 @@ const owner = { role: 'owner', linked_user_id: OWNER };
 beforeEach(() => _resetStaffSecondFactorPolicyCacheForTests());
 
 describe('staffSecondFactorVerdict', () => {
-  it('maps owner to commander_owner and manager/admin to commander_manager', () => {
-    expect(STAFF_SECOND_FACTOR_SCOPES).toEqual({ owner: 'commander_owner', manager: 'commander_manager', admin: 'commander_manager' });
+  it('maps owner to commander_owner, manager/admin to commander_manager and cage staff to commander_cashier', () => {
+    expect(STAFF_SECOND_FACTOR_SCOPES).toEqual({
+      owner: 'commander_owner', manager: 'commander_manager', admin: 'commander_manager',
+      cashier: 'commander_cashier', dualrate: 'commander_cashier',
+    });
   });
 
   it('row OFF (as installed) or table not installed yet: nothing is asked', async () => {

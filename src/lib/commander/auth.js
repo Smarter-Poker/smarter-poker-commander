@@ -823,7 +823,15 @@ export const STAFF_SECOND_FACTOR_SCOPES = Object.freeze({
   owner: 'commander_owner',
   manager: 'commander_manager',
   admin: 'commander_manager',
+  // Cage staff (2026-12-11, lane X3): a cashier or dual-rate session moves
+  // money at the cage (buy-ins, cash-outs, markers, fills, chip boxes). Their
+  // row (Club Arena migration 20261211141644) is installed OFF.
+  cashier: 'commander_cashier',
+  dualrate: 'commander_cashier',
 });
+
+/** Every scope a Commander staff session can be governed by. */
+const COMMANDER_POLICY_SCOPES = Object.freeze([...new Set(Object.values(STAFF_SECOND_FACTOR_SCOPES))]);
 
 const POLICY_TTL_MS = 60 * 1000;
 let _policyCache = { at: 0, rows: null };
@@ -843,7 +851,7 @@ async function loadStaffSecondFactorPolicy(db, now) {
   const { data, error } = await db
     .from('staff_second_factor_policy')
     .select('scope, enforce')
-    .in('scope', ['commander_owner', 'commander_manager']);
+    .in('scope', COMMANDER_POLICY_SCOPES);
   let rows;
   if (error) {
     // Before the table is installed there is no rule to apply: OFF, as the
@@ -885,7 +893,7 @@ function bearerAal(token) {
 export async function staffSecondFactorVerdict(req, staff, deps = {}) {
   const db = deps.db || getAdminClient();
   const now = deps.now ? deps.now() : Date.now();
-  const scope = STAFF_SECOND_FACTOR_SCOPES[staff?.role];
+  const scope = STAFF_SECOND_FACTOR_SCOPES[String(staff?.role || '').toLowerCase()];
   if (!scope) return { ok: true };
   let rows;
   try {
@@ -933,4 +941,21 @@ export async function guardStaffSecondFactor(req, res, staff, deps) {
     ...(verdict.requiresEnrollment ? { requiresEnrollment: true } : {}),
   });
   return false;
+}
+
+/**
+ * The cage money gate (2026-12-11, lane X3). Buy-ins, cash-outs, voids,
+ * markers, chip fills, player chip boxes, prepaid time and chip pre-orders
+ * call this after the staff session and role checks and before any write.
+ * The rule is the same verdict as staff and role changes: the role's policy
+ * row decides (owner, manager/admin, cashier/dual-rate), every Commander row
+ * is installed OFF, and an unreadable policy refuses (503) rather than lets
+ * money move unchecked once a row may be ON.
+ *
+ * A PIN-terminal session with no linked platform account is refused only when
+ * its role's row is ON (it is then told to sign in with its account), so the
+ * gate changes nothing until the owner turns a row on.
+ */
+export async function guardCageSecondFactor(req, res, staff, deps) {
+  return guardStaffSecondFactor(req, res, staff, deps);
 }
