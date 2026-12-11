@@ -4,6 +4,7 @@
  * Full funnel analytics: avg/median/max wait, call-to-seat response time, conversion rate,
  * abandonment & no-show rate, pass rate, signup source mix, full 24h venue-TZ demand, CSV & Print.
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -324,13 +325,14 @@ export default function WaitlistMetrics() {
                 { label: 'Pass Rate', value: `${asNumber(summary.pass_rate)}%`, icon: SkipForward, color: '#22D3EE' },
                 { label: 'Phone Coverage', value: `${asNumber(summary.phone_coverage)}%`, icon: Phone, color: '#5AA9FF' },
               ].map((c) => (
-                <div key={c.label} className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-3.5">
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <c.icon className="w-4 h-4 shrink-0" style={{ color: c.color }} />
-                    <span className="text-xs text-[#BDD0E2] truncate">{c.label}</span>
-                  </div>
-                  <p className="text-lg font-bold text-white">{c.value}</p>
-                </div>
+                <CommanderMetricCard
+                  key={c.label}
+                  className="p-3.5 text-xl"
+                  label={c.label}
+                  value={c.value}
+                  labelFirst
+                  header={<c.icon className="w-4 h-4 shrink-0 mx-auto mb-1" style={{ color: c.color }} />}
+                />
               ))}
             </div>
 
@@ -348,11 +350,14 @@ export default function WaitlistMetrics() {
                 <h2 className="text-sm font-bold text-white mb-3">Signup Source Mix</h2>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   {signupSources.map((src) => (
-                    <div key={src.source} className="bg-[#040D18] border border-[#445E77]/60 rounded-xl p-3">
-                      <p className="text-xs text-[#BDD0E2]">{SOURCE_LABELS[src.source] || src.source}</p>
-                      <p className="text-xl font-bold text-white mt-0.5">{src.count}</p>
-                      <p className="text-xs text-[#86DAFF]">{src.percent}% Share</p>
-                    </div>
+                    <CommanderMetricCard
+                      key={src.source}
+                      className="p-3.5 text-xl"
+                      label={SOURCE_LABELS[src.source] || src.source}
+                      value={src.count}
+                      labelFirst
+                      footer={<p className="text-xs text-[#86DAFF]">{src.percent}% Share</p>}
+                    />
                   ))}
                 </div>
               </div>

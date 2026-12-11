@@ -165,6 +165,26 @@ for (const width of [390, 1440]) {
       return el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft) - icon.right;
     })).toBeGreaterThan(4);
 
+    for (const [route, caption] of [
+      ['reports/table-utilization', 'Table-Open Hours'],
+      ['admin', 'System Health Score'],
+      ['analytics', 'Waitlist Abandonment'],
+    ]) {
+      await page.goto('/commander/' + route);
+      const card = page.locator('.cmd-metric-card').filter({ has: page.getByText(caption, { exact: true }) }).first();
+      const gate = page.locator('.cmd-pin-gate-input');
+      await expect(card.or(gate).first()).toBeVisible();
+      if (await gate.isVisible()) {
+        await gate.fill('0000');
+        await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+      }
+      await expect(card).toBeVisible();
+      const size = await card.locator('.cmd-metric-value').evaluate(el => getComputedStyle(el).fontSize);
+      await expect(card.locator('.cmd-metric-label')).toHaveCSS('font-size', size);
+      await expect(card).toHaveCSS('text-align', 'center');
+      await expect(card).not.toHaveCSS('box-shadow', 'none');
+    }
+
     await page.goto('/commander/dashboard');
     const pulse = page.getByRole('button', { name: /^Open Tables:/ }).first();
     await expect(pulse).toBeVisible();

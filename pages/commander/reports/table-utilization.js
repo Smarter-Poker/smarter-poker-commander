@@ -4,6 +4,7 @@
  * Merged table-open hours (no 9x seat-hour inflation), seat hours, seat occupancy %,
  * revenue per table-hour, full 24h & 7x24 venue-timezone heatmap, mode filter, CSV & Print.
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -331,13 +332,14 @@ export default function TableUtilization() {
                 { label: 'Active Tables', value: `${asNumber(summary.active_tables)}/${asNumber(summary.total_tables)}`, icon: LayoutGrid, color: '#38BDF8' },
                 { label: 'Revenue / Table-Hr', value: fmtMoney(summary.revenue_per_table_hour), icon: DollarSign, color: '#5AA9FF' },
               ].map((c) => (
-                <div key={c.label} className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-3.5">
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <c.icon className="w-4 h-4 shrink-0" style={{ color: c.color }} />
-                    <span className="text-xs text-[#BDD0E2] truncate">{c.label}</span>
-                  </div>
-                  <p className="text-xl font-bold text-white">{c.value}</p>
-                </div>
+                <CommanderMetricCard
+                  key={c.label}
+                  className="p-3.5 text-xl"
+                  label={c.label}
+                  value={c.value}
+                  labelFirst
+                  header={<c.icon className="w-4 h-4 shrink-0 mx-auto mb-1" style={{ color: c.color }} />}
+                />
               ))}
             </div>
 

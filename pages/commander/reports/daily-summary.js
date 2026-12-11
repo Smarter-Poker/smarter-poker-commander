@@ -406,21 +406,26 @@ export default function DailySummaryReport() {
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
               <h2 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-3">Payment Breakdown</h2>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-lg p-3 text-center">
-                  <Banknote className="w-5 h-5 mx-auto mb-1 text-[#5AA9FF]" />
-                  <p className="text-xl font-bold text-[#5AA9FF]">{fmtMoney(cashier.cashTotal)}</p>
-                  <p className="text-xs text-[#BDD0E2] font-semibold">Cash Collected</p>
-                </div>
-                <div className="bg-[#0C55C0]/15 border border-[#1981EC]/30 rounded-lg p-3 text-center">
-                  <CreditCard className="w-5 h-5 mx-auto mb-1 text-[#86DAFF]" />
-                  <p className="text-xl font-bold text-[#86DAFF]">{fmtMoney(cashier.cardTotal)}</p>
-                  <p className="text-xs text-[#BDD0E2] font-semibold">Card / Credit Collected</p>
-                </div>
-                <div className="bg-[#132A42] border border-[#445E77] rounded-lg p-3 text-center">
-                  <DollarSign className="w-5 h-5 mx-auto mb-1 text-[#5AA9FF]" />
-                  <p className="text-xl font-bold text-white">{fmtMoney(cashier.otherTotal)}</p>
-                  <p className="text-xs text-[#BDD0E2] font-semibold">Other Methods</p>
-                </div>
+                <CommanderMetricCard
+                  className="p-3.5 text-xl"
+                  label="Cash Collected"
+                  value={fmtMoney(cashier.cashTotal)}
+                  color="#5AA9FF"
+                  header={<Banknote className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />}
+                />
+                <CommanderMetricCard
+                  className="p-3.5 text-xl"
+                  label="Card / Credit Collected"
+                  value={fmtMoney(cashier.cardTotal)}
+                  color="#86DAFF"
+                  header={<CreditCard className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />}
+                />
+                <CommanderMetricCard
+                  className="p-3.5 text-xl"
+                  label="Other Methods"
+                  value={fmtMoney(cashier.otherTotal)}
+                  header={<DollarSign className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />}
+                />
               </div>
             </div>
 

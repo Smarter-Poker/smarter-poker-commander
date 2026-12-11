@@ -5,6 +5,7 @@
  * (last_visit, total_visits, membership_tier), derives true session durations &
  * game preferences, supports pagination, member drill-down, CSV & Print.
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -420,11 +421,13 @@ export default function PlayerActivityReport() {
                   { label: 'New (30 Days)', value: metrics.newRecent, icon: Users, color: '#5AA9FF' },
                   { label: 'Avg Session', value: `${metrics.avgSessionMinutes}m`, icon: Clock, color: '#86DAFF' },
                 ].map((kpi) => (
-                  <div key={kpi.label} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
-                    <kpi.icon className="w-5 h-5 mx-auto mb-1" style={{ color: kpi.color }} />
-                    <p className="text-xl font-bold text-white">{kpi.value}</p>
-                    <p className="text-xs text-[#BDD0E2] font-medium mt-0.5">{kpi.label}</p>
-                  </div>
+                  <CommanderMetricCard
+                    key={kpi.label}
+                    className="p-3.5 text-xl"
+                    label={kpi.label}
+                    value={kpi.value}
+                    header={<kpi.icon className="w-5 h-5 mx-auto mb-1" style={{ color: kpi.color }} />}
+                  />
                 ))}
               </div>
 

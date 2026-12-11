@@ -2,6 +2,7 @@
  * Room Intelligence Analytics Panel (Waitlist Abandonment, Seat Utilization, Table-Open Velocity)
  * Lazy-loaded inside /commander/analytics via next/dynamic({ ssr: false }).
  */
+import CommanderMetricCard from '../shared/CommanderMetricCard';
 import { useState, useEffect, useCallback } from 'react';
 import { Gauge, TrendingUp, Users, Zap, RefreshCw, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -69,44 +70,32 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
 
       {!loading && intel && (
         <div className="p-4 grid sm:grid-cols-3 gap-4">
-          <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-[#9FB3C8]">Waitlist Abandonment</span>
-              <TrendingUp className="w-4 h-4 text-[#22D3EE]" />
-            </div>
-            <p className="text-2xl font-bold text-white">
-              {intel.waitlist?.abandonment_rate_pct ?? 0}%
-            </p>
-            <p className="text-xs text-[#BDD0E2] mt-1">
-              {intel.waitlist?.seated_count ?? 0} Seated · {intel.waitlist?.abandoned_count ?? 0} Abandoned ({intel.waitlist?.conversion_rate_pct ?? 0}% Conv.)
-            </p>
-          </div>
+          <CommanderMetricCard
+            className="p-3.5 text-xl"
+            label="Waitlist Abandonment"
+            value={<>{intel.waitlist?.abandonment_rate_pct ?? 0}%</>}
+            labelFirst
+            header={<TrendingUp className="w-4 h-4 text-[#22D3EE] mx-auto mb-1" />}
+            footer={<p className="text-xs text-[#BDD0E2] mt-1">{intel.waitlist?.seated_count ?? 0} Seated · {intel.waitlist?.abandoned_count ?? 0} Abandoned ({intel.waitlist?.conversion_rate_pct ?? 0}% Conv.)</p>}
+          />
 
-          <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-[#9FB3C8]">Active Seat Utilization</span>
-              <Users className="w-4 h-4 text-[#5AA9FF]" />
-            </div>
-            <p className="text-2xl font-bold text-white">
-              {intel.utilization?.active_seat_utilization_pct ?? 0}%
-            </p>
-            <p className="text-xs text-[#BDD0E2] mt-1">
-              {intel.utilization?.occupied_seats ?? 0} / {intel.utilization?.active_seat_capacity ?? 0} Active Seats ({intel.utilization?.active_tables ?? 0} Tables)
-            </p>
-          </div>
+          <CommanderMetricCard
+            className="p-3.5 text-xl"
+            label="Active Seat Utilization"
+            value={<>{intel.utilization?.active_seat_utilization_pct ?? 0}%</>}
+            labelFirst
+            header={<Users className="w-4 h-4 text-[#5AA9FF] mx-auto mb-1" />}
+            footer={<p className="text-xs text-[#BDD0E2] mt-1">{intel.utilization?.occupied_seats ?? 0} / {intel.utilization?.active_seat_capacity ?? 0} Active Seats ({intel.utilization?.active_tables ?? 0} Tables)</p>}
+          />
 
-          <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-[#9FB3C8]">Table-Open Velocity</span>
-              <Zap className="w-4 h-4 text-[#86DAFF]" />
-            </div>
-            <p className="text-2xl font-bold text-white">
-              {intel.velocity?.tables_opened_per_day ?? 0}/Day
-            </p>
-            <p className="text-xs text-[#BDD0E2] mt-1">
-              Avg {intel.velocity?.avg_minutes_to_open ?? 0}m To Launch ({intel.velocity?.games_opened_in_period ?? 0} Games)
-            </p>
-          </div>
+          <CommanderMetricCard
+            className="p-3.5 text-xl"
+            label="Table-Open Velocity"
+            value={<>{intel.velocity?.tables_opened_per_day ?? 0}/Day</>}
+            labelFirst
+            header={<Zap className="w-4 h-4 text-[#86DAFF] mx-auto mb-1" />}
+            footer={<p className="text-xs text-[#BDD0E2] mt-1">Avg {intel.velocity?.avg_minutes_to_open ?? 0}m To Launch ({intel.velocity?.games_opened_in_period ?? 0} Games)</p>}
+          />
         </div>
       )}
     </section>
