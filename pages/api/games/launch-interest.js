@@ -22,6 +22,7 @@ import {
   extractIdempotencyKey,
 } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { floorErrorMessage } from '../../../src/lib/commander/floorErrorMessage';
 
 let _supabase = null;
 function getSupabase() {
@@ -99,7 +100,7 @@ export default async function handler(req, res) {
     if (error) {
       if (/^P04(00|03|04|09)$/.test(error.code)) {
         timer.flush();
-        return res.status(Number(error.code.slice(2))).json({ success: false, error: { code: error.details || 'LAUNCH_CONFLICT', message: error.message } });
+        return res.status(Number(error.code.slice(2))).json({ success: false, error: { code: error.details || 'LAUNCH_CONFLICT', message: floorErrorMessage(error.message) } });
       }
       throw error;
     }

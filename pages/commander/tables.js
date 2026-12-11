@@ -33,6 +33,7 @@ const AddTableModal = dynamic(() => import('../../src/components/commander/table
 const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
+const FloorSuggestions = dynamic(() => import('../../src/components/commander/floor/FloorSuggestions'), { ssr: false });
 const TableRuleTagsDrawer = dynamic(() => import('../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
@@ -117,6 +118,8 @@ export default function CommanderTablesPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showPrivateBookingModal, setShowPrivateBookingModal] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
+  // Games with a pending must-move (from FloorSuggestions), for the per-table Must-Move action.
+  const [moveGames, setMoveGames] = useState([]);
   const [actionLoading, setActionLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [testData, setTestData] = useState('all');
@@ -607,6 +610,7 @@ export default function CommanderTablesPage() {
                 venueId={venueId}
               />
             )}
+            <FloorSuggestions venueId={venueId} games={games} onMoveGames={setMoveGames} />
             {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
             {showDemandAdvisor && venueId && (
               <div style={{ marginBottom: 16 }}>
@@ -747,6 +751,16 @@ export default function CommanderTablesPage() {
                                     </div>
                                   </button>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    {/* A feeder or main game with a pending move opens Must-Move on that game. */}
+                                    {moveGames.includes(game.id) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => router.push(`/commander/must-move?gameId=${game.id}`)}
+                                        className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]"
+                                      >
+                                        Manage Must-Move
+                                      </button>
+                                    )}
                                     {activeCallCount > 0 && (
                                       <span style={{
                                         padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 800,
