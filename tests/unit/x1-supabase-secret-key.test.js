@@ -11,7 +11,7 @@ import secretKeyModule from '../../src/lib/supabaseSecretKey.cjs';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 const { resolveSupabaseSecretKey, installSupabaseSecretKey } = secretKeyModule;
-const SECRET = 'sb_secret_unitTestOnly_0123456789abcdef';
+const SECRET = 'sb_secret_fixture_synthetic_example_0000';
 const LEGACY = 'eyJunit.legacy.jwt';
 const quiet = { error() {} };
 const saved = { s: process.env.SUPABASE_SECRET_KEY, l: process.env.SUPABASE_SERVICE_ROLE_KEY };
@@ -29,7 +29,7 @@ describe('per-app Supabase secret key', () => {
 
   it('falls back to the legacy key, and refuses a publishable or malformed app key', () => {
     expect(resolveSupabaseSecretKey({ SUPABASE_SERVICE_ROLE_KEY: LEGACY })).toEqual({ key: LEGACY, source: 'legacy' });
-    for (const bad of ['sb_publishable_abcdefghijklmnopqrstuvwxyz', 'nope']) {
+    for (const bad of ['sb_publishable_fixture_synthetic_example', 'nope']) {
       const env = { SUPABASE_SECRET_KEY: bad, SUPABASE_SERVICE_ROLE_KEY: LEGACY };
       expect(installSupabaseSecretKey(env, quiet)).toBe('legacy');
       expect(env.SUPABASE_SERVICE_ROLE_KEY).toBe(LEGACY);
