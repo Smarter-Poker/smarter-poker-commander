@@ -21,6 +21,7 @@ Owner request, 2026-12-11: remove the generic glyphs from the summary boxes on t
 - Churn Prediction reads 365 days of sessions. Activity Feed shows table opens, check-ins and clock punches from their real sources and names any source that failed. Analytics reads the member roster and can fill missing daily rollups.
 - Responsible Gaming limits count member-card buy-ins and table time, and still fail closed.
 - Close Day withholds readiness and sign-off when a source fails, no longer blanks on background refresh, returns to the checklist if the room changes during sign-off, and labels its step indicator.
+- The day close is refused on the server too while a table is open, a time session is running or a name is on the list, and when that cannot be read (`src/lib/commander/roomClear.js`). The screen reloads its checklist when that happens.
 - System Info test-data and offline-action panels are styled; the kiosk PIN can be seen as set and removed in Settings.
 - Exports marks expired and empty jobs honestly, reports the 10,000-row cap, and refuses empty accounting journals. Room snapshots require every source.
 - Reputation reviews send the roster id, start unrated, and no longer show verification badges the API never supplied.
@@ -31,4 +32,3 @@ Owner request, 2026-12-11: remove the generic glyphs from the summary boxes on t
 - Preset report windows start N days before now, not on a business-day boundary (vendored helper).
 - The regulatory audit pack hash chain is built at export time.
 - Nothing purges expired export files.
-- Close Day's client guard was not matched with a server-side refusal while tables are open.

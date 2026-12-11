@@ -732,6 +732,9 @@ export default function CloseDay() {
         setPinError(msg);
         setToast({ type: 'error', text: msg });
         setPin('');
+        // The server found live room activity this screen had not seen yet:
+        // reload it, and the checklist takes over from there.
+        if (saveJson?.error?.code === 'ROOM_NOT_CLEAR') fetchStatus();
         return;
       }
 

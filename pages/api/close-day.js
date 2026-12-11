@@ -24,6 +24,7 @@ import { buildCageZReport, openingBankForDay, readCageTransactions, roundMoney }
 export { buildCageZReport, openingBankForDay };
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { resolveApprovingStaff } from '../../src/lib/commander/dualCustody';
+import { readRoomBlockers, describeRoomBlockers, ROOM_NOT_CLEAR, ROOM_STATE_UNAVAILABLE } from '../../src/lib/commander/roomClear';
 
 let _supabase = null;
 function getSupabase() {
@@ -653,6 +654,24 @@ async function closeDay(req, res, staff) {
           code: 'DAY_ALREADY_CLOSED',
           message: 'Business Day Already Closed. Owner PIN Required To Amend.',
         },
+      });
+    }
+
+    // 2026-12-11: the screen refuses sign-off over live room activity; the
+    // route now does too (src/lib/commander/roomClear.js). A read that fails
+    // refuses the close rather than assuming the room is empty.
+    const room = await readRoomBlockers(supabase, venueId);
+    if (room.error) {
+      console.warn('[close-day] room state read failed:', room.error?.message || room.error);
+      return res.status(503).json({
+        success: false,
+        error: { code: ROOM_STATE_UNAVAILABLE, message: 'Could Not Confirm The Room Is Clear. Please Try Again.' },
+      });
+    }
+    if (!room.clear) {
+      return res.status(409).json({
+        success: false,
+        error: { code: ROOM_NOT_CLEAR, message: describeRoomBlockers(room.counts), details: room.counts },
       });
     }
 
