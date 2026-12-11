@@ -1,0 +1,117 @@
+/**
+ * "Protect Your Club: Turn On Two-Factor" (2026-12-11, security wave 2).
+ *
+ * A Commander owner, manager or cashier signed in with their own Smarter.Poker
+ * account and holding no verified authenticator factor sees this once per day
+ * (America/Chicago day, per account, on this device) when they open Commander.
+ * It never blocks the page: a thin #SmarterDesign panel (sd-panel,
+ * sd-section-title, sd-button with one lit sd-primary) pinned above the
+ * bottom edge, with Turn On and Later. Turn On opens the same enrolment dialog
+ * the cage and Settings > Security & Approvals use (SecondFactorDialog).
+ *
+ * Role: GET /api/commander/staff/second-factor (the caller's own role only).
+ * Factor: the browser's own Supabase session (findVerifiedTotpFactor).
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { supabase } from '../../../lib/supabase';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { findVerifiedTotpFactor } from '../../../lib/commander/secondFactor';
+import SecondFactorDialog from './SecondFactorDialog';
+import s from './SecondFactor.module.css';
+
+export const PROMPTED_ROLES = Object.freeze(['owner', 'manager', 'cashier']);
+export const PROMPT_KEY_PREFIX = 'cmd.staffTwoFactorPrompt.';
+
+/** Pages where a staff member is not "in" their staff area: sign-in, install, screens on the wall. */
+const NOT_STAFF_AREA = /^\/commander\/(?:login|install)(?:\/|$)|^\/(?:display|displays-live|kiosk|tablet)(?:\/|$)/;
+export function isPromptPage(pathname) {
+  return !NOT_STAFF_AREA.test(String(pathname || ''));
+}
+
+/** The calendar day in Chicago, YYYY-MM-DD. */
+export function promptDay(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(now);
+}
+
+function localStore() {
+  try { return typeof window !== 'undefined' ? window.localStorage : null; } catch { return null; }
+}
+
+async function readRole() {
+  const res = await commanderFetch('/api/commander/staff/second-factor');
+  const body = await res.json().catch(() => ({}));
+  return res.ok ? String(body?.data?.role || '').toLowerCase() : '';
+}
+
+/**
+ * Should the prompt show now? Each step is skipped when an earlier one says
+ * no, so a player or an already-enrolled account costs one local read.
+ */
+export async function shouldPrompt({ client, store, now, role, pathname = '' }) {
+  if (!isPromptPage(pathname)) return { show: false };
+  const { data } = await client.auth.getSession();
+  const userId = data?.session?.user?.id;
+  if (!userId) return { show: false };
+  const day = promptDay(now());
+  const key = PROMPT_KEY_PREFIX + userId;
+  try { if (store?.getItem(key) === day) return { show: false }; } catch { /* read as not shown */ }
+  if (await findVerifiedTotpFactor(client.auth.mfa)) return { show: false };
+  if (!PROMPTED_ROLES.includes(await role())) return { show: false };
+  try { store?.setItem(key, day); } catch { /* private mode */ }
+  return { show: true };
+}
+
+export default function StaffTwoFactorPrompt({
+  client = supabase, store = localStore(), now = () => new Date(), role = readRole,
+  pathname = typeof window !== 'undefined' ? window.location.pathname : '',
+}) {
+  const [visible, setVisible] = useState(false);
+  const [dialog, setDialog] = useState(false);
+  const [note, setNote] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    shouldPrompt({ client, store, now, role, pathname })
+      .then((r) => { if (!cancelled && r.show) setVisible(true); })
+      .catch(() => { /* status unreadable: say nothing; Settings still offers setup */ });
+    return () => { cancelled = true; };
+    // Checked once per page open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const done = useCallback((token) => {
+    setDialog(false);
+    if (token) setNote('Two-Factor Is On For Your Account');
+  }, []);
+
+  return (
+    <>
+      {visible && (
+        <div className={s.promptHost}>
+          <aside className={`cmd-panel sd-panel ${s.prompt}`} aria-labelledby="cmd-2fa-prompt-title" data-testid="staff-two-factor-prompt">
+            <h2 id="cmd-2fa-prompt-title" className="sd-section-title">Protect Your Club: Turn On Two-Factor</h2>
+            <p className={s.note}>
+              A Code From An Authenticator App On Your Phone Protects Buy-Ins, Cash-Outs, Markers, Chip Fills And Staff Changes If Your Password Is Ever Stolen.
+            </p>
+            <div className={s.actions}>
+              <button type="button" className="sd-button sd-primary" onClick={() => { setVisible(false); setDialog(true); }}>Turn On</button>
+              <button type="button" className="sd-button" onClick={() => setVisible(false)}>Later</button>
+            </div>
+          </aside>
+        </div>
+      )}
+      {note && (
+        <div className={s.promptHost}>
+          <p className={`cmd-panel sd-panel ${s.prompt} ${s.live}`} role="status">{note}</p>
+        </div>
+      )}
+      {dialog && typeof document !== 'undefined' && createPortal(
+        <SecondFactorDialog mfa={client.auth.mfa} purpose="enrol" onDone={done} />,
+        document.body
+      )}
+    </>
+  );
+}
