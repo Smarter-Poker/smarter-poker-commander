@@ -1,3 +1,4 @@
+import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
 /**
  * Dealer Rotation Manager - Table Captain 1:1+ Edition
  * /commander/dealer-rotation
@@ -255,6 +256,8 @@ export default function DealerRotation() {
       .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0));
   }, [tables, games]);
 
+  const focusedTable = activeTables.find(t => String(t.id) === router.query?.tableId);
+
   // Keep string order synced with active tables
   const orderedStringTables = useMemo(() => {
     if (activeTables.length === 0) return [];
@@ -436,6 +439,7 @@ export default function DealerRotation() {
         setToast({ type: 'error', text: msg });
         return;
       }
+      if (action === 'push_string') finishFloorOperation(venueId, 'push');
       setPushTarget(null);
       setAssignTarget(null);
       await fetchData();
@@ -487,13 +491,20 @@ export default function DealerRotation() {
     const summaryParts = [];
     if (nextIncomingDealer) summaryParts.push(`${nextIncomingDealer.name} Onto T${orderedStringTables[0].table_number}`);
     if (lastStringDealer) summaryParts.push(`${lastStringDealer.name} To Break`);
+    const slots = orderedStringTables.map((table, index) => {
+      const rotation = rotations.find(r => (r.table_id || r.commander_tables?.id) === table.id ||
+        String(r.table_number ?? r.commander_tables?.table_number) === String(table.table_number));
+      if (rotation && index + 1 < orderedStringTables.length) {
+        summaryParts.push(`${getDealerOnTable(table)?.name || 'Dealer'} To T${orderedStringTables[index + 1].table_number}`);
+      }
+      return { table_id: table.id, rotation_id: rotation?.id || null, dealer_id: rotation?.dealer_id || rotation?.commander_dealers?.id || null };
+    });
+    const plan = { table_ids: orderedStringTables.map(t => t.id), slots, incoming_dealer_id: nextIncomingDealer?.id || null };
+    plan.request_id = floorOperationKey(venueId, 'push', plan);
     const summary = summaryParts.length > 0 ? ` (${summaryParts.join(', ')})` : '';
     requestConfirm(
       `Push All ${orderedStringTables.length} Table${orderedStringTables.length > 1 ? 's' : ''} Forward Along The String${summary}?`,
-      () => callAction('push_string', null, null, {
-        table_ids: orderedStringTables.map(t => t.id),
-        incoming_dealer_id: nextIncomingDealer?.id || undefined,
-      }),
+      () => callAction('push_string', null, null, plan),
       { confirmLabel: 'Push String', cancelLabel: 'Cancel', variant: 'info' }
     );
   };
@@ -600,7 +611,7 @@ export default function DealerRotation() {
         <PageBar
           title="Dealer Rotation"
           summary="Manage Live Poker Room Dealer Rotations. Use Push String To Rotate Every Active Dealer Forward One Table, Cycle The Last Dealer To Break, And Bring The Longest-Resting Available Dealer Onto Table 1. Certification Checks Warn Before Assigning An Uncertified Dealer."
-          status={`${dealingDealers.length} Dealing · ${breakDealers.length} Break · ${availableDealers.length} Available${unassignedTables.length > 0 ? ` · ${unassignedTables.length} Open Table${unassignedTables.length > 1 ? 's' : ''}` : ''}`}
+          status={loadError ? 'Rotation Status Unavailable' : `${dealingDealers.length} Dealing · ${breakDealers.length} Break · ${availableDealers.length} Available${unassignedTables.length > 0 ? ` · ${unassignedTables.length} Open Table${unassignedTables.length > 1 ? 's' : ''}` : ''}`}
           className="px-4 py-2 border-b border-[#2A4560]"
         >
           <div className="flex items-center gap-2 ml-auto flex-wrap">
@@ -643,6 +654,7 @@ export default function DealerRotation() {
         ) : (
           <>
             <div style={{ padding: '16px 16px 0 16px' }}>
+              {focusedTable && <p className="text-sm">Table {focusedTable.table_number} · {getDealerOnTable(focusedTable)?.name || "Needs A Dealer"}</p>}
               <PushStringPanel
                 venueId={venueId}
                 requestConfirm={requestConfirm}
@@ -1019,8 +1031,8 @@ export default function DealerRotation() {
                             <button
                               type="button"
                               onClick={() => {
-                                if (unassignedTables.length === 1) {
-                                  assignDealer(d, unassignedTables[0]);
+                                if (focusedTable || unassignedTables.length === 1) {
+                                  assignDealer(d, focusedTable || unassignedTables[0]);
                                 } else {
                                   setAssignTarget(d.id);
                                 }
@@ -1032,7 +1044,7 @@ export default function DealerRotation() {
                                 cursor: 'pointer',
                               }}
                             >
-                              {unassignedTables.length === 1
+                              {focusedTable ? `Assign To T${focusedTable.table_number}` : unassignedTables.length === 1
                                 ? `Assign To T${unassignedTables[0].table_number}`
                                 : 'Assign Table'}
                             </button>

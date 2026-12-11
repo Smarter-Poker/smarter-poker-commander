@@ -51,6 +51,47 @@ const post = (body, headers = {}) => call(request, { method: 'POST', body, heade
 const paired = (over = {}) => ({ 'x-device-credential': signDeviceCredential({ kind: 'tablet', venue_id: 12, table_number: 3, version: 2, ...over }) });
 
 describe('POST /api/services/request from a table tablet', () => {
+  it('replays simultaneous and post-resolution tablet sends to one durable request', async () => {
+    harness.db.uniqueKeys = { commander_service_requests: ['id'] };
+    const headers = { ...paired(), 'x-idempotency-key': 'door-reconnect-a' };
+    const [a, b] = await Promise.all([post(tabletBody(), headers), post(tabletBody(), headers)]);
+    expect([a.statusCode, b.statusCode].sort()).toEqual([200, 201]);
+    expect(a.body.data.request.id).toBe(b.body.data.request.id);
+    rows()[0].status = 'completed';
+    const replay = await post(tabletBody(), headers);
+    expect(replay.body.data.request.status).toBe('completed');
+    expect((await post(tabletBody({ request_type: 'chips' }), headers)).statusCode).toBe(409);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('pairs a device call with a single staff claim, resolution and timeout receipt', async () => {
+    const { default: floorCall } = await import('../../pages/api/floor-call');
+    const { default: floorCalls } = await import('../../pages/api/floor-calls');
+    const second = staffRow('operator-b', 12, 'floor');
+    const firstStaff = staffRow('operator-a', 12, 'floor');
+    harness.db.tables.commander_staff.push(firstStaff, second);
+    harness.db.uniqueKeys = { commander_floor_calls: ['id'] };
+    const headers = { ...paired(), 'x-idempotency-key': 'device-ring' };
+    const ring = () => call(floorCall, { method: 'POST', headers, body: { table_number: 3, venue_id: 12 } });
+    const wrongRoom = await call(floorCall, { method: 'POST', headers, body: { table_number: 3, venue_id: 99 } });
+    expect(wrongRoom.statusCode).toBe(403);
+    const [first, retry] = await Promise.all([ring(), ring()]);
+    expect(first.statusCode).toBe(200);
+    expect(retry.body.data.id).toBe(first.body.data.id);
+    const id = first.body.data.id;
+    const change = async (staff, status) => call(floorCalls, { method: 'PUT', headers: await staffHeader(staff), body: { id, status } });
+    expect((await change(DEALER, 'acknowledged')).statusCode).toBe(403);
+    const operators = [firstStaff, second];
+    const claimed = await Promise.all(operators.map(staff => change(staff, 'acknowledged')));
+    expect(claimed.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    const winner = operators[claimed.findIndex(r => r.statusCode === 200)];
+    expect((await change(winner, 'en_route')).statusCode).toBe(200);
+    expect((await change(winner, 'resolved')).statusCode).toBe(200);
+    expect((await ring()).body.data).toMatchObject({ id, status: 'resolved' });
+    expect(harness.db.tables.commander_floor_calls).toHaveLength(1);
+    expect(harness.db.tables.commander_floor_calls[0]).toMatchObject({ status: 'resolved', responded_by: winner.id });
+  });
+
   it('restricted: a forged device credential is refused, not treated as an unpaired tablet', async () => {
     const res = await post(tabletBody(), { 'x-device-credential': 'eyJ2IjoxfQ.not-a-signature' });
     expect(res.statusCode).toBe(401);

@@ -1,3 +1,5 @@
+import { deliverClaimedSeatCall } from '../waitlist/[id]/call';
+import { createHash, randomUUID } from 'node:crypto';
 /**
  * Interest List -> One-Tap Launch Table & Bulk-Notify API
  * POST /api/commander/games/launch-interest
@@ -18,8 +20,6 @@ import {
   createServerTimer,
   validateRequestBody,
   extractIdempotencyKey,
-  lookupIdempotentResponse,
-  storeIdempotentResponse,
 } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -74,16 +74,6 @@ export default async function handler(req, res) {
     }
 
     const idempotencyKey = extractIdempotencyKey(req);
-    const idempScope = `launch_interest:${venueId}`;
-    if (idempotencyKey) {
-      const cached = lookupIdempotentResponse(idempScope, idempotencyKey);
-      if (cached) {
-        res.setHeader('X-Idempotent-Replay', 'true');
-        timer.flush();
-        return res.status(cached.status).json(cached.payload);
-      }
-    }
-
     const parsed = validateRequestBody(req.body || {}, LAUNCH_SCHEMA);
     if (!parsed.ok) {
       timer.flush();
@@ -96,129 +86,49 @@ export default async function handler(req, res) {
     const { table_id, game_type, stakes, max_players, min_buyin, max_buyin } = parsed.value;
     const supabase = getSupabase();
 
-    // Verify table belongs to venue and is available
-    const { data: tableRow, error: tableErr } = await supabase
-      .from('commander_tables')
-      .select('id, venue_id, table_number, status')
-      .eq('id', table_id)
-      .maybeSingle();
-
-    if (tableErr) {
-      timer.flush();
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Failed To Load Target Table' },
-      });
-    }
-    if (!tableRow || Number(tableRow.venue_id) !== venueId) {
-      timer.flush();
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Table Not Found For This Venue' },
-      });
-    }
-    if (tableRow.status === 'in_use') {
-      timer.flush();
-      return res.status(409).json({
-        success: false,
-        error: { code: 'TABLE_BUSY', message: `Table ${tableRow.table_number} Already Has A Running Game` },
-      });
-    }
-
-    const nowIso = new Date().toISOString();
-    const { data: createdGame, error: gameErr } = await supabase
-      .from('commander_games')
-      .insert({
-        venue_id: venueId,
-        table_id: tableRow.id,
-        game_type: game_type.toLowerCase(),
-        stakes,
-        max_players,
-        min_buyin,
-        max_buyin,
-        current_players: 0,
-        status: 'running',
-        started_at: nowIso,
-      })
-      .select('id, venue_id, table_id, game_type, stakes, max_players, status')
-      .maybeSingle();
-
-    if (gameErr || !createdGame) {
-      timer.flush();
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Failed To Open New Table Game' },
-      });
-    }
-
-    const { error: tblUpdateErr } = await supabase
-      .from('commander_tables')
-      .update({
-        status: 'in_use',
-        game_type: game_type.toLowerCase(),
-        stakes,
-      })
-      .eq('id', tableRow.id)
-      .eq('venue_id', venueId);
-
-    if (tblUpdateErr) {
-      console.error('[launch-interest] table status update failed — rolling back created game', tblUpdateErr.message);
-      const { error: rollbackErr } = await supabase
-        .from('commander_games')
-        .delete()
-        .eq('id', createdGame.id)
-        .eq('venue_id', venueId);
-      if (rollbackErr) {
-        console.error('[launch-interest] rollback delete failed', rollbackErr.message);
+    // Older clients used a prefixed request ID. PostgreSQL owns its durable receipt.
+    const key = idempotencyKey
+      ? createHash('sha256').update(String(idempotencyKey)).digest('hex').slice(0, 32)
+      : randomUUID();
+    const { data: launch, error } = await supabase.rpc('commander_floor_open', {
+      p_venue: venueId, p_key: key, p_game: {
+        launch_interest: true, actor: staff.id, table_id, game_type: game_type.toLowerCase(), stakes, max_players, min_buyin, max_buyin,
+        ...(Array.isArray(req.body.waitlist_ids) ? { waitlist_ids: req.body.waitlist_ids } : {}),
+      },
+    });
+    if (error) {
+      if (/^P04(00|03|04|09)$/.test(error.code)) {
+        timer.flush();
+        return res.status(Number(error.code.slice(2))).json({ success: false, error: { code: error.details || 'LAUNCH_CONFLICT', message: error.message } });
       }
+      throw error;
+    }
+    if (launch.replayed) {
+      res.setHeader('X-Idempotent-Replay', 'true');
       timer.flush();
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Failed To Reserve Table — Game Launch Rolled Back' },
-      });
+      return res.status(200).json({ success: true, data: launch });
     }
-
-    // Promote up to `max_players` waiting interest-list entries to `called`
-    const { data: waitingRows, error: waitErr } = await supabase
-      .from('commander_waitlist')
-      .select('id, player_name, player_phone, call_count')
-      .eq('venue_id', venueId)
-      .ilike('game_type', game_type)
-      .eq('stakes', stakes)
-      .eq('status', 'waiting')
-      .order('created_at', { ascending: true })
-      .limit(max_players);
-
-    const calledPlayers = [];
-    let waitlistWarning = null;
-    if (waitErr) {
-      console.warn('[launch-interest] waitlist lookup warning:', waitErr.message || waitErr);
-      waitlistWarning = 'Table Opened, But Interest List Could Not Be Queried';
-    } else if (Array.isArray(waitingRows) && waitingRows.length > 0) {
-      const ids = waitingRows.map((w) => w.id);
-      const { error: callErr } = await supabase
-        .from('commander_waitlist')
-        .update({
-          status: 'called',
-          last_called_at: nowIso,
-        })
-        .in('id', ids)
-        .eq('venue_id', venueId);
-
-      if (callErr) {
-        console.warn('[launch-interest] waitlist bulk call warning:', callErr.message || callErr);
-        waitlistWarning = 'Table Opened, But Calling Waiting Players Failed';
-      } else {
-        for (const w of waitingRows) {
-          calledPlayers.push({
-            id: w.id,
-            player_name: w.player_name,
-            has_phone: Boolean(w.player_phone),
-          });
-        }
+    const createdGame = launch.game;
+    const calledPlayers = launch.called_players;
+    const tableRow = { table_number: launch.table_number };
+    // The RPC is the sole claimant. Lost replies replay its receipt without sending another notification.
+    const delivery = await Promise.all(calledPlayers.map(async claimed => {
+      try {
+        const { data: row, error } = await supabase.from('commander_waitlist')
+          .select('*, poker_venues(id,name,auto_text_enabled)').eq('venue_id', venueId).eq('id', claimed.id)
+          .eq('status', 'called').eq('last_called_at', claimed.last_called_at).maybeSingle();
+        if (error || !row) return { id: claimed.id, notifications_sent: 0, status: 'unconfirmed' };
+        const result = await deliverClaimedSeatCall({
+          entry: { ...row, status: 'waiting', last_called_at: claimed.previous_called_at, call_count: claimed.call_count - 1 },
+          updatedEntry: row, staff, req, resolvedTableNumber: launch.table_number, now: claimed.last_called_at,
+          nextCallCount: claimed.call_count, id: claimed.id,
+        });
+        return { id: claimed.id, notifications_sent: result.notifications_sent, sms_status: result.call_delivery.sms_status };
+      } catch (err) {
+        console.warn('[launch-interest] seat call delivery could not be confirmed', err?.message);
+        return { id: claimed.id, notifications_sent: 0, status: 'unconfirmed' };
       }
-    }
-
+    }));
     try {
       await logAction(
         { action: 'interest_list_table_launched', category: 'game' },
@@ -260,14 +170,11 @@ export default async function handler(req, res) {
         table_number: tableRow.table_number,
         called_count: calledPlayers.length,
         called_players: calledPlayers,
+        players_notified: delivery.filter(item => item.notifications_sent > 0).length,
+        delivery,
         social_post: socialPublish,
-        ...(waitlistWarning ? { waitlist_warning: waitlistWarning } : {}),
       },
     };
-    if (idempotencyKey) {
-      storeIdempotentResponse(idempScope, idempotencyKey, 200, payload);
-    }
-
     timer.flush();
     return res.status(200).json(payload);
   } catch (err) {

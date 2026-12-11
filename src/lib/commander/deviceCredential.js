@@ -12,7 +12,7 @@
  * A device credential is the tablet's own proof that a staff member of the
  * room paired it:
  *
- *   payload = { v, k: kind, vn: venue_id, t: table_number|null, r: version, i: issued_at }
+ *   payload = { v, k: kind, vn: venue_id, t: table_number|null, r: version, i: issued_at, d?: tablet_pairing_id }
  *   token   = base64url(JSON(payload)) + "." + base64url(HMAC-SHA256(key, payload part))
  *
  *   - minted only by POST /api/dealer/device-token, which requires a verified
@@ -74,6 +74,7 @@ export function signDeviceCredential({ kind, venue_id, table_number = null, vers
     t: kind === 'tablet' ? table : null,
     r: Number.isInteger(Number(version)) ? Number(version) : 0,
     i: Number(issued_at),
+    ...(kind === 'tablet' ? { d: crypto.randomBytes(8).toString('hex') } : {}),
   };
   const payloadPart = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   return `${payloadPart}.${sign(payloadPart)}`;
@@ -126,6 +127,8 @@ export function parseDeviceCredential(token, now = Date.now()) {
       table_number: table,
       version: payload.r,
       issued_at: payload.i,
+      // Older signed credentials acquire the same display identity on every poll.
+      pairing_id: payload.d || crypto.createHash('sha256').update(token).digest('hex').slice(0, 16),
       expires_at: payload.i + DEVICE_CREDENTIAL_TTL_MS,
     },
   };

@@ -1,3 +1,4 @@
+import { floorTransaction } from '../../../src/lib/commander/floorOperationServer';
 /**
  * Dealer Push String API
  * GET  /api/commander/dealers/push-string - Load active table push-string state, on-deck & on-break dealers
@@ -261,236 +262,27 @@ async function handlePost(req, res, staff) {
   // A dealer tablet pushes one dealer through /dealers/rotations, unchanged.
   if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Advancing The Dealer String')) return;
 
-  const pushIntervalMinutes = clampPushInterval(push_interval_minutes);
+  return await advanceDealerString(req, res, venueId, staff);
+}
 
-  try {
-    const sb = getSupabase();
-    const { tables, activeRots, dealers, dealerById, lastEndedByDealer } = await loadVenueStringContext(venueId);
-
-    if (tables.length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'NO_ACTIVE_TABLES', message: 'No Active Tables Found In Rotation String' },
-      });
-    }
-
-    const dealingAnywhereIds = new Set(activeRots.map((r) => String(r.dealer_id)));
-
-    const currentDealersInString = tables.map((tbl) => {
-      const rot = findRotationForTable(activeRots, tbl);
-      if (!rot) return null;
-      return dealerById.get(String(rot.dealer_id)) || {
-        id: rot.dealer_id,
-        name: rot.dealer_name || 'Dealer',
-      };
+export async function advanceDealerString(req, res, venueId, staff) {
+  const { slots, table_ids, request_id, incoming_dealer_id } = req.body || {};
+  let plan;
+  if (Array.isArray(slots)) {
+    plan = { slots, incoming_id: incoming_dealer_id || null, all_tables: !table_ids };
+  } else {
+    // Older tablets do not send the preview. Validate their current positions in the same transaction.
+    const { tables, activeRots, dealers, lastEndedByDealer } = await loadVenueStringContext(venueId);
+    const ordered = table_ids ? table_ids.map(id => tables.find(t => t.id === id)) : tables;
+    if (ordered.some(t => !t)) return res.status(409).json({ success: false, error: { message: 'The Rotation Tables Changed.' } });
+    const slotsNow = ordered.map(t => {
+      const r = findRotationForTable(activeRots, t);
+      return { table_id: t.id, rotation_id: r?.id || null, dealer_id: r?.dealer_id || null };
     });
-
-    const lastIdx = tables.length - 1;
-    const dealerToBreak = currentDealersInString[lastIdx] || null;
-
-    const incomingDealer = pickIncomingDealer({
-      dealers,
-      dealingIds: dealingAnywhereIds,
-      goingToBreakId: dealerToBreak?.id || null,
-      lastEnded: lastEndedByDealer,
-    });
-
-    const hasAnyDealerInString = currentDealersInString.some(Boolean);
-    if (!hasAnyDealerInString && !incomingDealer) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'NO_DEALERS', message: 'No Active Or Available Dealers To Advance' },
-      });
-    }
-
-    const nowIso = new Date().toISOString();
-
-    const stringTableIds = tables.map((t) => t.id).filter(Boolean);
-    const stringTableNumbers = tables
-      .map((t) => t.table_number)
-      .filter((n) => n !== null && n !== undefined);
-    const movingDealerIds = [
-      ...currentDealersInString.filter(Boolean).map((d) => d.id),
-      ...(incomingDealer ? [incomingDealer.id] : []),
-    ];
-
-    const stringTableIdSet = new Set(stringTableIds.map(String));
-    const stringTableNumSet = new Set(stringTableNumbers.map(String));
-    const movingDealerIdSet = new Set(movingDealerIds.map(String));
-
-    const affectedRotations = activeRots.filter((r) => (
-      (r.table_id && stringTableIdSet.has(String(r.table_id)))
-      || (r.table_number != null && stringTableNumSet.has(String(r.table_number)))
-      || (r.dealer_id && movingDealerIdSet.has(String(r.dealer_id)))
-    ));
-    const previouslyOpenRotationIds = affectedRotations.map((r) => r.id).filter(Boolean);
-    const displacedDealerIds = Array.from(new Set(
-      affectedRotations.map((r) => r.dealer_id).filter(Boolean)
-    ));
-
-    // Close existing open rotations across string tables & moving dealers
-    if (stringTableIds.length > 0) {
-      const { error: endTableIdErr } = await sb
-        .from('commander_dealer_rotations')
-        .update({ ended_at: nowIso })
-        .eq('venue_id', venueId)
-        .in('table_id', stringTableIds)
-        .is('ended_at', null);
-      if (endTableIdErr) throw endTableIdErr;
-    }
-
-    if (stringTableNumbers.length > 0) {
-      const { error: endTableNumErr } = await sb
-        .from('commander_dealer_rotations')
-        .update({ ended_at: nowIso })
-        .eq('venue_id', venueId)
-        .in('table_number', stringTableNumbers)
-        .is('ended_at', null);
-      if (endTableNumErr) throw endTableNumErr;
-    }
-
-    if (movingDealerIds.length > 0) {
-      const { error: endDealerErr } = await sb
-        .from('commander_dealer_rotations')
-        .update({ ended_at: nowIso })
-        .eq('venue_id', venueId)
-        .in('dealer_id', movingDealerIds)
-        .is('ended_at', null);
-      if (endDealerErr) throw endDealerErr;
-    }
-
-    // Build shifted rotations: incomingDealer -> Table 1 (index 0), T_i -> T_{i+1}
-    const newRows = [];
-    if (incomingDealer) {
-      const firstTbl = tables[0];
-      newRows.push({
-        venue_id: venueId,
-        dealer_id: incomingDealer.id,
-        dealer_name: incomingDealer.name,
-        table_id: firstTbl.id,
-        table_number: firstTbl.table_number,
-        started_at: nowIso,
-      });
-    }
-
-    for (let i = 0; i < lastIdx; i += 1) {
-      const d = currentDealersInString[i];
-      if (!d) continue;
-      const nextTbl = tables[i + 1];
-      newRows.push({
-        venue_id: venueId,
-        dealer_id: d.id,
-        dealer_name: d.name,
-        table_id: nextTbl.id,
-        table_number: nextTbl.table_number,
-        started_at: nowIso,
-      });
-    }
-
-    const dealingIds = newRows.map((r) => r.dealer_id);
-
-    if (newRows.length > 0) {
-      const { error: insertErr } = await sb
-        .from('commander_dealer_rotations')
-        .insert(newRows);
-      if (insertErr) {
-        if (previouslyOpenRotationIds.length > 0) {
-          const { error: rollbackErr } = await sb
-            .from('commander_dealer_rotations')
-            .update({ ended_at: null })
-            .eq('venue_id', venueId)
-            .in('id', previouslyOpenRotationIds);
-          if (rollbackErr) {
-            console.warn('[PushString] Rollback warning:', rollbackErr?.message || rollbackErr);
-          }
-        }
-        throw insertErr;
-      }
-
-      const { error: dealingStatusErr } = await sb
-        .from('commander_dealers')
-        .update({ current_status: 'dealing', break_started_at: null })
-        .eq('venue_id', venueId)
-        .in('id', dealingIds);
-      if (dealingStatusErr) throw dealingStatusErr;
-    }
-
-    if (dealerToBreak) {
-      const { error: breakStatusErr } = await sb
-        .from('commander_dealers')
-        .update({ current_status: 'on_break', break_started_at: nowIso })
-        .eq('venue_id', venueId)
-        .eq('id', dealerToBreak.id);
-      if (breakStatusErr) throw breakStatusErr;
-    }
-
-    const excludeResetIds = new Set([
-      ...dealingIds.map(String),
-      ...(dealerToBreak ? [String(dealerToBreak.id)] : []),
-    ]);
-    const resetAvailableIds = displacedDealerIds.filter((id) => !excludeResetIds.has(String(id)));
-    if (resetAvailableIds.length > 0) {
-      const { error: resetErr } = await sb
-        .from('commander_dealers')
-        .update({ current_status: 'available', break_started_at: null })
-        .eq('venue_id', venueId)
-        .in('id', resetAvailableIds);
-      if (resetErr) throw resetErr;
-    }
-
-    const movedToBreak = dealerToBreak
-      ? { id: dealerToBreak.id, name: dealerToBreak.name }
-      : null;
-    const enteredTable1 = incomingDealer
-      ? { id: incomingDealer.id, name: incomingDealer.name, table_number: tables[0].table_number }
-      : null;
-
-    // Best-effort activity log entry (never blocks successful rotation response)
-    try {
-      const summaryParts = [`${newRows.length} Rotated`];
-      if (enteredTable1) summaryParts.push(`${enteredTable1.name} To Table ${enteredTable1.table_number}`);
-      if (movedToBreak) summaryParts.push(`${movedToBreak.name} To Break`);
-
-      const { error: logErr } = await sb
-        .from('commander_activity_log')
-        .insert({
-          venue_id: venueId,
-          event_type: 'dealer_push_string',
-          message: `Dealer Push String Advanced (${summaryParts.join(', ')})`,
-          detail: `Interval ${pushIntervalMinutes} Min · Tables ${tables.map((t) => `T${t.table_number}`).join(' -> ')}`,
-          actor_id: staff.id || null,
-          actor_name: staff.display_name || null,
-          table_number: tables[0]?.table_number ?? null,
-          metadata: {
-            rotated_count: newRows.length,
-            moved_to_break: movedToBreak,
-            entered_table_1: enteredTable1,
-            push_interval_minutes: pushIntervalMinutes,
-            pushed_at: nowIso,
-          },
-        });
-      if (logErr) {
-        console.warn('[PushString] Activity log insert warning:', logErr?.message || logErr);
-      }
-    } catch (logErr) {
-      console.warn('[PushString] Activity log exception:', logErr?.message || logErr);
-    }
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        rotated_count: newRows.length,
-        moved_to_break: movedToBreak,
-        entered_table_1: enteredTable1,
-        pushed_at: nowIso,
-      },
-    });
-  } catch (err) {
-    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('[PushString POST Error]', err);
-    return res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Failed To Advance Dealer Push String' },
-    });
+    const incoming = pickIncomingDealer({ dealers, dealingIds: new Set(activeRots.map(r => String(r.dealer_id))),
+      goingToBreakId: slotsNow.at(-1)?.dealer_id, lastEnded: lastEndedByDealer });
+    plan = { slots: slotsNow, incoming_id: incoming_dealer_id || incoming?.id || null, all_tables: !table_ids };
   }
+  plan.actor = staff.id || null;
+  return await floorTransaction(res, request_id, p_key => getSupabase().rpc('commander_floor_push', { p_key, p_venue: venueId, p_plan: plan }), table_ids ? 201 : 200);
 }
