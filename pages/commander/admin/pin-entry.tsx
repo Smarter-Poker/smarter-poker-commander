@@ -148,7 +148,10 @@ export default function PinEntry() {
         noindex={true}
       />
 
-      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] flex items-center justify-center p-4 font-['Inter']">
+      {/* data-admin-pin-gate is how the signed-in census recognises this screen. Other
+          pages (Settings carries a kiosk exit PIN field) also have a heading and a
+          password box, so the census must not guess from page shape. */}
+      <main data-admin-pin-gate className="min-h-screen bg-[#040D18] text-[#F2F7FF] flex items-center justify-center p-4 font-['Inter']">
         <div className="w-full max-w-md cmd-panel p-6 sm:p-8 border border-[#445E77] rounded-2xl shadow-2xl">
           <div className="flex flex-col items-center text-center mb-6">
             <div className="w-14 h-14 rounded-2xl bg-[#0C55C0]/15 border border-[#1981EC]/40 flex items-center justify-center mb-3">
