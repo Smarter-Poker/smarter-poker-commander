@@ -144,3 +144,5 @@ Runbook: `docs/runbooks/login-bridge.md`.
 
 One step at a time; verify on real hardware; no emoji in source; horses are
 players; never auto-switch tables; write it down in your own changelog file.
+
+The visual standard for staff surfaces (Members reference, one-bezel masthead, raised edge plus cast shadow, files, checks, delivery) is `docs/design/COMMANDER-SATIN-STANDARD.md`.

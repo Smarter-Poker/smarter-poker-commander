@@ -901,7 +901,7 @@ export default function TDControlCenter() {
         {/* ===== TOURNAMENT HEADER ===== */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5" data-page-bar="">
           <div className="flex items-start justify-between gap-2">
-            <h1 className="sr-only">{tournament.name}</h1>
+            <h2 className="sr-only">{tournament.name}</h2>
             <div className="flex-1 min-w-0" role="status">
               <p className="text-sm font-semibold text-white truncate" aria-hidden="true">{tournament.name}</p>
               <div className="flex items-center flex-wrap gap-2 mt-1">
