@@ -7,7 +7,7 @@
  * top-level SHA-256 checksum.
  *
  * 2026-12-11: the audit rows carry the venue's hash chain from the moment
- * they are written (migration 20261211210000_commander_audit_hash_chain).
+ * they are written (migration 20261211203040_commander_audit_hash_chain).
  * The pack exports each row's stored chain_seq / prev_hash / entry_hash and
  * reports the database's own walk of the venue's whole chain
  * (commander_verify_audit_chain), naming the first link that does not hold.

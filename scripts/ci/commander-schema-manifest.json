@@ -2510,11 +2510,11 @@
     },
     "commander_purge_expired_exports": {
       "params": [],
-      "sourceMigration": "20261211211000_commander_purge_expired_exports.sql"
+      "sourceMigration": "20261211203049_commander_purge_expired_exports.sql"
     },
     "commander_verify_audit_chain": {
       "params": ["p_venue_id"],
-      "sourceMigration": "20261211210000_commander_audit_hash_chain.sql"
+      "sourceMigration": "20261211203040_commander_audit_hash_chain.sql"
     },
     "commander_end_table_session": {
       "params": [

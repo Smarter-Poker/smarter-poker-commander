@@ -12,8 +12,8 @@ trap 'if test -r "$scratch/db/postmaster.pid"; then "$pg/pg_ctl" -D "$scratch/db
 "$pg/pg_ctl" -D "$scratch/db" -l "$scratch/server.log" -o "-c listen_addresses='' -k '$scratch'" -w start >/dev/null
 psql=("$pg/psql" -XAtq -v ON_ERROR_STOP=1 -U postgres -h "$scratch")
 "${psql[@]}" -c 'create role anon; create role authenticated; create role service_role bypassrls'
-chain='supabase/migrations/20261211210000_commander_audit_hash_chain.sql'
-purge='supabase/migrations/20261211211000_commander_purge_expired_exports.sql'
+chain='supabase/migrations/20261211203040_commander_audit_hash_chain.sql'
+purge='supabase/migrations/20261211203049_commander_purge_expired_exports.sql'
 "${psql[@]}" -f tests/fixtures/audit-chain-schema.sql -f "$chain" -f "$purge"
 for installed in "$chain" "$purge"; do
   predicate=$(sed -n '1s/^-- @live-proof: //p' "$installed")
