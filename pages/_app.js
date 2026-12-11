@@ -37,18 +37,7 @@ const POWER_HOST_EXCLUDED_ROUTES = new Set([
   '/commander/choose-club',
   '/commander/register',
   '/commander/onboarding',
-  '/commander/kiosk',
-  '/commander/lobby',
-  '/commander/check-in/[code]',
-  '/commander/waitlist/status/[id]',
-  '/commander/dealer/[tableNumber]',
-  '/commander/player/[tableNumber]',
-  '/commander/tablet/[tableNumber]',
   '/commander/admin/pin-entry',
-  '/commander/tournaments/[id]/public',
-  '/commander/tournaments/[id]/clock-display',
-  '/commander/tournaments/[id]/seating-display',
-  '/commander/tournaments/[id]/structure-display',
 ]);
 
 // Live-update relay for every Commander screen that knows its venue, including
@@ -86,7 +75,7 @@ export function shouldMountStaffLanguage(pathname) {
 
 function shouldMountPowerHost(pathname) {
   if (!pathname || !pathname.startsWith('/commander/')) return false;
-  if (pathname.startsWith('/commander/displays/')) return false;
+  if (isPublicScreenRoute(pathname)) return false;
   return !POWER_HOST_EXCLUDED_ROUTES.has(pathname);
 }
 

@@ -111,13 +111,13 @@ async function visit(ctx, route, mode) {
   }
   if (mode === 'empty-array') {
     try {
-      // An owner with no public club page receives a delayed reminder on the
-      // dashboard. It can appear while Playwright is checking the Back button.
+      // The empty-array owner fixture is due a club page reminder. Exercise
+      // its actual dismissal before starting the independent Back check.
       if (route === '/commander/dashboard') {
         const reminder = page.getByRole('dialog', { name: 'Create Your Club Page', exact: true });
-        await page.addLocatorHandler(reminder, async () => {
-          await reminder.getByRole('button', { name: 'Remind Me Later', exact: true }).click();
-        });
+        await reminder.waitFor({ state: 'visible', timeout: 12_000 });
+        await reminder.getByRole('button', { name: 'Remind Me Later', exact: true }).click();
+        await reminder.waitFor({ state: 'hidden' });
       }
       const back = page.getByRole('button', { name: 'Go Back', exact: true }).filter({ visible: true }).first();
       await back.click({ timeout: 5000 });

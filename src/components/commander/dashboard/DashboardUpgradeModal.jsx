@@ -7,15 +7,18 @@
  */
 import { useEffect } from 'react';
 import InlineStyle from '../shared/InlineStyle';
-import { COMMANDER_FREE_TAGLINE } from '../../../lib/commander/tierConfig';
+import {
+  COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE, NAV_ROUTE_FEATURES,
+  displayTierPeriod, displayTierPrice, getMinimumTier, getTierConfig,
+} from '../../../lib/commander/tierConfig';
 
 export default function DashboardUpgradeModal({
-  modalInfo,
+  feature,
   onClose,
   onViewPlans,
 }) {
   useEffect(() => {
-    if (!modalInfo) return undefined;
+    if (!feature) return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape') {
         onClose?.();
@@ -23,11 +26,14 @@ export default function DashboardUpgradeModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [modalInfo, onClose]);
+  }, [feature, onClose]);
 
-  if (!modalInfo) return null;
+  if (!feature) return null;
 
-  const freeTagline = modalInfo.freeTagline || COMMANDER_FREE_TAGLINE;
+  const tier = getMinimumTier(NAV_ROUTE_FEATURES[feature.href]) || 'club';
+  const tierName = getTierConfig(tier)?.name || 'Higher Tier';
+  const price = displayTierPrice(tier);
+  const freeMode = COMMANDER_FREE_MODE || price === 'Free';
 
   return (
     <>
@@ -41,11 +47,11 @@ export default function DashboardUpgradeModal({
         >
           <h2 id="cmd-upgrade-title" className="sd-section-title">Upgrade Required</h2>
           <p className="cmd-upgrade__body">
-            {modalInfo.label} Requires The <strong>{modalInfo.upgradeTierName}</strong> Plan
-            {modalInfo.freeMode ? (
-              <> ({freeTagline})</>
-            ) : modalInfo.priceLabel ? (
-              <> At {modalInfo.priceLabel}{modalInfo.periodLabel}</>
+            {feature.label} Requires The <strong>{tierName}</strong> Plan
+            {freeMode ? (
+              <> ({COMMANDER_FREE_TAGLINE})</>
+            ) : price ? (
+              <> At {price}{displayTierPeriod(tier)}</>
             ) : null}.
           </p>
           <div className="cmd-upgrade__actions">

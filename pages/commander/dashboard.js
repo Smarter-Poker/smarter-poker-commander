@@ -17,16 +17,7 @@ import { ArrowRight, ChevronRight, CircleHelp, Lock, StopCircle, Activity, Award
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { supabase } from '../../src/lib/supabase';
-import {
-  canAccessRoute,
-  getMinimumTier,
-  getTierConfig,
-  NAV_ROUTE_FEATURES,
-  COMMANDER_FREE_MODE,
-  COMMANDER_FREE_TAGLINE,
-  displayTierPrice,
-  displayTierPeriod,
-} from '../../src/lib/commander/tierConfig';
+import { canAccessRoute } from '../../src/lib/commander/tierConfig';
 import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -115,24 +106,6 @@ export function computeHardStopCountdown(hardStopTime, timeZone, nowDate = new D
     time: hardStopTime,
     minutesLeft: diff,
     timeFormatted: formatClock24To12(h, m),
-  };
-}
-
-export function resolveUpgradeInfo(featHref, featLabel) {
-  const baseHref = stripQuery(featHref);
-  const featureKey = NAV_ROUTE_FEATURES[baseHref];
-  const requiredTier = getMinimumTier(featureKey) || 'club';
-  const tierConfig = getTierConfig(requiredTier);
-  const priceLabel = displayTierPrice(requiredTier);
-  const periodLabel = displayTierPeriod(requiredTier);
-  return {
-    label: featLabel,
-    requiredTier,
-    upgradeTierName: tierConfig?.name || 'Higher Tier',
-    freeMode: COMMANDER_FREE_MODE || priceLabel === 'Free',
-    freeTagline: COMMANDER_FREE_TAGLINE,
-    priceLabel,
-    periodLabel,
   };
 }
 
@@ -448,7 +421,7 @@ export default function CommanderDashboard() {
     if (allowed) {
       router.push(feat.href);
     } else {
-      setShowUpgradeModal(resolveUpgradeInfo(feat.href, feat.label));
+      setShowUpgradeModal({ href: baseHref, label: feat.label });
     }
   }, [currentTier, router]);
 
@@ -549,7 +522,7 @@ export default function CommanderDashboard() {
             </div>
           )}
           {selectedCard && !showUpgradeModal && <DashboardToolsDialog card={selectedCard} onClose={closeTools} onSelect={handleFeatureClick} isLocked={featureIsLocked} badges={tileBadges} />}
-          {showUpgradeModal && <DashboardUpgradeModal modalInfo={showUpgradeModal} onClose={() => setShowUpgradeModal(null)} onViewPlans={() => { setShowUpgradeModal(null); router.push('/commander/settings?tab=subscription'); }} />}
+          {showUpgradeModal && <DashboardUpgradeModal feature={showUpgradeModal} onClose={() => setShowUpgradeModal(null)} onViewPlans={() => { setShowUpgradeModal(null); router.push('/commander/settings?tab=subscription'); }} />}
           {showOpenRoomWizard && <OpenRoomWizardModal venueId={staff.venue_id || null} onClose={() => setShowOpenRoomWizard(false)} onOpened={() => fetchHardStop()} />}
         </div>
       </CommanderLayout>
