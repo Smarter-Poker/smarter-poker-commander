@@ -648,7 +648,9 @@ test('keyboard feature search and all five quick actions dispatch their preserve
   await search.fill('Revenue Report');
   await expect(page.getByRole('heading', { name: 'Search Results', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Revenue Report', exact: true }).locator('svg.lucide-dollar-sign')).toHaveCount(1);
+  const revenueArt = page.getByRole('button', { name: 'Revenue Report', exact: true }).locator('img[data-poker-tool-art]');
+  await expect(revenueArt).toHaveAttribute('src', /\/poker-tools\/reports-revenue\.webp$/);
+  await expect.poll(() => revenueArt.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(160);
   await expect(page.locator('[data-room-card]')).toHaveCount(0);
   await expectNavigation(page, '/commander/reports/revenue', () => search.press('Enter'));
   await search.press('Escape');
