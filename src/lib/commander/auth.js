@@ -809,3 +809,153 @@ export async function guardOwnerStaff(req, res) {
 
   return { ...staff, user };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Staff second factor (2026-12-10, security lane W3-B)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Which policy row governs a staff role's money and staff/role actions. The
+ * rows live in public.staff_second_factor_policy (Club Arena migration
+ * 20261211030036); both Commander rows are installed OFF.
+ */
+export const STAFF_SECOND_FACTOR_SCOPES = Object.freeze({
+  owner: 'commander_owner',
+  manager: 'commander_manager',
+  admin: 'commander_manager',
+  // Cage staff (2026-12-11, lane X3): a cashier or dual-rate session moves
+  // money at the cage (buy-ins, cash-outs, markers, fills, chip boxes). Their
+  // row (Club Arena migration 20261211141644) is installed OFF.
+  cashier: 'commander_cashier',
+  dualrate: 'commander_cashier',
+});
+
+/** Every scope a Commander staff session can be governed by. */
+const COMMANDER_POLICY_SCOPES = Object.freeze([...new Set(Object.values(STAFF_SECOND_FACTOR_SCOPES))]);
+
+const POLICY_TTL_MS = 60 * 1000;
+let _policyCache = { at: 0, rows: null };
+
+/** Test seam only. */
+export function _resetStaffSecondFactorPolicyCacheForTests() {
+  _policyCache = { at: 0, rows: null };
+}
+
+function relationMissing(error) {
+  const code = error && (error.code || '');
+  return code === '42P01' || code === 'PGRST205' || /does not exist|could not find the table/i.test(error?.message || '');
+}
+
+async function loadStaffSecondFactorPolicy(db, now) {
+  if (_policyCache.rows && now - _policyCache.at < POLICY_TTL_MS) return _policyCache.rows;
+  const { data, error } = await db
+    .from('staff_second_factor_policy')
+    .select('scope, enforce')
+    .in('scope', COMMANDER_POLICY_SCOPES);
+  let rows;
+  if (error) {
+    // Before the table is installed there is no rule to apply: OFF, as the
+    // installed rows are. Any other failure is "could not tell".
+    if (!relationMissing(error)) throw new Error(error.message || 'policy lookup failed');
+    rows = {};
+  } else {
+    rows = {};
+    for (const r of data || []) rows[r.scope] = r.enforce === true;
+  }
+  _policyCache = { at: now, rows };
+  return rows;
+}
+
+/** The `aal` claim of a JWT whose signature GoTrue has just verified. */
+function bearerAal(token) {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+    return typeof payload?.aal === 'string' ? payload.aal : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Does this staff member's money or staff/role action need a second factor,
+ * and is one present?
+ *
+ *   { ok: true }                                  not required, or proven
+ *   { ok: false, status, code, message, requiresEnrollment? }
+ *
+ * The factor Commander can see is the platform sign-in's own assurance level:
+ * a Supabase session confirmed with an authenticator code carries aal = 'aal2'
+ * in its signed JWT. The staff session itself is never re-signed for this
+ * (law 3.3: it is minted in one place). A PIN-only staff session has no
+ * platform sign-in, so when its role's row is ON it is refused and told to sign
+ * in with its linked account. Fails closed when the policy cannot be read.
+ */
+export async function staffSecondFactorVerdict(req, staff, deps = {}) {
+  const db = deps.db || getAdminClient();
+  const now = deps.now ? deps.now() : Date.now();
+  const scope = STAFF_SECOND_FACTOR_SCOPES[String(staff?.role || '').toLowerCase()];
+  if (!scope) return { ok: true };
+  let rows;
+  try {
+    rows = await (deps.loadPolicy ? deps.loadPolicy() : loadStaffSecondFactorPolicy(db, now));
+  } catch (err) {
+    console.warn('[commander-auth] second-factor policy unreadable - refusing:', err?.message || err);
+    return { ok: false, status: 503, code: 'SECOND_FACTOR_UNAVAILABLE', message: 'Could Not Check The Second Factor - Try Again' };
+  }
+  if (rows[scope] !== true) return { ok: true };
+
+  const expected = staff.linked_user_id || staff.user_id || null;
+  const headerVal = (req?.headers?.authorization || req?.headers?.Authorization || '');
+  const m = typeof headerVal === 'string' ? headerVal.match(/^Bearer\s+(.+)$/i) : null;
+  const token = m ? m[1].trim() : '';
+  if (!expected || !token) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'SECOND_FACTOR_REQUIRED',
+      message: 'Sign In With Your Account And Authenticator Code For This Action',
+      requiresEnrollment: !expected,
+    };
+  }
+  const { data, error } = await db.auth.getUser(token);
+  if (error || !data?.user || String(data.user.id) !== String(expected)) {
+    return { ok: false, status: 401, code: 'AUTH_REQUIRED', message: 'Authentication Required' };
+  }
+  if (bearerAal(token) === 'aal2') return { ok: true };
+  return {
+    ok: false,
+    status: 403,
+    code: 'SECOND_FACTOR_REQUIRED',
+    message: 'Confirm Your Authenticator Code For This Action',
+  };
+}
+
+/** Writes the refusal and returns false, or returns true. */
+export async function guardStaffSecondFactor(req, res, staff, deps) {
+  const verdict = await staffSecondFactorVerdict(req, staff, deps);
+  if (verdict.ok) return true;
+  res.status(verdict.status).json({
+    success: false,
+    error: { code: verdict.code, message: verdict.message },
+    requiresMfa: verdict.status === 403,
+    ...(verdict.requiresEnrollment ? { requiresEnrollment: true } : {}),
+  });
+  return false;
+}
+
+/**
+ * The cage money gate (2026-12-11, lane X3). Buy-ins, cash-outs, voids,
+ * markers, chip fills, player chip boxes, prepaid time and chip pre-orders
+ * call this after the staff session and role checks and before any write.
+ * The rule is the same verdict as staff and role changes: the role's policy
+ * row decides (owner, manager/admin, cashier/dual-rate), every Commander row
+ * is installed OFF, and an unreadable policy refuses (503) rather than lets
+ * money move unchecked once a row may be ON.
+ *
+ * A PIN-terminal session with no linked platform account is refused only when
+ * its role's row is ON (it is then told to sign in with its account), so the
+ * gate changes nothing until the owner turns a row on.
+ */
+export async function guardCageSecondFactor(req, res, staff, deps) {
+  return guardStaffSecondFactor(req, res, staff, deps);
+}

@@ -11,7 +11,7 @@
  * Auth: STAFF (`guardStaff` + venue scoping)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardCageSecondFactor, guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -160,6 +160,9 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // Cage money asks for the second factor when the role's policy row is ON
+    // (all Commander rows installed OFF; 2026-12-11, security lane X3).
+    if (req.method !== 'GET' && !(await guardCageSecondFactor(req, res, staff))) return;
 
     const rawVenueId =
       req.method === 'GET' ? (req.query?.venue_id ?? staff.venue_id) : (req.body?.venue_id ?? staff.venue_id);
