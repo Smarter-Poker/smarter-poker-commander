@@ -103,7 +103,7 @@ test('staff can review handoff and closeout and handle a superseded correction o
   await page.keyboard.press('Enter');
   await expect(page.getByText('Day 2 · Day 1B')).toBeVisible();
   await expect(page.getByRole('button', { name: '1 seat conflict' })).toBeVisible();
-  await expect(page.getByText(/Last confirmed/)).toBeVisible();
+  await expect(page.getByText(/Last Confirmed/)).toBeVisible();
 
   await page.goto(`${endpoint}/reports`);
   await page.getByRole('button', { name: 'Closeout', exact: true }).click();

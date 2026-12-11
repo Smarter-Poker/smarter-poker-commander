@@ -67,7 +67,7 @@ BEGIN
 
   RETURN result;
 END;
-$function$
+$function$;
 
 \ir ../../supabase/migrations/20261211013000_commander_record_clock_correction.sql
 

@@ -332,13 +332,13 @@ export default function TDReports() {
             const payload = await readJson(res);
             if (apiFailed(res, payload)) {
                 setToast({ type: 'error', text: res.status >= 500
-                    ? 'Outcome unavailable. Check the current ticket or seat before trying again.'
+                    ? 'Outcome Unavailable. Check The Current Ticket Or Seat Before Trying Again.'
                     : apiError(res, payload, 'Previous Value') });
             } else {
                 setToast({ type: 'success', text: 'Previous Value Restored' });
             }
         } catch {
-            setToast({ type: 'error', text: 'Outcome unavailable. Check the current ticket or seat before trying again.' });
+            setToast({ type: 'error', text: 'Outcome Unavailable. Check The Current Ticket Or Seat Before Trying Again.' });
         } finally {
             setConfirmRestore(null);
             if (activeReport.current.tournamentId === tournamentId && activeReport.current.tab === 'corrections') {
@@ -831,7 +831,7 @@ td.num, th.num { text-align: right; }
 
                             {tab === 'corrections' && reportData && (
                                 <section aria-label="Recent Tournament Corrections" className="space-y-3">
-                                    {reportData.corrections.length === 0 && <p>No corrections recorded.</p>}
+                                    {reportData.corrections.length === 0 && <p>No Corrections Recorded.</p>}
                                     {reportData.corrections.map(row => (
                                         <article key={row.id} className="space-y-2 rounded-xl border border-[#445E77] p-3">
                                             <header className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -939,7 +939,7 @@ function CloseoutSection({ data }) {
         <section aria-label="Tournament Closeout" className="space-y-4">
             <header>
                 <h2 className="text-lg font-semibold">{data.tournament?.name || 'Tournament Closeout'}</h2>
-                <p className="text-sm text-[#BDD0E2]">Event status {data.tournament?.status || 'unknown'}</p>
+                <p className="text-sm text-[#BDD0E2]">Event Status {data.tournament?.status || 'unknown'}</p>
             </header>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <SummaryCard label="Entries" value={counts.entries ?? 0} />
@@ -958,7 +958,7 @@ function CloseoutSection({ data }) {
                             </li>
                         ))}
                     </ul>
-                ) : <p className="text-sm text-[#BDD0E2]">No discrepancies reported.</p>}
+                ) : <p className="text-sm text-[#BDD0E2]">No Discrepancies Reported.</p>}
             </div>
             <div className="space-y-2">
                 <h3 className="font-semibold">Recorded Standings</h3>
@@ -977,13 +977,13 @@ function CloseoutSection({ data }) {
                                         <td className="p-2">{entry.finish_position ? ordinal(entry.finish_position) : 'Unrecorded'}</td>
                                         <td className="p-2 break-words">{entry.player_name}</td>
                                         <td className="p-2">{formatMoney(entry.payout_amount)}</td>
-                                        <td className="p-2">{entry.payout_amount > 0 ? (entry.paid ? 'Recorded' : 'Pending') : 'None due'}</td>
+                                        <td className="p-2">{entry.payout_amount > 0 ? (entry.paid ? 'Recorded' : 'Pending') : 'None Due'}</td>
                                     </tr>
                                 ))}
                             </tbody>
                         </table>
                     </div>
-                ) : <p className="text-sm text-[#BDD0E2]">No finishes or payouts recorded.</p>}
+                ) : <p className="text-sm text-[#BDD0E2]">No Finishes Or Payouts Recorded.</p>}
             </div>
         </section>
     );

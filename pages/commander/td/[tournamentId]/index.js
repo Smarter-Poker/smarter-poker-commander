@@ -982,20 +982,20 @@ export default function TDControlCenter() {
             <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
               <div><dt className="text-[#BDD0E2]">Event</dt><dd className="break-words">{tournament.name}</dd></div>
               <div><dt className="text-[#BDD0E2]">Day And Flight</dt><dd>Day {tournament.current_day || 1}{tournament.flight_label ? ` · ${tournament.flight_label}` : ''}</dd></div>
-              <div><dt className="text-[#BDD0E2]">Level</dt><dd>{clock?.clock_state?.status === 'not_started' ? 'Awaiting start' : (currentBlindRow?.is_break || alerts.on_break ? 'Break' : `Level ${displayLevel}`)}</dd></div>
-              <div><dt className="text-[#BDD0E2]">Registration</dt><dd>{stats.late_reg_open ? `Open · ${stats.levels_until_late_reg_closes ?? 0} levels remaining` : ['registration', 'registering'].includes(tournament.status) ? 'Open' : 'Closed'}</dd></div>
+              <div><dt className="text-[#BDD0E2]">Level</dt><dd>{clock?.clock_state?.status === 'not_started' ? 'Awaiting Start' : (currentBlindRow?.is_break || alerts.on_break ? 'Break' : `Level ${displayLevel}`)}</dd></div>
+              <div><dt className="text-[#BDD0E2]">Registration</dt><dd>{stats.late_reg_open ? `Open · ${stats.levels_until_late_reg_closes ?? 0} Levels Remaining` : ['registration', 'registering'].includes(tournament.status) ? 'Open' : 'Closed'}</dd></div>
             </dl>
             <div>
               <p className="text-sm font-semibold">Floor Issues</p>
               <ul className="mt-1 space-y-1 text-sm text-[#BDD0E2]">
-                {alerts.seat_conflicts.length > 0 && <li><button className="min-h-11 underline" onClick={() => navigateTo('tables')}>{alerts.seat_conflicts.length} seat {alerts.seat_conflicts.length === 1 ? 'conflict' : 'conflicts'}</button></li>}
-                {alerts.imbalanced && <li>Tables are imbalanced</li>}
-                {stats.players_alternate > 0 && <li>{stats.players_alternate} waiting in alternates</li>}
-                {h4hActive && !h4hAllComplete && <li>Hand-for-hand is waiting for {Math.max(0, h4hTotalTables - h4hCompletedCount)} tables</li>}
-                {!alerts.seat_conflicts.length && !alerts.imbalanced && !stats.players_alternate && (!h4hActive || h4hAllComplete) && <li>No active floor alerts</li>}
+                {alerts.seat_conflicts.length > 0 && <li><button className="min-h-11 underline" onClick={() => navigateTo('tables')}>{alerts.seat_conflicts.length} Seat {alerts.seat_conflicts.length === 1 ? 'conflict' : 'conflicts'}</button></li>}
+                {alerts.imbalanced && <li>Tables Are Imbalanced</li>}
+                {stats.players_alternate > 0 && <li>{stats.players_alternate} Waiting In Alternates</li>}
+                {h4hActive && !h4hAllComplete && <li>Hand-For-Hand Is Waiting For {Math.max(0, h4hTotalTables - h4hCompletedCount)} Tables</li>}
+                {!alerts.seat_conflicts.length && !alerts.imbalanced && !stats.players_alternate && (!h4hActive || h4hAllComplete) && <li>No Active Floor Alerts</li>}
               </ul>
             </div>
-            {floorConfirmedAt && <p className="text-xs text-[#BDD0E2]">Last confirmed <time dateTime={new Date(floorConfirmedAt).toISOString()}>{new Date(floorConfirmedAt).toLocaleTimeString()}</time></p>}
+            {floorConfirmedAt && <p className="text-xs text-[#BDD0E2]">Last Confirmed <time dateTime={new Date(floorConfirmedAt).toISOString()}>{new Date(floorConfirmedAt).toLocaleTimeString()}</time></p>}
           </div>
         </details>
 
