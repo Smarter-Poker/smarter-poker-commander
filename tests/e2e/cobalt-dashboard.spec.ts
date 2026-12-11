@@ -1726,6 +1726,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
       { ...session, id: 101, status: 'active' }, { ...session, id: 102, status: 'completed', amount_paid: 12 },
     ] } }));
     await page.goto('/commander/time-billing');
+    const stop = page.getByRole('button', { name: 'Stop', exact: true });
+    await expect(stop).toHaveCSS('background-image', /satin-weave.*linear-gradient/);
+    await expect(stop).not.toHaveCSS('box-shadow', 'none');
     await page.getByRole('button', { name: /^(Collect Payment|Pay)$/ }).first().click();
     await expect(page.getByRole('dialog', { name: 'Record Payment' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('staged-payment.png') });
@@ -1767,6 +1770,15 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await relief.click();
     const confirm = page.getByRole('alertdialog', { name: 'The Clock Is On Break' });
     await expect(confirm).toBeVisible();
+    const push = confirm.getByRole('button', { name: 'Push Anyway' });
+    const wait = confirm.getByRole('button', { name: 'Wait' });
+    for (const action of [push, wait]) {
+      await expect(action).toHaveCSS('background-image', /linear-gradient/);
+      await expect(action).not.toHaveCSS('box-shadow', 'none');
+    }
+    expect(await push.evaluate(button => getComputedStyle(button).backgroundImage)).not.toBe(
+      await wait.evaluate(button => getComputedStyle(button).backgroundImage)
+    );
     await page.screenshot({ path: info.outputPath('staged-dealer-confirmation.png') });
     await confirm.getByRole('button', { name: 'Wait' }).click();
     await expect(confirm).toBeHidden();

@@ -17,6 +17,24 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  .cmd-sd .cmd-device-key {
+    background: var(--sd-control);
+    border: 1px solid #546e85;
+    box-shadow: var(--sd-key-depth);
+    color: #f2f7ff;
+  }
+  .cmd-sd .cmd-device-key:is([data-tone="primary"], [aria-pressed="true"]) {
+    background: var(--sd-cobalt);
+    border-color: #6aa9ee;
+  }
+  .cmd-sd .cmd-device-key[data-tone="danger"] {
+    background: var(--sd-grain), linear-gradient(175deg, #b47a82, #743746 8%, #542330 32%, #321520 75%, #52232f);
+    border-color: #a26370;
+    color: #fff4f5;
+  }
+  .cmd-sd .cmd-device-key:enabled:active {
+    transform: translateY(1px);
+  }
   .cmd-sd .cmd-device-close {
     min-width: 44px;
     min-height: 44px;
@@ -28,7 +46,7 @@
   }
 }
 @media (forced-colors: active) {
-  .cmd-sd :is(.cmd-device-sheet, .cmd-device-band, .cmd-device-close) {
+  .cmd-sd :is(.cmd-device-sheet, .cmd-device-band, .cmd-device-close, .cmd-device-key, .cmd-device-key[data-tone], .cmd-device-key[aria-pressed]) {
     background-image: none;
     box-shadow: none;
   }

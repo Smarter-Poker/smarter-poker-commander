@@ -1459,7 +1459,7 @@ export default function DealerTablet() {
                     type="button"
                     disabled={pickupCallSeat === seatNum}
                     onClick={() => callFloorToPickUp(seatNum, info)}
-                    className="px-3 py-1.5 rounded-lg bg-[#EF4444] text-white text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-50"
+                    data-tone="danger" className="cmd-device-key px-3 py-1.5 rounded-lg text-white text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-50"
                   >
                     {pickupCallSeat === seatNum ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bell className="w-3.5 h-3.5" />}
                     Call Floor To Pick Up
@@ -1812,7 +1812,7 @@ export default function DealerTablet() {
                         )}
                         <button onClick={(e) => { e.stopPropagation(); bustOutPlayer(player); }}
                           disabled={isBusting}
-                          className="px-3 py-1.5 rounded-lg bg-[#EF4444] text-white text-xs font-bold active:bg-[#DC2626] disabled:opacity-50 flex items-center gap-1">
+                          data-tone="danger" className="cmd-device-key px-3 py-1.5 rounded-lg text-white text-xs font-bold disabled:opacity-50 flex items-center gap-1">
                           {isBusting ? <Loader2 className="w-3 h-3 animate-spin" /> : <UserX className="w-3 h-3" />}
                           BUST
                         </button>
@@ -1906,12 +1906,12 @@ export default function DealerTablet() {
               } catch (err) { console.warn('Hand count error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Count. Please Try Again.' }); }
             }} className="py-4 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"><Hash className="w-5 h-5" /> Hand +1</button>
             <button onClick={requestFloor} disabled={floorRequested}
-              className={`py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${floorRequested ? 'bg-[#22D3EE] text-[#040D18] animate-pulse' : 'bg-[#EF4444] text-white active:bg-[#DC2626]'}`}>
+              data-tone={floorRequested ? 'primary' : 'danger'} className={`cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${floorRequested ? 'animate-pulse' : ''}`}>
               <Bell className="w-5 h-5" /> {floorRequested ? 'Called' : 'Floor!'}
             </button>
             <button onClick={() => breakTimer ? handleDealerRotationAction('return') : handleDealerRotationAction('break')}
               disabled={quickCallBusy !== ''}
-              className={`py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${breakTimer ? 'bg-[#22D3EE] text-[#040D18]' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'} disabled:opacity-50`}>
+              data-tone={breakTimer ? 'primary' : undefined} className="cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50">
               <Coffee className="w-5 h-5" /> {breakTimer ? 'End Break' : 'Break'}
             </button>
           </div>
@@ -1939,7 +1939,7 @@ export default function DealerTablet() {
           {/* Cash game: Remove All when players exist */}
           {seatedPlayers.length > 0 && !tournamentMode && table?.mode === 'cash' && (
             <button onClick={() => setConfirmRemoveAll(true)}
-              className="w-full py-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#EF4444] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#EF4444]/20">
+              data-tone="danger" className="cmd-device-key w-full py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-2">
               <UserX className="w-4 h-4" /> Remove All Players
             </button>
           )}
@@ -2003,7 +2003,7 @@ export default function DealerTablet() {
                 <button onClick={() => setConfirmRemoveAll(false)}
                   className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold active:bg-[#1B3753]">Cancel</button>
                 <button onClick={removeAllPlayers} disabled={removingAll}
-                  className="flex-1 py-3 rounded-xl bg-[#EF4444] text-white font-semibold active:bg-[#DC2626] disabled:opacity-50 flex items-center justify-center gap-2">
+                  data-tone="danger" className="cmd-device-key flex-1 py-3 rounded-xl text-white font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
                   {removingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserX className="w-4 h-4" />}
                   {removingAll ? 'Removing...' : 'Remove All'}
                 </button>
@@ -2163,12 +2163,12 @@ export default function DealerTablet() {
                 <div className="grid grid-cols-2 gap-2">
                   {isPaused ? (
                     <button onClick={() => handleCashSessionAction(addTimePlayer, 'resume')} disabled={busy}
-                      className="py-3 rounded-xl bg-[#5AA9FF]/20 border border-[#5AA9FF]/50 text-[#5AA9FF] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
+                      className="cmd-device-key py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
                       <Play className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Back In Play' : 'Resume Timer'}
                     </button>
                   ) : (
                     <button onClick={() => handleCashSessionAction(addTimePlayer, 'pause')} disabled={busy}
-                      className="py-3 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
+                      className="cmd-device-key py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
                       <Pause className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Pause (Away)' : 'Pause Timer'}
                     </button>
                   )}
@@ -2216,11 +2216,8 @@ export default function DealerTablet() {
                             key={preset.kind}
                             type="button"
                             onClick={() => startSeatTimer(addTimePlayer.seat_number, preset, addTimePlayer.player_name)}
-                            className={`py-2.5 px-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 ${
-                              modalTimer?.kind === preset.kind
-                                ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                                : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
-                            }`}
+                            aria-pressed={modalTimer?.kind === preset.kind}
+                            className="cmd-device-key py-2.5 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1"
                           >
                             <Timer className="w-3.5 h-3.5 shrink-0" />
                             <span>{preset.label}</span>
@@ -2233,7 +2230,7 @@ export default function DealerTablet() {
                             <button
                               type="button"
                               onClick={() => callFloorToPickUp(addTimePlayer.seat_number, modalTimer)}
-                              className="flex-1 py-2.5 rounded-xl bg-[#EF4444] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                              data-tone="danger" className="cmd-device-key flex-1 py-2.5 rounded-xl text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
                             >
                               <Bell className="w-4 h-4" /> Call Floor To Pick Up
                             </button>
@@ -2271,7 +2268,7 @@ export default function DealerTablet() {
                 )}
 
                 <button onClick={() => removePlayer(addTimePlayer.session_id)} disabled={busy}
-                  className="w-full py-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-sm font-semibold active:bg-[#EF4444]/25 disabled:opacity-50 flex items-center justify-center gap-2">
+                  data-tone="danger" className="cmd-device-key w-full py-3 rounded-xl text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
                   {removingPlayer ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserX className="w-4 h-4" />} Remove Player
                 </button>
               </div>
@@ -2381,13 +2378,13 @@ export default function DealerTablet() {
                     {tdBusy === 'rebuy' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Coins className="w-5 h-5" />} Rebuy
                   </button>
                   <button onClick={() => addonPlayer(p)} disabled={busy}
-                    className="py-4 rounded-xl bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-base font-semibold flex items-center justify-center gap-2 active:bg-[#5AA9FF]/25 disabled:opacity-50">
+                    className="cmd-device-key py-4 rounded-xl text-base font-semibold flex items-center justify-center gap-2 active:bg-[#5AA9FF]/25 disabled:opacity-50">
                     {tdBusy === 'addon' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />} Add-On
                   </button>
                 </div>
 
                 <button onClick={() => { setMovePlayerFor(p); setTournamentActionPlayer(null); }} disabled={busy}
-                  className="w-full py-4 rounded-xl bg-[#22D3EE] text-white text-lg font-semibold flex items-center justify-center gap-3 active:bg-[#0EA5C6] disabled:opacity-50">
+                  data-tone="primary" className="cmd-device-key w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 disabled:opacity-50">
                   <ArrowRightLeft className="w-6 h-6" /> Move Player
                 </button>
 
@@ -2396,7 +2393,7 @@ export default function DealerTablet() {
                     bustOutPlayer(p);
                     setTournamentActionPlayer(null);
                   }} disabled={busy}
-                    className="w-full py-4 rounded-xl bg-[#EF4444] text-white text-lg font-semibold flex items-center justify-center gap-3 active:bg-[#DC2626] disabled:opacity-50">
+                    data-tone="danger" className="cmd-device-key w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 disabled:opacity-50">
                     <UserX className="w-6 h-6" /> Bust Out
                   </button>
                 )}
@@ -2563,7 +2560,7 @@ export default function DealerTablet() {
                 <button onClick={() => setRestoreConfirm(null)}
                   className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold active:bg-[#1B3753]">Cancel</button>
                 <button onClick={() => restoreEntry(restoreConfirm.entry_id, restoreConfirm.player_name, true)} disabled={tdBusy !== ''}
-                  className="flex-1 py-3 rounded-xl bg-[#EF4444] text-white font-semibold active:bg-[#DC2626] disabled:opacity-50 flex items-center justify-center gap-2">
+                  data-tone="danger" className="cmd-device-key flex-1 py-3 rounded-xl text-white font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
                   {tdBusy === 'restore' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Undo Anyway
                 </button>
               </div>

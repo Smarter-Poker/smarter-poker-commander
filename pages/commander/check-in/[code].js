@@ -387,7 +387,7 @@ export default function PlayerCheckIn() {
 
         {/* Active Session / Live Countdown */}
         {activeSession && (
-          <div className="rounded-2xl p-5 mb-3 border text-center"
+          <div className="cmd-device-sheet rounded-2xl p-5 mb-3 border text-center"
             style={{
               backgroundColor: `${sessionColor}10`,
               borderColor: `${sessionColor}40`

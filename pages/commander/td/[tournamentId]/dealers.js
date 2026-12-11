@@ -427,12 +427,13 @@ export default function TDDealers() {
               <p id="dealer-break-description" className="text-sm text-[#BDD0E2] mb-4">{breakConfirm.message}</p>
               <div className="flex gap-2">
                 <button onClick={() => setBreakConfirm(null)}
-                  className="flex-1 min-h-[44px] rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold">
+                  className="cmd-device-key flex-1 min-h-[44px] rounded-lg text-sm font-semibold">
                   Wait
                 </button>
                 <button
                   onClick={() => push({ ...breakConfirm, force: true })}
-                  className="flex-1 min-h-[44px] rounded-lg bg-[#22D3EE] text-[#040D18] text-sm font-semibold">
+                  data-tone="primary"
+                  className="cmd-device-key flex-1 min-h-[44px] rounded-lg text-sm font-semibold">
                   Push Anyway
                 </button>
               </div>
