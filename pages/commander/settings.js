@@ -1662,6 +1662,13 @@ export default function CommanderSettingsPage() {
                     disabled={controlsDisabled || saving || toggleSaving}
                   />
                 ))}
+                <SettingToggle
+                  label="Urgent Call Phone Alerts"
+                  description="Push An Unclaimed Urgent Floor Call To On-Shift Floor Staff After 1 Minute And To Managers After 3"
+                  enabled={settings.urgent_call_phone_alerts !== false}
+                  onChange={() => handleToggle('urgent_call_phone_alerts')}
+                  disabled={controlsDisabled || saving || toggleSaving}
+                />
               </div>
             </section>
 </div>

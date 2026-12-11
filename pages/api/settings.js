@@ -116,9 +116,11 @@ const EXTENDED_CONFIG_KEYS = [
   'floor_alert_push_due',
   'floor_alert_tablets',
   'floor_alert_clocks',
+  // Urgent floor call phone alerts (src/lib/commander/floorCallAlerts.js); ON unless saved off.
+  'urgent_call_phone_alerts',
 ];
 
-const FLOOR_ALERT_KEYS = new Set(['floor_alert_push_due', 'floor_alert_tablets', 'floor_alert_clocks']);
+const FLOOR_ALERT_KEYS = new Set(['floor_alert_push_due', 'floor_alert_tablets', 'floor_alert_clocks', 'urgent_call_phone_alerts']);
 
 function isTwilioConfigured() {
   return Boolean(
@@ -302,6 +304,7 @@ function hydrateExtendedSettings(row) {
     floor_alert_push_due: ext.floor_alert_push_due !== false,
     floor_alert_tablets: ext.floor_alert_tablets !== false,
     floor_alert_clocks: ext.floor_alert_clocks !== false,
+    urgent_call_phone_alerts: ext.urgent_call_phone_alerts !== false,
     owner_report_emails: Array.isArray(ext.owner_report_emails) ? ext.owner_report_emails : [],
     email_configured: emailConfigured(),
     twilio_configured: isTwilioConfigured(),

@@ -3,13 +3,16 @@
  *
  * When one game and stakes has OPEN_TABLE_WAITLIST_MIN or more players
  * waiting, Tables and Open Cash Game suggest "Open Another 1/2 NLH Table:
- * 9 Waiting". The room has no stored setting for this threshold, so the
- * default is 8. (The Demand Advisor panel keeps its own engine default of 7
- * for its Launch New Table card, pinned by its law test.)
+ * 9 Waiting". The threshold is the Demand Advisor's Launch New Table point
+ * (tableDemandEngine DEFAULT_DEMAND_THRESHOLDS.newTableWaitlistMin), so both
+ * screens agree.
  * Table-change requests ([TC:...]) are seated players, not new demand.
  */
+import { DEFAULT_DEMAND_THRESHOLDS } from './tableDemandEngine';
 
-export const OPEN_TABLE_WAITLIST_MIN = 8;
+// One threshold for the whole room: the Demand Advisor's own Launch New Table
+// point, so the banner and the advisor never disagree about when to open a table.
+export const OPEN_TABLE_WAITLIST_MIN = DEFAULT_DEMAND_THRESHOLDS.newTableWaitlistMin;
 
 const ACTIVE_GAME = new Set(['waiting', 'running', 'active']);
 

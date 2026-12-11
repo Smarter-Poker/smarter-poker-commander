@@ -14,6 +14,7 @@ import { floorErrorMessage, FLOOR_ERROR_FALLBACK, FLOOR_ERROR_MESSAGES } from '.
 import { floorTransaction, floorStepKey, isFloorRequestId } from '../../src/lib/commander/floorOperationServer';
 import { planMustMoveChain, diffChainPlans, chainRequestSteps, describeChainStep, nextFeederLine } from '../../src/lib/commander/mustMoveChain';
 import { openTableSuggestions, OPEN_TABLE_WAITLIST_MIN, openTableLabel } from '../../src/lib/commander/waitlistSuggestions';
+import { DEFAULT_DEMAND_THRESHOLDS } from '../../src/lib/commander/tableDemandEngine';
 import { parseChangedTables } from '../../src/lib/commander/floorLabels';
 
 const ROOT = join(__dirname, '..', '..');
@@ -434,12 +435,13 @@ describe('Waitlist-driven suggestions', () => {
   const waiting = (n, game_type, stakes, extra = {}) => Array.from({ length: n }, (_, i) => ({ id: `${stakes}-${i}`, game_type, stakes, status: 'waiting', ...extra }));
 
   it('suggests another table once a game and stakes reaches the room threshold', () => {
-    expect(OPEN_TABLE_WAITLIST_MIN).toBe(8);
-    const waitlist = [...waiting(9, 'nlh', '$1/$2'), ...waiting(7, 'plo', '2/5'),
+    // Same point as the Demand Advisor's Launch New Table card, so the screens agree.
+    expect(OPEN_TABLE_WAITLIST_MIN).toBe(DEFAULT_DEMAND_THRESHOLDS.newTableWaitlistMin);
+    const waitlist = [...waiting(9, 'nlh', '$1/$2'), ...waiting(OPEN_TABLE_WAITLIST_MIN - 1, 'plo', '2/5'),
       ...waiting(3, 'nlh', '1/2', { notes: '[TC:4] Table change' }), ...waiting(2, 'nlh', '1/2', { status: 'called' })];
     const games = [{ game_type: 'NLH', stakes: '1/2', status: 'running' }, { game_type: 'NLH', stakes: '1/2', status: 'closed' }];
     expect(openTableSuggestions({ waitlist, games }).map(s => s.label)).toEqual(['Open Another 1/2 NLH Table: 9 Waiting']);
-    expect(openTableSuggestions({ waitlist, games, threshold: 7 }).map(s => s.label)).toContain('Open A 2/5 PLO Table: 7 Waiting');
+    expect(openTableSuggestions({ waitlist, games, threshold: OPEN_TABLE_WAITLIST_MIN - 1 }).map(s => s.label)).toContain(`Open A 2/5 PLO Table: ${OPEN_TABLE_WAITLIST_MIN - 1} Waiting`);
     expect(openTableLabel({ game_type: 'nlh', stakes: '$1/$3', waiting: 8, running: 0 })).toBe('Open A 1/3 NLH Table: 8 Waiting');
   });
 

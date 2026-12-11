@@ -130,6 +130,7 @@ export function effectiveVenueSettings(row) {
     floor_alert_push_due: tc.floor_alert_push_due !== false,
     floor_alert_tablets: tc.floor_alert_tablets !== false,
     floor_alert_clocks: tc.floor_alert_clocks !== false,
+    urgent_call_phone_alerts: tc.urgent_call_phone_alerts !== false,
   };
 }
 
