@@ -2,6 +2,7 @@
  * Service Request API
  * POST /api/commander/services/request - Submit a service request
  */
+import { tabletRequestId } from '../../../src/lib/commander/tabletRequestId';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { getUser, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -275,10 +276,19 @@ export default async function handler(req, res) {
         ? parseInt(seat_number, 10)
         : null;
 
+      // An interrupted tablet request replays the same key from its offline queue.
+      // The row's primary key is the atomic duplicate guard across server instances.
+      const key = req.headers?.['x-idempotency-key'];
+      const keyedTablet = source === 'table_tablet' && typeof key === 'string' && key.length > 0;
+      if (keyedTablet && key.length > 160) {
+        return res.status(400).json({ success: false, error: { code: 'INVALID_KEY', message: 'Invalid Request Key' } });
+      }
+      const rowId = keyedTablet ? tabletRequestId(key, effectiveVenueId, parsedTableNumber, 'tablet-service') : null;
       // Create the service request
-      const { data: request, error } = await getSupabase()
+      let { data: request, error } = await getSupabase()
         .from('commander_service_requests')
         .insert({
+          ...(rowId ? { id: rowId } : {}),
           player_id: user?.id || null,
           venue_id: effectiveVenueId,
           request_type,
@@ -295,9 +305,22 @@ export default async function handler(req, res) {
         .select()
         .maybeSingle();
 
-      if (error) throw error;
+      let replay = false;
+      if (error?.code === '23505' && rowId) {
+        const existing = await getSupabase().from('commander_service_requests')
+          .select('id,request_type,status,details').eq('venue_id', effectiveVenueId).eq('id', rowId).maybeSingle();
+        if (existing.error || !existing.data) throw existing.error || new Error('Request Readback Failed');
+        if (existing.data.request_type !== request_type || (existing.data.details?.seat_number ?? null) !== (parsedSeatNumber || null)
+            || (existing.data.details?.notes || '') !== (tabletDetails(details).notes || '')) {
+          return res.status(409).json({ success: false, error: { code: 'REQUEST_CHANGED', message: 'Request Key Already Used For Different Details' } });
+        }
+        request = existing.data;
+        error = null;
+        replay = true;
+      }
+      if (error || !request) throw error || new Error('Missing Request Receipt');
 
-      return res.status(201).json({
+      return res.status(replay ? 200 : 201).json({
         success: true,
         data: {
           request: {

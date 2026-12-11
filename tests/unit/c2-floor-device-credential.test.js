@@ -119,7 +119,7 @@ describe('GET /api/dealer/tablet-data', () => {
     expect(JSON.stringify(res.body)).not.toContain('EMP-7781');
     const heartbeat = db.writes('commander_table_displays');
     expect(heartbeat).toHaveLength(1);
-    expect(heartbeat[0].calls[0][1]).toMatchObject({ device_id: `tablet-${ROOM_A}-table-3`, venue_id: String(ROOM_A) });
+    expect(heartbeat[0].calls[0][1]).toMatchObject({ device_id: expect.stringMatching(new RegExp(`^paired-${ROOM_A}-table-3-v\\d+-[a-f0-9]{16}-\\d+$`)), venue_id: String(ROOM_A) });
     // Every room-scoped read used the credential's room.
     expect(filterValue(db.reads('commander_table_sessions')[0].calls, 'eq', 'venue_id')).toBe(String(ROOM_A));
   });
@@ -184,6 +184,7 @@ describe('GET /api/dealer/tablet-data', () => {
     const own = await get(tabletData, { query: { table: '3', venue_id: String(ROOM_A) }, headers: { 'x-staff-session': staffHeader(DEALER_A) } });
     expect(own.statusCode).toBe(200);
     expect(own.body.data.access).toBe('staff');
+    expect(db.writes('commander_table_displays')).toHaveLength(0);
     expect(own.body.data.players[0].member_id).toBe('member-uuid-1');
     expect(own.body.data.players[0]).not.toHaveProperty('member_number');
     const other = await get(tabletData, { query: { table: '3', venue_id: String(ROOM_B) }, headers: { 'x-staff-session': staffHeader(DEALER_A) } });
@@ -196,6 +197,30 @@ describe('GET /api/dealer/tablet-data', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.data.access).toBe('public');
     expect(res.body.data.players[0].player_name).toBe('Jordan L.');
+  });
+});
+
+describe('paired tablet registry', () => {
+  it('separates two devices paired to one table at the same instant and reads current-version heartbeats only', async () => {
+    const { default: displays } = await import('../../pages/api/displays/status');
+    const now = Date.now();
+    const mint = () => dc.signDeviceCredential({ kind: 'tablet', venue_id: ROOM_A, table_number: 3, issued_at: now });
+    const [a, b] = await Promise.all([mint(), mint()].map(token =>
+      get(tabletData, { query: { table: '3' }, headers: { 'x-device-credential': token } })));
+    expect(a.body.data.pairing_label).toMatch(/^[A-F0-9]{8}$/);
+    expect(b.body.data.pairing_label).not.toBe(a.body.data.pairing_label);
+    const rows = db.writes('commander_table_displays').map(w => w.calls.find(c => c[0] === 'upsert')[1]);
+    expect(rows).toHaveLength(2);
+    rows[1].last_heartbeat = new Date(now - 3 * 60_000).toISOString();
+    db.on('commander_table_displays', calls => {
+      expect(filterValue(calls, 'eq', 'venue_id')).toBe(String(ROOM_A));
+      expect(filterValue(calls, 'like', 'device_id')).toBe(`paired-${ROOM_A}-table-%-v0-%`);
+      return { data: rows, error: null };
+    });
+    const status = await get(displays, { query: { venue_id: String(ROOM_A), kind: 'paired_tablets' }, headers: { 'x-staff-session': staffHeader(MANAGER_A) } });
+    expect(status.statusCode).toBe(200);
+    expect(status.body.data.map(d => d.is_online)).toEqual([true, false]);
+    expect(status.body.data.map(d => d.pairing_label)).toEqual([a.body.data.pairing_label, b.body.data.pairing_label]);
   });
 });
 

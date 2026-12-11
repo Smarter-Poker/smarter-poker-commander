@@ -1,3 +1,4 @@
+import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../src/lib/commander/clubConfirmation';
 /**
  * Waitlist Desk View - The Board
@@ -1130,18 +1131,28 @@ export default function WaitlistDesk() {
   const handleMoveMustMove = async (mmGame, targetGame) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (moveLoading || !mmGame || !targetGame) return;
+    const player = mmGame.seats?.[0];
+    const targetSeat = targetGame.open_seats?.[0];
+    if (!player || !targetSeat) {
+      showBanner('none', 'Refresh The Tables And Review The Player And Open Seat.');
+      return;
+    }
+    const intent = { must_move_game_id: mmGame.id, target_game_id: targetGame.id, seat_id: player.id, target_seat_number: targetSeat,
+      expected: { seated_at: player.seated_at || null, player_id: player.player_id || null, player_name: player.player_name || null } };
+    const requestId = floorOperationKey(venueId, 'move', intent);
     setMoveLoading(mmGame.id);
     try {
       const res = await commanderFetch('/api/commander/games/must-move-status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ must_move_game_id: mmGame.id, target_game_id: targetGame.id })
+        body: JSON.stringify({ ...intent, request_id: requestId })
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
         showBanner('none', extractApiError(json, `Move Failed (${res.status})`));
         return;
       }
+      finishFloorOperation(venueId, 'move');
       showBanner('sent', apiData(json)?.message || 'Player Moved');
       await fetchData();
       broadcastChange('games');
