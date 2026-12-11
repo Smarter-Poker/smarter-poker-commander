@@ -907,7 +907,7 @@ export default function MembershipPlansPage() {
               <fieldset disabled={creating} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="mp-field">
-                  <span>Tier Key (VIP, Founders)</span>
+                  <span>Tier Key (Weekend, Founders)</span>
                   <input
                     type="text"
                     required
@@ -921,7 +921,7 @@ export default function MembershipPlansPage() {
                   <input
                     type="text"
                     required
-                    placeholder="VIP Founders Club"
+                    placeholder="Founders Club Access"
                     value={createForm.name}
                     onChange={(e) => setCreateForm((f) => ({ ...f, name: e.target.value }))}
                   />
