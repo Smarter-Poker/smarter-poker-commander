@@ -6,12 +6,12 @@ import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { canAccessRoute } from '../../../lib/commander/tierConfig';
 import { apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { createFloorRefresh } from '../../../lib/commander/floorRefresh';
-import { floorFeeds, readFloorFeed } from '../../../lib/commander/floorAttention';
+import { feedRoutes, floorFeeds, readFloorFeed } from '../../../lib/commander/floorAttention';
 
 export default function FloorAttention({ staff, tier, handoff = false }) {
   const venue = staff?.venue_id;
   const role = staff?.role;
-  const allowed = useMemo(() => floorFeeds.filter(feed => canRoleAccessRoute(role, feed.route) && canAccessRoute(tier, feed.route)), [role, tier]);
+  const allowed = useMemo(() => floorFeeds.filter(feed => feedRoutes(feed).every(route => canRoleAccessRoute(role, route) && canAccessRoute(tier, route))), [role, tier]);
   const enabled = Boolean(venue && role && allowed.length);
   const scope = JSON.stringify([venue, staff?.id, role, tier, handoff]);
   const [result, setResult] = useState(null);

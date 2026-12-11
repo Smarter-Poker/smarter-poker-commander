@@ -33,3 +33,21 @@ describe('dealer push due in Needs Attention and shift handoff', () => {
     expect(labels).toEqual(['Table 4 Needs A Dealer', 'Table 5 Dealer Push Due']);
   });
 });
+
+import { feedRoutes } from '../../src/lib/commander/floorAttention';
+import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
+
+describe('who gets the Table Tablets feed', () => {
+  const tablets = floorFeeds.find(feed => feed.key === 'tablets');
+  const allowed = role => feedRoutes(tablets).every(route => canRoleAccessRoute(role, route));
+
+  it('needs Tables access as well as Table Tablets, so a dealer does not get it', () => {
+    expect(feedRoutes(tablets)).toEqual(['/commander/table-tablets', '/commander/tables']);
+    expect(canRoleAccessRoute('dealer', '/commander/table-tablets')).toBe(true);
+    expect(allowed('dealer')).toBe(false);
+  });
+
+  it('is shown to floor staff, managers and owners', () => {
+    for (const role of ['floor', 'manager', 'owner']) expect(allowed(role)).toBe(true);
+  });
+});

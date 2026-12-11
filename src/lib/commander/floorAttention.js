@@ -13,7 +13,10 @@ export const floorFeeds = [
   { key: 'moves', label: 'Must-Move Transfers', route: '/commander/must-move', endpoint: 'games/must-move-status', field: 'move_alerts' },
   // Reads the same two endpoints the Table Tablets page reads: the paired
   // tablet registry and the table list (for which tables are open).
-  { key: 'tablets', label: 'Table Tablets', route: '/commander/table-tablets', endpoint: 'displays/status', tablesEndpoint: 'tables', field: null },
+  // Tablet health is floor-lead work and needs the table list, so this feed also
+  // requires Tables access. A dealer can open Table Tablets to use a tablet but
+  // does not get this feed (it would only show as Unavailable for them).
+  { key: 'tablets', label: 'Table Tablets', route: '/commander/table-tablets', alsoRequires: ['/commander/tables'], endpoint: 'displays/status', tablesEndpoint: 'tables', field: null },
 ];
 
 const PRIORITY_LABELS = { urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' };
@@ -162,4 +165,9 @@ export async function readFloorFeed(feed, load, venue, handoff, now) {
     }
     return { rows: floorAttentionRows(feed, await load(feed.endpoint, params), handoff, now) };
   } catch { return { unavailable: feed.label }; }
+}
+
+// Routes a staff member needs for a feed: its own page plus any data it reads.
+export function feedRoutes(feed) {
+  return [feed.route, ...(feed.alsoRequires || [])];
 }

@@ -125,6 +125,8 @@ const API_FIXTURES: Record<string, unknown> = {
   '/floor-calls': [],
   '/dealers/push-string': { string_slots: [] },
   '/games/must-move-status': { move_alerts: [] },
+  // Paired tablet registry read by the Table Tablets feed in Needs Attention.
+  '/displays/status': [],
   '/tournaments': { tournaments: [
     { id: 'fixture-event-1', status: 'running' },
     { id: 'fixture-event-2', status: 'running' },
@@ -1466,7 +1468,10 @@ test('table context reaches the assignment, paired tablet and cash preview and e
   callStatus = 'resolved';
   await expect(page.getByRole('button', { name: 'Call Floor', exact: true })).toBeEnabled({ timeout: 20_000 });
   await page.getByRole('button', { name: 'Close Fullscreen' }).click();
-  await page.getByRole('button', { name: 'Tablet Assignment' }).click();
+  // The panel opens by itself for a table link or a tablet that needs attention.
+  const assignPanel = page.getByRole('button', { name: 'Tablet Assignment' });
+  if (await assignPanel.getAttribute('aria-expanded') !== 'true') await assignPanel.click();
+  await expect(assignPanel).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByText(/Paired · Offline · Last Seen/)).toBeVisible();
   await openMap();
   await page.getByRole('button', { name: 'Open Game', exact: true }).click();
