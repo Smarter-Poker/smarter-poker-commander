@@ -31,6 +31,8 @@ beforeEach(() => {
     commander_home_games: [],
   });
   harness.db.users['player-token'] = PLAYER;
+  // 2026-12-10 (W1-E): the durable per-account model cap, under its limit.
+  harness.db.rpcHandlers.check_rate_limit_strict = () => ({ data: true, error: null });
 });
 
 describe('GET /api/home-games/matchmaker', () => {
