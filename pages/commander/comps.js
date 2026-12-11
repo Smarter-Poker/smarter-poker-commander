@@ -2193,7 +2193,7 @@ function StatCard({ label, value, icon: Icon, color }) {
     <div className="cmd-metric-card bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
       <div className="flex items-center justify-center gap-2 mb-1">
         <Icon className="w-4 h-4" style={{ color }} />
-        <span className="text-xs text-[#BDD0E2]">{label}</span>
+        <span className="text-xl text-[#BDD0E2]">{label}</span>
       </div>
       <p className="text-xl font-bold text-white font-mono">{value}</p>
     </div>
