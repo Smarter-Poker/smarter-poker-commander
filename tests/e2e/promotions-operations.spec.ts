@@ -54,7 +54,7 @@ const promotions = [
 
 const drawRecord = {
   version: 1,
-  method: 'Seed Mod Total Tickets: a 32-byte seed from the server\'s cryptographic random generator, read as an unsigned integer, modulo the total ticket count, gives the winning ticket; tickets are laid out by entry key in order.',
+  method: 'Seed Mod Total Tickets: A 32-Byte Seed From The Server\'s Cryptographic Random Generator, Read As An Unsigned Integer, Modulo The Total Ticket Count, Gives The Winning Ticket. Tickets Are Laid Out By Entry Key In Order.',
   seed: 'ab'.repeat(32), total_tickets: 5, winning_ticket: 3, receipt: 'cd'.repeat(32),
   entrants: [
     { key: 'm:1', player_name: 'Ava Stone', tickets: 2, first_ticket: 0, last_ticket: 1 },

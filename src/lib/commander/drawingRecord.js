@@ -15,7 +15,7 @@
 import crypto from 'crypto';
 import { ticketsOf } from './drawing';
 
-export const DRAWING_METHOD = 'Seed Mod Total Tickets: a 32-byte seed from the server\'s cryptographic random generator, read as an unsigned integer, modulo the total ticket count, gives the winning ticket; tickets are laid out by entry key in order.';
+export const DRAWING_METHOD = 'Seed Mod Total Tickets: A 32-Byte Seed From The Server\'s Cryptographic Random Generator, Read As An Unsigned Integer, Modulo The Total Ticket Count, Gives The Winning Ticket. Tickets Are Laid Out By Entry Key In Order.';
 
 /** Entries this many draws back keep their receipt but not the entrant list (settings size). */
 export const FULL_RECORD_DRAWS = 50;

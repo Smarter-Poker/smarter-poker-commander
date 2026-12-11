@@ -233,7 +233,7 @@ describe('drawing dispute record', () => {
   it('keeps each entrant in ticket order with their tickets and ranges', () => {
     expect(record.entrants.map((e) => [e.player_name, e.tickets, e.first_ticket, e.last_ticket])).toEqual([['Ana', 1, 0, 0], ['Bo', 3, 1, 3]]);
     expect(record.total_tickets).toBe(4);
-    expect(record.method).toMatch(/modulo the total ticket count/);
+    expect(record.method).toMatch(/Modulo The Total Ticket Count/);
   });
 
   it('re-derives the same winner and the receipt matches; a changed list does not', () => {
