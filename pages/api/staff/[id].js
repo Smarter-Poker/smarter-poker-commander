@@ -5,7 +5,7 @@
  * Reference: API_REFERENCE.md - Staff Management section
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { verifyManagerSession } from '../../../src/lib/commander/auth';
+import { guardStaffSecondFactor, verifyManagerSession } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -93,6 +93,9 @@ async function handlePatch(req, res, id) {
         error: { code: authResult.error.code, message: authResult.error.message }
       });
     }
+    // Staff and role changes (PIN resets included) ask for the second factor
+    // when the role's policy row says so (2026-12-10, lane W3-B).
+    if (!(await guardStaffSecondFactor(req, res, authResult.staff))) return undefined;
 
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
@@ -276,6 +279,9 @@ async function handleDelete(req, res, id) {
         error: { code: authResult.error.code, message: authResult.error.message }
       });
     }
+    // Staff and role changes (PIN resets included) ask for the second factor
+    // when the role's policy row says so (2026-12-10, lane W3-B).
+    if (!(await guardStaffSecondFactor(req, res, authResult.staff))) return undefined;
 
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
