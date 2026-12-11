@@ -1,0 +1,157 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# FLOOR SANDBOX PROBE - does the real floor workflow still work in production?
+#
+# 2026-12-11. Unit tests and the isolated PostgreSQL proofs guard the source;
+# this guards the RUNNING system: the staff routes, the floor database
+# functions, the screens and the signed staff session, end to end. It signs in
+# with the same PROBE_EMAIL / PROBE_PASSWORD secrets as the login-bridge probe
+# and runs tests/e2e/floor-sandbox.spec.ts against production, but ONLY inside
+# the dedicated sandbox venue named by the repository VARIABLE
+# SANDBOX_VENUE_ID (never a real room): open a cash game on a sandbox table,
+# assign and rotate sandbox dealers, create/claim/resolve a floor call,
+# must-move a sandbox card between two sandbox games, close the games and
+# release the tables, then verify the room is back at its starting state.
+#
+# Safety lives in the spec (src/lib/probe/floorSandboxGuard.mjs): it refuses
+# before any write unless the database says the venue, every table and dealer
+# are flagged sandbox, every member card is a sandbox card and there is no
+# money, chip, time, comp, billing or tournament activity. Teardown restores
+# the baseline even when a step failed. Provisioning is
+# scripts/sandbox/provision-floor-sandbox.sql, run once by the operator.
+#
+# Until SANDBOX_VENUE_ID is set this job skips with a notice. On failure it
+# files ONE self-updating issue labelled floor-sandbox-probe and closes it
+# itself when a later run passes.
+# ─────────────────────────────────────────────────────────────────────────────
+name: Floor Sandbox Probe
+
+on:
+  schedule:
+    - cron: '47 * * * *'   # hourly, off the :07/:37 login probe and the :22 Open Claw run
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  floor:
+    name: Floor workflow works in the production sandbox
+    # Same pin as the login-bridge browser legs (Playwright has no 26.04 builds).
+    runs-on: ubuntu-24.04
+    # One run at a time, never cancelled mid-run: teardown must always finish.
+    concurrency:
+      group: floor-sandbox-probe
+      cancel-in-progress: false
+    timeout-minutes: 50
+    env:
+      SANDBOX_VENUE_ID: ${{ vars.SANDBOX_VENUE_ID }}
+    steps:
+      - name: Is the sandbox configured?
+        id: config
+        run: |
+          if [ -z "$SANDBOX_VENUE_ID" ]; then
+            echo "::notice title=Floor sandbox probe skipped::SANDBOX_VENUE_ID is not set on this repository. Provision the sandbox with scripts/sandbox/provision-floor-sandbox.sql and set the variable to the venue id it prints."
+            echo "### Floor sandbox probe: SKIPPED (SANDBOX_VENUE_ID not set)" >> "$GITHUB_STEP_SUMMARY"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$SANDBOX_VENUE_ID" =~ ^[1-9][0-9]{0,9}$ ]]; then
+            echo "::error title=Floor sandbox probe cannot run::SANDBOX_VENUE_ID must be a venue id (a positive integer)."
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.config.outputs.configured == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.config.outputs.configured == 'true'
+        with:
+          node-version: '20'
+      - name: Install
+        if: steps.config.outputs.configured == 'true'
+        run: npm install --legacy-peer-deps
+      - name: Install Chromium
+        if: steps.config.outputs.configured == 'true'
+        run: npx playwright install --with-deps chromium
+      - name: Playwright - the floor workflow in the production sandbox (signed in)
+        id: floor
+        if: steps.config.outputs.configured == 'true'
+        env:
+          CI: '1'
+          PLAYWRIGHT_BASE_URL: https://commander.smarter.poker
+          PLAYWRIGHT_TEST_EMAIL: ${{ secrets.PROBE_EMAIL }}
+          PLAYWRIGHT_TEST_PASSWORD: ${{ secrets.PROBE_PASSWORD }}
+          PROBE_SECRETS_REQUIRED: ${{ github.repository == 'Smarter-Poker/smarter-poker-commander' }}
+        run: |
+          if [ -z "$PLAYWRIGHT_TEST_EMAIL" ] || [ -z "$PLAYWRIGHT_TEST_PASSWORD" ]; then
+            if [ "$PROBE_SECRETS_REQUIRED" = "true" ]; then
+              echo "::error title=Floor sandbox probe cannot run::PROBE_EMAIL / PROBE_PASSWORD are missing on the canonical repository."
+              echo "[floor-sandbox] FAILED: PROBE_EMAIL / PROBE_PASSWORD are missing on the canonical repository." > floor-sandbox.log
+              exit 1
+            fi
+            echo "::notice title=Floor sandbox probe skipped::PROBE_EMAIL / PROBE_PASSWORD are not set on this repository."
+            echo "### Floor sandbox probe: SKIPPED (PROBE_EMAIL / PROBE_PASSWORD not set)" >> "$GITHUB_STEP_SUMMARY"
+            echo "ran=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ran=true" >> "$GITHUB_OUTPUT"
+          npx playwright test tests/e2e/floor-sandbox.spec.ts --project=chromium --retries=0 --reporter=line 2>&1 | tee floor-sandbox.log
+          status=${PIPESTATUS[0]}
+          grep -o '\[floor-sandbox\].*' floor-sandbox.log | cut -c1-500 >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$status" -ne 0 ]; then echo "### Floor sandbox probe: FAILED" >> "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
+          echo "### Floor sandbox probe: PASSED (screenshots in the floor-sandbox-screenshots artifact)" >> "$GITHUB_STEP_SUMMARY"
+      # Screenshots of every screen, plus the trace when a step failed.
+      - name: Upload floor screenshots and traces
+        if: ${{ !cancelled() && steps.floor.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: floor-sandbox-screenshots
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: File or refresh the incident issue
+        if: ${{ failure() && (steps.floor.outcome == 'failure' || steps.config.outcome == 'failure') }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
+            // Only the spec's own [floor-sandbox] lines: they never carry a secret.
+            let report = '(no report captured)';
+            try {
+              const lines = fs.readFileSync('floor-sandbox.log', 'utf8').replace(/\u001b\[[0-9;]*m/g, '')
+                .split('\n').map((l) => l.match(/\[floor-sandbox\].*/)?.[0]).filter(Boolean);
+              if (lines.length) report = lines.slice(-40).map((l) => `    ${l.slice(0, 500)}`).join('\n');
+            } catch { /* no log: the configuration step failed */ }
+            const title = 'Floor sandbox probe FAILING - the production floor workflow may be broken';
+            const body = [
+              `**Run:** ${runUrl}`,
+              `**Trigger:** ${context.eventName}`,
+              '',
+              report,
+              '',
+              'Auto-filed by `.github/workflows/floor-sandbox-probe.yml`. It re-checks every hour and closes this issue itself when the probe passes again.',
+              'A "guard refused" line means the probe wrote nothing: check SANDBOX_VENUE_ID and the sandbox venue (scripts/sandbox/provision-floor-sandbox.sql).',
+              'Screenshots and the trace are in the run artifacts.',
+            ].join('\n');
+            const open = await github.rest.issues.listForRepo({ owner, repo, labels: 'floor-sandbox-probe', state: 'open', per_page: 1 });
+            if (open.data.length) {
+              await github.rest.issues.update({ owner, repo, issue_number: open.data[0].number, title, body });
+            } else {
+              await github.rest.issues.create({ owner, repo, title, body, labels: ['floor-sandbox-probe', 'incident'] });
+            }
+
+      - name: Close the incident issue when green again
+        if: ${{ success() && steps.floor.outputs.ran == 'true' }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const open = await github.rest.issues.listForRepo({ owner, repo, labels: 'floor-sandbox-probe', state: 'open', per_page: 5 });
+            for (const issue of open.data) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
+                body: `Floor sandbox probe passed again at ${new Date().toISOString()} (run https://github.com/${owner}/${repo}/actions/runs/${context.runId}). Closing.` });
+              await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
+            }

@@ -2773,6 +2773,10 @@
       "params": ["p_venue", "p_batch", "p_operator", "p_confirm"],
       "sourceMigration": "20261211002000_commander_test_batch_retirement.sql"
     },
+    "commander_floor_sandbox_audit": {
+      "params": ["p_venue"],
+      "sourceMigration": "20261211203500_commander_floor_sandbox_flag.sql"
+    },
     "fn_commander_open_day": {
       "params": [
         "p_venue_id",
@@ -2927,5 +2931,5 @@
       ]
     }
   },
-  "rpcCount": 65
+  "rpcCount": 66
 }
