@@ -2522,6 +2522,28 @@
       ],
       "sourceMigration": "20261210235510_commander_freeroll_attendance.sql"
     },
+    "commander_clear_owned_cash_table": {
+      "params": [
+        "p_venue_id",
+        "p_table_id",
+        "p_game_id",
+        "p_closed_at"
+      ],
+      "sourceMigration": "20261211023500_commander_commit_day2_seating.sql"
+    },
+    "commander_commit_day2_seating": {
+      "params": [
+        "p_tournament_id",
+        "p_venue_id",
+        "p_expected_status",
+        "p_source_ids",
+        "p_source_entries",
+        "p_entries",
+        "p_updates",
+        "p_actor_id"
+      ],
+      "sourceMigration": "20261211023500_commander_commit_day2_seating.sql"
+    },
     "commander_merge_day2_stacks": {
       "params": [
         "p_tournament_id",
@@ -2859,5 +2881,5 @@
       ]
     }
   },
-  "rpcCount": 55
+  "rpcCount": 57
 }
