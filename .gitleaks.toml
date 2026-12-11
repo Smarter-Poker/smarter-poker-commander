@@ -1,0 +1,110 @@
+# Gitleaks configuration for the pull request secret gate (2026-12-10).
+#
+# Read by scripts/ci/gitleaks-pr-scan.sh, which scans ONLY the commits a pull
+# request adds (never the whole history), so a value already on main is never
+# re-reported. The default gitleaks rule set (~200 provider rules) stays on in
+# full; this file only teaches it which shapes in THIS estate are public by
+# design or are not secrets at all. The same file, byte for byte, lives in
+# World Hub, Club Commander and Club Arena.
+#
+# Triage source: the full-tree and history sweep of 2026-12-10 (gitleaks 8.30.1,
+# World Hub #3881, Club Arena #13117). Every allowance below names what it lets
+# through and why that shape cannot be a live credential.
+#
+# Never add a real value here. A real value that was committed is rotated, not
+# allowlisted: deleting it does not un-publish it.
+
+title = "Smarter Poker pull request secret gate"
+
+[extend]
+useDefault = true
+
+# 1. Public by design, for every rule.
+[[allowlists]]
+description = "Supabase anon JWT of project kuklfnapbkmacvwxktbh, Supabase publishable keys"
+regexTarget = "match"
+regexes = [
+  # header {"alg":"HS256","typ":"JWT"} + payload starting
+  # {"iss":"supabase","ref":"kuklfnapbkmacvwxktbh","role":"anon". The anon key
+  # ships in every browser bundle; RLS is what protects the data. A
+  # service_role key has a different payload prefix and is still caught.
+  '''eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt1a2xmbmFwYmttYWN2d3hrdGJoIiwicm9sZSI6ImFub24i''',
+  # Supabase publishable keys are the anon key's successor and equally public.
+  '''sb_publishable_[A-Za-z0-9_-]+''',
+]
+
+# 2. A JWT whose signature is shorter than any real algorithm's cannot
+#    authenticate anywhere. HS256 signatures are 43 base64url characters,
+#    ES256 86, RS256 342. Test fixtures sign with 'sig', 'signature', 16 bytes...
+[[allowlists]]
+description = "Unsigned or fixture-signed JWTs"
+targetRules = ["jwt"]
+regexTarget = "secret"
+regexes = [
+  '''^ey[A-Za-z0-9_-]+\.ey[A-Za-z0-9_/\\-]+\.(?:[A-Za-z0-9_/\\-]{0,39}=*)?$''',
+]
+
+# 3. generic-api-key is the one entropy heuristic in the default set. On this
+#    estate's tree it raised ~2,600 findings, every one of them a digest, a
+#    UUID, a lowercase identifier or a public key (2026-12-10 triage). These
+#    allowances are scoped to that rule alone; every provider rule (AWS, GitHub,
+#    Stripe, Slack, OpenAI, Anthropic, private keys...) still applies.
+[[allowlists]]
+description = "generic-api-key: identifiers and public keys that are not secrets"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = [
+  # UUIDs (row ids, fixture ids).
+  '''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$''',
+  # Lowercase dotted / dashed / underscored identifiers: bet_chips_1442,
+  # v53-plo5-6max-..., horse.v31.v3.pilot. A random secret is never all
+  # lowercase words joined by separators.
+  '''^[a-z0-9]+(?:[-_.][a-z0-9]+)+$''',
+  # Web Push VAPID PUBLIC keys: a 65-byte uncompressed P-256 point, 87
+  # base64url characters starting with B. The private key is 43 characters
+  # and is still caught.
+  '''^B[A-Za-z0-9_-]{86}$''',
+]
+
+[[allowlists]]
+description = "generic-api-key: digests, natural keys and protocol constants named as such"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = [
+  # The matched name says it is a digest or a natural key, not a credential.
+  '''(?i)(?:sha(?:1|256|384|512)|md5|digest|checksum|fingerprint|preimage)''',
+  '''(?i)(?:session|entity|leg|hand|turn|event|audit|operation|idempotency|cache|row|bundle|stable|scale|natural|dedupe?|lock)[_-]?key''',
+  '''(?i)ownership[_-]?token''',
+  # Hash manifests: "some/file.sql": "<hex digest>", 'fn_name', '<hex>'.
+  '''["'][\w./@-]+\.(?:py|pyi|pyx|sql|json|ts|tsx|mjs|cjs|js|sh|md|txt|c|h|yml|yaml)["']\s*[:,]\s*["'][0-9a-fA-F]{32,}''',
+  '''["'](?:fn_|grant_)[a-z0-9_]+["']\s*[:,]\s*["'][0-9a-fA-F]{32,}''',
+  # RFC 6455 handshake nonce.
+  '''(?i)sec-websocket-key''',
+  # A reference to where the value lives, not the value.
+  '''process\.env\.[A-Z0-9_]+''',
+]
+
+[[allowlists]]
+description = "generic-api-key: generated hash manifests and recorded evidence"
+targetRules = ["generic-api-key"]
+paths = [
+  # Horse solver input bundles: file name -> sha256 manifests.
+  '''(?:^|/)\.agent/v31-inputs/.+\.json$''',
+  '''(?:^|/)\.github/horse-v31-inputs/.+\.json$''',
+  '''(?:^|/)scripts/horse-solver-v31/.+\.json$''',
+  # Club Arena qualification fixtures and evidence captures (digests and keys).
+  '''(?:^|/)tests/fixtures/''',
+  '''(?:^|/)docs/evidence/''',
+  '''(?:^|/)scripts/qualification/.+\.json$''',
+  # Club Arena generated engine tables (base64 equity data, *.data.ts).
+  '''(?:^|/)server/src/engine/[^/]+\.data\.ts$''',
+]
+
+# 4. sourcegraph-access-token also matches any bare 40-hex string near the
+#    word, which is a git commit SHA. Modern Sourcegraph tokens carry the sgp_
+#    prefix and are still caught.
+[[allowlists]]
+description = "sourcegraph-access-token: bare 40-hex git SHAs"
+targetRules = ["sourcegraph-access-token"]
+regexTarget = "secret"
+regexes = ['''^[a-fA-F0-9]{40}$''']

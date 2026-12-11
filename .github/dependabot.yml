@@ -1,0 +1,44 @@
+# Dependency patch automation (security sweep, 2026-12-10).
+#
+# Security updates: every npm advisory fix GitHub knows about, grouped into one
+# pull request per directory (requires "Dependabot security updates" on in the
+# repository's Code security settings; this file only shapes those PRs).
+# Version updates: PATCH releases only, weekly, grouped into one pull request,
+# at most two open at a time. Minor and major bumps stay deliberate human or
+# agent work, because a minor bump of a framework here has broken production
+# before and must ride with its own tests.
+#
+# This is not a GitHub Actions `schedule:` trigger and runs no repository
+# code on a timer; Dependabot only proposes pull requests. Nothing here merges
+# them: they go through the same required checks as any other pull request.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - '/'
+    schedule:
+      interval: weekly
+      day: monday
+      time: '10:23'
+      timezone: America/Chicago
+    open-pull-requests-limit: 2
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+    ignore:
+      - dependency-name: '*'
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+    groups:
+      security-fixes:
+        applies-to: security-updates
+        patterns:
+          - '*'
+      patch-releases:
+        applies-to: version-updates
+        update-types:
+          - patch
+        patterns:
+          - '*'
