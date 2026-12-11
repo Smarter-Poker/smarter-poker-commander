@@ -185,7 +185,7 @@ describe('Rates tab wording', () => {
     const da = describeRate(a, [a, b], { autoCompRate: 1.5 });
     expect(da.applied).toBe(true);
     expect(da.usedFor).toBe('NLH At 1/2 And Up');
-    expect(da.example).toBe('Example: 3 Hr On A Weekday Earns $3.00, On A Weekend $4.50, Up To 2x For VIP. Replaces The Auto Rake-Back Rate For These Games');
+    expect(da.example).toBe('Example: 3 Hr On A Weekday Earns $4.50, On A Weekend $4.50, Up To 2x For VIP. Never Less Than The Auto Rake-Back Rate');
     const db = describeRate(b, [a, b]);
     expect(db.applied).toBe(false);
     expect(db.shadowedBy.id).toBe('a');
@@ -198,3 +198,26 @@ describe('Rates tab wording', () => {
     expect(describeRate(rate({ is_active: false }), []).applied).toBe(false);
   });
 });
+
+describe('chooseSeatAward: the rake-back is the floor', async () => {
+  const { chooseSeatAward } = await import('../../src/lib/commander/compRateEarning.js');
+  const rate = (amount) => ({ hourly: { amount, reason: 'Hourly Rate: X', rate: { id: 'r' } }, error: null });
+  it('a higher rate pays the rate', () => {
+    expect(chooseSeatAward(rate(9), 1.5, 210)).toEqual({ amount: 9, hourlyRate: rate(9).hourly });
+  });
+  it('a lower rate pays the rake-back, never less than before', () => {
+    expect(chooseSeatAward(rate(3.5), 1.5, 210)).toEqual({ amount: 5.25, hourlyRate: null });
+  });
+  it('a tie pays the rate so its reason shows', () => {
+    expect(chooseSeatAward(rate(5.25), 1.5, 210).hourlyRate).not.toBeNull();
+  });
+  it('no matching rate or unreadable rates pay the rake-back', () => {
+    expect(chooseSeatAward({ hourly: null, error: null }, 1.5, 60)).toEqual({ amount: 1.5, hourlyRate: null });
+    expect(chooseSeatAward({ hourly: { amount: 99 }, error: new Error('down') }, 1.5, 60)).toEqual({ amount: 1.5, hourlyRate: null });
+  });
+  it('no rake-back and no rate pays nothing', () => {
+    expect(chooseSeatAward({ hourly: null, error: null }, 0, 60)).toEqual({ amount: 0, hourlyRate: null });
+    expect(chooseSeatAward(rate(0), 0, 0)).toEqual({ amount: 0, hourlyRate: rate(0).hourly });
+  });
+});
+

@@ -122,7 +122,7 @@ describe('a room with no rates keeps the old Auto Rake-Back award exactly', () =
   });
 });
 
-describe('a matching hourly rate replaces Auto Rake-Back', () => {
+describe('a matching hourly rate pays when it is at least the Auto Rake-Back', () => {
   it('NLH 1/2 on a Saturday: 3.5 Hr x $1.00 x 1.5 Weekend, once', async () => {
     seed({ rates: ROOM_RATES });
     const res = await stopAs('s1');
@@ -145,10 +145,10 @@ describe('a matching hourly rate replaces Auto Rake-Back', () => {
     expect(log).toHaveLength(1);
     expect(balance('mem-1')).toBe(5.25);
   });
-  it('the same award on a Wednesday has no multiplier', async () => {
+  it('on a Wednesday the rate ($3.50) is below the rake-back ($5.25), so the rake-back pays: a rate never lowers earnings', async () => {
     seed({ rates: ROOM_RATES, now: WED_NOW });
     await stopAs('s1');
-    expect(log.map((r) => [r.amount, r.reason])).toEqual([[3.5, 'Hourly Rate: NLH 1/2 · 3.5 Hr × $1.00']]);
+    expect(log.map((r) => [r.amount, r.reason])).toEqual([[5.25, 'Seat-Time Auto-Comp (210 Min @ $1.5/Hr)']]);
   });
   it('a VIP member at PLO 5/10 earns under the 5/10 rate at the VIP multiplier only', async () => {
     seed({ rates: ROOM_RATES });
@@ -160,13 +160,13 @@ describe('a matching hourly rate replaces Auto Rake-Back', () => {
     await stopAs('s3');
     expect(log.map((r) => [r.amount, r.reason])).toEqual([[5.25, 'Seat-Time Auto-Comp (210 Min @ $1.5/Hr)']]);
   });
-  it('a rate that cannot be read pays nothing automatically rather than a guess', async () => {
+  it('when the rates cannot be read the Auto Rake-Back pays exactly as before', async () => {
     const db = seed({ rates: ROOM_RATES });
     db.failTables.commander_comp_rates = true;
     const res = await stopAs('s1');
     expect(res.statusCode).toBe(200);
-    expect(res.body.data.auto_comp_awarded).toBe(0);
-    expect(log).toHaveLength(0);
+    expect(res.body.data.auto_comp_awarded).toBe(5.25);
+    expect(log.map((r) => [r.amount, r.reason])).toEqual([[5.25, 'Seat-Time Auto-Comp (210 Min @ $1.5/Hr)']]);
   });
 });
 

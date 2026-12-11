@@ -13,7 +13,7 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
-import { seatRateComps, awardSessionRateComp } from '../../../../../src/lib/commander/compRateEarning';
+import { seatRateComps, awardSessionRateComp, chooseSeatAward } from '../../../../../src/lib/commander/compRateEarning';
 
 let _supabase = null;
 function getSupabase() {
@@ -169,15 +169,11 @@ export default async function handler(req, res) {
           // below, so a session is never paid twice.
           const rateComps = await seatRateComps(getSupabase(), session, billableMinutes);
           if (rateComps.error) console.error('[time-billing/stop] comp rates lookup failed:', rateComps.error.message || rateComps.error);
-          const hourlyRate = rateComps.error ? null : rateComps.hourly;
-          let compAward;
-          if (rateComps.error) compAward = 0;
-          else if (hourlyRate) compAward = hourlyRate.amount;
-          else {
-            compAward = Number.isFinite(autoCompRate) && autoCompRate > 0
-              ? Math.round((billableMinutes / 60) * autoCompRate * 100) / 100
-              : 0;
-          }
+          // The higher of the matching rate and the rake-back pays; unreadable
+          // rates fall back to the rake-back (chooseSeatAward).
+          const seatAward = chooseSeatAward(rateComps, autoCompRate, billableMinutes);
+          const hourlyRate = seatAward.hourlyRate;
+          const compAward = seatAward.amount;
           const compReason = hourlyRate
             ? hourlyRate.reason
             : `Seat-Time Auto-Comp (${billableMinutes} Min @ $${autoCompRate}/Hr)`;

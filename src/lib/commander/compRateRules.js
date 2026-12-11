@@ -23,8 +23,11 @@
  *   Minimum Session Hours; the rate marked Default For Type; the oldest rate;
  *   the lowest id. The result never depends on the order rows were read.
  *   Earned = hours / per_unit x comp value x one multiplier (below).
- *   When no hourly rate matches, the room's Auto Rake-Back Rate pays exactly
- *   as it did before; a session is never paid both.
+ *   The room's Auto Rake-Back Rate is the floor: the session earns the
+ *   higher of the matching rate and the rake-back (chooseSeatAward in
+ *   compRateEarning.js), so a rate never lowers what a player earned before
+ *   rates applied. With no match, or when rates cannot be read, rake-back pays
+ *   exactly as before; a session is never paid both.
  *
  * Per Session rates
  *   The Rates form quotes them "$X/session": a flat comp per finished session.
@@ -297,12 +300,14 @@ export function describeRate(rate, allRates, { autoCompRate = 0 } = {}) {
   let example;
   if (type === 'hourly') {
     const base = (probeHours / perUnit) * value;
-    example = `Example: ${round2(probeHours)} Hr On A Weekday Earns ${money(round2(base * weekday))}, On A Weekend ${money(round2(base * weekend))}`;
+    // A session earns the higher of the rate and the room's rake-back.
+    const floor = Number(autoCompRate) > 0 ? probeHours * Number(autoCompRate) : 0;
+    example = `Example: ${round2(probeHours)} Hr On A Weekday Earns ${money(round2(Math.max(base * weekday, floor)))}, On A Weekend ${money(round2(Math.max(base * weekend, floor)))}`;
   } else {
     example = `Example: Each Finished Session Earns ${money(round2(value * weekday))} On A Weekday, ${money(round2(value * weekend))} On A Weekend`;
   }
   const vip = multiplierValue(rate.vip_multiplier);
   if (vip > Math.max(weekday, weekend)) example += `, Up To ${round2(vip)}x For VIP`;
-  if (type === 'hourly' && !shadowedBy && Number(autoCompRate) > 0) example += '. Replaces The Auto Rake-Back Rate For These Games';
+  if (type === 'hourly' && !shadowedBy && Number(autoCompRate) > 0) example += '. Never Less Than The Auto Rake-Back Rate';
   return { applied: !shadowedBy, usedFor, example, shadowedBy };
 }

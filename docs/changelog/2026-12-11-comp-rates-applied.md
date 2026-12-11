@@ -158,3 +158,27 @@ tournament, manual, so saving a VIP Tier or Bonus rate from the form fails.
   rate row; unreadable rates pay nothing; dealer end same rule and its old
   reason with no rates.
 - Screenshots of the Rates tab at 1440 px and 390 px with fixture rates.
+
+## Coordinator ruling: the Auto Rake-Back Rate is the floor
+As first built, a room whose saved rate was below its rake-back would have
+paid players less than before: in room 1996, NLH 1/2 on weekdays would have
+dropped from $1.50/hr (rake-back) to $1.00/hr (rate). A comp change should not
+quietly cut what players earn, so a session now earns the HIGHER of the
+matching hourly rate and the room's Auto Rake-Back Rate (`chooseSeatAward` in
+`src/lib/commander/compRateEarning.js`, used by all three routes). A tie pays
+the rate so its reason text shows.
+
+Also changed from the first version: when the comp rates cannot be read, the
+rake-back pays exactly as before (it previously paid nothing for that
+session). Per Session rates still need the rates to be readable.
+
+Effect in production by the counts above: room 1996, NLH 1/2 keeps $1.50/hr
+on weekdays and earns the rate ($1.00 x 1.5 = $1.50) on weekends, so no
+change there; 2/5 and 5/10 earn more where the rate is higher. Room 3708: the
+$2/hr rate tables earn $2/hr, everything else keeps $1/hr. No player earns
+less than before in any room.
+
+Also fixed: the Rates form offered "VIP Tier" and "Bonus" rate types, which
+the database does not accept, so saving them always failed. They are removed
+from the form; a stored rate of an unlisted type shows its own type name
+instead of "Hourly".

@@ -12,7 +12,7 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { releaseGameSeatForTableSeat } from '../../../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
-import { seatRateComps, awardSessionRateComp } from '../../../../../src/lib/commander/compRateEarning';
+import { seatRateComps, awardSessionRateComp, chooseSeatAward } from '../../../../../src/lib/commander/compRateEarning';
 
 let _supabase = null;
 function getSupabase() {
@@ -131,11 +131,10 @@ export default async function handler(req, res) {
           // the same key (src/lib/commander/compRateRules.js).
           const rateComps = await seatRateComps(getSupabase(), session, elapsedMinutes);
           if (rateComps.error) console.error('[dealer/sessions/end] comp rates lookup failed:', rateComps.error.message || rateComps.error);
-          const hourlyRate = rateComps.error ? null : rateComps.hourly;
-          if (!rateComps.error && (hourlyRate || rate > 0)) {
-            compEarned = hourlyRate
-              ? hourlyRate.amount
-              : Math.round((elapsedMinutes / 60) * rate * 100) / 100;
+          const seatAward = chooseSeatAward(rateComps, rate, elapsedMinutes);
+          const hourlyRate = seatAward.hourlyRate;
+          if (seatAward.amount > 0) {
+            compEarned = seatAward.amount;
 
             if (compEarned > 0) {
               // Update member comp balance.

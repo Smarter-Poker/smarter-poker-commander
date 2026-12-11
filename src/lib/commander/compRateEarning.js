@@ -21,6 +21,27 @@ const empty = Object.freeze({ error: null, hourly: null, session: null });
  * read), because paying the old rate could pay less or more than the room's
  * rate and the award cannot be repeated.
  */
+/**
+ * What one finished seat session earns per hour: the higher of the matching
+ * hourly Comp Rate and the room's Auto Rake-Back Rate (2026-12-11 coordinator
+ * ruling). A rate can raise what a player earns, never lower it below the
+ * rake-back the room already paid before rates were applied, and when the
+ * rates cannot be read the rake-back pays as before. Pure.
+ * Returns { amount, hourlyRate } where hourlyRate is the rate result used,
+ * or null when the rake-back pays.
+ */
+export function chooseSeatAward(rateComps, autoCompRate, minutes) {
+  const auto = Number(autoCompRate);
+  const mins = Number(minutes);
+  const rakeback = Number.isFinite(auto) && auto > 0 && Number.isFinite(mins) && mins > 0
+    ? Math.round((mins / 60) * auto * 100) / 100
+    : 0;
+  const rate = rateComps && !rateComps.error ? rateComps.hourly : null;
+  // A tie goes to the rate, so its reason (which rate, which multiplier) shows.
+  if (rate && Number(rate.amount) >= rakeback) return { amount: rate.amount, hourlyRate: rate };
+  return { amount: rakeback, hourlyRate: null };
+}
+
 export async function seatRateComps(client, session, minutes) {
   if (!session || !session.venue_id || !(Number(minutes) > 0)) return empty;
 

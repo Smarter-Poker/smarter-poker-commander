@@ -104,9 +104,10 @@ const RATE_TYPE_OPTIONS = [
   { key: 'hourly', label: 'Hourly' },
   { key: 'session', label: 'Per Session' },
   { key: 'tournament', label: 'Tournament' },
-  { key: 'tier', label: 'VIP Tier' },
-  { key: 'bonus', label: 'Bonus' },
 ];
+// 'tier' and 'bonus' were offered here but the database only accepts hourly,
+// buyin, session, tournament and manual, so saving them always failed
+// (found 2026-12-11). A saved rate of another type still shows its stored label.
 
 const EMPTY_RATE_FORM = {
   id: null,
@@ -179,7 +180,7 @@ const COMPS_HELP_STEPS = [
   },
   {
     title: 'Auto Rake-Back',
-    body: 'When No Hourly Rate Fits The Table, The Room Auto Rake-Back Rate Pays Per Hour Played, Exactly As Before. A Session Is Paid By A Rate Or By Rake-Back, Never Both.',
+    body: 'The Room Auto Rake-Back Rate Is The Floor: A Session Earns Whichever Is Higher, The Matching Hourly Rate Or The Auto Rake-Back Rate, So A Rate Can Raise What A Player Earns But Never Lower It. With No Matching Rate, Rake-Back Pays Exactly As Before. A Session Is Paid Once, Never Both.',
   },
   {
     title: 'Per Session Rates',
@@ -2144,7 +2145,7 @@ export default function CompSystem() {
                               </span>
                             </div>
                             <p className="text-xs text-[#93A9C0] mt-1">
-                              {(RATE_TYPE_OPTIONS.find(o => o.key === r.rate_type)?.label) || 'Hourly'}
+                              {(RATE_TYPE_OPTIONS.find(o => o.key === r.rate_type)?.label) || (r.rate_type ? String(r.rate_type).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : 'Hourly')}
                               {Array.isArray(r.game_types) && r.game_types.length > 0 ? ` · ${r.game_types.map(gameLabel).join(', ')}` : ''}
                               {r.min_stakes ? ` · Min ${r.min_stakes}` : ''}
                               {Number(r.weekend_multiplier) > 1 ? ` · Weekend ${r.weekend_multiplier}x` : ''}
