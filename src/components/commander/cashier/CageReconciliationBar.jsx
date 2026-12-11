@@ -7,6 +7,7 @@
  */
 import { useState, useEffect } from 'react';
 import { ChevronDown, RefreshCw, ArrowRight, DollarSign, Layers } from 'lucide-react';
+import CommanderMetricCard from '../shared/CommanderMetricCard';
 import { computeDrawerReconciliation, formatCurrency } from './cashierUtils';
 
 export default function CageReconciliationBar({
@@ -91,35 +92,17 @@ export default function CageReconciliationBar({
       </div>
 
       {/* Primary Summary Metrics Strip */}
-      <div className="grid grid-cols-3 sm:grid-cols-6 gap-px bg-[#445E77]/40">
-        <div className="bg-[#0A1829] px-2.5 py-2">
-          <p className="text-[10px] font-semibold text-[#BDD0E2] uppercase truncate">Buy-Ins</p>
-          <p className="text-sm font-bold text-[#5AA9FF]">{formatCurrency(rec.buyIns)}</p>
-        </div>
-        <div className="bg-[#0A1829] px-2.5 py-2">
-          <p className="text-[10px] font-semibold text-[#BDD0E2] uppercase truncate">Cash-Outs</p>
-          <p className="text-sm font-bold text-[#EF4444]">{formatCurrency(rec.cashOuts)}</p>
-        </div>
-        <div className="bg-[#0A1829] px-2.5 py-2">
-          <p className="text-[10px] font-semibold text-[#BDD0E2] uppercase truncate">Net Chip Drop</p>
-          <p className={`text-sm font-bold ${rec.netChipDrop >= 0 ? 'text-[#22D3EE]' : 'text-[#EF4444]'}`}>
-            {formatCurrency(rec.netChipDrop)}
-          </p>
-        </div>
-        <div className="bg-[#0A1829] px-2.5 py-2">
-          <p className="text-[10px] font-semibold text-[#BDD0E2] uppercase truncate">Time</p>
-          <p className="text-sm font-bold text-[#86DAFF]">{formatCurrency(rec.timeCollected)}</p>
-        </div>
-        <div className="bg-[#0A1829] px-2.5 py-2">
-          <p className="text-[10px] font-semibold text-[#BDD0E2] uppercase truncate">Memberships</p>
-          <p className="text-sm font-bold text-[#86DAFF]">{formatCurrency(rec.memberships)}</p>
-        </div>
-        <div className="bg-[#0A1829] px-2.5 py-2">
-          <p className="text-[10px] font-semibold text-[#BDD0E2] uppercase truncate">Voids</p>
-          <p className="text-sm font-bold text-[#EF4444]">
-            {rec.voidCount > 0 ? `${rec.voidCount} (${formatCurrency(rec.voidTotal)})` : '0'}
-          </p>
-        </div>
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 p-2">
+        {[
+          ['Buy-Ins', formatCurrency(rec.buyIns), '#5AA9FF'],
+          ['Cash-Outs', formatCurrency(rec.cashOuts), '#EF4444'],
+          ['Net Chip Drop', formatCurrency(rec.netChipDrop), rec.netChipDrop >= 0 ? '#22D3EE' : '#EF4444'],
+          ['Time', formatCurrency(rec.timeCollected), '#86DAFF'],
+          ['Memberships', formatCurrency(rec.memberships), '#86DAFF'],
+          ['Voids', rec.voidCount > 0 ? `${rec.voidCount} (${formatCurrency(rec.voidTotal)})` : '0', '#EF4444'],
+        ].map(([label, value, color]) => (
+          <CommanderMetricCard key={label} className="text-sm p-2" label={label} value={value} color={color} labelFirst />
+        ))}
       </div>
 
       {/* Expandable Full Drawer Breakdown */}

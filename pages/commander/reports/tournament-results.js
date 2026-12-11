@@ -5,6 +5,7 @@
  * cross-venue upcoming events. Includes KPI summary strip, date/search filters, full field
  * toggle, 1-click Hendon Mob CSV, Full Results CSV, and Official Printable Results Sheet.
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -391,11 +392,13 @@ export default function TournamentResultsReport() {
                 { label: 'Est. House Fees', value: fmtMoney(kpis.totalHouseFees), icon: DollarSign, color: '#38BDF8' },
                 { label: 'Total Overlays', value: fmtMoney(kpis.totalOverlay), icon: AlertTriangle, color: kpis.totalOverlay > 0 ? '#EF4444' : '#BDD0E2' },
               ].map((c) => (
-                <div key={c.label} className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3.5 text-center">
-                  <c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />
-                  <p className="text-lg font-bold text-white">{c.value}</p>
-                  <p className="text-xs text-[#BDD0E2]">{c.label}</p>
-                </div>
+                <CommanderMetricCard
+                  key={c.label}
+                  className="p-3.5 text-xl"
+                  label={c.label}
+                  value={c.value}
+                  header={<c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />}
+                />
               ))}
             </div>
 

@@ -16,14 +16,14 @@
 .refresh:hover:not(:disabled) { color: #45ceff; }
 .refresh:disabled { cursor: wait; opacity: .7; }
 .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 2px solid #009cff; border-bottom: 1px solid #183244; background: var(--sd-navy); }
-.metric { display: grid; align-content: start; gap: 4px; min-width: 0; min-height: 75px; padding: 10px 16px; border: 0; border-bottom: 1px solid #1c2d39; border-radius: 0; background: transparent; text-align: left; font: inherit; cursor: pointer; transition: background .15s ease; }
+.metric { display: grid; align-content: center; justify-items: center; gap: 4px; min-width: 0; min-height: 75px; padding: 10px 16px; border: 0; border-bottom: 1px solid #1c2d39; border-radius: 0; background: transparent; text-align: center; font: inherit; font-size: clamp(1rem, 1.6vw, 1.5rem); cursor: pointer; transition: background .15s ease; }
 .metric:nth-child(odd) { border-right: 1px solid #1c2d39; }
 .metric:nth-last-child(-n + 2) { border-bottom: 0; }
 .metric:hover:not(:disabled) { background: #0b1b29; }
 .metric:disabled { cursor: default; }
 .metricAlert { background: rgb(180 35 35 / 10%); }
-.metricLabel { min-width: 0; color: #d3dfeb; font-size: .75rem; font-weight: 500; line-height: 1.35; }
-.metricValue { min-width: 0; color: #00aeff; font-size: clamp(1.5rem, 2.6vw, 2.25rem); font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.metricLabel { min-width: 0; color: #d3dfeb; font-size: inherit; font-weight: 500; line-height: 1.2; overflow-wrap: anywhere; }
+.metricValue { min-width: 0; color: #00aeff; font-size: inherit; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; letter-spacing: -.035em; overflow-wrap: anywhere; }
 .negativeValue { color: #fca5a5; }
 .toolbar { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; }
 .actions { display: flex; flex-direction: column; min-width: 0; }
@@ -65,7 +65,6 @@
   .metric { min-height: 100px; padding: 18px 14px; }
   .metric:nth-child(n) { border-right: 1px solid #1c2d39; border-bottom: 0; }
   .metric:last-child { border-right: 0; }
-  .metricLabel { font-size: .8125rem; }
   .toolbar { padding: 14px 18px; }
   .actions, .primaryActions, .additionalActions { display: flex; flex-direction: row; flex-wrap: wrap; gap: 8px; }
   .actionsExpanded { margin-bottom: 0; }

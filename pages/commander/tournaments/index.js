@@ -4,6 +4,9 @@
  * SmarterPoker Dark theme • Club Commander standard
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
+import PokerToolArtwork from '../../../src/components/commander/dashboard/PokerToolArtwork';
+import styles from '../../../styles/TournamentManager.module.css';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -136,7 +139,7 @@ function levelLabel(t) {
 const S = {
   page: { minHeight: '100vh', background: '#040D18', color: '#F2F7FF', fontFamily: 'var(--font-inter), sans-serif' },
   panel: {
-    background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14,
+    background: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)', border: '1px solid #46627d', borderRadius: 14,
     transition: 'border-color 0.18s'
   },
   label: { fontSize: 12, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 0.8 },
@@ -469,69 +472,32 @@ export default function CommanderTournamentsPage() {
           {/* ── Tournament Director Shortcut ── */}
           <button
             onClick={() => router.push('/commander/tournament-controls')}
-            style={{
-              ...S.panel,
-              width: '100%', padding: '14px 18px', cursor: 'pointer', textAlign: 'left',
-              display: 'flex', alignItems: 'center', gap: 14,
-              borderColor: 'rgba(34, 211, 238,0.3)',
-              background: 'linear-gradient(135deg, rgba(34, 211, 238,0.07) 0%, #0A1829 60%)'
-            }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(34, 211, 238,0.55)'; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(34, 211, 238,0.3)'; }}
+            className={`cmd-panel ${styles.director}`}
           >
-            <div style={{
-              width: 52, height: 52, borderRadius: 14, flexShrink: 0,
-              background: 'rgba(34, 211, 238,0.12)', border: '1.5px solid rgba(34, 211, 238,0.35)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden'
-            }}>
-              <img
-                src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/commander-td-control-seal.webp`}
-                alt=""
-                style={{ width: 34, height: 34, objectFit: 'contain' }}
-                onError={e => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}
-              />
-              <div style={{ display: 'none', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%' }}>
-                <Sliders size={24} style={{ color: '#22D3EE' }} />
-              </div>
-            </div>
-
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <p style={{ fontSize: 15, fontWeight: 800, color: '#F2F7FF', margin: '0 0 2px', textTransform: 'uppercase', letterSpacing: 0.5 }}>Tournament Director</p>
-              <p style={{ fontSize: 12, color: '#9FB3C8', margin: 0 }}>Clock · Structure · Payouts · Players · Tables</p>
-            </div>
-
-            <div style={{
-              padding: '7px 14px', borderRadius: 10, background: '#22D3EE',
-              color: '#040D18', fontSize: 12, fontWeight: 800, flexShrink: 0,
-              display: 'flex', alignItems: 'center', gap: 5, letterSpacing: 0.3
-            }}>
-              <Sliders size={13} /> Open Director
-            </div>
+            <PokerToolArtwork feature={{ art: 'tournament-controls', href: '/commander/tournament-controls' }} className={styles.directorArt} />
+            <span className={styles.directorCopy}>
+              <strong>Tournament Director</strong>
+              <span>Clock · Structure · Payouts · Players · Tables</span>
+            </span>
+            <span className={styles.openDirector}><Sliders size={14} /> Open Director</span>
           </button>
 
           <UnfinishedEventsBanner tournaments={tournaments} nowMs={bannerNow} onOpen={(id) => router.push(`/commander/td/${id}`)} />
 
           {/* ── Stats Row (Always reflects full venue counts) ── */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10 }}>
+          <div className={styles.metrics}>
             {[
-              { label: 'Active', count: activeTournaments.length, color: '#5AA9FF', tint: 'rgba(90, 169, 255,0.10)', icon: Play, filterKey: 'active' },
-              { label: 'Upcoming', count: upcomingTournaments.length, color: '#1981EC', tint: 'rgba(25,129,236,0.10)', icon: Calendar, filterKey: 'upcoming' },
-              { label: 'Completed', count: completedTournaments.length, color: '#22D3EE', tint: 'rgba(34,211,238,0.10)', icon: Trophy, filterKey: 'completed' },
-            ].map(({ label, count, color, tint, icon: Icon, filterKey }) => (
-              <button
-                key={filterKey}
+              { label: 'Active', count: activeTournaments.length, color: '#5AA9FF', icon: Play, filterKey: 'active' },
+              { label: 'Upcoming', count: upcomingTournaments.length, color: '#1981EC', icon: Calendar, filterKey: 'upcoming' },
+              { label: 'Completed', count: completedTournaments.length, color: '#22D3EE', icon: Trophy, filterKey: 'completed' },
+            ].map(({ label, count, color, icon: Icon, filterKey }) => (
+              <CommanderMetricCard
+                as="button" type="button" key={filterKey}
+                className={styles.metric} label={label} value={count}
+                aria-pressed={filter === filterKey}
+                header={<Icon size={20} color={filter === filterKey ? '#F2F7FF' : color} aria-hidden="true" />}
                 onClick={() => { setFilter(filter === filterKey ? 'current_future' : filterKey); setPage(1); }}
-                style={{
-                  ...S.panel,
-                  padding: '14px 10px', textAlign: 'center', cursor: 'pointer',
-                  borderLeft: filter === filterKey ? `3px solid ${color}` : '1px solid #2A4560',
-                  background: filter === filterKey ? tint : '#0A1829'
-                }}
-              >
-                <Icon size={20} style={{ color, display: 'block', margin: '0 auto 6px' }} />
-                <p style={{ fontSize: 24, fontWeight: 800, color: '#F2F7FF', margin: '0 0 2px' }}>{count}</p>
-                <p style={{ fontSize: 12, color: '#9FB3C8', margin: 0 }}>{label}</p>
-              </button>
+              />
             ))}
           </div>
 

@@ -15,3 +15,5 @@ Table Assignments uses a dimensional felt table, a numbered rail, and a segmente
 The staff masthead reuses destination artwork where it clarifies the page. Standalone kiosk, floor, tournament, and customer display surfaces share satin lighting while keeping QR codes, broadcast transparency, and thermal print layouts functional.
 
 Cash games, positive balances, success states, and active memberships use light blue or ice. The clock editor maps legacy green settings to the blue palette. Streaming uses pure blue (#0000FF) for chroma backgrounds. Existing OBS or vMix setups using that option need their key color set to blue.
+
+Phone and desktop review of the deployed screens identified additional layout issues. Cashier Customer keeps its fullscreen control inside the phone frame. Game Types and Leaderboard Builder give actions their own mobile row. Financial and tournament reports, Admin telemetry, Room Intelligence, Cashier reconciliation and Dashboard Pulse center their figures and captions at matching sizes. Search fields reserve space for their icons. The operator’s clock mirror fits the entire board inside its frame.

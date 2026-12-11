@@ -653,7 +653,7 @@ export default function LeaderboardBuilder() {
             status={`${boards.length} Board${boards.length !== 1 ? 's' : ''}`}
             className="bg-[#0A1829] border border-[#2A4560] rounded-2xl px-4 py-2"
           >
-            <div className="flex flex-wrap items-center gap-2 ml-auto" data-tour="lb-actions">
+            <div className="grid grid-cols-2 w-full gap-2 sm:w-auto sm:flex sm:flex-wrap sm:items-center sm:ml-auto" data-tour="lb-actions">
               <button
                 type="button"
                 onClick={() => fetchBoards()}
@@ -661,6 +661,7 @@ export default function LeaderboardBuilder() {
                 aria-label="Refresh Leaderboards"
               >
                 <RefreshCw className="w-4 h-4" />
+                <span className="ml-1.5 text-sm sm:hidden">Refresh</span>
               </button>
               <a
                 href="/commander/displays/leaderboard"
@@ -1029,7 +1030,7 @@ export default function LeaderboardBuilder() {
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="text-base font-bold text-white truncate">{board.name}</h3>
+                            <h3 className="text-base font-bold text-white break-words">{board.name}</h3>
                             <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
                               isActive
                                 ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
@@ -1053,7 +1054,7 @@ export default function LeaderboardBuilder() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0" onClick={e => e.stopPropagation()}>
+                      <div className="flex basis-full flex-wrap items-center justify-end gap-2 border-t border-[#445E77]/40 pt-2 sm:basis-auto sm:shrink-0 sm:border-0 sm:pt-0" onClick={e => e.stopPropagation()}>
                         <button
                           type="button"
                           disabled={isBusy}

@@ -7,6 +7,7 @@
  *  - Full-range Sessions & Revenue charts (no silent 14-day clipping)
  *  - Custom Date Range picker, Day-of-Week Average Comparison, CSV & Print, LoadError
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -438,14 +439,15 @@ export default function AnalyticsDailyReport() {
                   { label: 'Waitlist Seated', val: `${totals.waitlistSeated}/${totals.waitlistEntries}`, avg: totals.waitlistEntries > 0 ? `${Math.round((totals.waitlistSeated / totals.waitlistEntries) * 100)}% Conv` : '', icon: TrendingUp, color: '#86DAFF' },
                   { label: 'Incidents', val: totals.incidents, avg: '', icon: AlertTriangle, color: '#EF4444' },
                 ].map((c) => (
-                  <div key={c.label} className="bg-[#0A1829] rounded-xl p-3.5 border border-[#445E77]">
-                    <div className="flex items-center gap-1.5 mb-1">
-                      <c.icon className="w-4 h-4" style={{ color: c.color }} />
-                      <span className="text-xs text-[#BDD0E2] font-medium">{c.label}</span>
-                    </div>
-                    <div className="text-xl font-bold text-white">{c.val}</div>
-                    {c.avg && <div className="text-xs text-[#93A9C0] mt-0.5">{c.avg}</div>}
-                  </div>
+                  <CommanderMetricCard
+                    key={c.label}
+                    className="p-3.5 text-xl"
+                    label={c.label}
+                    value={c.val}
+                    labelFirst
+                    header={<c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />}
+                    footer={c.avg && <div className="text-xs text-[#93A9C0] mt-0.5">{c.avg}</div>}
+                  />
                 ))}
               </div>
 
