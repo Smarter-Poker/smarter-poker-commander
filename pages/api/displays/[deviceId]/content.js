@@ -14,6 +14,7 @@ import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredenti
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { readVenueListing } from '../../../../src/lib/commander/listedVenue';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { evaluateTvSchedule } from '../../../../src/lib/commander/tvSchedule';
 
 // What a caller with no staff session and no paired-device credential never
 // receives (2026-12-08): database row ids, account ids and member photos.
@@ -119,8 +120,10 @@ export default async function handler(req, res) {
       // 2026-07-25 audit fix: removed the per-request last_heartbeat write -
       // the heartbeat endpoint owns online-status tracking.
 
-      // Determine which screen to show
-      const currentScreen = screen || display.display_mode;
+      // Determine which screen to show. 2026-12-11 (lane 2): the TV's
+      // time-of-day schedule decides when no screen is named.
+      const scheduled = evaluateTvSchedule(display, new Date(), await fetchVenueTimeZone(getSupabase(), display.venue_id));
+      const currentScreen = screen || scheduled.display_mode;
       let content = {};
 
       switch (currentScreen) {
@@ -159,8 +162,10 @@ export default async function handler(req, res) {
       const data = {
         display_id: display.id,
         screen: currentScreen,
-        rotation_screens: display.rotation_screens,
+        rotation_screens: scheduled.rotation_screens,
         rotation_interval: display.rotation_interval,
+        dimmed: scheduled.dimmed,
+        schedule_slot: scheduled.schedule_slot,
         venue_id: display.venue_id,
         table: display.commander_tables,
         content,

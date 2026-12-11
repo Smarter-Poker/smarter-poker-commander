@@ -1,0 +1,11 @@
+# Closing Checklist, Table History And End-Of-Shift Floor Report
+
+Built from existing records only; no migration.
+
+- **Close Day: one checklist before the final confirm.** Step 3 (sign-off) now lists everything still open, from one read-only route (`GET /api/commander/floor/closeout-checklist`): tables still open with their games, running time sessions, the waitlist, unresolved floor calls, held seats, must-move games and paired tablets online. Each item and each entry links to the page that clears it. Tables, sessions and the waitlist are **Required**: they are exactly what the close-day route refuses (`roomClear.js` now exports its statuses so both use the same rule), and a required item that could not be read stays required. The rest are **For Review** and never stop the close. Confirm is disabled while a required item is open.
+- **Table History.** Every table tool row (Tables detail, Floor Map sheet) has a Table History button that opens the table's recorded events in time order (`GET /api/commander/tables/timeline`): games opened and closed, dealers in and out, floor calls with who called, who claimed and the outcome, seat hold changes (table audit trail), must-move transfers in and out, and time sessions. Defaults to the current venue business day; From and To pick up to 7 days. Staff whose role opens Tables, own venue only.
+- **End-Of-Shift Floor Report.** A Floor Shift Report tab on Staff Activity, listed on the Reports hub (`GET /api/commander/reports/floor-shift`, managers): floor calls by status and reason with median and 90th percentile time to claim; dealer pushes on time vs late (gap between dealer starts on a table against the push interval plus 5 minutes' grace, 30 minutes unless chosen); must-move fill times (seat opening on the receiving table to the transfer); table occupancy by hour. A business day, or a shift inside it, in the venue's zone and rollover hour. CSV and Print.
+
+Not recorded, so not shown: floor calls store when they were claimed but not when they were resolved, so time to resolve reads Not Recorded. No venue setting stores a push interval.
+
+The report is a tab, not its own page, and Table History is a panel, not a page: every header artwork is in use and the art reuse cap (`tests/unit/smarterdesign.law.test.js`) is reached, so a new page could not get a header without weakening that law.

@@ -21,11 +21,12 @@ import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import useClientNow from '../../src/hooks/useClientNow';
+import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { tableDisplayName } from '../../src/lib/commander/tableLabel';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
+import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 
 const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'));
 const Pagination = dynamic(() => import('../../src/components/commander/shared/Pagination'), { ssr: false });
@@ -34,6 +35,8 @@ const AddTableModal = dynamic(() => import('../../src/components/commander/table
 const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
+// Suggestions and Needs Attention deep links, after first paint (one loader for both).
+const TablesAddons = dynamic(() => import('../../src/components/commander/tables/TablesAddons'), { ssr: false });
 const TableRuleTagsDrawer = dynamic(() => import('../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
@@ -118,6 +121,8 @@ export default function CommanderTablesPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showPrivateBookingModal, setShowPrivateBookingModal] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
+  // Games with a pending must-move (from FloorSuggestions), for the per-table Must-Move action.
+  const [moveGames, setMoveGames] = useState([]);
   const [actionLoading, setActionLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [testData, setTestData] = useState('all');
@@ -126,6 +131,8 @@ export default function CommanderTablesPage() {
   const [toast, setToast] = useState(null);
 
   const tableRefresh = useRef(null);
+  const lastGood = useLastGoodData();
+  const { succeed: markLoaded, fail: keepLastGood } = lastGood;
   const fetchedAtRef = useRef(0);
   const searchInputRef = useRef(null);
   const [nowMs] = useClientNow({ asNumber: true, intervalMs: 10000 });
@@ -203,9 +210,11 @@ export default function CommanderTablesPage() {
       setTables(tablesArr);
       setGames(gamesArr);
       setLoadError(null);
+      markLoaded();
     } catch (err) {
       if (!outdated()) {
-        setLoadError('Could Not Refresh Tables And Games. Tap To Retry.');
+        // After the first load a failed refresh keeps the last tables on screen.
+        if (!keepLastGood()) setLoadError('Could Not Refresh Tables And Games. Tap To Retry.');
         setLoading(false);
       }
       return;
@@ -277,7 +286,7 @@ export default function CommanderTablesPage() {
       setMissingFeeds(unavailable);
       setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, markLoaded, keepLastGood]);
 
   const fetchTables = useCallback(() => tableRefresh.current?.refresh(), []);
   useEffect(() => {
@@ -493,6 +502,7 @@ export default function CommanderTablesPage() {
     if (page > totalPages && totalPages > 0) setPage(totalPages);
   }, [filteredTables.length, page]);
 
+
   if (!staff || loading || loadError) {
     return (
       <CommanderLayout title="Tables" backHref="/commander/dashboard?card=floor">
@@ -591,6 +601,12 @@ export default function CommanderTablesPage() {
           </PageBar>
 
           <main style={{ maxWidth: '1400px', margin: '0 auto', padding: '16px' }}>
+            {/* FloorDataStatus's words and Retry in this page's own status-line
+                style: importing the component here splits the shared floor
+                modules into a chunk the Tables first-load budget has no room for. */}
+            {lastGood.stale && <p role="status" data-stale-banner="" className="mb-3 text-sm text-white">
+              Not Updated Since {formatClientTime(lastGood.loadedAt, { hour: 'numeric', minute: '2-digit' })}. <button type="button" className="min-h-11 px-2 underline" onClick={() => fetchTables()}>Retry</button>
+            </p>}
             {missingFeeds.length > 0 && <p role="status" className="mb-3 text-sm text-white">
               Could Not Refresh {missingFeeds.join(', ')}. <button type="button" className="min-h-11 px-2 underline" onClick={() => fetchTables()}>Retry</button>
             </p>}
@@ -602,6 +618,7 @@ export default function CommanderTablesPage() {
                 venueId={venueId}
               />
             )}
+            <TablesAddons venueId={venueId} games={games} onMoveGames={setMoveGames} tables={tables} openSeat={setSeatDrawer} />
             {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
             {showDemandAdvisor && venueId && (
               <div style={{ marginBottom: 16 }}>
@@ -742,6 +759,16 @@ export default function CommanderTablesPage() {
                                     </div>
                                   </button>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    {/* A feeder or main game with a pending move opens Must-Move on that game. */}
+                                    {moveGames.includes(game.id) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => router.push(`/commander/must-move?gameId=${game.id}`)}
+                                        className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]"
+                                      >
+                                        Manage Must-Move
+                                      </button>
+                                    )}
                                     {activeCallCount > 0 && (
                                       <span style={{
                                         padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 800,

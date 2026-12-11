@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 113,
+  "tableCount": 114,
   "tables": {
     "commander_activity_log": {
       "actor_id": "string | null",
@@ -266,6 +266,23 @@
       "transaction_type": "string",
       "venue_id": "number | null"
     },
+    "commander_ctr_filings": {
+      "bsa_id": "string | null",
+      "business_date": "string",
+      "created_at": "string",
+      "due_date": "string | null",
+      "filed_at": "string | null",
+      "filed_by": "string | null",
+      "filed_by_name": "string | null",
+      "id": "string",
+      "notes": "string | null",
+      "player_key": "string",
+      "player_name": "string",
+      "total_cash_in": "number",
+      "total_cash_out": "number",
+      "updated_at": "string",
+      "venue_id": "number"
+    },
     "commander_day_closes": {
       "close_date": "string",
       "closed_by": "string | null",
@@ -408,8 +425,11 @@
       "progress": "number | null",
       "requested_by": "string | null",
       "row_count": "number | null",
+      "row_limit_reached": "boolean",
       "started_at": "string | null",
       "status": "string | null",
+      "storage_path": "string | null",
+      "storage_purged_at": "string | null",
       "venue_id": "number | null"
     },
     "commander_floor_calls": {
@@ -420,10 +440,12 @@
       "priority": "string | null",
       "reason": "string",
       "resolution": "string | null",
+      "resolved_at": "string | null",
       "responded_at": "string | null",
       "responded_by": "string | null",
       "status": "string | null",
       "table_number": "number",
+      "urgent_alert_stage": "number",
       "venue_id": "number"
     },
     "commander_floor_operation_receipts": {
@@ -2652,6 +2674,25 @@
       ],
       "sourceMigration": "20261211013000_commander_record_clock_correction.sql"
     },
+    "commander_record_ctr_candidates": {
+      "params": [
+        "p_venue_id",
+        "p_business_date",
+        "p_candidates"
+      ],
+      "sourceMigration": "20261211222000_commander_ctr_filings.sql"
+    },
+    "commander_record_ctr_filing": {
+      "params": [
+        "p_venue_id",
+        "p_filing_id",
+        "p_bsa_id",
+        "p_notes",
+        "p_filed_by",
+        "p_filed_by_name"
+      ],
+      "sourceMigration": "20261211222000_commander_ctr_filings.sql"
+    },
     "commander_seat_waitlist_atomic": {
       "params": [
         "p_buyin",
@@ -2786,6 +2827,10 @@
     "commander_test_batch_review": {
       "params": ["p_venue", "p_batch", "p_operator", "p_confirm"],
       "sourceMigration": "20261211002000_commander_test_batch_retirement.sql"
+    },
+    "commander_floor_sandbox_audit": {
+      "params": ["p_venue"],
+      "sourceMigration": "20261211203500_commander_floor_sandbox_flag.sql"
     },
     "fn_commander_open_day": {
       "params": [
@@ -2941,5 +2986,5 @@
       ]
     }
   },
-  "rpcCount": 67
+  "rpcCount": 70
 }

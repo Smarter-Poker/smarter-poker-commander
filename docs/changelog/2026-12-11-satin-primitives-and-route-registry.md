@@ -36,7 +36,7 @@ also never visited, and nothing said so.
   a `<button>` under `pages/commander/**` that paints its own face (`bg-*`
   class or inline background) without a satin class fails CI above its file's
   baseline. The baseline may only shrink: a migrated file must be lowered or
-  delisted in the same change. 1247 remaining in 102 files (including two added on main by #366 before the ratchet landed) on this date
+  delisted in the same change. 1253 remaining in 102 files (including eight added on main by #366 and #393 before the ratchet landed) on this date
   (1285 in 106 before this change). Styles held in variables are not
   resolved (known limit).
 - `src/components/commander/shared/staffRouteRegistry.js` +

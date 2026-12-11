@@ -12,6 +12,8 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander/tvSchedule';
 
 let _supabase = null;
 function getSupabase() {
@@ -97,9 +99,15 @@ async function handleGet(req, res, deviceId, staff) {
 
     if (denyCrossVenue(res, staff, display, 'Display')) return;
 
+    // 2026-12-11 (lane 2): the TV's time-of-day schedule is evaluated here,
+    // when the TV reads its settings. display_mode / rotation_screens are
+    // what the TV should show now (the stored values stay in
+    // stored_display_mode / stored_rotation_screens) and `dimmed` is true
+    // during the room's marked closed hours. See src/lib/commander/tvSchedule.js.
+    const timeZone = await fetchVenueTimeZone(getSupabase(), display.venue_id);
     return res.status(200).json({
       success: true,
-      data: { display }
+      data: { display: effectiveDisplay(display, new Date(), timeZone) }
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -128,7 +136,7 @@ async function handlePatch(req, res, deviceId, staff) {
     // venue - a valid session at any venue could previously edit any display.
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id')
+      .select('id, venue_id, config, display_mode, rotation_screens, rotation_interval')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -219,6 +227,39 @@ async function handlePatch(req, res, deviceId, staff) {
         return bad('Invalid Display Config');
       }
       updates.config = config;
+    }
+
+    // 2026-12-11 (lane 2): the schedule, the saved standard screen and the
+    // hand-sent hold all live in the existing `config` JSON; each is merged
+    // into the stored config, the other keys are kept.
+    const baseConfig = updates.config !== undefined
+      ? (updates.config || {})
+      : (existing.config && typeof existing.config === 'object' && !Array.isArray(existing.config) ? existing.config : {});
+    let nextConfig = null;
+    if (body.tv_schedule !== undefined) {
+      const cleaned = cleanTvSchedule(body.tv_schedule);
+      if (cleaned.error) return bad(cleaned.error);
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (cleaned.schedule) nextConfig.tv_schedule = cleaned.schedule;
+      else delete nextConfig.tv_schedule;
+      delete nextConfig.schedule_hold_at;
+    }
+    if (body.save_as_standard === true) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      nextConfig.standard = {
+        display_mode: updates.display_mode ?? existing.display_mode ?? 'rotation',
+        rotation_screens: updates.rotation_screens ?? existing.rotation_screens ?? [],
+        rotation_interval: updates.rotation_interval ?? existing.rotation_interval ?? 30,
+      };
+    }
+    // A screen sent by hand while a time range is on holds until it ends.
+    const schedOn = (nextConfig || baseConfig).tv_schedule && (nextConfig || baseConfig).tv_schedule.enabled !== false;
+    if (schedOn && body.tv_schedule === undefined && (updates.display_mode !== undefined || updates.rotation_screens !== undefined)) {
+      nextConfig = { ...(nextConfig || baseConfig), schedule_hold_at: new Date().toISOString() };
+    }
+    if (nextConfig) {
+      if (JSON.stringify(nextConfig).length > 4000) return bad('Invalid Display Config');
+      updates.config = nextConfig;
     }
 
     if (Object.keys(updates).length === 0) {
