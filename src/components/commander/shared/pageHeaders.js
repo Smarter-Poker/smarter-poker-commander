@@ -22,7 +22,6 @@ export const PAGE_HEADERS = {
   '/commander/dashboard': { title: 'Dashboard', art: 'training-session-dashboard' },
   '/commander/activity': { title: 'Activity', art: 'training-training-feed' },
   '/commander/admin': { title: 'Admin Dashboard', art: 'training-skill-tree' },
-  '/commander/admin/owner-staff-pin': { title: 'Set Up Staff PIN', art: 'pnm-more', parent: 'Admin' },
   '/commander/admin/leads': { title: 'Leads', art: 'training-study-group-finder', parent: 'Admin' },
   '/commander/admin/pilots': { title: 'Pilots', art: 'pnm-locations', parent: 'Admin' },
   '/commander/analytics': { title: 'Analytics', art: 'jarvis' },

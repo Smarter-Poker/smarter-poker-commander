@@ -1,24 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
-import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
-import { isSettableStaffPin } from '../../../src/lib/commander/staffPinRules';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { isSettableStaffPin } from '../../../lib/commander/staffPinRules';
 
-const PATH = '/commander/admin/owner-staff-pin';
+export const OWNER_STAFF_PIN_PATH = '/commander/admin?setup=staff-pin';
 const API = '/api/commander/admin/owner-staff-pin';
 
 async function request(options) {
   const res = await commanderFetch(API, options);
   const result = await res.json().catch(() => null);
   if (res.status === 401) {
-    window.location.assign(`/commander/admin/pin-entry?next=${encodeURIComponent(PATH)}`);
+    window.location.assign(`/commander/admin/pin-entry?next=${encodeURIComponent(OWNER_STAFF_PIN_PATH)}`);
     return null;
   }
   if (!res.ok || !result?.success) throw new Error(result?.error || 'Staff PIN Setup Could Not Be Confirmed');
   return result.data;
 }
 
-export default function OwnerStaffPin() {
+export default function OwnerStaffPinForm() {
   const [club, setClub] = useState(null);
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
@@ -66,9 +65,8 @@ export default function OwnerStaffPin() {
   }
 
   return (
-    <CommanderLayout title="Set Up Staff PIN | Commander" backHref="/commander/dashboard">
-      <section className="sd-panel mx-auto mt-6 w-full max-w-lg space-y-5 p-6">
-        <h1 className="text-xl font-semibold">Set Up Your Staff PIN</h1>
+    <section className="sd-panel mx-auto mt-6 w-full max-w-lg space-y-5 p-6">
+        <h2 className="text-xl font-semibold">Set Up Your Staff PIN</h2>
         {club && <p>{club.venueName}</p>}
         {!club && !error && <p role="status">Checking Club Access...</p>}
         {error && <p role="alert">{error}</p>}
@@ -94,7 +92,6 @@ export default function OwnerStaffPin() {
             <Link className="sd-button" href="/commander/staff">Open Employee Maintenance</Link>
           </>
         )}
-      </section>
-    </CommanderLayout>
+    </section>
   );
 }

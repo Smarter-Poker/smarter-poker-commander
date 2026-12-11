@@ -21,7 +21,8 @@ export default async function handler(req, res) {
   const pinSession = await verifyPinSession(readSessionCookieFromHeader(req.headers.cookie));
   if (pinSession?.userId !== user.id) return fail(res, 401, 'Verify Your Commander Admin PIN To Continue');
 
-  const venueId = req.method === 'POST' ? req.body?.venueId : null;
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const venueId = req.method === 'POST' ? body.venueId : null;
   if (req.method === 'POST' && (!Number.isSafeInteger(venueId) || venueId <= 0)) {
     return fail(res, 400, 'Select A Club');
   }
@@ -61,7 +62,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const { pin } = req.body;
+    const { pin } = body;
     if (typeof pin !== 'string' || !isSettableStaffPin(pin)) return fail(res, 400, STAFF_PIN_SET_MESSAGE);
     const { data: taken, error: checkError } = await db.rpc('fn_staff_pin_taken', {
       p_venue_id: String(currentVenue), p_pin: pin.trim(), p_exclude_id: owner.id,
