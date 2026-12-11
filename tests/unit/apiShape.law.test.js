@@ -1,8 +1,8 @@
 /**
  * NO STAFF PAGE WHITE-SCREENS ON A BAD API ANSWER (2026-11-28)
  *
- * scripts/check-api-resilience.mjs (run by the required CI build job against
- * the build it just made) found nine staff pages that crashed to
+ * scripts/check-api-resilience.mjs (run by the CI browser shards, which the
+ * required `build` check waits on, against the build each shard just made) found nine staff pages that crashed to
  * "Application error" and four Tournament Director screens that lost their
  * header when an API answered with an empty array, an empty object,
  * data: null, an error body or a 500. The root was the same everywhere:
@@ -110,8 +110,11 @@ describe('staff pages read API answers through apiShape', () => {
 });
 
 describe('CI opens every page against bad answers', () => {
-  it('the required build job runs the resilience check on the build it made', () => {
+  it('the browser shards the required build check waits on run the resilience check on the build they made', () => {
     const ci = read('.github/workflows/ci.yml');
+    const browser = ci.slice(ci.indexOf('\n  browser:'), ci.indexOf('\n  build:'));
+    expect(browser).toMatch(/- name: Build\n\s+run: npm run build/);
+    expect(browser).toMatch(/- name: Every staff page survives a bad API answer[\s\S]*?RESILIENCE_SHARD: \$\{\{ matrix\.shard \}\}\/4[\s\S]*?node scripts\/check-api-resilience\.mjs/);
     expect(ci).toMatch(/- name: Every staff page survives a bad API answer[\s\S]*?node scripts\/check-api-resilience\.mjs/);
     expect(ci).not.toMatch(/Every staff page survives a bad API answer[\s\S]{0,200}continue-on-error/);
     const script = read('scripts/check-api-resilience.mjs');
