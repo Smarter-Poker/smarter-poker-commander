@@ -597,7 +597,8 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={submitting || !amount || Number(amount) <= 0}
+              disabled={!isManagerRole || submitting || !amount || Number(amount) <= 0}
+              title={isManagerRole ? undefined : 'Manager Role Required To Post Entries'}
               className="min-h-[44px] px-5 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-[#F2F7FF] text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition-colors"
             >
               {submitting ? (
