@@ -4,8 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    # TEMPORARY (measurement only, removed in the next commit).
-    branches: [main, codex/r3-ci-speed]
+    branches: [main]
 
 permissions:
   contents: read
