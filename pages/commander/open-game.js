@@ -8,6 +8,7 @@
  *    and One-Tap "Open Game & Call Top Players" workflow.
  */
 import { tableUnavailableReason } from '../../src/lib/commander/floorLabels';
+import { openTableSuggestions, demandKey } from '../../src/lib/commander/waitlistSuggestions';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -378,6 +379,22 @@ export default function OpenGame() {
     setStep(2);
   };
 
+  // A game and stakes whose waitlist reached the room threshold: suggest another table (staff confirm).
+  const tableSuggestions = useMemo(() => openTableSuggestions({ waitlist: allWaitlist, games: activeGames })
+    .map(row => ({ ...row, item: interestLists.find(item => demandKey(item.type, item.stakes) === row.key) || null })),
+  [allWaitlist, activeGames, interestLists]);
+
+  // Arriving from a Tables suggestion (?game_type=&stakes=) picks that game once; staff still choose the table and confirm.
+  const suggestedLink = useRef(null);
+  useEffect(() => {
+    const { game_type: linkGame, stakes: linkStakes } = router.query || {};
+    if (typeof linkGame !== 'string' || loading || suggestedLink.current) return;
+    const item = interestLists.find(i => demandKey(i.type, i.stakes) === demandKey(linkGame, linkStakes));
+    suggestedLink.current = true;
+    if (item) quickPickInterestList(item);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router.query, loading, interestLists]);
+
   const openTable = async ({ callSelectedPlayers = false } = {}) => {
     if (openingRef.current || !selectedGame || !stakes || !selectedTable || !venueId) return;
     openingRef.current = true;
@@ -544,6 +561,25 @@ export default function OpenGame() {
           {!loadError && step === 1 && (
             <>
               <InterestTriggerBanner onGameLaunched={() => fetchRoomState()} />
+              {tableSuggestions.length > 0 && (
+                <section aria-label="Open Table Suggestions" className="bg-[#0A1829] border border-[#2D53D3]/60 rounded-2xl p-4 space-y-2">
+                  <h2 className="text-sm font-bold text-[#F2F7FF]">Suggested By The Waitlist</h2>
+                  {tableSuggestions.map(row => (
+                    <div key={row.key} className="flex items-center justify-between gap-3 flex-wrap">
+                      <span className="text-sm font-bold text-white">{row.label}</span>
+                      {row.item && (
+                        <button
+                          type="button"
+                          onClick={() => quickPickInterestList(row.item)}
+                          className="min-h-11 px-3 rounded-lg bg-[#132A42] border border-[#2D53D3]/40 text-[#F2F7FF] text-xs font-bold"
+                        >
+                          Choose This Game
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              )}
               {/* Live Interest Lists Quick-Pick Strip */}
               {interestLists.length > 0 && (
                 <div className="bg-[#0A1829] border border-[#2D53D3]/40 rounded-2xl p-4 space-y-2.5">

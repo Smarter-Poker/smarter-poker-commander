@@ -28,6 +28,8 @@ import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
+import useClubSwitchFollow, { isFloorRoute } from '../../../lib/commander/useClubSwitchFollow';
+import ClubSwitchNotice from './ClubSwitchNotice';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { searchTdaRules, formatRuleCitation } from '../../../lib/commander/tdaRules';
 import { installDock, measureBottomBar, DOCK_GAP_PX } from '../../../lib/commander/quickJumpDock';
@@ -232,6 +234,11 @@ export default function CommanderPowerHost() {
     const onStaffChange = event => {
       if (event.type === 'storage' && event.key !== null && event.key !== 'commander_staff') return;
       const next = context(localStorage.getItem('commander_staff'));
+      // A floor page follows a club switch in place (useClubSwitchFollow below
+      // reloads it for the new club); a sign-out or a different staff member
+      // at the same club still leaves.
+      if (previous && next && isFloorRoute(window.location.pathname)
+        && JSON.parse(previous)[0] !== JSON.parse(next)[0]) { previous = next; return; }
       if (previous && previous !== next && (!next || window.location.pathname !== '/commander/dashboard')) {
         window.location.replace(next ? '/commander/dashboard' : '/commander/login');
       }
@@ -244,6 +251,14 @@ export default function CommanderPowerHost() {
       window.removeEventListener('commander:staff-session-refreshed', onStaffChange);
     };
   }, []);
+  // The venue a floor route was opened for; the hook reloads the route when
+  // another tab switches the club and shows "Switched To <Club>".
+  const [floorVenue, setFloorVenue] = useState(null);
+  useEffect(() => {
+    if (!isFloorRoute(router.pathname)) { setFloorVenue(null); return; }
+    try { setFloorVenue(JSON.parse(localStorage.getItem('commander_staff') || 'null')?.venue_id ?? null); } catch { setFloorVenue(null); }
+  }, [router.pathname]);
+  const clubSwitch = useClubSwitchFollow(floorVenue);
   const [staff, setStaff] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -863,10 +878,11 @@ export default function CommanderPowerHost() {
     });
   };
 
-  if (!venueId) return null;
+  if (!venueId) return <ClubSwitchNotice notice={clubSwitch.notice} onDone={clubSwitch.dismiss} />;
 
   return (
     <>
+      <ClubSwitchNotice notice={clubSwitch.notice} onDone={clubSwitch.dismiss} />
       {/* Training Sandbox Mode Banner (top-left, unmistakable cyan/blue indicator) */}
       {sandboxActive && (
         <div

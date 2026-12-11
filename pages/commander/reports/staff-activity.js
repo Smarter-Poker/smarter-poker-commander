@@ -6,14 +6,24 @@
  *  2. Venue Audit Trail via /api/commander/reports/audit-logs (outside Admin PIN middleware!)
  *     with real staff names, working category/search/date filters, and Load More pagination
  *  3. Staff Shifts & Cashier Activity (hours clocked, transactions/volume/voids, incidents resolved)
+ *  4. Floor Shift Report (2026-12-11): floor call claim times, dealer pushes on
+ *     time vs late, must-move fill times and occupancy by hour for a business
+ *     day or shift. Opened directly with ?tab=floor (Reports hub card).
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
+import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Activity, Loader2, Shield, RefreshCw, Download, Printer,
-  Search, Clock, Award
+  Search, Clock, Award, ClipboardList
 } from 'lucide-react';
+
+const FloorShiftReport = dynamic(
+  () => import('../../../src/components/commander/reports/FloorShiftReport'),
+  { ssr: false }
+);
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import AuditLogViewer from '../../../src/components/commander/admin/AuditLogViewer';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -99,6 +109,11 @@ export default function StaffActivity() {
   const [staffChecked, setStaffChecked] = useState(false);
 
   const [activeTab, setActiveTab] = useState('incidents');
+  const [floorRefresh, setFloorRefresh] = useState(0);
+  const router = useRouter();
+  useEffect(() => {
+    if (router.isReady && router.query.tab === 'floor') setActiveTab('floor');
+  }, [router.isReady, router.query.tab]);
 
   // Incidents state
   const [activities, setActivities] = useState([]);
@@ -342,7 +357,8 @@ export default function StaffActivity() {
   const shiftTotals = asObject(shiftData?.totals);
 
   const handleRefreshActive = () => {
-    if (activeTab === 'incidents') fetchIncidents();
+    if (activeTab === 'floor') setFloorRefresh((v) => v + 1);
+    else if (activeTab === 'incidents') fetchIncidents();
     else if (activeTab === 'audit') fetchAuditLogs(auditFilters, 1, false);
     else fetchShiftSummary();
     fetchSlaScorecards();
@@ -503,6 +519,8 @@ export default function StaffActivity() {
             className="px-4 py-1.5"
           >
             <div className="flex items-center gap-2 ml-auto">
+              {/* The Floor Shift Report tab carries its own CSV and Print. */}
+              {activeTab !== 'floor' && (<>
               <button
                 type="button"
                 onClick={handleExportCsv}
@@ -517,6 +535,7 @@ export default function StaffActivity() {
               >
                 <Printer className="w-4 h-4" /> Print
               </button>
+              </>)}
               <button
                 type="button"
                 onClick={handleRefreshActive}
@@ -556,10 +575,22 @@ export default function StaffActivity() {
             >
               <Clock size={16} /> Staff Shifts & Cashier Activity
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('floor')}
+              className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
+                activeTab === 'floor' ? 'border-[#2D53D3] text-[#F2F7FF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
+              }`}
+            >
+              <ClipboardList size={16} /> Floor Shift Report
+            </button>
           </div>
         </div>
 
         <div className="p-4">
+          {activeTab === 'floor' && venueId && (
+            <FloorShiftReport venueId={venueId} venueName={venueName} refreshKey={floorRefresh} />
+          )}
           {activeTab === 'incidents' && (
             <div className="space-y-3">
               {/* Filter Bar */}

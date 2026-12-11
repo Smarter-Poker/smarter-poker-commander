@@ -27,6 +27,8 @@ import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatS
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { playSuccess, playClockWarning } from '../../src/lib/commander/soundEngine';
 import { floorAttentionRows, floorFeeds, formatLastSeen } from '../../src/lib/commander/floorAttention';
+import useLastGoodData from '../../src/lib/commander/useLastGoodData';
+import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 import { legibleText } from '../../src/lib/commander/sdBlue';
 
 const TableTabletModals = dynamic(
@@ -170,6 +172,8 @@ export default function TableTabletsPage() {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
     const [venueId, setVenueId] = useState(null);
+    const lastGood = useLastGoodData();
+    const { succeed: markLoaded, fail: keepLastGood } = lastGood;
     const [venueName, setVenueName] = useState('');
     // Fullscreen table popup
     const [fullscreenTable, setFullscreenTable] = useState(null);
@@ -579,13 +583,15 @@ const headers = { };
 
                 setTables(tablesArr);
                 setLoadError(null);
+                markLoaded();
             } else if (json && json.success === false) {
-                setLoadError(json.error?.message || (typeof json.error === 'string' ? json.error : null) || 'Could Not Load Table Tablets');
+                // After the first load a failed refresh keeps the last tables on screen.
+                if (!keepLastGood()) setLoadError(json.error?.message || (typeof json.error === 'string' ? json.error : null) || 'Could Not Load Table Tablets');
             }
         } catch (err) {
             if (err?.name !== 'AbortError') {
                 console.warn('Failed to fetch tables:', err);
-                setLoadError(err?.message || 'Could Not Load Table Tablets');
+                if (!keepLastGood()) setLoadError(err?.message || 'Could Not Load Table Tablets');
             }
         }
 
@@ -612,7 +618,7 @@ const headers = { };
                 setDealerMap(map);
             }
         } catch (err) { console.warn('Failed to fetch dealer rotations:', err); }
-    }, [venueId]);
+    }, [venueId, markLoaded, keepLastGood]);
 
     // Fetch tablet online status from commander_table_displays
     const fetchDisplayStatus = useCallback(async (signal) => {
@@ -1674,6 +1680,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                         style={{ marginBottom: 16 }}
                     />
 
+                    <FloorDataStatus lastGood={lastGood} onRetry={() => fetchAll()} />
                     {loadError && (
                         <LoadError message={loadError} onRetry={() => fetchAll()} />
                     )}

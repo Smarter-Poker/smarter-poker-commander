@@ -11,7 +11,7 @@ describe('dealer push due in Needs Attention and shift handoff', () => {
       { table_id: 't7', table_number: 7, dealer_id: 'd1', dealer_name: 'Ana', started_at: at(DEALER_PUSH_DUE_MINUTES + 4) },
     ] }, false, now);
     expect(rows).toEqual([expect.objectContaining({
-      href: '/commander/dealer-rotation?tableId=t7',
+      href: '/commander/dealer-rotation?tableId=t7&focus=push',
       label: 'Table 7 Dealer Push Due',
       detail: `Ana · ${DEALER_PUSH_DUE_MINUTES + 4} Min On Table`,
     })]);

@@ -25,6 +25,7 @@ import {
   CheckCircle2, Timer, Utensils, ArrowLeftRight, Undo2, Download, AlertTriangle, BookOpen, Coins, QrCode
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import FloorPhoneAlerts from '../../src/components/commander/floor/FloorPhoneAlerts';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { resilientWrite } from '../../src/lib/commander/resilientWrite';
@@ -37,6 +38,8 @@ import { useConfirmAction } from '../../src/components/commander/shared/ConfirmM
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../src/hooks/useClientNow';
 import { cleanFloorCallCategories, floorCallCodeForLabel, DEFAULT_FLOOR_CALL_CATEGORIES } from '../../src/lib/commander/floorCallCategories';
+import useLastGoodData from '../../src/lib/commander/useLastGoodData';
+import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 
 const RulebookLookupModal = dynamic(
   () => import('../../src/components/commander/ops/RulebookLookupModal'),
@@ -173,6 +176,10 @@ export default function FloorCalls() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [historyError, setHistoryError] = useState(null);
+  const lastGood = useLastGoodData();
+  const historyGood = useLastGoodData();
+  const { succeed: markLoaded, fail: keepLastGood } = lastGood;
+  const { succeed: markHistoryLoaded, fail: keepLastHistory } = historyGood;
   const [tab, setTab] = useState('active');
   const [now, setNow] = useClientNow({ asNumber: true });
   const [reasonFilter, setReasonFilter] = useState('all');
@@ -305,10 +312,11 @@ export default function FloorCalls() {
       }
       if (signal?.aborted) return;
       if (!activeResp || apiFailed(activeResp, activeJson)) {
-        setLoadError(apiError(activeResp, activeJson, 'Floor Calls'));
-
+        // After the first load a failed refresh keeps the last queue on screen.
+        if (!keepLastGood()) setLoadError(apiError(activeResp, activeJson, 'Floor Calls'));
       } else {
         setLoadError(null);
+        markLoaded();
         const rawActive = asArray(activeJson?.data);
         const sorted = [...rawActive].sort((a, b) => {
           const pA = PRIORITY_ORDER[a?.priority] ?? 2;
@@ -320,9 +328,10 @@ export default function FloorCalls() {
       }
 
       if (!resolvedResp || apiFailed(resolvedResp, resolvedJson)) {
-        setHistoryError(apiError(resolvedResp, resolvedJson, 'Call History'));
+        if (!keepLastHistory()) setHistoryError(apiError(resolvedResp, resolvedJson, 'Call History'));
       } else {
         setHistoryError(null);
+        markHistoryLoaded();
         setResolved(asArray(resolvedJson?.data));
       }
 
@@ -334,12 +343,12 @@ export default function FloorCalls() {
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.warn('Floor calls fetch error:', err);
-      setLoadError('Could Not Load Floor Calls');
-      setHistoryError('Could Not Load Call History');
+      if (!keepLastGood()) setLoadError('Could Not Load Floor Calls');
+      if (!keepLastHistory()) setHistoryError('Could Not Load Call History');
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [venueId, router.query.callId]);
+  }, [venueId, router.query.callId, markLoaded, keepLastGood, markHistoryLoaded, keepLastHistory]);
 
   useCommanderSync(venueId, () => fetchCalls(), { entities: ['floor_calls', 'tables'] });
 
@@ -670,6 +679,7 @@ export default function FloorCalls() {
             >
               <Plus size={16} /> New Call
             </button>
+            <FloorPhoneAlerts venueId={venueId} staff={staff} calls={calls} onNotice={setToast} />
             <button type="button" onClick={() => setSoundOn(!soundOn)} style={iconBtnStyle} title={soundOn ? 'Mute Alerts' : 'Unmute Alerts'} aria-label={soundOn ? 'Mute Alerts' : 'Unmute Alerts'}>
               {soundOn ? <Volume2 size={18} color="#F2F7FF" /> : <VolumeX size={18} color="#9FB3C8" />}
             </button>
@@ -781,6 +791,7 @@ export default function FloorCalls() {
         )}
 
         {/* ── Content ──────────────────────────────────── */}
+        <FloorDataStatus lastGood={tab === 'history' ? historyGood : lastGood} onRetry={() => fetchCalls()} />
         {loading ? (
           <div style={{ padding: '80px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Loader2 size={32} color="#F2F7FF" style={{ animation: 'spin 1s linear infinite' }} />
@@ -1253,7 +1264,7 @@ export default function FloorCalls() {
 
             {/* ━━━ TABLE SERVICE REQUESTS DISPATCH (LAZY-LOADED) ━━━ */}
             {venueId && (
-              <ServiceRequestsDispatchPanel venueId={venueId} />
+              <ServiceRequestsDispatchPanel />
             )}
 
             {/* ━━━ SHIFT HANDOVER BRIEF & FLOOR INCIDENT LOG (LAZY-LOADED) ━━━ */}

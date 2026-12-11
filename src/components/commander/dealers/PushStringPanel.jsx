@@ -387,7 +387,7 @@ export default function PushStringPanel({
                   key={mins}
                   type="button"
                   onClick={() => handleSelectInterval(mins)}
-                  className={`min-h-[34px] rounded-md px-2.5 text-xs font-bold transition-colors ${
+                  className={`min-h-[44px] min-w-[44px] rounded-md px-2.5 text-xs font-bold transition-colors ${
                     active
                       ? 'bg-[#2D53D3] text-[#F2F7FF]'
                       : 'text-[#9FB3C8] hover:bg-[#132A42] hover:text-[#F2F7FF]'
@@ -402,7 +402,7 @@ export default function PushStringPanel({
           {/* Live MM:SS Countdown Display */}
           <div
             aria-label="Next Push Countdown"
-            className={`inline-flex min-h-[42px] items-center gap-2 rounded-lg border px-3 py-1.5 ${
+            className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-3 py-1.5 ${
               isPushDue
                 ? 'border-[#2D53D3] bg-[#132A42] text-[#F2F7FF]'
                 : isSoon
@@ -431,6 +431,7 @@ export default function PushStringPanel({
           {/* 1-Tap Advance Entire String Button */}
           <button
             type="button"
+            data-focus="push"
             onClick={handleAdvanceClick}
             disabled={!canAdvance}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#2D53D3] px-4 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#0C55C0] disabled:cursor-not-allowed disabled:opacity-45"

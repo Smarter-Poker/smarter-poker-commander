@@ -21,6 +21,7 @@ import StaffTwoFactorPanel from '../../src/components/commander/security/StaffTw
 import { VenueRewardRules } from '../../src/components/commander/members/VenueRewards';
 import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
+import { FLOOR_ALERT_SWITCHES, floorAlertSwitches } from '../../src/lib/commander/floorAttention';
 
 /**
  * One tab per job an owner comes here to do. `keys` and `profile` name the
@@ -34,7 +35,7 @@ export const SETTINGS_TABS = [
     keys: ['business_day_rollover_hour', 'hard_stop_time'], profile: ['timezone'] },
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
     keys: ['owner_report_emails_text', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
-  { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock And Floor Call Categories',
+  { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
     keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'kiosk_exit_pin', 'floor_call_types'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
@@ -186,6 +187,8 @@ const DEFAULT_SETTINGS = {
   floor_call_types: DEFAULT_FLOOR_CALL_TYPES,
   game_rate_overrides: [],
   dual_approval_thresholds: DEFAULT_DUAL_APPROVAL_THRESHOLDS,
+  // Needs Attention alert switches (each saves instantly; ON unless saved off)
+  ...floorAlertSwitches(null),
 };
 
 /**
@@ -353,6 +356,7 @@ export default function CommanderSettingsPage() {
       floor_call_types: asArray(d.floor_call_types).length > 0 ? asArray(d.floor_call_types) : DEFAULT_FLOOR_CALL_TYPES,
       game_rate_overrides: hydrateOverrides(d.game_rate_overrides),
       dual_approval_thresholds: hydrateDualApprovalThresholds(d.dual_approval_thresholds),
+      ...floorAlertSwitches(d),
     };
 
     const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};
@@ -1642,7 +1646,32 @@ export default function CommanderSettingsPage() {
               </div>
             </section>
 
-            
+            {/* Needs Attention alerts: which alert types the Tables & Floor launcher and Shift Handoff show */}
+            <section id="floor-attention-alerts" className="cmd-panel scroll-mt-40">
+              <div className="p-4 border-b border-[#445E77]">
+                <h2 className="font-semibold text-white">Needs Attention Alerts</h2>
+                <p className="text-xs text-[#BDD0E2]">Floor Calls, Dealer Coverage And Must-Move Are Always Shown</p>
+              </div>
+              <div className="divide-y divide-[#445E77]">
+                {FLOOR_ALERT_SWITCHES.map((item) => (
+                  <SettingToggle
+                    key={item.key}
+                    label={item.label}
+                    description={item.description}
+                    enabled={settings[item.key] !== false}
+                    onChange={() => handleToggle(item.key)}
+                    disabled={controlsDisabled || saving || toggleSaving}
+                  />
+                ))}
+                <SettingToggle
+                  label="Urgent Call Phone Alerts"
+                  description="Push An Unclaimed Urgent Floor Call To On-Shift Floor Staff After 1 Minute And To Managers After 3"
+                  enabled={settings.urgent_call_phone_alerts !== false}
+                  onChange={() => handleToggle('urgent_call_phone_alerts')}
+                  disabled={controlsDisabled || saving || toggleSaving}
+                />
+              </div>
+            </section>
 </div>
 <div role="tabpanel" id="settings-panel-billing" aria-labelledby="settings-tab-billing" hidden={currentTab.id !== 'billing'} className="space-y-5">
 {/* Earned venue rewards (#348) keep their own Save: the rules are revisioned on the server. */}
