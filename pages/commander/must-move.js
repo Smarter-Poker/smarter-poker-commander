@@ -357,7 +357,6 @@ export default function MustMoveManager() {
           padding: '6px 20px',
           display: 'flex', alignItems: 'center', gap: 12
         }} data-page-bar="">
-          <h1 className="sr-only">Must-Move Games</h1>
           <p role="status" style={{ flex: 1, fontSize: 13, fontWeight: 600, color: '#BDD0E2', margin: 0 }}>
             {loadError ? 'Room Status Unavailable' : !data ? 'Loading Games…' : `${data.total_active || 0} Active Games · ${groups.length} Must-Move Group${groups.length !== 1 ? 's' : ''}`}
             {!loadError && moveAlerts.length > 0 ? ` · ${moveAlerts.length} Move Ready` : ''}

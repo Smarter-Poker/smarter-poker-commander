@@ -977,7 +977,6 @@ export default function TournamentSettings() {
 
         {/* Header */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-center justify-between gap-2 flex-shrink-0" data-page-bar="">
-          <h1 className="sr-only">Tournament Settings</h1>
           <div className="flex items-center gap-3 min-w-0">
             <button type="button" onClick={() => router.back()} aria-label="Back"
               className="w-11 h-11 flex items-center justify-center rounded-lg transition-colors flex-shrink-0" style={{ background: '#2A4560', border: '1px solid #3A5873' }}>

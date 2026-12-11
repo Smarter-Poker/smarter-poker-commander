@@ -1117,7 +1117,7 @@ export default function PrintStation() {
         <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
           {/* Header */}
           <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-start gap-2" data-page-bar="">
-            <h1 className="sr-only">{station.name ? station.name : 'Print Station'}</h1>
+            <h2 className="sr-only">{station.name ? station.name : 'Print Station'}</h2>
             <div className="flex-1 min-w-0 min-h-[44px] flex flex-col justify-center" role="status">
               {station.name && (
                 <p className="text-sm font-semibold text-white flex items-center gap-2" aria-hidden="true">

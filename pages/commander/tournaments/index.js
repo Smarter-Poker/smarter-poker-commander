@@ -427,7 +427,6 @@ export default function CommanderTournamentsPage() {
 
         {/* ── Top Action Bar ── */}
         <div data-page-bar="" style={{ background: '#0A1829', borderBottom: '1px solid #2A4560', padding: '6px 16px', gap: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <h1 className="sr-only">Tournaments</h1>
           <p role="status" style={{ fontSize: 13, fontWeight: 600, color: '#BDD0E2', margin: 0, minWidth: 0 }}>{venue?.name || 'Club Commander'}</p>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <button
