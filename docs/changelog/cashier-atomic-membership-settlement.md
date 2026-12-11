@@ -1,0 +1,5 @@
+# Membership receipts and card state settle together
+
+Cashier used to write the card before posting the sale. Refunds separately changed the cash row, posted an audit row, and expired the card even when the card reflected a later membership. Custom plans accepted by Membership Plans could also be rejected by an older fixed tier constraint on cards.
+
+Cashier now uses one database transaction for each purchase or refund. A sale checks the exact club plan, amount, operator and member. The same retry key recovers an already committed sale. A refund restores the recorded prior membership and creates the ledger reversal together. The database rejects a refund when the receipt lacks a reliable prior membership or when a later membership update has superseded the sale. A club may sell its own configured custom tiers. Restricted cards remain restricted. Isolated tests exercise concurrent retries, rollback, authorization, original membership restoration, and the browser's recovery after a lost response.

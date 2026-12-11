@@ -312,14 +312,13 @@ export default function ActivityFeed() {
   const fetchEvents = useCallback(async () => {
     if (!venueId) return;
     try {
-      const todayKey = businessDateKey(new Date());
       const responses = await Promise.all([
         commanderFetch(`/api/commander/activity?venue_id=${venueId}&limit=100`).catch(() => null),
         commanderFetch(`/api/commander/incidents?venue_id=${venueId}&status=all&limit=30`).catch(() => null),
         commanderFetch(`/api/commander/members?venue_id=${venueId}&limit=25&sort=visits`).catch(() => null),
         commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&limit=30`).catch(() => null),
         commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`).catch(() => null),
-        commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=${todayKey}&limit=40`).catch(() => null),
+        commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=today&limit=40`).catch(() => null),
       ]);
 
       // The activity log is the feed itself. When it is refused (403) or fails,

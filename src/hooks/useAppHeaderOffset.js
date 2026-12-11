@@ -11,29 +11,31 @@ export default function useAppHeaderOffset() {
   const [offset, setOffset] = useState(0);
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
+    const selector = '[data-cobalt-global-header], [data-page-image-header]';
     const measure = () => {
       let bottom = 0;
-      document.querySelectorAll('.standalone-approved-header, [data-page-image-header]').forEach((el) => {
+      document.querySelectorAll(selector).forEach((el) => {
         const r = el.getBoundingClientRect();
         if (r.height > 0 && getComputedStyle(el).display !== 'none') bottom = Math.max(bottom, r.bottom);
       });
       setOffset(Math.max(0, Math.round(bottom)));
     };
-    measure();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
-    document.querySelectorAll('.standalone-approved-header, [data-page-image-header]').forEach((el) => ro?.observe(el));
-    window.addEventListener('resize', measure);
-    // The header is loaded dynamically; measure again once it has mounted.
-    const t1 = setTimeout(measure, 500);
-    const t2 = setTimeout(() => {
+    const observeHeaders = () => {
+      const nodes = document.querySelectorAll(selector);
+      nodes.forEach((el) => ro?.observe(el));
       measure();
-      document.querySelectorAll('.standalone-approved-header, [data-page-image-header]').forEach((el) => ro?.observe(el));
-    }, 2000);
+      return nodes.length > 0;
+    };
+    // A dynamically loaded header may mount after a direct tablet page opens.
+    const mo = new MutationObserver(() => { if (observeHeaders()) mo.disconnect(); });
+    const app = document.querySelector('[data-commander-sd]');
+    if (!observeHeaders() && app) mo.observe(app, { childList: true, subtree: true });
+    window.addEventListener('resize', measure);
     return () => {
       window.removeEventListener('resize', measure);
       ro?.disconnect();
-      clearTimeout(t1);
-      clearTimeout(t2);
+      mo.disconnect();
     };
   }, []);
   return offset;

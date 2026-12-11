@@ -204,6 +204,7 @@ export function WaitlistPlayerActionBar({
 }
 
 export function WaitlistEditGameModal({
+  busy,
   editGame,
   setEditGame,
   custom: c,
@@ -240,7 +241,7 @@ export function WaitlistEditGameModal({
           </div>
           <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
             <button type="button" onClick={onClose} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
-            <button type="button" onClick={onSave} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800 }}>Save</button>
+            <button type="button" disabled={busy} onClick={onSave} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800 }}>Save</button>
           </div>
           <button
             type="button"
@@ -256,6 +257,7 @@ export function WaitlistEditGameModal({
 }
 
 export function WaitlistAddGameModal({
+  busy,
   newGameType,
   setNewGameType,
   newGameStakes,
@@ -306,7 +308,7 @@ export function WaitlistAddGameModal({
           </div>
           <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
             <button type="button" onClick={onClose} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
-            <button type="button" onClick={onSubmit} disabled={!newGameType.trim() || !newGameStakes.trim()} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800, opacity: (!newGameType.trim() || !newGameStakes.trim()) ? 0.5 : 1 }}>Add Game</button>
+            <button type="button" onClick={onSubmit} disabled={busy || !newGameType.trim() || !newGameStakes.trim()} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800, opacity: (!newGameType.trim() || !newGameStakes.trim()) ? 0.5 : 1 }}>Add Game</button>
           </div>
         </div>
       </div>
@@ -315,6 +317,7 @@ export function WaitlistAddGameModal({
 }
 
 export function WaitlistDeskSettingsModal({
+  busy,
   custom,
   defaultCustom,
   onSave,
@@ -540,7 +543,7 @@ export function WaitlistDeskSettingsModal({
           <button type="button" onClick={handleCancel} style={{ padding: '10px 20px', background: '#132A42', border: '1px solid #2A4560', borderRadius: '6px', color: '#BDD0E2', fontSize: '14px', fontWeight: 600, cursor: 'pointer' }}>
             Cancel
           </button>
-          <button type="button" onClick={() => onSave(draft)} style={{ padding: '10px 24px', background: '#86DAFF', border: 'none', borderRadius: '6px', color: '#040D18', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}>
+          <button type="button" disabled={busy || uploading} onClick={() => onSave(draft)} style={{ padding: '10px 24px', background: '#86DAFF', border: 'none', borderRadius: '6px', color: '#040D18', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}>
             Save Settings
           </button>
         </div>
@@ -593,20 +596,35 @@ export default function WaitlistSecondaryModals(props) {
     );
   }
 
+  return <WaitlistDeskForms {...props} />;
+}
+
+function WaitlistDeskForms(props) {
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
+  async function submit(action) {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    try { await action(); }
+    finally { submitting.current = false; setBusy(false); }
+  }
   return (
     <>
       {props.editGame && (
         <WaitlistEditGameModal
+          busy={busy}
           editGame={props.editGame}
           setEditGame={props.setEditGame}
           custom={props.custom}
-          onSave={props.onRenameGame}
+          onSave={() => submit(props.onRenameGame)}
           onRemove={props.onRemoveGame}
           onClose={props.onCloseEditGame}
         />
       )}
       {props.showAddGame && (
         <WaitlistAddGameModal
+          busy={busy}
           newGameType={props.newGameType}
           setNewGameType={props.setNewGameType}
           newGameStakes={props.newGameStakes}
@@ -614,15 +632,16 @@ export default function WaitlistSecondaryModals(props) {
           newGameTable={props.newGameTable}
           setNewGameTable={props.setNewGameTable}
           custom={props.custom}
-          onSubmit={props.onAddGame}
+          onSubmit={() => submit(props.onAddGame)}
           onClose={props.onCloseAddGame}
         />
       )}
       {props.showSettings && (
         <WaitlistDeskSettingsModal
+          busy={busy}
           custom={props.custom}
           defaultCustom={props.defaultCustom}
-          onSave={props.onSaveSettings}
+          onSave={draft => submit(() => props.onSaveSettings(draft))}
           onClose={props.onCloseSettings}
           onUpdate={props.onUpdateCustom}
           onUploadLogo={props.onUploadLogo}

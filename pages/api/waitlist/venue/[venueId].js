@@ -4,12 +4,11 @@
  * Reference: API_REFERENCE.md - Waitlist section
  */
 import crypto from 'node:crypto';
-import { hasPublicWaitlist, mobileWaitlistAccess } from '../../../../src/lib/commander/publicWaitlistAccess';
+import { hasPublicWaitlist, mobileWaitlistAccess, readPublicWaitlist } from '../../../../src/lib/commander/publicWaitlistAccess';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { expireSeatCalls } from '../../../../src/lib/commander/waitlistTimeout';
-import { deadlineElapsed } from '../../../../src/lib/commander/waitlistDeadline';
-import { expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHoldMinutes } from '../../../../src/lib/commander/remoteHold';
+import { expireRemoteHolds, loadRemoteHoldMinutes } from '../../../../src/lib/commander/remoteHold';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -106,18 +105,8 @@ export default async function handler(req, res) {
         }
       }
 
-      // Get all waiting entries at venue. Sanitized column list - no player_id
-      // or player_phone. Ordered by created_at so positions are stable 1..N.
-      const { data: entries, error } = await getSupabase()
-        .from('commander_waitlist')
-        .select('id, game_type, stakes, status, signup_method, call_count, created_at, player_name, notes, checked_in_at, hold_expires_at, call_expires_at')
-        .eq('venue_id', venueId)
-        .in('status', ['waiting', 'called'])
-        // Players see today's list only. 2026-12-07: a room's public list still
-        // showed 19 names from February 28 because the day was never closed.
-        .gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
-        .order('created_at', { ascending: true })
-            .limit(200)
+      // Today's visible waiting/called entries, ordered by the floor queue.
+      const { data: entries, error } = await readPublicWaitlist(getSupabase(), venueId, holdMinutes, { includePlayers: true });
 
       if (error) {
         console.warn('Commander venue waitlist query error:', error);
@@ -129,10 +118,7 @@ export default async function handler(req, res) {
 
       // Group by normalized game type and stakes so "$1/$3" and "1/3" merge cleanly
       const waitlistMap = {};
-      const nowMs = Date.now();
       (entries || []).forEach(entry => {
-        // An arrival hold that has run out is not on the list (see above).
-        if (deadlineElapsed(entry, nowMs) || isRemoteHoldOverdue(entry, holdMinutes, nowMs)) return;
         const key = `${String(entry.game_type || '').trim().toLowerCase()}|${normalizeStakes(entry.stakes)}`;
         if (!waitlistMap[key]) {
           waitlistMap[key] = {

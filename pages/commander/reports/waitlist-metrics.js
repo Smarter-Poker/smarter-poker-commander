@@ -47,9 +47,7 @@ export default function WaitlistMetrics() {
   const router = useRouter();
   const today = useBusinessToday();
 
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const [report, setReport] = useState(null);
   const reportRead = useRef(0);
   const [range, setRange] = useState('week');
   const [customStart, setCustomStart] = useState('');
@@ -82,46 +80,47 @@ export default function WaitlistMetrics() {
     setStaffChecked(true);
   }, []);
 
+  const params = new URLSearchParams({ venue_id: String(venueId || ''), range });
+  if (range === 'custom') {
+    params.set('start', customStart);
+    params.set('end', customEnd);
+  }
+  const reportKey = params.toString();
+  const invalidDates = range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd) || customStart > customEnd);
+  const currentReport = report?.key === reportKey ? report : null;
+  const data = currentReport?.data;
+  const loadError = currentReport?.error;
+  const loading = !currentReport || currentReport.loading;
+
   const fetchData = useCallback(async (signal) => {
     if (!staffChecked) return;
     const request = ++reportRead.current;
     const isCurrent = () => request === reportRead.current && !signal?.aborted;
+    const key = reportKey;
     if (!venueId) {
-      setLoading(false);
-      setLoadError('Missing Venue Context. Please Sign In Again.');
+      setReport({ key, error: 'Missing Venue Context. Please Sign In Again.' });
       return;
     }
-    if (range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd) || customStart > customEnd)) {
-      setData(null);
-      setLoadError('Enter A Valid Start And End Date');
-      setLoading(false);
+    if (invalidDates) {
+      setReport({ key, error: 'Enter A Valid Start And End Date' });
       return;
     }
 
-    setLoading(true);
+    setReport({ key, loading: true });
     try {
-      const params = new URLSearchParams({ venue_id: String(venueId), range });
-      if (range === 'custom') {
-        params.set('start', customStart);
-        params.set('end', customEnd);
-      }
-      const res = await commanderFetch(`/api/commander/reports/waitlist-metrics?${params.toString()}`, { signal });
+      const res = await commanderFetch(`/api/commander/reports/waitlist-metrics?${reportKey}`, { signal });
       const json = await readJson(res);
       if (!isCurrent()) return;
       if (apiFailed(res, json)) {
-        setData(null);
-        setLoadError(apiError(res, json, 'Waitlist Metrics'));
+        setReport({ key, error: apiError(res, json, 'Waitlist Metrics') });
         return;
       }
-      setData(apiData(json));
-      setLoadError('');
+      setReport({ key, data: apiData(json) });
     } catch (err) {
       if (!isCurrent() || err?.name === 'AbortError') return;
-      setLoadError('Could Not Load Waitlist Metrics');
-    } finally {
-      if (isCurrent()) setLoading(false);
+      setReport({ key, error: 'Could Not Load Waitlist Metrics' });
     }
-  }, [staffChecked, venueId, range, customStart, customEnd]);
+  }, [staffChecked, venueId, reportKey, invalidDates]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -219,7 +218,7 @@ export default function WaitlistMetrics() {
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
         <PageBar
           title="Waitlist Metrics"
-          summary="Track Wait Times, Call-To-Seat Response Time, Conversion Rate, Abandonment Rate, Pass Rate, Signup Channels, And Full 24-Hour Venue-Timezone Demand."
+          summary="Track Wait Times, Conversion, And Demand By Signup Date. Entries Removed From Storage Are Excluded."
           status={rangeLabel}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >

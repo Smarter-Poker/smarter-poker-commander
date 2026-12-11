@@ -54,6 +54,9 @@ on:
       # the header registry or this workflow changes.
       - 'tests/e2e/login-bridge.spec.ts'
       - 'tests/e2e/staff-headers.spec.ts'
+      - 'src/components/commander/shared/CommanderLayout.jsx'
+      - 'src/components/commander/shared/GlobalHeader.jsx'
+      - 'src/components/commander/shared/StandaloneGlobalHeader.jsx'
       - 'src/components/commander/shared/pageHeaders.js'
       # The player page census and the business-date check (same job).
       - 'tests/e2e/player-pages.spec.ts'

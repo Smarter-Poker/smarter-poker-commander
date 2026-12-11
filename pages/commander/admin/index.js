@@ -35,6 +35,11 @@ import { useConfirmAction } from '../../../src/components/commander/shared/Confi
 import { apiData, asArray, asObject } from '../../../src/lib/commander/apiShape';
 import { escapeCsvCell as csvCell } from '../../../src/lib/commander/reportExport';
 
+const OwnerStaffPinForm = dynamic(
+  () => import('../../../src/components/commander/admin/OwnerStaffPinForm'),
+  { ssr: false }
+);
+
 const EnterpriseGroupDashboardPanel = dynamic(
   () => import('../../../src/components/commander/admin/EnterpriseGroupDashboardPanel'),
   { ssr: false }
@@ -614,6 +619,7 @@ export default function AdminDashboard() {
   useEffect(() => { busEmit.sessionStart('commander-admin-index'); }, []);
   const router = useRouter();
   const [activeTab, setActiveTab] = useState('overview');
+  const showOwnerStaffPin = router.query.setup === 'staff-pin';
   const [venues, setVenues] = useState([]);
   const [summary, setSummary] = useState({});
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
@@ -635,6 +641,7 @@ export default function AdminDashboard() {
   const [showVenueSettingsModal, setShowVenueSettingsModal] = useState(false);
   const [settingsVenue, setSettingsVenue] = useState(null);
   const [activeStaffVenueId, setActiveStaffVenueId] = useState(null);
+  const [activeStaffOwnsVenue, setActiveStaffOwnsVenue] = useState(false);
   const [telemetry, setTelemetry] = useState(null);
   const [telemetryLoading, setTelemetryLoading] = useState(false);
 
@@ -645,6 +652,7 @@ export default function AdminDashboard() {
     try {
       const s = JSON.parse(getStaffSession() || '{}');
       if (s.venue_id) setActiveStaffVenueId(s.venue_id);
+      setActiveStaffOwnsVenue(s.role === 'owner');
     } catch { /* ignore */ }
   }, []);
 
@@ -998,7 +1006,10 @@ export default function AdminDashboard() {
               })}
             </div>
 
-            <div className="flex items-center gap-2 py-2">
+            <div className="flex flex-wrap items-center gap-2 py-2">
+              {activeStaffOwnsVenue && (
+                <Link className="sd-button" href="/commander/admin?setup=staff-pin" shallow>Set Up Staff PIN</Link>
+              )}
               {isPlatformAdmin && (
                 <>
                   <Link
@@ -1032,7 +1043,12 @@ export default function AdminDashboard() {
 
         {/* Content */}
         <div className="max-w-7xl mx-auto px-4 py-6">
-          {loadError ? (
+          {showOwnerStaffPin ? (
+            <>
+              <Link className="sd-button" href="/commander/admin" shallow>Back To Commander Admin</Link>
+              <OwnerStaffPinForm />
+            </>
+          ) : loadError ? (
             <LoadError message={loadError} onRetry={() => loadAdminData()} />
           ) : (
             <>

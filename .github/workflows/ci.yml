@@ -21,6 +21,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # 2026-12-10 security sweep made permanent: every commit this pull
+      # request adds is scanned with a pinned, checksum-verified gitleaks and
+      # .gitleaks.toml, after the script proves it refuses a freshly generated
+      # key. Byte-identical to World Hub CHECK 31a and Club Arena's
+      # credential_gate. Inside the required `build` job, so it has a reader.
+      - name: No secret in the commits this pull request adds (gitleaks)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/ci/gitleaks-pr-scan.sh "$PR_BASE_SHA" "$PR_HEAD_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: '20'

@@ -13,15 +13,13 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
 import CommanderImageHeader from '../src/components/commander/shared/CommanderImageHeader';
+import GlobalHeader from '../src/components/commander/shared/GlobalHeader';
 import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
 import { installVersionSkewRecovery } from '../src/lib/commander/versionSkew';
 
-// Only the screens without the shared layout draw this header (kiosk, TV and
-// tablet screens, sign-in). Loading it with those screens, instead of with
-// every page, takes it out of every staff screen's first load. Still rendered
-// on the server, so those screens paint their header exactly as before.
+// Standalone staff pages keep their own menu owner and share the global bar.
 const StandaloneGlobalHeader = dynamic(
   () => import('../src/components/commander/shared/StandaloneGlobalHeader')
 );
@@ -39,18 +37,7 @@ const POWER_HOST_EXCLUDED_ROUTES = new Set([
   '/commander/choose-club',
   '/commander/register',
   '/commander/onboarding',
-  '/commander/kiosk',
-  '/commander/lobby',
-  '/commander/check-in/[code]',
-  '/commander/waitlist/status/[id]',
-  '/commander/dealer/[tableNumber]',
-  '/commander/player/[tableNumber]',
-  '/commander/tablet/[tableNumber]',
   '/commander/admin/pin-entry',
-  '/commander/tournaments/[id]/public',
-  '/commander/tournaments/[id]/clock-display',
-  '/commander/tournaments/[id]/seating-display',
-  '/commander/tournaments/[id]/structure-display',
 ]);
 
 // Live-update relay for every Commander screen that knows its venue, including
@@ -88,7 +75,7 @@ export function shouldMountStaffLanguage(pathname) {
 
 function shouldMountPowerHost(pathname) {
   if (!pathname || !pathname.startsWith('/commander/')) return false;
-  if (pathname.startsWith('/commander/displays/')) return false;
+  if (isPublicScreenRoute(pathname)) return false;
   return !POWER_HOST_EXCLUDED_ROUTES.has(pathname);
 }
 
@@ -101,30 +88,16 @@ const renderPageHeader = ({ title }) => <CommanderImageHeader title={title} />;
 const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
   '/auth/sso',
   '/commander/admin/pin-entry',
-  '/commander/check-in/[code]',
-  '/commander/dealer/[tableNumber]',
-  '/commander/displays/waitlist',
   '/commander',
-  '/commander/kiosk',
-  '/commander/lobby',
   '/commander/login',
   '/commander/choose-club',
   '/commander/onboarding',
-  '/commander/player/[tableNumber]',
   '/commander/register',
-  '/commander/tablet/[tableNumber]',
-  '/commander/tournaments/[id]/clock-display',
-  '/commander/tournaments/[id]/public',
-  '/commander/tournaments/[id]/seating-display',
-  '/commander/tournaments/[id]/structure-display',
   '/commander/waitlist/desk',
-  '/commander/waitlist/status/[id]',
 ]);
 
-// Screens the public or a table sees: kiosk, lobby, player/dealer tablets,
-// check-in and waitlist status links, tournament and room TV displays. They
-// get NO staff chrome and NO global site header - that header's menu reached
-// every staff page and Sign Out from a kiosk (2026-12-07 QA, A15).
+// Public player screens and TVs may show branding. Staff controls stay on
+// authenticated staff routes, including explicitly opened display previews.
 const PUBLIC_SCREEN_ROUTES = new Set([
   '/commander/kiosk',
   '/commander/lobby',
@@ -145,11 +118,33 @@ export function isPublicScreenRoute(pathname) {
   return PUBLIC_SCREEN_ROUTES.has(pathname);
 }
 
+const DISPLAY_PREVIEW_LAYOUT_ROUTES = new Set([
+  '/commander/displays/announcements',
+  '/commander/displays/combined',
+  '/commander/displays/dealers',
+  '/commander/displays/leaderboard',
+  '/commander/displays/promotions',
+  '/commander/displays/tables',
+]);
+const OUTPUT_ONLY_ROUTES = new Set([
+  '/commander/displays/embed',
+  '/commander/displays/stream-overlay',
+]);
+export function shouldShowPublicHeader(pathname, query = {}) {
+  if (!isPublicScreenRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
+  if (pathname === '/commander/tournaments/[id]/clock-display' && ['1', 'true'].includes(query.preview)) return false;
+  const previewOwnsHeader = DISPLAY_PREVIEW_LAYOUT_ROUTES.has(pathname) && (
+    query.preview === '1' || (pathname === '/commander/displays/announcements' && query.manage === '1')
+  );
+  return !previewOwnsHeader;
+}
+
 export default function CommanderApp({ Component, pageProps }) {
   useEffect(() => installSingleFieldFocus(document), []);
   const router = useRouter();
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
     && !isPublicScreenRoute(router.pathname);
+  const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
 
   // Report auth-flow failures (unhealable 401s, login/SSO completion errors)
   // to the local browser console with stable event names.
@@ -189,11 +184,12 @@ export default function CommanderApp({ Component, pageProps }) {
   return (
     <PageHelpHost>
       <PageHeaderSlotContext.Provider value={renderPageHeader}>
-        <div className={`smarterdesign cmd-sd ${rajdhani.variable}`} data-commander-sd="">
+        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${showPublicHeader ? ' commander-public-screen' : ''}`} data-commander-sd="">
           {needsAppHeader && <StandaloneGlobalHeader />}
           {/* Standalone staff routes do not render CommanderLayout, so the
               image header comes from here (no entry = no header). */}
           {needsAppHeader && <CommanderImageHeader />}
+          {showPublicHeader && <GlobalHeader publicScreen />}
           <Component {...pageProps} />
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}

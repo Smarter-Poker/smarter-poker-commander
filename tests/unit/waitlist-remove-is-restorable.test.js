@@ -30,7 +30,7 @@ describe('a removed waitlist name can be restored to its place', () => {
     expect(src).toContain("['removed', 'passed']");
     const drawer = read('src/components/commander/waitlist/WaitlistHistoryDrawer.jsx');
     expect(drawer).toContain('&history=1');
-    expect(drawer).toContain("JSON.stringify({ status: 'waiting' })");
+    expect(drawer).toContain("JSON.stringify({ status: 'waiting', expected_status: row.status })");
     expect(read('pages/commander/waitlist/desk.js')).toContain('<WaitlistHistoryDrawer');
   });
 

@@ -11,6 +11,7 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/r
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -60,15 +61,12 @@ export default async function handler(req, res) {
       if (!session) return res.status(404).json({ success: false, error: 'Session Not Found' });
       if (denyCrossVenue(res, staff, session, 'Session')) return;
 
-      const { data: txns, error: txErr } = await getSupabase()
+      const txns = await readSnapshotRows(() => getSupabase()
         .from('commander_cash_transactions')
         .select('type, amount, created_at, payment_method, voided_at, notes')
         .eq('session_id', session_id)
         .eq('venue_id', session.venue_id)
-        .order('created_at', { ascending: true })
-        .limit(200);
-
-      if (txErr) throw txErr;
+        .order('created_at', { ascending: true }));
 
       const transactions = (txns || []).filter(t => !t.voided_at && t.type !== 'void' && !isTableChipOp(t));
       const buyIns = transactions.filter(t => t.type === 'buy_in' || t.type === 'add_on');
@@ -113,14 +111,11 @@ export default async function handler(req, res) {
       }
 
       const sessionIds = sessions.map(s => s.id);
-      const { data: allTxns, error: allTxnsErr } = await getSupabase()
+      const allTxns = await readSnapshotRows(() => getSupabase()
         .from('commander_cash_transactions')
         .select('session_id, type, amount, voided_at, notes')
         .eq('venue_id', targetVenueId)
-        .in('session_id', sessionIds)
-        .limit(500);
-
-      if (allTxnsErr) throw allTxnsErr;
+        .in('session_id', sessionIds));
 
       const txnMap = {};
       (allTxns || [])

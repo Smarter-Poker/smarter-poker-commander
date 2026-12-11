@@ -61,6 +61,7 @@ function makeQueryChain(resultOrFn) {
     lt: (...a) => { calls.push(['lt', ...a]); return chain; },
     ilike: (...a) => { calls.push(['ilike', ...a]); return chain; },
     order: (...a) => { calls.push(['order', ...a]); return chain; },
+    range: vi.fn(() => chain),
     limit: (...a) => { calls.push(['limit', ...a]); return chain; },
     maybeSingle: (...a) => { calls.push(['maybeSingle', ...a]); return chain; },
     then(onFulfilled, onRejected) {

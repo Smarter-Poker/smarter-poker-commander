@@ -49,7 +49,8 @@ function makeQueryChain(resolveFn) {
     lt: vi.fn((col, val) => { mockLedgerBounds.push(['lt', col, val]); return chain; }),
     is: vi.fn((col, val) => { chain._isNulls.push([col, val]); return chain; }),
     order: vi.fn(() => chain),
-    limit: vi.fn(() => chain),
+    limit: vi.fn((count) => { chain.bounds = [0, Math.min(1000, count) - 1]; return chain; }),
+    range: vi.fn((from, to) => { chain.bounds = [from, to]; return chain; }),
     maybeSingle: vi.fn(async () => resolveFn('maybeSingle', chain)),
     then: (resolve, reject) => Promise.resolve(resolveFn('list', chain)).then(resolve, reject),
   };
@@ -60,9 +61,9 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
     from: (tableName) => {
       if (tableName === 'commander_cash_transactions') {
-        const base = makeQueryChain((mode) => {
+        const base = makeQueryChain((mode, chain) => {
           if (mode === 'maybeSingle') return { data: mockSingleTxRow, error: null };
-          return { data: mockTxRows, error: null };
+          return { data: chain.bounds ? mockTxRows.slice(chain.bounds[0], chain.bounds[1] + 1) : mockTxRows, error: null };
         });
         base.insert = vi.fn((payload) => {
           mockInsertCalls.push(payload);
@@ -374,10 +375,15 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
 
   it('rejects malformed dates instead of returning an unbounded ledger', async () => {
     const { default: handler } = await import('../../pages/api/cashier.js');
-    const res = makeRes();
-    await handler({ method: 'GET', query: { venue_id: '101', date: 'bad-date' } }, res);
-    expect(res.statusCode).toBe(400);
-    expect(res.body).toMatchObject({ error: 'Invalid Business Date' });
+    const { default: compliance } = await import('../../pages/api/cashier/title31.js');
+    for (const date of ['bad-date', '2026-02-30', '2026-02-30T12:00:00Z']) {
+      for (const route of [handler, compliance]) {
+        const res = makeRes();
+        await route({ method: 'GET', query: { venue_id: '101', date } }, res);
+        expect(res.statusCode).toBe(400);
+        expect(res.body).toMatchObject({ error: 'Invalid Business Date' });
+      }
+    }
   });
 
   it('resolves today on the server using the configured rollover', async () => {
@@ -406,6 +412,30 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
       mockRolloverHour = 0;
       mockLedgerBounds = [];
     }
+  });
+
+  it('includes a transaction beyond the gateway row cap in both daily reports', async () => {
+    const { default: handler } = await import('../../pages/api/cashier.js');
+    const { default: compliance } = await import('../../pages/api/cashier/title31.js');
+    mockTxRows = Array.from({ length: 1001 }, (_, i) => ({
+      id: String(i).padStart(4, '0'), type: 'buy_in', player_name: 'Test Player',
+      amount: i === 1000 ? 50 : 2, payment_method: 'cash', voided_at: null,
+    }));
+    const req = { method: 'GET', query: { date: '2026-12-02', limit: '5' } };
+    const ledger = makeRes();
+    const title31 = makeRes();
+    await handler(req, ledger);
+    await compliance(req, title31);
+    expect(ledger.body.data).toHaveLength(5);
+    const report = makeRes();
+    await handler({ ...req, query: { ...req.query, report: 'daily' } }, report);
+    expect(report.body.data).toHaveLength(1001);
+    const noDay = makeRes();
+    await handler({ ...req, query: { report: 'daily', limit: '5' } }, noDay);
+    expect(noDay.body.data).toHaveLength(5);
+    expect(ledger.body.total_count).toBe(1001);
+    expect(ledger.body.summary.expected_cash_drawer).toBe(2050);
+    expect(title31.body.data.players[0]).toMatchObject({ cash_in: 2050, transaction_count: 1001, tier: 'watch' });
   });
 
   it('returns enriched daily summary on GET', async () => {
@@ -485,6 +515,20 @@ describe('pages/api/cashier/session-totals.js: PIN-terminal compatible, venue-sc
     expect(res.headers['cache-control']).toBe('private, no-store');
     expect(res.body?.data?.total_bought).toBe(300);
     expect(res.body?.data?.total_cashed).toBe(450);
+  });
+
+  it('counts later transactions for both a session and its table', async () => {
+    const { default: handler } = await import('../../pages/api/cashier/session-totals.js');
+    mockActiveSessions = [{ id: 'sess-1', player_name: 'Test Player' }];
+    mockTxRows = Array.from({ length: 501 }, (_, i) => ({
+      id: String(i), session_id: 'sess-1', type: 'buy_in', amount: 20, voided_at: null,
+    }));
+    const session = makeRes();
+    const table = makeRes();
+    await handler({ method: 'GET', query: { session_id: 'sess-1' } }, session);
+    await handler({ method: 'GET', query: { table_number: '1' } }, table);
+    expect(session.body.data).toMatchObject({ total_bought: 10020, buy_in_count: 501 });
+    expect(table.body.data[0]).toMatchObject({ total_bought: 10020, transaction_count: 501 });
   });
 
   it('rejects cross-venue session_id and table_number queries with 403', async () => {

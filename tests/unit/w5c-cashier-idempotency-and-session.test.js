@@ -122,3 +122,58 @@ describe('POST /api/cashier session binding', () => {
     expect(res.body.player_totals).toMatchObject({ total_bought: 300 });
   });
 });
+
+describe('Cashier membership settlement route', () => {
+  const member_id = SESSION_A;
+  const plan_id = SESSION_B;
+  const operation_id = '33333333-3333-4333-8333-333333333333';
+  const membershipBody = () => buyIn({ type: 'membership', amount: 25, member_id, plan_id, operation_id });
+  const receipt = () => ({ id: 'sale-1', venue_id: 12, player_name: 'Jane Doe', type: 'membership', amount: 25 });
+
+  it('blocks a receipt-only sale from the old route and sends the scoped intent to the transaction RPC', async () => {
+    const { default: membership } = await import('../../pages/api/cashier/membership.js');
+    const rpc = vi.fn((args) => ({ data: {
+      transaction: receipt(), member_id: args.p_member, membership: { membership_tier: 'weekly' },
+    }, error: null }));
+    harness.db.rpcHandlers.commander_purchase_membership = rpc;
+    const key = `membership_${operation_id}`;
+    expect((await post(membershipBody(), key)).statusCode).toBe(409);
+    const headers = { ...(await staffHeader(CASHIER_A)), 'x-idempotency-key': key };
+    for (const body of [{ ...membershipBody(), venue_id: 34 }, { ...membershipBody(), payment_method: 'unexpected' }]) {
+      expect((await call(membership, { method: 'POST', body, headers })).statusCode).toBeGreaterThanOrEqual(400);
+    }
+    expect(rpc).not.toHaveBeenCalled();
+    const result = await call(membership, { method: 'POST', body: membershipBody(), headers });
+    expect(result.statusCode).toBe(201);
+    expect(result.body).toMatchObject({ membership_settled: true, membership_member_id: member_id });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith(expect.objectContaining({
+      p_venue: 12, p_member: member_id, p_plan: plan_id, p_actor: CASHIER_A.id,
+      p_operation: operation_id, p_price: 25, p_method: 'cash', p_timezone: 'America/Chicago',
+    }));
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('routes only a membership refund to the reversal RPC and returns its member state', async () => {
+    const { default: membership } = await import('../../pages/api/cashier/membership.js');
+    const tx = { ...receipt(), created_at: '2026-12-02T20:00:00Z', voided_at: null };
+    rows().push(tx);
+    const rpc = vi.fn(() => ({ data: {
+      transaction: { ...tx, voided_at: '2026-12-02T20:05:00Z' },
+      member_id, membership: { membership_tier: 'daily' },
+    }, error: null }));
+    harness.db.rpcHandlers.commander_void_membership_purchase = rpc;
+    const req = { method: 'PATCH', body: { transaction_id: tx.id }, headers: await staffHeader(CASHIER_A) };
+    expect((await call(cashier, req)).statusCode).toBe(409);
+    const result = await call(membership, req);
+    expect(result.statusCode).toBe(200);
+    expect(result.body).toMatchObject({
+      membership_settled: true, membership: { membership_tier: 'daily' },
+    });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith(expect.objectContaining({
+      p_venue: 12, p_sale: tx.id, p_actor: CASHIER_A.id, p_original_day: '2026-12-02',
+    }));
+    expect(rows()[0].voided_at).toBeNull();
+  });
+});
