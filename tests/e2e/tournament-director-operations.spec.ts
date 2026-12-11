@@ -84,6 +84,7 @@ for (const viewport of [{width:393,height:430},{width:768,height:620}]) {
     await expect(page.getByText('Table 1, Seat 4 → Table 2, Seat 3')).toBeVisible();
     await page.getByRole('button',{name:'Confirm Move'}).click();
     await expect.poll(()=>[entry.table_number,entry.seat_number]).toEqual([2,3]);
+    await expect(page.getByText(/Sam Floor: Table 1, Seat 4 → Table 2, Seat 3/)).toBeVisible();
     await page.reload();
     await page.getByRole('button',{name:/Sam Floor/}).click();
     await expect(page.getByText(/Table 2 Seat 3/).last()).toBeVisible();
