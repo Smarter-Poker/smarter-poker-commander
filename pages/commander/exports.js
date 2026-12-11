@@ -46,8 +46,12 @@ export const EXPORT_TYPES = [
   { value: 'audit_logs', label: 'Audit Logs', art: 'reports-staff-activity', desc: 'Staff Actions And Security' },
 ];
 
-/** The export processor stops at this many rows per source table. */
-export const EXPORT_ROW_CAP = 10000;
+/**
+ * The export processor reads 1,000 rows a page and stops at this many rows
+ * (EXPORT_ROW_LIMIT in src/lib/commander/pagedRead.js); a job that stopped
+ * there carries row_limit_reached.
+ */
+export const EXPORT_ROW_CAP = 250000;
 
 const STATUS_STYLES = {
   pending: { color: '#22D3EE', label: 'Pending' },
@@ -398,7 +402,10 @@ export default function ExportsHub() {
         try {
           await saveExportFile(createdJob);
           const rows = createdJob.row_count != null ? ` (${Number(createdJob.row_count).toLocaleString()} Rows)` : '';
-          setMessage({ type: 'success', text: `${label} Export Downloaded${rows}` });
+          const capNote = createdJob.row_limit_reached === true
+            ? `. Row Limit Reached (${EXPORT_ROW_CAP.toLocaleString()}). Export A Shorter Date Range To Get The Rest.`
+            : '';
+          setMessage({ type: 'success', text: `${label} Export Downloaded${rows}${capNote}` });
         } catch (err) {
           setMessage({ type: 'error', text: `${label} Export Is Ready, But The Download Did Not Start. Use Download In Recent Exports. ${err?.message || ''}`.trim() });
         }
@@ -736,7 +743,7 @@ export default function ExportsHub() {
                     const isDownloading = downloadingExportId === exp.id;
                     const isRetrying = retryingId === exp.id;
                     const createdKey = exp.created_at ? businessDateKey(new Date(exp.created_at)) : '';
-                    const capped = Number(exp.row_count) >= EXPORT_ROW_CAP;
+                    const capped = exp.row_limit_reached === true || Number(exp.row_count) >= EXPORT_ROW_CAP;
                     return (
                       <div key={exp.id} className={styles.row} data-export-row={state}>
                         <ExportArt art={meta?.art || 'exports'} small />
