@@ -23,6 +23,7 @@ import { apiData, apiError, apiFailed, asNumber, asObject, readJson } from '../.
 import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+import { comparisonRows, headlineFigures } from '../../../src/lib/commander/periodComparison';
 
 const RANGES = [
   { value: 'today', label: 'Today' },
@@ -233,15 +234,24 @@ export default function ReportsHubPage() {
   }, [fetchSummary]);
 
   const breakdown = asObject(summary?.revenue_breakdown);
-  const deltas = asObject(summary?.deltas);
   const prev = asObject(summary?.prev_period);
+  const prevRange = asObject(prev.date_range);
   const rangeLabel = dateRange === 'custom'
     ? `${customStart || '--'} To ${customEnd || '--'}`
     : (RANGES.find((r) => r.value === dateRange)?.label || 'Today');
+  // The previous equal period: the same number of business days just before
+  // (the route computes it; src/lib/commander/periodComparison.js).
+  const prevLabel = isDateKey(prevRange.start_key) && isDateKey(prevRange.end_key)
+    ? (prevRange.start_key === prevRange.end_key ? prevRange.start_key : `${prevRange.start_key} To ${prevRange.end_key}`)
+    : 'Previous Period';
 
   // The packet is only offered for the period on screen: while a new period
   // loads, `summary` still holds the previous one under the new label.
   const canExport = Boolean(summary) && !loading && !loadError && !rangeError;
+
+  // Every headline figure against the previous equal period, with the change.
+  // Comparisons live in the packet only; the hub boxes stay plain (owner, 2026-12-11).
+  const comparison = () => comparisonRows(headlineFigures(summary, prev));
 
   const handleExportPacketCsv = () => {
     if (!canExport) return;
@@ -249,27 +259,9 @@ export default function ReportsHubPage() {
       filename: `shift-summary-${dateRange}-${today || 'report'}.csv`,
       sections: [
         {
-          title: `Reports Hub Summary (${rangeLabel})`,
-          headers: ['Metric', 'Current Period', 'Previous Period', 'Change %'],
-          rows: [
-            ['Total Players', asNumber(summary.total_players), asNumber(prev.total_players), `${asNumber(deltas.players_pct)}%`],
-            ['Cash Game Players', asNumber(summary.cash_players), '', ''],
-            ['Tournament Entries', asNumber(summary.tournament_entries), '', ''],
-            ['Table-Open Hours', asNumber(summary.table_hours), asNumber(prev.table_hours), `${asNumber(deltas.table_hours_pct)}%`],
-            ['Seat Hours', asNumber(summary.seat_hours), '', ''],
-            ['Tournaments Run', asNumber(summary.tournaments_run), asNumber(prev.tournaments_run), `${asNumber(deltas.tournaments_pct)}%`],
-            ['House Revenue', fmtMoney(summary.revenue), fmtMoney(prev.revenue), `${asNumber(deltas.revenue_pct)}%`],
-          ],
-        },
-        {
-          title: 'House Revenue Breakdown',
-          headers: ['Stream', 'Amount'],
-          rows: [
-            ['Time Sales', fmtMoney(breakdown.time_revenue)],
-            ['Membership Sales', fmtMoney(breakdown.membership_revenue)],
-            ['Tournament House Fees', fmtMoney(breakdown.tournament_fees)],
-            ['Tournament Prize Pools (Pass-Through)', fmtMoney(breakdown.tournament_prize_pools)],
-          ],
+          title: `Reports Hub Summary (${rangeLabel} Compared With ${prevLabel})`,
+          headers: ['Metric', 'Current Period', 'Previous Period', 'Change'],
+          rows: comparison(),
         },
       ],
     });
@@ -279,7 +271,7 @@ export default function ReportsHubPage() {
     if (!canExport) return;
     openPrintReport({
       title: 'Executive Shift Summary Packet',
-      subtitle: `Period: ${rangeLabel}`,
+      subtitle: `Period: ${rangeLabel}. Compared With: ${prevLabel}`,
       venueName,
       summaryPairs: [
         { label: 'Total Players', value: String(asNumber(summary.total_players)) },
@@ -289,24 +281,9 @@ export default function ReportsHubPage() {
       ],
       sections: [
         {
-          title: 'Period-Over-Period Comparison',
-          headers: ['Metric', 'Current', 'Previous', 'Delta'],
-          rows: [
-            ['Total Players', String(asNumber(summary.total_players)), String(asNumber(prev.total_players)), `${asNumber(deltas.players_pct) >= 0 ? '+' : ''}${asNumber(deltas.players_pct)}%`],
-            ['Table-Open Hours', `${asNumber(summary.table_hours)}h`, `${asNumber(prev.table_hours)}h`, `${asNumber(deltas.table_hours_pct) >= 0 ? '+' : ''}${asNumber(deltas.table_hours_pct)}%`],
-            ['Tournaments Run', String(asNumber(summary.tournaments_run)), String(asNumber(prev.tournaments_run)), `${asNumber(deltas.tournaments_pct) >= 0 ? '+' : ''}${asNumber(deltas.tournaments_pct)}%`],
-            ['House Revenue', fmtMoney(summary.revenue), fmtMoney(prev.revenue), `${asNumber(deltas.revenue_pct) >= 0 ? '+' : ''}${asNumber(deltas.revenue_pct)}%`],
-          ],
-        },
-        {
-          title: 'House Revenue Breakdown',
-          headers: ['Stream', 'Amount'],
-          rows: [
-            ['Time Sales', fmtMoney(breakdown.time_revenue)],
-            ['Memberships', fmtMoney(breakdown.membership_revenue)],
-            ['Tournament House Fees', fmtMoney(breakdown.tournament_fees)],
-            ['Tournament Prize Pools (Player Funds)', fmtMoney(breakdown.tournament_prize_pools)],
-          ],
+          title: 'Compared With The Previous Equal Period',
+          headers: ['Metric', 'Current', 'Previous', 'Change'],
+          rows: comparison(),
         },
       ],
     });

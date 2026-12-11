@@ -5,6 +5,7 @@
  * numbers and sends is pages/api/internal/weekly-owner-report.js.
  */
 import { addDaysToKey, startOfWeekKey, formatDateKey } from './businessDate';
+import { compareFigure, formatFigure } from './periodComparison';
 
 export const WEEKLY_EMAIL_ACTION = 'weekly_owner_email';
 export const OWNER_EMAIL_SETTING = 'owner_email_reports_enabled';
@@ -77,19 +78,12 @@ function esc(v) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function usd(n) {
-  const v = Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
-  return `${v < 0 ? '-' : ''}$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-function change(cur, prev) {
-  const c = Number(cur) || 0;
-  const p = Number(prev) || 0;
-  if (p === 0 && c === 0) return 'Same As The Week Before';
-  if (p === 0) return 'Nothing The Week Before';
-  const pct = Math.round(((c - p) / p) * 100);
-  if (pct === 0) return 'Same As The Week Before';
-  return `${pct > 0 ? 'Up' : 'Down'} ${Math.abs(pct)}% From The Week Before`;
+/**
+ * A figure against the week before: "Week Before: $1,000.00; Up $250.50 (+25%)".
+ * Same rule as the Reports Hub packet (src/lib/commander/periodComparison.js).
+ */
+function versus(cur, prev, kind) {
+  return `Week Before: ${formatFigure(prev ?? 0, kind)}; ${compareFigure(cur ?? 0, prev ?? 0, kind).text}`;
 }
 
 /**
@@ -100,22 +94,29 @@ export function buildWeeklyOwnerEmail({ venueName, week, current, prev }) {
   const name = String(venueName || 'Your Poker Room').slice(0, 80);
   const range = `${formatDateKey(week.start, { month: 'short', day: 'numeric' })} - ${formatDateKey(week.end)}`;
   const rb = current.revenue_breakdown || {};
+  const pb = prev?.revenue_breakdown || {};
+  // Every headline figure against the week before (the previous equal
+  // period, 7 business days), with the change (round 3, 2026-12-11).
+  const fig = (label, cur, before, kind) => [label, formatFigure(cur ?? 0, kind), formatFigure(before ?? 0, kind), compareFigure(cur ?? 0, before ?? 0, kind).text, versus(cur, before, kind)];
   const rows = [
-    ['House Revenue', usd(current.revenue), change(current.revenue, prev?.revenue)],
-    ['Players', String(current.total_players || 0), change(current.total_players, prev?.total_players)],
-    ['Table Hours', String(current.table_hours || 0), change(current.table_hours, prev?.table_hours)],
-    ['Tournaments Run', String(current.tournaments_run || 0), change(current.tournaments_run, prev?.tournaments_run)],
+    fig('House Revenue', current.revenue, prev?.revenue, 'money'),
+    fig('Players', current.total_players, prev?.total_players, 'count'),
+    fig('Table Hours', current.table_hours, prev?.table_hours, 'decimal'),
+    fig('Tournaments Run', current.tournaments_run, prev?.tournaments_run, 'count'),
   ];
   const detail = [
-    ['Time Charges', usd(rb.time_revenue)],
-    ['Memberships', usd(rb.membership_revenue)],
-    ['Tournament Fees', usd(rb.tournament_fees)],
-    ['Tournament Prize Pools (Paid To Players)', usd(rb.tournament_prize_pools)],
-    ['Cash Game Players', String(current.cash_players || 0)],
-    ['Tournament Entries', String(current.tournament_entries || 0)],
+    fig('Time Charges', rb.time_revenue, pb.time_revenue, 'money'),
+    fig('Memberships', rb.membership_revenue, pb.membership_revenue, 'money'),
+    fig('Tournament Fees', rb.tournament_fees, pb.tournament_fees, 'money'),
+    fig('Tournament Prize Pools (Paid To Players)', rb.tournament_prize_pools, pb.tournament_prize_pools, 'money'),
+    fig('Cash Game Players', current.cash_players, prev?.cash_players, 'count'),
+    fig('Tournament Entries', current.tournament_entries, prev?.tournament_entries, 'count'),
   ];
   const subject = `${name}: Your Week (${range})`;
   const td = 'padding:10px 12px;border-bottom:1px solid #E5E7EB;font-size:15px;color:#1F2937';
+  const th = 'padding:8px 12px;border-bottom:1px solid #E5E7EB;font-size:12px;color:#6B7280;text-align:right;font-weight:600';
+  const head = `<tr><td style="${th};text-align:left"></td><td style="${th}">This Week</td><td style="${th}">Week Before</td><td style="${th}">Change</td></tr>`;
+  const line = ([k, v, p, c], bold) => `<tr><td style="${td}">${esc(k)}</td><td style="${td};${bold ? 'font-weight:700;' : ''}text-align:right">${esc(v)}</td><td style="${td};color:#6B7280;text-align:right">${esc(p)}</td><td style="${td};color:#6B7280;font-size:13px;text-align:right">${esc(c)}</td></tr>`;
   const html = `
 <div style="font-family:Inter,-apple-system,Segoe UI,sans-serif;max-width:600px;margin:0 auto;background:#FFFFFF">
   <div style="background:#1981EC;padding:20px 24px">
@@ -124,11 +125,13 @@ export function buildWeeklyOwnerEmail({ venueName, week, current, prev }) {
     <div style="color:#DBEAFE;font-size:14px;margin-top:2px">Week Of ${esc(range)}</div>
   </div>
   <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse">
-    ${rows.map(([k, v, c]) => `<tr><td style="${td}">${esc(k)}</td><td style="${td};font-weight:700;text-align:right">${esc(v)}</td><td style="${td};color:#6B7280;font-size:13px;text-align:right">${esc(c)}</td></tr>`).join('')}
+    ${head}
+    ${rows.map((r) => line(r, true)).join('')}
   </table>
   <div style="padding:18px 24px 6px;font-size:13px;color:#6B7280;letter-spacing:.04em">THE DETAIL</div>
   <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse">
-    ${detail.map(([k, v]) => `<tr><td style="${td}">${esc(k)}</td><td style="${td};text-align:right">${esc(v)}</td></tr>`).join('')}
+    ${head}
+    ${detail.map((r) => line(r, false)).join('')}
   </table>
   <div style="padding:20px 24px">
     <a href="https://commander.smarter.poker/commander/reports" style="display:inline-block;background:#1981EC;color:#FFFFFF;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:600;font-size:15px">Open Full Reports</a>
@@ -141,9 +144,9 @@ export function buildWeeklyOwnerEmail({ venueName, week, current, prev }) {
   const text = [
     `${name} - Week Of ${range}`,
     '',
-    ...rows.map(([k, v, c]) => `${k}: ${v} (${c})`),
+    ...rows.map(([k, v, , , vs]) => `${k}: ${v} (${vs})`),
     '',
-    ...detail.map(([k, v]) => `${k}: ${v}`),
+    ...detail.map(([k, v, , , vs]) => `${k}: ${v} (${vs})`),
     '',
     'Full reports: https://commander.smarter.poker/commander/reports',
     'A manager can turn this report off in Settings, under Notifications.',
