@@ -635,6 +635,7 @@ export default function AdminDashboard() {
   const [showVenueSettingsModal, setShowVenueSettingsModal] = useState(false);
   const [settingsVenue, setSettingsVenue] = useState(null);
   const [activeStaffVenueId, setActiveStaffVenueId] = useState(null);
+  const [activeStaffOwnsVenue, setActiveStaffOwnsVenue] = useState(false);
   const [telemetry, setTelemetry] = useState(null);
   const [telemetryLoading, setTelemetryLoading] = useState(false);
 
@@ -645,6 +646,7 @@ export default function AdminDashboard() {
     try {
       const s = JSON.parse(getStaffSession() || '{}');
       if (s.venue_id) setActiveStaffVenueId(s.venue_id);
+      setActiveStaffOwnsVenue(s.role === 'owner');
     } catch { /* ignore */ }
   }, []);
 
@@ -998,7 +1000,10 @@ export default function AdminDashboard() {
               })}
             </div>
 
-            <div className="flex items-center gap-2 py-2">
+            <div className="flex flex-wrap items-center gap-2 py-2">
+              {activeStaffOwnsVenue && (
+                <Link className="sd-button" href="/commander/admin/owner-staff-pin">Set Up Staff PIN</Link>
+              )}
               {isPlatformAdmin && (
                 <>
                   <Link

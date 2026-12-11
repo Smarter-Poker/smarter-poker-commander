@@ -68,7 +68,7 @@ const SETUP_CHECKLIST = [
   { label: 'Confirm Venue Timezone & Operating Hours', href: '/commander/settings' },
   { label: 'Verify Auto-Provisioned Poker Tables', href: '/commander/tables' },
   { label: 'Configure Default Game Types & Stakes', href: '/commander/game-types' },
-  { label: 'Add Your First Floor Staff PIN', href: '/commander/staff' },
+  { label: 'Set Up Your First Staff PIN', href: '/commander/admin/owner-staff-pin' },
   { label: 'Launch Waitlist Desk & TV Display', href: '/commander/displays' },
 ];
 
