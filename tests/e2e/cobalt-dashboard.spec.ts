@@ -2505,9 +2505,9 @@ test('record-only staff resolution and removal actions keep their semantic mater
   await fixture('floor-calls', [{ id: 'fixture-call', table_number: 1, status: 'pending', priority: 'normal', reason: 'ruling', created_at }]);
   await fixture('incidents', { incidents: [{ id: 'fixture-ruling', description: 'Fixture ruling', resolved: false, created_at }] });
   const buttons = [
-    { path: 'announcements', opener: 'Remove Announcement', action: 'Remove', expected: /linear-gradient.*rgb\(116, 55, 70\)/ },
-    { path: 'floor-calls', opener: 'Resolve', action: 'Resolve', expected: /linear-gradient.*rgb\(2, 103, 240\)/ },
-    { path: 'incidents', opener: /Fixture ruling/, action: 'Mark As Resolved', expected: /linear-gradient.*rgb\(2, 103, 240\)/ },
+    { path: 'announcements', opener: 'Remove Announcement', action: 'Remove', expected: /^linear-gradient\(rgb\(176, 74, 88\)/ },
+    { path: 'floor-calls', opener: 'Resolve', action: 'Resolve', expected: /^linear-gradient\(rgb\(59, 113, 229\)/ },
+    { path: 'incidents', opener: /Fixture ruling/, action: 'Mark As Resolved', expected: /^linear-gradient\(rgb\(59, 113, 229\)/ },
   ];
   for (const { path, opener, action, expected } of buttons) {
     await page.goto('/commander/' + path);
