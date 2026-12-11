@@ -140,7 +140,10 @@ describe('A16 / B-22: the Quick Jump toolbar does not cover page content', () =>
     const src = read('src/components/commander/shared/CommanderPowerHost.jsx');
     expect(src).toMatch(/installDock\(document\)/);
     expect(src).not.toMatch(/hidden md:flex fixed bottom-4 left-4/);
-    expect(src.match(/style=\{dockBottom\}/g)).toHaveLength(2);
+    // The urgent pill uses dockBottom as is; the Quick Jump dock spreads it
+    // and adds its corner offset (2026-12-11 collapsed dock).
+    expect(src.match(/style=\{dockBottom\}/g)).toHaveLength(1);
+    expect(src).toMatch(/style=\{\{ \.\.\.dockBottom, left: `\$\{DOCK_LEFT_PX\}px` \}\}/);
   });
 
   it('the TD Activity Log opens from the header, not a floating button', () => {

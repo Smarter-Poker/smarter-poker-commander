@@ -158,18 +158,35 @@ async function playerBelongsToVenue(venueId, playerId) {
   if (!UUID_RE.test(id)) return { ok: false };
   const sb = getSupabase();
   const checks = [
-    sb.from('commander_members').select('id').eq('venue_id', venueId).eq('id', id).limit(1),
+    sb.from('commander_members').select('id, email, phone').eq('venue_id', venueId).eq('id', id).limit(1),
     sb.from('commander_player_stats').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
     sb.from('commander_waitlist').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
     sb.from('commander_player_sessions').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
   ];
   let readFailed = false;
-  for (const q of checks) {
+  for (const [i, q] of checks.entries()) {
     const { data, error } = await q;
     if (error) { readFailed = true; continue; }
-    if (Array.isArray(data) && data.length > 0) return { ok: true };
+    // The first check is the room roster: hand back the member's own contact.
+    if (Array.isArray(data) && data.length > 0) return i === 0 ? { ok: true, member: data[0] } : { ok: true };
   }
   return { ok: false, unknown: readFailed };
+}
+
+/**
+ * Where a direct send reaches a room member: the typed phone, else the
+ * member's roster phone; the member's roster email; and the member id kept in
+ * metadata so the row says who it was for. Not a member: only the typed phone.
+ */
+export function memberContactForSend(member, typedPhone) {
+  const typed = typeof typedPhone === 'string' && typedPhone.trim() ? typedPhone.trim() : null;
+  if (!member) return { phone: typed, extra: {} };
+  const rosterPhone = typeof member.phone === 'string' && member.phone.trim() ? member.phone.trim() : null;
+  const rosterEmail = typeof member.email === 'string' && member.email.trim() ? member.email.trim() : null;
+  return {
+    phone: typed || rosterPhone,
+    extra: { member_id: String(member.id), ...(rosterEmail ? { email: rosterEmail } : {}) },
+  };
 }
 
 async function runWithBoundedConcurrency(items, limit, worker) {
@@ -617,6 +634,7 @@ export default async function handler(req, res) {
       // 2026-12-10 route audit (CMD-I): player_id was any account on the
       // platform, so a room could push, email (profile address) or text
       // (profile phone) a person it has never seen.
+      let roomMember = null;
       if (player_id) {
         const belongs = await playerBelongsToVenue(venue_id, player_id);
         if (!belongs.ok) {
@@ -627,6 +645,7 @@ export default async function handler(req, res) {
               : { code: 'FORBIDDEN', message: 'That Player Is Not A Member Or Guest Of This Room' }
           });
         }
+        roomMember = belongs.member || null;
       }
 
       if (phone !== undefined && phone !== null && phone !== ''
@@ -639,6 +658,13 @@ export default async function handler(req, res) {
       if (phone && requestedChannels.includes('sms')) {
         if (await denyTypedPhoneSms(res, venue_id, phone)) return;
       }
+
+      // A room member (the composer sends a commander_members id) has no
+      // platform profile: commander_members carries no profile, user or
+      // player account column, so the profile lookups below find nothing for
+      // that id. Email and SMS go to the member's own roster address and
+      // phone instead (2026-12-11, lane 4). A typed phone still wins for SMS.
+      const contact = memberContactForSend(roomMember, phone);
 
       const notifications = [];
       const errors = [];
@@ -658,7 +684,8 @@ export default async function handler(req, res) {
             metadata: {
               ...metadata,
               requested_type: type,
-              phone: phone || null
+              phone: contact.phone,
+              ...contact.extra
             }
           })
           .select()
@@ -668,7 +695,7 @@ export default async function handler(req, res) {
           console.warn(`Commander notification insert error (${channel}):`, error);
           errors.push({ channel, error: 'Failed To Queue Notification' });
         } else if (notification) {
-          const outcome = await processNotification(notification, channel, phone);
+          const outcome = await processNotification(notification, channel, contact.phone);
           notifications.push({ ...notification, status: outcome?.status || notification.status });
           if (outcome?.ok) {
             directSentCount++;
