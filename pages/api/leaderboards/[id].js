@@ -8,11 +8,12 @@ import { leaderboardDateError } from '../../../src/lib/commander/leaderboardDate
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
-import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -48,7 +49,7 @@ export default async function handler(req, res) {
       // 2026-12-10 route audit (CMD-D): changing a leaderboard (prizes, dates,
       // status, rules) answered any staff session. Only the Leaderboard
       // Builder sends this: owner, manager, dual rate and floor.
-      if (denyUnlessRole(res, _g, SUPERVISOR_ROLES, 'Changing A Leaderboard')) return;
+      if (denyUnlessRole(res, _g, rolesFor('leaderboard.edit'), 'Changing A Leaderboard')) return;
       return updateLeaderboard(req, res, id, _g);
     }
 
@@ -214,7 +215,7 @@ async function deleteLeaderboard(req, res, id, staff) {
       return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
     }
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'leaderboard.delete')) {
       return res.status(403).json({ success: false, error: 'Only Owners And Managers Can Delete Leaderboards' });
     }
 

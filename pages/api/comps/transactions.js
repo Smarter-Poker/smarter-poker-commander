@@ -10,8 +10,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { canDo } from '../../../src/lib/commander/promotionRoles';
 
-const COMP_ROLES = ['owner', 'manager', 'dualrate'];
 // 2026-12-10 (lane CMD-C): the same ceiling CMD-B put on one comp award in
 // comps/balances. This route is a second door to the same balance and had none.
 export const MAX_MANUAL_COMP_AMOUNT = 100000;
@@ -195,8 +195,8 @@ async function createTransaction(req, res, terminalStaff) {
       return;
     }
 
-    // Enforce COMP_ROLES (owner, manager, dualrate) on ALL manual comp issuances and adjustments
-    if (!staff.role || !COMP_ROLES.includes(String(staff.role).toLowerCase())) {
+    // Enforce the comp.issue rule (promotionRoles.js) on ALL manual comp issuances and adjustments
+    if (!staff.role || !canDo(staff, 'comp.issue')) {
       return res.status(403).json({
         success: false,
         error: 'Comp Issuance Requires Owner, Manager, Or Dual Rate Role',

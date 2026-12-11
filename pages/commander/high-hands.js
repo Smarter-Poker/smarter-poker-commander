@@ -29,6 +29,7 @@ import { minimumReportingAmount } from '../../src/lib/commander/w2gRules';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
+import { canDo, reasonFor } from '../../src/lib/commander/promotionRoles';
 import VisualFiveCardPicker, {
   evaluateFiveCardHandDetails,
 } from '../../src/components/commander/promotions/VisualFiveCardPicker';
@@ -320,9 +321,8 @@ function w2gThresholdFor(when) {
 // recording a verified hand or a prize, and verifying, is the floor's call;
 // paying, deleting, closing a period and rolling the prize over is an owner's
 // or manager's.
-const SUPERVISOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];
-const PAYOUT_ROLES = ['owner', 'manager'];
-const PAYOUT_ROLE_REASON = 'Owner Or Manager Only';
+// The role rules live in src/lib/commander/promotionRoles.js.
+const PAYOUT_ROLE_REASON = reasonFor('highhand.pay');
 
 export default function HighHands() {
   const router = useRouter();
@@ -335,6 +335,8 @@ export default function HighHands() {
   const [highHands, setHighHands] = useState([]);
   const [currentHigh, setCurrentHigh] = useState(null);
   const [periodWinner, setPeriodWinner] = useState(null);
+  // Period end evaluated by the list route (highHandPeriod.js, 2026-12-11).
+  const [periodState, setPeriodState] = useState(null);
   const [activePromo, setActivePromo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -346,8 +348,8 @@ export default function HighHands() {
   const [staffRole, setStaffRole] = useState('');
   const [message, setMessage] = useState(null);
   const [showLedger, setShowLedger] = useState(false);
-  const canSupervise = SUPERVISOR_ROLES.includes(staffRole);
-  const canPayOut = PAYOUT_ROLES.includes(staffRole);
+  const canSupervise = canDo(staffRole, 'highhand.prize');
+  const canPayOut = canDo(staffRole, 'highhand.pay');
 
   // Filters & reconciliation
   const [selectedDate, setSelectedDate] = useState('');
@@ -389,7 +391,7 @@ export default function HighHands() {
       setVenueId(s.venue_id);
       const role = String(s.role || '').toLowerCase();
       setStaffRole(role);
-      setForm(prev => ({ ...prev, auto_verify: ['owner', 'manager'].includes(role) }));
+      setForm(prev => ({ ...prev, auto_verify: canDo(role, 'highhand.auto_verify') }));
     } catch (e) {
       console.warn('[HighHands] Session read failed:', e?.message || e);
       setLoading(false);
@@ -419,6 +421,7 @@ export default function HighHands() {
         setCurrentHigh(cur);
         const awarded = Boolean(hhJson.period_awarded ?? hhData.period_awarded);
         setPeriodWinner(awarded ? (hhJson.period_winner || hhData.period_winner || {}) : null);
+        setPeriodState(hhJson.period || hhData.period || null);
       }
 
       if (promoJson) {
@@ -518,7 +521,7 @@ export default function HighHands() {
       // role the layout lets onto this page today is a supervisor; this keeps
       // the form honest if that list ever widens.
       prize_amount: canSupervise && activePrizePool > 0 ? String(activePrizePool) : '',
-      auto_verify: ['owner', 'manager'].includes(staffRole),
+      auto_verify: canDo(staffRole, 'highhand.auto_verify'),
     });
     setShowForm(true);
   };
@@ -534,7 +537,7 @@ export default function HighHands() {
       hand_rank: '',
       table_number: '',
       prize_amount: '',
-      auto_verify: ['owner', 'manager'].includes(staffRole),
+      auto_verify: canDo(staffRole, 'highhand.auto_verify'),
     });
   };
 
@@ -1249,6 +1252,15 @@ export default function HighHands() {
                 {!canPayOut && (
                   <p className="mt-3 text-xs text-[#BDD0E2]">
                     Paying A Winner, Closing The Period And Rolling The Prize Over Need An Owner Or Manager.
+                  </p>
+                )}
+                {periodState && periodState.state !== 'running' && (
+                  <p role="status" data-testid="hh-period-ended" className="mt-3 text-sm font-semibold text-[#FCA5A5]">
+                    {periodState.state === 'ready_to_award'
+                      ? `Period Ended: Ready To Award. ${periodState.winner?.player_name || 'The Leader'} Leads. Nothing Is Paid Until Someone Awards The Winner.`
+                      : periodState.state === 'ready_to_close'
+                        ? 'Period Ended. The Winner Was Already Paid; Close The Period To Start The Next One.'
+                        : 'Period Ended With No Verified Hand. Roll The Prize Over Or Verify A Hand.'}
                   </p>
                 )}
               </div>
