@@ -8,6 +8,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { annotateRunningNow } from '../../../src/lib/commander/promotionSchedule';
 
 let _supabase = null;
 function getSupabase() {
@@ -97,7 +98,9 @@ export default async function handler(req, res) {
       res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
       return res.status(200).json({
         success: true,
-        data: { promotions: active },
+        // running_now / window: whether its hours and weekdays are open now
+        // (promotionSchedule.js); players still see one that runs later.
+        data: { promotions: annotateRunningNow(active, now, (p) => venueTimeZone(p.poker_venues)) },
       });
     } catch (error) {
       console.warn('Active promotions error:', error);
