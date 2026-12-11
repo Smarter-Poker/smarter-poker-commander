@@ -1551,14 +1551,13 @@ export default function TabletDisplay() {
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                                     {SEAT_TIMER_PRESETS.map((preset) => (
                                         <button
-                                            key={preset.kind}
+                                            key={preset.kind} className="cmd-device-key" aria-pressed={modalTimer?.kind === preset.kind}
                                             type="button"
                                             disabled={preview}
                                             onClick={() => startSeatTimer(activeSeatModal.number, preset, activeSeatModal.player?.player_name)}
                                             style={{
                                                 padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
                                                 border: `2px solid ${modalTimer?.kind === preset.kind ? '#22D3EE' : '#445E77'}`,
-                                                background: modalTimer?.kind === preset.kind ? 'rgba(34,211,238,0.16)' : '#040D18',
                                                 color: '#F2F7FF', fontSize: 12, fontWeight: 700,
                                                 display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6
                                             }}
@@ -1575,10 +1574,10 @@ export default function TabletDisplay() {
                                             <button
                                                 type="button"
                                                 disabled={preview || pickupCallSeat === activeSeatModal.number}
-                                                onClick={() => callFloorToPickUp(activeSeatModal.number, modalTimer)}
+                                                onClick={() => callFloorToPickUp(activeSeatModal.number, modalTimer)} className="cmd-device-key" data-tone="danger"
                                                 style={{
                                                     flex: 1, padding: '12px', borderRadius: 10, border: 'none', cursor: 'pointer',
-                                                    background: '#EF4444', color: '#fff', fontSize: 13, fontWeight: 800,
+                                                    color: '#fff', fontSize: 13, fontWeight: 800,
                                                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6
                                                 }}
                                             >
@@ -1602,10 +1601,10 @@ export default function TabletDisplay() {
                                 <button
                                     type="button"
                                     disabled={printingSlip}
-                                    onClick={() => handlePrintSeatSlip(activeSeatModal)}
+                                    onClick={() => handlePrintSeatSlip(activeSeatModal)} className="cmd-device-key" data-tone="primary"
                                     style={{
                                         padding: '12px', borderRadius: 12, border: '1px solid #22D3EE', cursor: 'pointer',
-                                        background: 'rgba(12,85,192,0.3)', color: '#F2F7FF', fontSize: 14, fontWeight: 700,
+                                        color: '#F2F7FF', fontSize: 14, fontWeight: 700,
                                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8
                                     }}
                                 >
@@ -1671,10 +1670,9 @@ export default function TabletDisplay() {
                                     { key: 'chips', label: 'Chip Runner', Icon: Coins },
                                     ...(data?.access === 'device' ? [{ key: 'floor', label: 'Call Floor', Icon: Bell }] : [])
                                 ].map(({ key, label, Icon }) => (
-                                    <button key={key} type="button" onClick={() => setServiceType(key)} style={{
+                                    <button key={key} type="button" onClick={() => setServiceType(key)} className="cmd-device-key" aria-pressed={serviceType === key} style={{
                                         padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
                                         border: `2px solid ${serviceType === key ? '#86DAFF' : '#445E77'}`,
-                                        background: serviceType === key ? 'rgba(12,85,192,0.3)' : '#040D18',
                                         color: '#F2F7FF', fontSize: 13, fontWeight: 700,
                                         display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6
                                     }}>
@@ -1684,10 +1682,9 @@ export default function TabletDisplay() {
                             </div>
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
                                 {Array.from({ length: maxSeats }, (_, i) => String(i + 1)).map(s => (
-                                    <button key={s} type="button" onClick={() => setServiceSeat(serviceSeat === s ? '' : s)} style={{
+                                    <button key={s} type="button" onClick={() => setServiceSeat(serviceSeat === s ? '' : s)} className="cmd-device-key" aria-pressed={serviceSeat === s} style={{
                                         padding: '8px 0', borderRadius: 8, cursor: 'pointer',
                                         border: `1px solid ${serviceSeat === s ? '#86DAFF' : '#445E77'}`,
-                                        background: serviceSeat === s ? '#0C55C0' : '#040D18',
                                         color: '#F2F7FF', fontSize: 12, fontWeight: 700
                                     }}>S{s}</button>
                                 ))}
@@ -1699,9 +1696,9 @@ export default function TabletDisplay() {
                                 placeholder="Optional Order Or Chip Details..."
                                 style={{ padding: '12px 14px', borderRadius: 10, background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
                             />
-                            <button type="button" onClick={submitServiceRequest} disabled={serviceBusy || preview} style={{
+                            <button type="button" onClick={submitServiceRequest} className="cmd-device-key" data-tone="primary" disabled={serviceBusy || preview} style={{
                                 padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer',
-                                background: '#5AA9FF', color: '#fff', fontSize: 15, fontWeight: 700,
+                                color: '#fff', fontSize: 15, fontWeight: 700,
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8
                             }}>
                                 {serviceBusy ? <Loader2 size={18} /> : <CheckCircle2 size={18} />} Send Request

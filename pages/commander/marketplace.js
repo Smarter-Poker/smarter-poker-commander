@@ -1101,9 +1101,11 @@ export default function MarketplacePage() {
 
   if (!staff) {
     return (
-      <div className="cmd-page flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
-      </div>
+      <CommanderLayout title="Marketplace | Commander" backHref="/commander/dashboard?card=reports">
+        <div className="cmd-page flex items-center justify-center">
+          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+        </div>
+      </CommanderLayout>
     );
   }
 
@@ -1143,11 +1145,12 @@ export default function MarketplacePage() {
 
         {/* Tabs */}
         <div className="bg-[#0A1829] border-b border-[#2A4560]">
-          <div className="max-w-5xl mx-auto px-4 flex gap-1">
+          <div role="group" aria-label="Marketplace Views" className="max-w-5xl mx-auto grid grid-cols-2 gap-1 px-4 sm:flex">
             <button
               type="button"
+              aria-pressed={activeTab === 'dealers'}
               onClick={() => setActiveTab('dealers')}
-              className={`min-h-[48px] px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
+              className={`min-w-0 min-h-[48px] justify-center px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
                 activeTab === 'dealers'
                   ? 'border-[#00D4FF] text-[#86DAFF]'
                   : 'border-transparent text-[#BDD0E2] hover:text-white'
@@ -1158,8 +1161,9 @@ export default function MarketplacePage() {
             </button>
             <button
               type="button"
+              aria-pressed={activeTab === 'equipment'}
               onClick={() => setActiveTab('equipment')}
-              className={`min-h-[48px] px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
+              className={`min-w-0 min-h-[48px] justify-center px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
                 activeTab === 'equipment'
                   ? 'border-[#5AA9FF] text-[#5AA9FF]'
                   : 'border-transparent text-[#BDD0E2] hover:text-white'
@@ -1170,8 +1174,9 @@ export default function MarketplacePage() {
             </button>
             <button
               type="button"
+              aria-pressed={activeTab === 'requests'}
               onClick={() => setActiveTab('requests')}
-              className={`min-h-[48px] px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
+              className={`col-span-2 min-w-0 min-h-[48px] justify-center px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
                 activeTab === 'requests'
                   ? 'border-[#38BDF8] text-white'
                   : 'border-transparent text-[#BDD0E2] hover:text-white'

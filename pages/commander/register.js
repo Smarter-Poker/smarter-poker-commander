@@ -7,7 +7,7 @@
  *  - ?return=/hub/commander/...    -> route here on completion / bypass if already active
  *  - ?existing=1                   -> pre-select existing Smarter.Poker account
  */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Image from 'next/image';
 import Head from 'next/head';
@@ -96,6 +96,8 @@ export default function RegisterPage() {
   const isHomeGameFlow = lockedTier === 'home_game';
 
   const [step, setStep] = useState(1);
+  const formCardRef = useRef(null);
+  const displayedStep = useRef(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [smsNotice, setSmsNotice] = useState('');
@@ -141,6 +143,18 @@ export default function RegisterPage() {
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
   const isAddressRequired = selectedTier === 'club';
+
+  useEffect(() => {
+    if (!preCheckDone || !formCardRef.current) return;
+    const previous = displayedStep.current;
+    displayedStep.current = step;
+    if (previous === null || previous === step) return;
+    const card = formCardRef.current;
+    const header = document.querySelector('[data-cobalt-global-header]');
+    const headerBottom = Math.max(0, header?.getBoundingClientRect().bottom || 0);
+    card.querySelector('h2')?.focus({ preventScroll: true });
+    window.scrollTo({ top: Math.max(0, window.scrollY + card.getBoundingClientRect().top - headerBottom - 12), behavior: 'instant' });
+  }, [step, preCheckDone]);
 
   useEffect(() => {
     if (!router.isReady) return;
@@ -701,7 +715,7 @@ export default function RegisterPage() {
         </div>
 
         {/* Form Card */}
-        <div className="bg-[#0A1829] rounded-xl p-6 sm:p-8 border border-[#445E77]">
+        <div ref={formCardRef} className="bg-[#0A1829] rounded-xl p-6 sm:p-8 border border-[#445E77]">
           {error && (
             <div
               role="alert"
@@ -715,7 +729,7 @@ export default function RegisterPage() {
           {step === 1 && (
             <div className="space-y-4 animate-step">
               <div className="flex items-center justify-between gap-2 mb-2">
-                <h2 className="text-xl font-bold text-[#F2F7FF]">Create Your Account</h2>
+                <h2 tabIndex={-1} className="text-xl font-bold text-[#F2F7FF]">Create Your Account</h2>
                 <Link href="/commander/login" className="text-sm text-[#86DAFF] hover:underline">
                   Sign In Instead
                 </Link>
@@ -894,7 +908,7 @@ export default function RegisterPage() {
           {/* Step 2: Venue / Home Game Details */}
           {step === 2 && (
             <div className="space-y-4 animate-step">
-              <h2 className="text-xl font-bold text-[#F2F7FF]">
+              <h2 tabIndex={-1} className="text-xl font-bold text-[#F2F7FF]">
                 {isHomeGameFlow ? 'Home Game Details' : 'Venue Details'}
               </h2>
               <p className="text-sm text-[#9FB3C8]">
@@ -1118,7 +1132,7 @@ export default function RegisterPage() {
           {/* Step 3: Select Plan */}
           {step === 3 && !lockedTier && (
             <div className="space-y-6 animate-step">
-              <h2 className="text-xl font-bold text-[#F2F7FF]">Select Your Plan</h2>
+              <h2 tabIndex={-1} className="text-xl font-bold text-[#F2F7FF]">Select Your Plan</h2>
               <div className="grid gap-4">
                 {Object.entries(TIERS).map(([key, tier]) => (
                   <button
@@ -1201,7 +1215,7 @@ export default function RegisterPage() {
               <div className="w-20 h-20 bg-[#0C55C0] rounded-full flex items-center justify-center mx-auto text-white">
                 <Check className="w-10 h-10" />
               </div>
-              <h2 className="text-2xl font-bold text-[#F2F7FF]">
+              <h2 tabIndex={-1} className="text-2xl font-bold text-[#F2F7FF]">
                 {isHomeGameFlow ? 'You Are All Set!' : 'Welcome To Club Commander!'}
               </h2>
               <p className="text-[#BDD0E2]">
@@ -1356,9 +1370,9 @@ export default function RegisterPage() {
 
       {/* Phone Verification Modal */}
       {step === 1 && phoneVerificationHash && !phoneVerified && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[#0A1829] border border-[#1981EC] p-6 sm:p-8 text-center shadow-2xl">
-            <h2 className="text-xl font-bold text-[#86DAFF] mb-2">Verify Phone Number</h2>
+        <div className="fixed inset-0 h-[100dvh] bg-black/80 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="registration-phone-title" className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#1981EC] p-6 sm:p-8 text-center shadow-2xl">
+            <h2 id="registration-phone-title" className="text-xl font-bold text-[#86DAFF] mb-2">Verify Phone Number</h2>
             <p className="text-sm text-[#BDD0E2] mb-5">
               We Sent A 6-Digit Code To <strong className="text-white">{ownerPhone}</strong>.
             </p>

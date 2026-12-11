@@ -1217,7 +1217,8 @@ export default function TimeBilling() {
                           <button
                             onClick={() => requestPinFor('stop', s)}
                             disabled={isBusy}
-                            className="flex-1 min-w-[84px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#EF4444] text-white text-xs font-medium disabled:opacity-50"
+                            data-tone="danger"
+                            className="cmd-device-key flex-1 min-w-[84px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium disabled:opacity-50"
                           >
                             {stopping === s.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <StopCircle className="w-3.5 h-3.5" />}
                             Stop

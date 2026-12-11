@@ -507,7 +507,15 @@ export default function CommanderDashboard() {
     );
   };
 
-  if (!staff) return <div className={styles.loading} role="status">Loading Dashboard...</div>;
+  if (!staff) {
+    return (
+      <PageHeaderSlotContext.Provider value={noImageHeader}>
+        <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} dashboardCardIds={availableCardIds} dashboardOpenTools={openTools}>
+          <div className={styles.loading} role="status">Loading Dashboard...</div>
+        </CommanderLayout>
+      </PageHeaderSlotContext.Provider>
+    );
+  }
 
   return (
     <PageHeaderSlotContext.Provider value={noImageHeader}>
