@@ -14,6 +14,7 @@ import { fieldsError } from '../../src/lib/commander/inputBounds';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
+import { isEarnedRewardPlan } from '../../src/lib/commander/venueRewards';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -175,7 +176,7 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
 
-      const attachCounts = (list) => (list || []).map((plan) => ({
+      const attachCounts = (list) => (list || []).filter((plan) => !isEarnedRewardPlan(plan)).map((plan) => ({
         ...plan,
         color: normalizeSdColor(plan.color, '#1981EC'),
         active_member_count: memberCounts[String(plan.tier || '').toLowerCase()] || 0,
@@ -282,6 +283,10 @@ export default async function handler(req, res) {
 
       if (!rawTier || !name) {
         return res.status(400).json({ success: false, error: 'Tier And Plan Name Are Required' });
+      }
+
+      if (isEarnedRewardPlan({ tier: rawTier, name })) {
+        return res.status(400).json({ success: false, error: 'Rewards Tiers Are Earned Through Play' });
       }
 
       const pDaily = parseNullableNumber(body.price_daily, { min: 0 });
@@ -439,6 +444,9 @@ export default async function handler(req, res) {
       }
 
       if (updates.color !== undefined) updates.color = normalizeSdColor(updates.color, '#1981EC');
+      if (isEarnedRewardPlan(updates)) {
+        return res.status(400).json({ success: false, error: 'Rewards Tiers Are Earned Through Play' });
+      }
       const expectedRevision = body.expected_updated_at;
       if (expectedRevision != null && (typeof expectedRevision !== 'string' || !Number.isFinite(Date.parse(expectedRevision)))) {
         return res.status(400).json({ success: false, error: 'Invalid Plan Revision' });
@@ -453,6 +461,9 @@ export default async function handler(req, res) {
       if (expectedRevision != null) query.eq('updated_at', expectedRevision);
 
       let { data, error } = await query.select().maybeSingle();
+      if (error?.code === '23514' && error.message?.includes('commander_earned_status_not_saleable')) {
+        return res.status(409).json({ success: false, error: 'Rewards Tiers Are Earned Through Play' });
+      }
       if (!error && !data && expectedRevision != null) {
         ({ data, error } = await getSupabase().from('commander_membership_plans').select('*')
           .eq('id', id).eq('venue_id', venue_id).maybeSingle());

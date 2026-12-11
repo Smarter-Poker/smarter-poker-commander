@@ -46,7 +46,7 @@ const TIER_LABELS = {
   weekly: 'Weekly',
   monthly: 'Monthly',
   yearly: 'Yearly',
-  vip: 'VIP',
+  vip: 'Legacy VIP Access',
   standard: 'No Plan',
 };
 const STATUS_COLORS = {
@@ -68,7 +68,7 @@ const QUICK_CHIPS = [
   { id: 'expiring_soon', label: 'Expiring Soon' },
   { id: 'expired', label: 'Expired' },
   { id: 'suspended_banned', label: 'Suspended / Banned' },
-  { id: 'vip', label: 'VIP' },
+  { id: 'vip', label: 'Yearly Or Legacy VIP Access' },
   { id: 'has_time', label: 'Has Time' },
   { id: 'has_comps', label: 'Has Comps' },
 ];
@@ -617,18 +617,18 @@ export default function MembersPage() {
                     <option value="banned">Banned</option>
                   </select>
                   <select
-                    aria-label="Filter By Tier"
+                    aria-label="Filter By Membership Access"
                     value={tierFilter}
                     onChange={(e) => { setTierFilter(e.target.value); setPage(1); }}
                     className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm"
                   >
-                    <option value="">All Tiers</option>
+                    <option value="">All Access Plans</option>
                     <option value="standard">No Plan</option>
                     <option value="daily">Daily</option>
                     <option value="weekly">Weekly</option>
                     <option value="monthly">Monthly</option>
                     <option value="yearly">Yearly</option>
-                    <option value="vip">VIP</option>
+                    <option value="vip">Legacy VIP Access</option>
                   </select>
                   {(statusFilter || tierFilter || quickFilter !== 'all') && (
                     <button

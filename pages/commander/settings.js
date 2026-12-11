@@ -19,6 +19,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import PlanBillingPanel from '../../src/components/commander/settings/PlanBillingPanel';
+import { VenueRewardRules } from '../../src/components/commander/members/VenueRewards';
 import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
 
 const IANA_TIMEZONES = [
@@ -672,6 +673,8 @@ export default function CommanderSettingsPage() {
                 </p>
               </div>
             )}
+
+            {venueId && <VenueRewardRules key={venueId} venueId={venueId} />}
 
             {/* Security Gate Toggle (OWNER ONLY) */}
             {staff.role === 'owner' && (
@@ -1771,7 +1774,7 @@ export default function CommanderSettingsPage() {
             {/* Quick Navigation Links */}
             <section className="cmd-panel divide-y divide-[#445E77]">
               {[
-                { label: 'Membership Plans', sub: 'Set Daily, Weekly, Monthly, And Yearly Pricing Per Tier', href: '/commander/membership-plans' },
+                { label: 'Membership Plans', sub: 'Set Pricing For Daily, Weekly, Monthly, And Yearly Access', href: '/commander/membership-plans' },
                 { label: 'Game Types', sub: 'Configure Games, Stakes, Buy-Ins, And Rake', href: '/commander/game-types' },
                 { label: 'Room Presets', sub: 'Saved Room Configurations For Quick Setup', href: '/commander/room-presets' },
                 { label: 'Manage Tables', href: '/commander/tables' },

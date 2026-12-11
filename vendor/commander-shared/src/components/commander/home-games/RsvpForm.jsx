@@ -123,7 +123,7 @@ export default function RsvpForm({
               <option value={0}>No Guests</option>
               {Array.from({ length: maxGuests }, (_, i) => (
                 <option key={i + 1} value={i + 1}>
-                  {i + 1} guest{i > 0 ? 's' : ''}
+                  {i + 1} Guest{i > 0 ? 's' : ''}
                 </option>
               ))}
             </select>
@@ -219,7 +219,7 @@ export function RsvpList({ rsvps, isHost = false, onManage }) {
                       </p>
                       {rsvp.bringing_guests > 0 && (
                         <p className="text-xs text-[#9FB3C8]">
-                          +{rsvp.bringing_guests} guest{rsvp.bringing_guests > 1 ? 's' : ''}
+                          +{rsvp.bringing_guests} Guest{rsvp.bringing_guests > 1 ? 's' : ''}
                         </p>
                       )}
                     </div>

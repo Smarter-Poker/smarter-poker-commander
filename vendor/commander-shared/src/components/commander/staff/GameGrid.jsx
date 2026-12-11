@@ -83,7 +83,7 @@ function GameCard({ game, onClick }) {
         </div>
         {game.waitlist_count > 0 && (
           <div className="text-sm text-[#22D3EE] font-medium">
-            +{game.waitlist_count} waiting
+            +{game.waitlist_count} Waiting
           </div>
         )}
       </div>

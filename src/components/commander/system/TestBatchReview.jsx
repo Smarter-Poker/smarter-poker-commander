@@ -32,7 +32,7 @@ export default function TestBatchReview({ staff }) {
       </select></label>
       <ul>{preview.records.filter(r => !filter || r.kind === filter).map(r => <li key={r.kind+r.id}>{r.kind} · {r.label} · {r.state}{r.unsafe ? ' · Requires Attention' : ''}</li>)}</ul>
       {preview.retired ? <p>Batch Retired</p> : !preview.records.length ? <p>No Records In This Club.</p> : <>
-        <p>Retiring cancels upcoming free test tournaments and suspends active test cards. Balances, entries and transactions are preserved.</p>
+        <p>Retiring Cancels Upcoming Free Test Tournaments And Suspends Active Test Cards. Balances, Entries And Transactions Are Preserved.</p>
         {preview.blocked && <p>Finish Open Cash Games And Resolve Records Marked For Attention Before Retiring.</p>}
         <button type="button" disabled={busy || preview.blocked} onClick={() => review(true)}>Confirm Retirement In {staff.venue_name}</button>
       </>}

@@ -426,7 +426,7 @@ export default function CashierCustomerDisplay() {
                           </span>
                           {item.qty && (
                             <span className="px-2.5 py-0.5 rounded-lg bg-[#132A42] text-xs font-bold text-[#86DAFF]">
-                              x{item.qty}
+                              ×{item.qty}
                             </span>
                           )}
                         </div>
