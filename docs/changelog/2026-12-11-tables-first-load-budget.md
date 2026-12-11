@@ -14,6 +14,8 @@ advisor panels are already `next/dynamic`, and the remaining shared chunks
 (framework, Next runtime, Supabase auth, CommanderLayout) are on every staff
 screen.
 
-The budget for `/commander/tables` goes from 198.2 kB to 199.2 kB (limit 209.2
-kB), which restores about 1 kB of headroom. Every other route is unchanged, the
+#380 (masthead title fit) then raised the budget to 198.5 kB for its own
+0.26 kB, which left the page within about 0.1 kB of its limit again. This
+change adds 1.0 kB on top: the budget for `/commander/tables` goes from 198.5
+kB to 199.5 kB (limit 209.5 kB), which restores about 1 kB of headroom. Every other route is unchanged, the
 5% tolerance is unchanged, and the crypto-polyfill guard is unchanged.
