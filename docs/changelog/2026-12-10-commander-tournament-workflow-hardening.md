@@ -8,3 +8,5 @@
 - Director corrections accepted a well-formed response without an acknowledgement, and Tables could retain an obsolete break plan. The UI now requires a positive correction receipt and clears supplemental state the server no longer confirms. Chromium covers both failure paths.
 - Table consolidation and alternate seating compared the configured registration limit against clock rows, which include breaks. Both now use the existing playing-level calculation. Rebuy rules and the no-cutoff behavior are unchanged.
 - Name-only cash-outs could count twice when two paid entries shared a name. Exact entry IDs take precedence and ambiguous cash-outs are flagged for review even when aggregate totals agree. The regression checks both paths. No ledger records or payout rules are changed.
+
+The protected upstream parity check required synchronizing the exact member draft modal and two form-exit helpers from shared commit `b2a5f5ae`. No shared layout or design changes are included in this sync.
