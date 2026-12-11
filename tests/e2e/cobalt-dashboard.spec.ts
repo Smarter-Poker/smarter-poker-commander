@@ -1629,6 +1629,21 @@ test.describe('shared Smarter.Poker header', () => {
     await expect(header).toHaveCount(0);
   });
 
+  test('initial staff loading screens render the shared header before hydration', async ({ request }) => {
+    const routes = [
+      'announcements', 'dashboard', 'dealers', 'floor-calls', 'marketplace', 'notifications',
+      'poker-room', 'promotions', 'qr-code', 'settings', 'streaming', 'table-assignments',
+    ];
+    for (const route of routes) {
+      const path = '/commander/' + route;
+      const response = await request.get(path);
+      expect(response.ok(), path).toBe(true);
+      const html = await response.text();
+      const headers = html.match(/<header[^>]*\bdata-cobalt-global-header=""[^>]*>/g) || [];
+      expect(headers, path).toHaveLength(1);
+    }
+  });
+
   test('direct player and TV routes use one branding-only header', async ({ page, dashboard }) => {
     test.setTimeout(120_000);
     await dashboard.open();
