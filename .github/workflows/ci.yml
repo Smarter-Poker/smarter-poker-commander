@@ -169,6 +169,7 @@ jobs:
           node scripts/ci/test-waitlist-deadlines.mjs
           bash scripts/ci/test-floor-operations.sh
           bash scripts/ci/test-venue-membership-rewards.sh
+          bash scripts/ci/test-audit-chain-ops.sh
           bash scripts/ci/test-tournament-operations.sh
           node scripts/ci/test-tournament-schedule.mjs
           node scripts/qualification/card-time-receipts.mjs
