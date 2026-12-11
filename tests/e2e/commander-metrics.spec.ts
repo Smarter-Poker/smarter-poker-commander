@@ -115,13 +115,43 @@ for (const width of [320, 390, 1440]) {
         const bounds = el.getBoundingClientRect();
         const rows = elements.map(node => node.getBoundingClientRect());
         const centerY = (Math.min(...rows.map(r => r.top)) + Math.max(...rows.map(r => r.bottom))) / 2;
-        return label.fontSize === value.fontSize && label.textAlign === 'center' && value.textAlign === 'center'
-          && Math.abs(centerY - (bounds.top + bounds.bottom) / 2) < 2 && bounds.right <= innerWidth
-          && elements.every(node => node.clientWidth >= node.scrollWidth && node.clientHeight >= node.scrollHeight);
+        return {
+          fontSizes: [label.fontSize, value.fontSize],
+          textAlignments: [label.textAlign, value.textAlign],
+          centerOffset: Math.abs(centerY - (bounds.top + bounds.bottom) / 2),
+          right: bounds.right,
+          viewportWidth: innerWidth,
+          content: elements.map(node => ({
+            text: node.textContent,
+            clientWidth: node.clientWidth,
+            scrollWidth: node.scrollWidth,
+            clientHeight: node.clientHeight,
+            scrollHeight: node.scrollHeight,
+          })),
+        };
       });
-      expect(fit).toBe(true);
+      expect(fit.fontSizes[0]).toBe(fit.fontSizes[1]);
+      expect(fit.textAlignments).toEqual(['center', 'center']);
+      expect(fit.centerOffset).toBeLessThan(2);
+      expect(fit.right).toBeLessThanOrEqual(fit.viewportWidth);
+      for (const row of fit.content) {
+        expect(row.scrollWidth, `${row.text} must fit horizontally`).toBeLessThanOrEqual(row.clientWidth);
+        expect(row.scrollHeight, `${row.text} must fit vertically`).toBeLessThanOrEqual(row.clientHeight);
+      }
     }
     if (width === 320) {
+      // The data table may scroll inside its wrapper; page controls stay on screen.
+      const pageWidth = await page.evaluate(() => ({
+        content: document.documentElement.scrollWidth,
+        viewport: document.documentElement.clientWidth,
+      }));
+      expect(pageWidth.content).toBeLessThanOrEqual(pageWidth.viewport);
+      for (const name of ['Export CSV', 'Lock Admin']) {
+        const bounds = await page.getByRole('button', { name, exact: true }).boundingBox();
+        expect(bounds).not.toBeNull();
+        expect(bounds!.x).toBeGreaterThanOrEqual(0);
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+      }
       await page.goto('/commander/reports');
       await page.getByPlaceholder('• • • •').fill('0000');
       await page.getByRole('button', { name: 'Unlock', exact: true }).click();

@@ -339,7 +339,7 @@ export default function LeadManagementPage() {
               className="cmd-input w-full pl-10 h-10 text-sm"
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
             <button
               type="button"
               onClick={handleExportCsv}

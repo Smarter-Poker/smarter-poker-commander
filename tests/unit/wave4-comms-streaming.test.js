@@ -506,7 +506,10 @@ describe('Wave 4D Pages — UI resilience, NT-P0-2 type lookup, and no native co
 
   it('notifications.js reads n.notification_type || n.type (NT-P0-2)', () => {
     const src = readFileSync(join(ROOT, 'pages/commander/notifications.js'), 'utf8');
-    expect(src).toMatch(/n\.notification_type\s*\|\|\s*n\.type/);
+    // 2026-12-11: the lookup moved to notificationDisplayType (requested type first).
+    const lib = readFileSync(join(ROOT, 'src/lib/commander/notificationSendResult.js'), 'utf8');
+    expect(lib).toMatch(/n\?\.notification_type\s*\|\|\s*n\?\.type/);
+    expect(src).toContain('notificationDisplayType(n)');
     expect(src).toContain('dealer_booking_request');
     expect(src).toContain('equipment_rental_request');
   });

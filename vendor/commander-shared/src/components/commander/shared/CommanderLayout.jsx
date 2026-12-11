@@ -10,7 +10,7 @@
  *   children    - page content
  *   renderGlobalHeader - optional renderer receiving { profileAvatar, onOpenMenu }
  */
-import { useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { X, Users, Clock, Layout, Map, Bell, Trophy,
@@ -38,6 +38,27 @@ const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 
 const FloorCallAlert = dynamic(() => import('./FloorCallAlert'));
 const AccountSwitcher = dynamic(() => import('./AccountSwitcher'));
+
+// Create the lazy type per opening so the existing error boundary's Retry
+// remounts it with a fresh import after a failed chunk request.
+function UpgradePlanDialog(props) {
+  const [Dialog] = useState(() => lazy(() => import('./UpgradePlanDialog')));
+  const cancelLoading = () => {
+    props.onClose();
+    const opener = props.upgrade.opener;
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+  };
+  return (
+    <Suspense fallback={
+      <div className="sd-panel cmd-upgrade-loading" role="status">
+        <span>Loading Upgrade Options...</span>
+        <button type="button" className="sd-button" onClick={cancelLoading}>Cancel</button>
+      </div>
+    }>
+      <Dialog {...props} />
+    </Suspense>
+  );
+}
 
 const NAV_ITEMS = [
   { label: 'Dashboard', href: '/commander/dashboard', essential: true, icon: Layout },
@@ -599,6 +620,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
       const upgradeTo = getMinimumTier(NAV_ROUTE_FEATURES[item.href]);
       const upgradeConfig = upgradeTo ? getTierConfig(upgradeTo) : null;
       setShowUpgradeModal({
+        opener: document.activeElement,
         label: item.label,
         upgradeTierName: upgradeConfig?.name || 'a higher tier',
         upgradePrice: upgradeConfig?.price || '',
@@ -620,6 +642,16 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
 
       <style dangerouslySetInnerHTML={{ __html: `
         /* Fonts self-hosted via next/font CSS vars: --font-orbitron, --font-inter */
+
+        .cmd-upgrade-loading {
+          position: fixed; right: 16px; bottom: 16px; z-index: 10001;
+          display: flex; align-items: center; gap: 12px; padding: 12px;
+          max-width: calc(100vw - 32px); border-radius: 12px;
+          background: var(--sd-navy, #102238); color: var(--sd-text, #f2f7ff);
+          border: 1px solid var(--sd-line, #445e77);
+          box-shadow: var(--sd-panel-depth, 0 4px 12px #0009);
+        }
+        .cmd-upgrade-loading button { min-height: 44px; padding: 8px 14px; }
 
         /* ── GLOBAL COMMANDER HEADER ── */
         .cmd-global-header {
@@ -1333,54 +1365,15 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
 
         {/* ── UPGRADE MODAL ── */}
         {showUpgradeModal && (
-          <div style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <div onClick={() => setShowUpgradeModal(null)} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.7)' }} />
-            <div style={{
-              position: 'relative', background: 'linear-gradient(135deg, #0f0f0f 0%, #1a1a2e 100%)',
-              borderRadius: 16, width: '90%', maxWidth: 400, padding: 28,
-              boxShadow: '0 12px 48px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.1)',
-              border: '2px solid rgba(255,255,255,0.12)'
-            }}>
-              <div style={{ width: 56, height: 56, borderRadius: 14, background: 'linear-gradient(135deg, #22D3EE, #EF4444)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
-                <Crown size={28} color="#fff" />
-              </div>
-              <h2 style={{ margin: '0 0 8px', fontSize: 20, fontWeight: 800, color: '#fff', textAlign: 'center', fontFamily: 'Inter, sans-serif' }}>
-                Upgrade Required
-              </h2>
-              <p style={{ margin: '0 0 20px', fontSize: 14, color: '#999', textAlign: 'center', lineHeight: 1.5, fontFamily: 'Inter, sans-serif' }}>
-                <strong style={{ color: '#22D3EE' }}>{showUpgradeModal.label}</strong> Requires The{' '}
-                <strong style={{ color: '#22D3EE' }}>{showUpgradeModal.upgradeTierName}</strong> Plan
-                {showUpgradeModal.upgradePrice && <> (${showUpgradeModal.upgradePrice}/mo)</>}.
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <button
-                  onClick={() => {
-                    setShowUpgradeModal(null);
-                    setMenuOpen(false);
-                    router.push('/commander/settings?tab=subscription');
-                  }}
-                  style={{
-                    padding: '12px 24px', borderRadius: 10, border: 'none',
-                    background: 'linear-gradient(135deg, #22D3EE, #EF4444)', color: '#fff',
-                    fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: 'Inter, sans-serif',
-                    boxShadow: '0 4px 16px rgba(34, 211, 238,0.4)'
-                  }}
-                >
-                  Upgrade Plan
-                </button>
-                <button
-                  onClick={() => setShowUpgradeModal(null)}
-                  style={{
-                    padding: '10px 20px', borderRadius: 10, border: '2px solid rgba(255,255,255,0.15)',
-                    background: 'transparent', color: '#888',
-                    fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'Inter, sans-serif'
-                  }}
-                >
-                  Maybe Later
-                </button>
-              </div>
-            </div>
-          </div>
+          <UpgradePlanDialog
+            upgrade={showUpgradeModal}
+            onClose={() => setShowUpgradeModal(null)}
+            onUpgrade={() => {
+              setShowUpgradeModal(null);
+              setMenuOpen(false);
+              router.push('/commander/settings?tab=subscription');
+            }}
+          />
         )}
 
         {/* ── CLUB PAGE CREATION POPUP (#SMARTERDESIGN, 2026-11-27) ── */}

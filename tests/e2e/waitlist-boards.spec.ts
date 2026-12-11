@@ -1134,6 +1134,37 @@ test('desk settings keep rejected edits open and block a changed club', async ({
   expect(writes).toBe(1);
 });
 
+for (const width of [390, 1440]) {
+  test(`desk color swatches keep relief on their circular face at ${width}px`, async ({ page, context, baseURL }) => {
+    await room(page, context, baseURL);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.goto('/commander/waitlist/desk');
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('button', { name: 'Desk Settings', exact: true }).click();
+    const colors = page.getByRole('group', { name: 'Column Header Color', exact: true });
+    const cobalt = colors.getByRole('button', { name: 'Column Header: Cobalt', exact: true });
+    await cobalt.click();
+    await expect(cobalt).toHaveAttribute('aria-pressed', 'true');
+
+    for (const [label, color] of [['Cobalt', 'rgb(25, 129, 236)'], ['White', 'rgb(255, 255, 255)']]) {
+      const target = colors.getByRole('button', { name: `Column Header: ${label}`, exact: true });
+      await expect(target).toHaveCSS('width', '44px');
+      await expect(target).toHaveCSS('height', '44px');
+      await expect(target).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(target).toHaveCSS('background-image', 'none');
+      await expect(target).toHaveCSS('box-shadow', 'none');
+      const face = target.locator('> span');
+      await expect(face).toHaveCSS('background-color', color);
+      await expect(face).toHaveCSS('border-radius', '50%');
+      await expect(face).toHaveCSS('box-shadow', /inset/);
+      await expect(face).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [1-9][\d.]*px [\d.]+px [\d.]+px(?:,|$)/);
+    }
+    await colors.getByRole('button', { name: 'Column Header: White', exact: true }).click();
+    await expect(cobalt).toHaveAttribute('aria-pressed', 'false');
+    await expect(colors.getByRole('button', { name: 'Column Header: White', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+}
+
 test('desk add game reports partial table failure and retries only unfinished setup', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
   let settings = 0;
@@ -1159,6 +1190,8 @@ test('desk add game reports partial table failure and retries only unfinished se
   const table = page.getByPlaceholder('Table Number', { exact: true });
   await table.fill('1.5');
   const add = page.getByRole('button', { name: 'Add Game', exact: true });
+  await expect(add).toHaveCSS('box-shadow', /inset/);
+  await expect(add).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [1-9][\d.]*px [\d.]+px [\d.]+px(?:,|$)/);
   await add.click();
   await expect(page.getByText('Enter A Positive Whole Table Number')).toBeVisible();
   expect(settings).toBe(0);

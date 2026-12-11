@@ -600,10 +600,10 @@ export default function LeaderboardDisplay() {
                   return (
                     <div
                       key={`${board.id}-${i}`}
-                      className="lb-row flex items-center px-4 py-3 rounded-xl mb-1"
+                      className="lb-row cmd-tv-row flex items-center px-4 py-3 rounded-xl mb-1.5"
+                      data-rank={rank}
                       style={{
                         animationDelay: `${i * 45}ms`,
-                        background: isTop3 ? `linear-gradient(90deg, ${mc}18 0%, transparent 65%)` : i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'transparent',
                       }}
                     >
                       {/* Rank */}
@@ -681,7 +681,7 @@ export default function LeaderboardDisplay() {
 
               {/* Right-Rail Prize Pool Payout Ladder */}
               {hasPrizeLadder && (
-                <div className="w-80 border-l border-white/10 bg-[#040D18] p-6 flex flex-col flex-shrink-0">
+                <div className="w-80 cmd-tv-panel m-3 p-6 flex flex-col flex-shrink-0">
                   <div className="flex items-center gap-2 mb-4">
                     <Award className="w-6 h-6 text-[#22D3EE]" />
                     <h2 className="text-xl font-extrabold uppercase tracking-wider text-[#22D3EE]">
