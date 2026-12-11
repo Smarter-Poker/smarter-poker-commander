@@ -21,6 +21,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
 
 const MEDAL = ['#22D3EE', '#BDD0E2', '#5AA9FF'];
 const MEDAL_LABEL = ['1st', '2nd', '3rd'];
@@ -68,15 +69,17 @@ function normalizePrizes(prizes) {
   return prizes
     .map((p, idx) => {
       if (typeof p === 'number' || typeof p === 'string') {
-        return { place: idx + 1, label: `${idx + 1}`, amount: Number(p) || 0, text: typeof p === 'string' && !Number(p) ? p : '' };
+        return { place: idx + 1, label: prizePlaceTitle(idx + 1), amount: Number(p) || 0, text: typeof p === 'string' && !Number(p) ? p : '' };
       }
       if (p && typeof p === 'object') {
         const amt = Number(p.amount ?? p.prize_amount ?? p.value ?? 0) || 0;
+        const place = p.place ?? p.rank ?? p.position ?? idx + 1;
+        const label = prizePlaceTitle(p.label || place, p.position ?? idx + 1);
         return {
-          place: p.place ?? p.rank ?? p.position ?? idx + 1,
-          label: p.label || (p.place ? `#${p.place}` : `#${idx + 1}`),
+          place,
+          label,
           amount: amt,
-          text: p.description || p.prize || '',
+          text: prizeTextOf(p, p.label || p.place) || p.description || '',
         };
       }
       return null;
@@ -701,7 +704,7 @@ export default function LeaderboardDisplay() {
                   <div className="space-y-2 overflow-y-auto flex-1">
                     {asArray(board.prizes).map((p, idx) => (
                       <div key={idx} className="bg-[#0A1829] border border-[#445E77]/60 rounded-xl px-4 py-3 flex items-center justify-between">
-                        <span className="text-lg font-bold text-[#BDD0E2]">Place {p.label}</span>
+                        <span className="text-lg font-bold text-[#BDD0E2]">{p.label}</span>
                         <span className="text-xl font-black text-[#5AA9FF] font-mono inline-flex items-center gap-0.5">
                           {p.amount > 0 ? <><DollarSign className="w-4 h-4" />{p.amount.toLocaleString()}</> : (p.text || 'Prize')}
                         </span>

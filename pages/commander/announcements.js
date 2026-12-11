@@ -34,7 +34,8 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asNumber, readJson, apiError } from '../../src/lib/commander/apiShape';
-import { formatClientDateTime } from '../../src/hooks/useClientNow';
+import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow';
+import { announcementCountLabel } from '../../src/lib/commander/announcementForm';
 
 const QUICK_MESSAGES = [
   { label: 'Game Starting', title: 'New Game Starting', message: 'New Game Starting! Check In At The Desk.', priority: 'high' },
@@ -138,6 +139,8 @@ export default function CommanderAnnouncementsPage() {
 
   // Persistent broadcast history state
   const [tvAnnouncements, setTvAnnouncements] = useState([]);
+  // The list holds scheduled rows too; the count says which are on the TVs now.
+  const [nowMs] = useClientNow({ asNumber: true, intervalMs: 30000 });
   const [playerBroadcasts, setPlayerBroadcasts] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [loadError, setLoadError] = useState(null);
@@ -469,7 +472,7 @@ export default function CommanderAnnouncementsPage() {
           title="Multi-Surface Broadcasts"
           summary="Send Room-Wide Announcements To TV Displays, Kiosks, Dealer Tablets, And Player SMS/Push/In-App Channels."
           steps={HELP_STEPS}
-          status={`${tvAnnouncements.length} Active On TVs`}
+          status={nowMs == null ? `${tvAnnouncements.length} Announcements` : announcementCountLabel(tvAnnouncements, nowMs, 'Live On TVs')}
         >
           <a
             href="/commander/displays/announcements"
@@ -790,7 +793,7 @@ export default function CommanderAnnouncementsPage() {
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
                 <Tv className="w-4 h-4 text-[#00D4FF]" />
-                Active TV & Tablet Announcements ({tvAnnouncements.length})
+                TV & Tablet Announcements ({nowMs == null ? tvAnnouncements.length : announcementCountLabel(tvAnnouncements, nowMs, 'Live On TVs')})
               </h2>
               <button
                 type="button"

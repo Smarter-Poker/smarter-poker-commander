@@ -23,7 +23,6 @@ import {
   ExternalLink,
   Shield,
   ShieldAlert,
-  Users,
   RefreshCw,
   Radio,
   Tv,
@@ -231,7 +230,6 @@ function StreamCard({
                 </span>
               )}
             </div>
-            <p className="text-white text-sm font-medium">{asNumber(stream.viewer_count, 0)} Viewers</p>
             {overlay.streamTitle && (
               <p className="text-xs text-[#BDD0E2] mt-0.5 truncate max-w-[260px]">{overlay.streamTitle}</p>
             )}
@@ -1030,7 +1028,7 @@ export default function StreamingPage() {
           title="Feature Table Streaming"
           summary="Open An OBS Overlay Or Choose A Feature Table To Configure Its Stream."
           steps={HELP_STEPS}
-          status={`${summary.live_count} Live | ${summary.total_viewers} Viewers | ${summary.total_tables} Tables`}
+          status={`${summary.live_count} Live | ${summary.total_tables} Tables`}
         >
           <button
             type="button"
@@ -1048,21 +1046,16 @@ export default function StreamingPage() {
             <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#broadcast-overlay">Set Up OBS Overlay</a>
             <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#feature-table-streams">Manage Feature Tables</a>
           </nav>
-          {/* Telemetry Summary Bar */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {/* Telemetry Summary Bar. No viewer tile: nothing in this repo
+              records an audience size (the stream row is only ever written
+              with 0 when a stream starts), so the tile always read 0. */}
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
             <div className="cmd-panel p-4 border border-[#2A4560]">
               <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
                 <Radio className="w-4 h-4 text-[#EF4444]" />
                 Live Tables
               </div>
               <p className="text-2xl font-bold text-white mt-1">{summary.live_count}</p>
-            </div>
-            <div className="cmd-panel p-4 border border-[#2A4560]">
-              <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
-                <Users className="w-4 h-4 text-[#00D4FF]" />
-                Total Viewers
-              </div>
-              <p className="text-2xl font-bold text-white mt-1">{summary.total_viewers}</p>
             </div>
             <div className="cmd-panel p-4 border border-[#2A4560]">
               <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
