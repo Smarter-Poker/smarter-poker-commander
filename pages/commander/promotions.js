@@ -319,6 +319,11 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false }) {
                 </button>
               )}
             </>
+          ) : String(highHand.status || '') === 'rejected' ? (
+            // Voided from the High Hands page: off the board, not verifiable.
+            <span className="px-2.5 py-1 bg-[#132A42] text-[#9FB3C8] text-xs font-semibold rounded-full">
+              Voided
+            </span>
           ) : (
             <button
               type="button"
@@ -2211,6 +2216,7 @@ export default function PromotionsPage() {
               promotions={promotions}
               venueId={venueId}
               canDraw={['owner', 'manager', 'admin'].includes(String(staff?.role || '').toLowerCase())}
+              canPay={['owner', 'manager'].includes(String(staff?.role || '').toLowerCase())}
               onChanged={() => fetchPromotions()}
             />
           ) : activeTab === 'promo-codes' ? (
