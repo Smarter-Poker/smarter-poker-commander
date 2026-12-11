@@ -335,7 +335,9 @@ test.describe('signed-in staff pages', () => {
           errors = [];
           await page.goto(path, { waitUntil: 'domcontentloaded' });
           const staffPinGate = page.locator('.cmd-pin-gate-overlay');
-          const adminPinGate = page.locator('main:has(h1):has(input[type="password"])');
+          // The admin PIN screen marks itself. A heading plus a password box is not enough:
+          // Settings has both (its kiosk exit PIN field), and was misread as this gate.
+          const adminPinGate = page.locator('main[data-admin-pin-gate]');
           const gateOrHeader = staffPinGate.or(adminPinGate).or(header);
 
           await expect.soft(gateOrHeader.first(), `${path}: PIN/Admin gate or image header visible`).toBeVisible({ timeout: 15_000 });
@@ -347,8 +349,10 @@ test.describe('signed-in staff pages', () => {
             await expect.soft(page.locator('.cmd-pin-gate-input'), `${path}: PIN gate input visible`).toBeVisible();
             staffPinGateCount += 1;
             info.annotations.push({ type: 'gated', description: `${path}: staff PIN gate (Access Restricted)` });
-          } else if (await adminPinGate.isVisible()) {
-            expect.soft(new URL(page.url()).pathname, `${path}: redirected to admin PIN entry`).toBe('/commander/admin/pin-entry');
+          } else if (new URL(page.url()).pathname === '/commander/admin/pin-entry' && await adminPinGate.isVisible()) {
+            // The admin gate is the redirect to /commander/admin/pin-entry. A
+            // page's own password field (Settings has the Kiosk Exit PIN) is
+            // not the gate, so the URL decides, not the form shape.
             await expect.soft(page.locator('main h1'), `${path}: Admin PIN heading`).toHaveText(/^(Create )?Admin PIN$/i);
             await expect.soft(page.locator('main input[type="password"]').first(), `${path}: Admin PIN input visible`).toBeVisible();
             adminPinGateCount += 1;

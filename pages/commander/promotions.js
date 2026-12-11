@@ -2022,6 +2022,7 @@ export default function PromotionsPage() {
                               type="button"
                               onClick={() => toggleSelect(promo.id)}
                               aria-label="Select Promotion"
+                              title="Select For Bulk Pause, Resume Or Delete"
                               style={{
                                 background: selectedIds.has(promo.id) ? '#1981EC' : '#132A42',
                                 border: '1px solid #3A5873', borderRadius: 6, width: 24, height: 24,
@@ -2035,6 +2036,7 @@ export default function PromotionsPage() {
                               onClick={() => handleMoveOrder(idx, -1)}
                               disabled={idx === 0}
                               aria-label="Move Promotion Up"
+                              title="Show This Promotion Earlier On The TVs"
                               style={{
                                 width: 28, height: 28, borderRadius: 6, background: '#132A42',
                                 border: '1px solid #2A4560', color: '#BDD0E2', cursor: 'pointer',
@@ -2049,6 +2051,7 @@ export default function PromotionsPage() {
                               onClick={() => handleMoveOrder(idx, 1)}
                               disabled={idx === filteredPromos.length - 1}
                               aria-label="Move Promotion Down"
+                              title="Show This Promotion Later On The TVs"
                               style={{
                                 width: 28, height: 28, borderRadius: 6, background: '#132A42',
                                 border: '1px solid #2A4560', color: '#BDD0E2', cursor: 'pointer',
