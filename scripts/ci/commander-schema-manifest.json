@@ -417,6 +417,7 @@
       "priority": "string | null",
       "reason": "string",
       "resolution": "string | null",
+      "resolved_at": "string | null",
       "responded_at": "string | null",
       "responded_by": "string | null",
       "status": "string | null",

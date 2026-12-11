@@ -7,14 +7,14 @@ do $$ begin
 end $$;
 create table public.commander_floor_calls (
   id uuid primary key default gen_random_uuid(),
-  venue_id integer not null,
+  venue_id bigint not null,
   table_number integer not null,
   reason text not null,
   description text,
   priority text default 'normal',
   status text default 'pending',
   called_by text,
-  responded_by text,
+  responded_by uuid,
   responded_at timestamptz,
   resolution text,
   created_at timestamptz default now()
