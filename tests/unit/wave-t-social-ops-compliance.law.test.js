@@ -604,9 +604,12 @@ describe('Wave T.5 — Table Balance, Dealer Rotation, W-2G/Title 31, Room Intel
       { player_name: 'Structurer', type: 'buy_in', amount: 4200, payment_method: 'cash' },
       { player_name: 'Card Player', type: 'buy_in', amount: 12000, payment_method: 'card' },
     ]);
-    expect(t31.ctr_count).toBe(1);
-    expect(t31.mtl_count).toBe(2);
+    // High Roller: in $6,000 / out $5,000 is no CTR (sides are not added, 31 CFR 1021.313).
+    expect(t31.ctr_count).toBe(0);
+    expect(t31.mtl_count).toBe(3);
     expect(t31.structuring_alert_count).toBe(1);
+    expect(evaluateTitle31DailyCash([{ player_name: 'Whale', type: 'buy_in', amount: 10000, payment_method: 'cash' }]).ctr_count).toBe(0);
+    expect(evaluateTitle31DailyCash([{ player_name: 'Whale', type: 'buy_in', amount: 10000.01, payment_method: 'cash' }]).ctr_count).toBe(1);
 
     const packetSummary = buildComplianceSummary({
       venueId: 1,
