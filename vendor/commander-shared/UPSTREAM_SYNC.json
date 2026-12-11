@@ -13,7 +13,7 @@
     "components/commander/modals/MustMoveModal.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "components/commander/player/VenueCard.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "components/commander/promotions/PromotionBuilder.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
-    "components/commander/shared/CommanderLayout.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/shared/CommanderLayout.jsx": "3abcd73e4bb582839f456e3d30b81824acf6df32",
     "components/commander/staff/GameGrid.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "components/commander/staff/TableStatus.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "lib/commander/tierConfig.js": "c303d080f514760dc4468885b6c666ea3457ea26"
