@@ -195,7 +195,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
       onClick={() => onClose?.()}
     >
       <div
-        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-2xl bg-[#0A1829] border border-[#445E77] shadow-2xl overflow-hidden font-['Inter']"
+        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-2xl bg-[#0A1829] border border-[#445E77] shadow-2xl overflow-hidden font-sans"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between px-5 py-4 border-b border-[#445E77]">

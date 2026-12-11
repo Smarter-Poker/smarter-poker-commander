@@ -510,7 +510,7 @@ export default function ChurnPrediction() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Player Churn Prediction"
           summary="AI Analysis Of At-Risk Players. Each Player Gets A Risk Level From Their Recent Visit Pattern, With Direct Win-Back Outreach And Welcome-Back Comps."

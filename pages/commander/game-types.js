@@ -382,7 +382,7 @@ export default function GameTypesPage() {
         description="Club Commander Poker Room Game Types Configuration."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Game Types"
           summary="The Games Your Room Spreads: Variant, Stakes, Buy-In Range, Rake Structure, Priority Order And Whether Each Is Active. Active Games Feed Open Game, Table Assignments, Waitlist And TV Displays."

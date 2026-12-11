@@ -210,7 +210,7 @@ export default function SeatingDisplay() {
         body { overflow: hidden; }
       `} />
 
-      <div className="h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] select-none flex flex-col">
+      <div className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col">
 
         {/* Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-6 py-3 flex items-center justify-between gap-4 flex-shrink-0">

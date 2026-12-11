@@ -350,7 +350,7 @@ export default function TournamentResultsReport() {
         description="Club Commander Completed Tournament Results And Official Payout Sheets."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Tournament Results"
           summary="Every Completed Tournament For Your Venue, Newest First. Filter By Date Or Name, Expand Any Event To Inspect The Full Finishing Order, Download Hendon Mob CSV, Or Print An Official Results Sheet."

@@ -18,7 +18,7 @@ import {
   reportRangeStartISO,
   zonedParts,
 } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import {
   DEFAULT_DUAL_APPROVAL_THRESHOLDS,
   normalizeDualApprovalThresholds,
@@ -502,8 +502,8 @@ export default async function handler(req, res) {
     const range = ['today', 'week', 'month'].includes(rangeParam) ? rangeParam : 'week';
 
     const supabase = getSupabase();
-    const timeZone = await fetchVenueTimeZone(supabase, venueId);
-    const startIso = reportRangeStartISO(range, timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+    const startIso = reportRangeStartISO(range, timeZone, new Date(), rolloverHour);
 
     const [
       { data: cashRows, error: cashErr },
