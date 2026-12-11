@@ -239,8 +239,8 @@ describe('wave 2 live findings: bounty money', () => {
 describe('wave 2 live findings: displays and English', () => {
   it('a clock preset changed while the TV is on applies on the next poll', () => {
     const src = read('pages/commander/tournaments/[id]/clock-display.js');
-    expect(src).toMatch(/presetRef\.current\?\.id !== presetId/);
-    expect(src).not.toMatch(/!presetRef\.current && presetId/);
+    expect(src).toMatch(/floor-view\?include=.*presetQueryParam \? '' : ',preset'/);
+    expect(src).toMatch(/payload\.preset !== undefined\) \{[\s\S]*?applyPreset\(payload\.preset\)/);
   });
 
   it('the seat draw says "1 Table" and "1 Player"', () => {

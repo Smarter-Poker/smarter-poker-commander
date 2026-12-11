@@ -27,4 +27,11 @@ export function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
   return playLevel;
 }
 
+// Automatic seating and table consolidation share the configured registration
+// cutoff. A missing cutoff has no automatic promotion window.
+export function isWithinConfiguredRegistrationWindow(tournament) {
+  return tournament.late_registration_levels != null &&
+    displayPlayLevelNumber(tournament.blind_structure, tournament.current_level) <= Number(tournament.late_registration_levels);
+}
+
 export default _shared;

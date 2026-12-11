@@ -26,7 +26,8 @@ async function room(context: BrowserContext, baseURL?: string, initialStatus = '
       let data: unknown = {};
       if (u.pathname.endsWith('/floor-view')) {
         const tables = [1,2,3].map(n => ({table_number:n, max_seats:9, available_seats: n===entry.table_number ? 8:9, players:n===entry.table_number ? [entry]:[]}));
-        data = { tournament:event, stats:{}, tables, entries:[entry] };
+        data = { tournament:event, stats:{}, tables, entries:[entry],
+          entries_page:{offset:0,returned:1,total:1,has_more:false,next_offset:null} };
       } else if (u.pathname.endsWith('/chips')) {
         const body = req.postDataJSON();
         expect(body.expected_chips).toBe(entry.current_chips);
@@ -210,8 +211,8 @@ test('roster continuation reads only entries and retains the full floor detail',
     includes.push(query.get('include')!);
     const continuation = query.has('entries_offset');
     const data = continuation
-      ? {entries:[{...entry,entry_id:'second-entry',player_name:'Second Player'}], entries_page:{has_more:false}}
-      : {tournament:event, stats:{}, tables:[], entries:[entry], entries_page:{has_more:true,next_offset:1}};
+      ? {entries:[{...entry,entry_id:'second-entry',player_name:'Second Player'}], entries_page:{offset:1,returned:1,total:2,has_more:false,next_offset:null}}
+      : {tournament:event, stats:{}, tables:[], entries:[entry], entries_page:{offset:0,returned:1,total:2,has_more:true,next_offset:1}};
     await route.fulfill({json:{success:true,data}});
   });
   await page.goto(`${base}/players`);
@@ -219,4 +220,44 @@ test('roster continuation reads only entries and retains the full floor detail',
   await expect(page.getByText(/Floor Rehearsal · Ticket/)).toBeVisible();
   expect(includes).toContain('entries');
   expect(includes[0]).toBe('tournament,stats,tables,entries,eliminated');
+});
+
+test('an overlapping roster page cannot confirm or expose a partial field', async ({page,context,baseURL}) => {
+  const {entry} = await room(context,baseURL);
+  let repaired = false;
+  let continuationReads = 0;
+  await page.route('**/floor-view?**', async route => {
+    const query = new URL(route.request().url()).searchParams;
+    const last = query.has('entries_offset');
+    if (last) continuationReads++;
+    const entries = [last && repaired ? {...entry, entry_id:'restored-entry', player_name:'Last Player'} : entry];
+    const data = { tournament:event, stats:{}, tables:[], entries, entries_page:
+      {offset:last ? 1 : 0,returned:1,total:2,has_more:!last,next_offset:last ? null : 1} };
+    await route.fulfill({json:{success:true,data}});
+  });
+  await page.goto(`${base}/players`);
+  await expect(page.getByText('Tournament Roster Is Incomplete')).toBeVisible();
+  await expect(page.getByRole('button',{name:/Sam Flooor/})).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem('commander_director_seating'))).toBeNull();
+  repaired = true;
+  await page.getByRole('button',{name:'Try Again'}).click();
+  await expect(page.getByRole('button',{name:/Last Player/})).toBeVisible();
+  await expect(page.getByRole('button',{name:/Sam Flooor/})).toBeVisible();
+  expect(continuationReads).toBeGreaterThanOrEqual(2);
+});
+
+test('an unavailable table break check removes the previous plan', async ({page,context,baseURL}) => {
+  await room(context,baseURL);
+  let available = true;
+  await page.route('**/auto-break', async route => {
+    if (!available) return route.fulfill({status:503,json:{success:false}});
+    return route.fulfill({json:{success:true,data:{should_break:true,break_table:3,assignments:[]}}});
+  });
+  await page.goto(`${base}/tables`);
+  const execute = page.getByRole('button',{name:/Execute Break/});
+  await expect(execute).toBeVisible();
+  available = false;
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect(execute).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Flights & Satellites'})).toBeVisible();
 });

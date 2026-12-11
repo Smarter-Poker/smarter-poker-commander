@@ -23,6 +23,7 @@ import { useConfirmAction } from '../../src/components/commander/shared/ConfirmM
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { formatDateKey, isDateKey } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
+import { parseVenueLocalStart } from '../../src/lib/commander/tournamentSchedule';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 
@@ -135,6 +136,8 @@ export default function LeaguesAndFreerollsManagement() {
   const [leagueExpandedId, setLeagueExpandedId] = useState(null);
   const [standings, setStandings] = useState({});
   const [standingsLoadingId, setStandingsLoadingId] = useState(null);
+  const [standingsError, setStandingsError] = useState(null);
+  const standingsRequest = useRef(null);
   const [leagueSubmitting, setLeagueSubmitting] = useState(false);
   const [leagueForm, setLeagueForm] = useState({
     name: '', description: '', scoring_system: 'points',
@@ -275,32 +278,40 @@ export default function LeaguesAndFreerollsManagement() {
     };
   }, [showAddPlayer, addPlayerForm.player_name, addPlayerForm.player_id]);
 
-  /* ── League standings (P0-12: removed stray setFreerollsLoading(false)) ── */
-  const fetchStandings = async (leagueId) => {
+  /* ── League standings ── */
+  const fetchStandings = useCallback(async (leagueId) => {
+    standingsRequest.current?.abort();
+    const controller = new AbortController();
+    standingsRequest.current = controller;
+    const isCurrent = () => standingsRequest.current === controller && !controller.signal.aborted;
     setStandingsLoadingId(leagueId);
+    setStandingsError(null);
     try {
-      const res = await commanderFetch(`/api/commander/leagues/${leagueId}/standings`);
+      const res = await commanderFetch(`/api/commander/leagues/${leagueId}/standings`, { signal: controller.signal });
       const json = await readJson(res);
-      if (!apiFailed(res, json)) {
-        setStandings(prev => ({ ...prev, [leagueId]: asArray(apiData(json).standings) }));
+      if (!isCurrent()) return;
+      if (apiFailed(res, json)) {
+        setStandingsError({ leagueId, message: extractError(json, 'Could Not Load Standings') });
       } else {
-        showToast('error', extractError(json, 'Could Not Load Standings'));
+        setStandings(prev => ({ ...prev, [leagueId]: asArray(apiData(json).standings) }));
       }
     } catch (err) {
+      if (!isCurrent() || err?.name === 'AbortError') return;
       console.warn(err);
-      showToast('error', 'Could Not Load Standings');
+      setStandingsError({ leagueId, message: 'Could Not Load Standings' });
     } finally {
-      setStandingsLoadingId(null);
+      if (isCurrent()) setStandingsLoadingId(null);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'leagues' || !leagueExpandedId) return;
+    fetchStandings(leagueExpandedId);
+    return () => standingsRequest.current?.abort();
+  }, [activeTab, leagueExpandedId, fetchStandings]);
 
   const handleLeagueExpand = (id) => {
-    if (leagueExpandedId === id) {
-      setLeagueExpandedId(null);
-    } else {
-      setLeagueExpandedId(id);
-      if (!standings[id]) fetchStandings(id);
-    }
+    setLeagueExpandedId(current => current === id ? null : id);
   };
 
   /* ── Create or Update league (P0-12 & P1-08) ── */
@@ -419,7 +430,10 @@ export default function LeaguesAndFreerollsManagement() {
   };
 
   useCommanderSync(staff?.venue_id || '', entity => {
-    if (entity !== 'freeroll-attendance') fetchAll();
+    if (entity !== 'freeroll-attendance') {
+      fetchAll();
+      if (activeTab === 'leagues' && leagueExpandedId) fetchStandings(leagueExpandedId);
+    }
     if (freerollExpandedId) fetchQualifications(freerollExpandedId, true);
   }, { entities: ['tournaments', 'settings', 'freeroll-attendance'] });
 
@@ -436,6 +450,11 @@ export default function LeaguesAndFreerollsManagement() {
   const handleCreateFreeroll = async () => {
     if (freerollsDisabled) { showToast('info', 'Freerolls Are Not Enabled For This Venue.'); return; }
     if (!freerollForm.name.trim()) { showToast('error', 'Freeroll Name Required'); return; }
+    const scheduledDate = freerollForm.scheduled_date ? parseVenueLocalStart(freerollForm.scheduled_date, venueTz) : null;
+    if (freerollForm.scheduled_date && !scheduledDate) {
+      showToast('error', 'Enter A Valid Event Date And Time At The Venue.');
+      return;
+    }
     setFreerollSubmitting(true);
     try {
       const body = {
@@ -446,7 +465,7 @@ export default function LeaguesAndFreerollsManagement() {
         qualification_period: freerollForm.qualification_period,
         qualification_min_stakes: freerollForm.qualification_min_stakes || null,
         qualification_rules_text: freerollForm.qualification_rules_text || null,
-        scheduled_date: freerollForm.scheduled_date ? new Date(freerollForm.scheduled_date).toISOString() : null,
+        scheduled_date: scheduledDate?.toISOString() ?? null,
         prize_pool: freerollForm.prize_pool ? parseFloat(freerollForm.prize_pool) : 0,
         prize_description: freerollForm.prize_description || null,
         max_qualifiers: freerollForm.max_qualifiers ? parseInt(freerollForm.max_qualifiers, 10) : null,
@@ -838,7 +857,8 @@ export default function LeaguesAndFreerollsManagement() {
                               </div>
                               <button
                                 onClick={() => exportLeagueStandingsCsv(league, leagueStandings)}
-                                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5"
+                                disabled={standingsLoadingId === league.id || standingsError?.leagueId === league.id}
+                                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                               >
                                 <Download className="w-3.5 h-3.5" /> Export CSV
                               </button>
@@ -848,6 +868,8 @@ export default function LeaguesAndFreerollsManagement() {
                               <div className="mt-3 p-6 flex items-center justify-center bg-[#0D192E] rounded-lg">
                                 <Loader2 className="w-5 h-5 animate-spin text-[#86DAFF]" />
                               </div>
+                            ) : standingsError?.leagueId === league.id ? (
+                              <LoadError message={standingsError.message} onRetry={() => fetchStandings(league.id)} />
                             ) : leagueStandings.length > 0 ? (
                               <div className="mt-3">
                                 <p className="text-xs text-[#9FB3C8] font-semibold uppercase tracking-wider mb-2">Standings</p>
@@ -1014,8 +1036,9 @@ export default function LeaguesAndFreerollsManagement() {
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="text-xs text-[#9FB3C8] font-semibold block mb-1">Event Date</label>
+                      <label htmlFor="freeroll-event-date" className="text-xs text-[#9FB3C8] font-semibold block mb-1">Event Date ({venueTz})</label>
                       <input
+                        id="freeroll-event-date"
                         type="datetime-local"
                         value={freerollForm.scheduled_date}
                         onChange={e => setFreerollForm({ ...freerollForm, scheduled_date: e.target.value })}

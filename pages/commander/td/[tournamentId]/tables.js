@@ -95,7 +95,8 @@ export default function TDTablesMap() {
   const [loadError, setLoadError] = useState(null);
   const [selectedTable, setSelectedTable] = useState(null);
   const [actionLoading, setActionLoading] = useState(null);
-  const [autoBreak, setAutoBreak] = useState(null);
+  const [breakPlan, setBreakPlan] = useState(null);
+  const autoBreak = breakPlan?.tournamentId === tournamentId ? breakPlan?.data : null;
   const [breakExecuting, setBreakExecuting] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null);
   const [seatDrawResults, setSeatDrawResults] = useState(null);
@@ -146,6 +147,7 @@ export default function TDTablesMap() {
       if (!current()) return false;
       if (apiFailed(floorRes, json) || !json?.success || !confirmFloor(apiData(json))) {
         if ([401, 403, 404].includes(floorRes.status)) { forgetFloor(); setFloor(null); }
+        setBreakPlan(null);
         setLoadError(apiError(floorRes, json, 'Table Map'));
         return false;
       } else {
@@ -153,14 +155,14 @@ export default function TDTablesMap() {
         setFloorFetchedAtMs(Date.now());
         setLoadError(null);
       }
-      if (breakRes) {
-        const breakJson = await readJson(breakRes);
-        if (breakJson?.success) setAutoBreak(apiData(breakJson));
-      }
+      const breakJson = breakRes?.ok ? await readJson(breakRes) : null;
+      if (!current()) return false;
+      setBreakPlan(breakJson?.success ? { tournamentId, data: apiData(breakJson) } : null);
       return true;
     } catch (err) {
       if (current() && err?.name !== 'AbortError') {
         console.warn(err);
+        setBreakPlan(null);
         setLoadError('Could Not Load Table Map. Please Try Again.');
       }
     }
@@ -233,7 +235,7 @@ export default function TDTablesMap() {
           });
         }
         setToast({ type: 'success', text: `Table ${autoBreak.break_table} Broken And Seat Cards Opened.` });
-        setAutoBreak(null);
+        setBreakPlan(null);
         setBalanceSuggestion(null);
         await fetchFloor();
         broadcastChange('tournaments');
