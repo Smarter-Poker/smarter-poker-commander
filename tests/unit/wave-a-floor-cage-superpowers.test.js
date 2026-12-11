@@ -84,6 +84,8 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
 }));
 
 vi.mock('../../src/lib/commander/auth', () => ({
+  // Cage second factor (lane X3): every Commander policy row is OFF here.
+  guardCageSecondFactor: vi.fn(async () => true),
   guardStaff: vi.fn(async (_req, res) => {
     if (!mockState.staff) {
       res.status(401).json({ success: false, error: 'Unauthorized' });

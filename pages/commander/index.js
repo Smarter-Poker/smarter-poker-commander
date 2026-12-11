@@ -185,7 +185,7 @@ function FeatureCard({ icon: Icon, title, description }) {
 function PricingCard({ plan, highlighted, onAction }) {
   return (
     <div
-      className={`p-6 rounded-2xl border flex flex-col ${
+      className={`cmd-device-sheet p-6 rounded-2xl border flex flex-col ${
         highlighted
           ? 'border-[#1981EC] ring-2 ring-[#1981EC]/50 bg-[#0F2A3E]'
           : 'border-[#445E77] bg-[#0F1D32]'
@@ -330,7 +330,7 @@ export default function CommanderLanding() {
           description="Digital Waitlists, Tournament Clocks, Player Comps, And Analytics. Everything You Need To Run A Modern Poker Room."
           footer={false}
           belowHero={
-            <section aria-labelledby="commander-capabilities" className="max-w-5xl mx-auto rounded-2xl shadow-2xl overflow-hidden border border-[#445E77] bg-[#0F1D32]">
+            <section aria-labelledby="commander-capabilities" className="cmd-device-sheet max-w-5xl mx-auto rounded-2xl overflow-hidden border border-[#445E77] bg-[#0F1D32]">
               <h2 id="commander-capabilities" className="sr-only">Club Commander Capabilities</h2>
               <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#445E77]">
                 <div className="p-8 text-center">
@@ -467,7 +467,7 @@ export default function CommanderLanding() {
                 type="button"
                 onClick={() => handleEmailSubmit()}
                 disabled={submitting}
-                className="w-full sm:w-auto px-8 py-3 rounded-xl bg-white text-[#040D18] font-semibold hover:bg-[#E0F2FE] disabled:opacity-50 transition-colors"
+                data-tone="primary" className="cmd-device-key w-full sm:w-auto px-8 py-3 rounded-xl font-semibold disabled:opacity-50 transition-colors"
               >
                 {submitting ? 'Loading...' : 'Get Started'}
               </button>
@@ -512,11 +512,14 @@ export default function CommanderLanding() {
             onClick={() => setShowDemo(false)}
           >
             <div
-              className="cmd-panel cmd-corner-lights w-full max-w-4xl overflow-hidden"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="commander-walkthrough-title"
+              className="cmd-panel cmd-corner-lights cmd-device-form-sheet w-full max-w-4xl overflow-x-hidden"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-                <h3 className="text-lg font-semibold text-white">Club Commander Interactive Walkthrough</h3>
+                <h3 id="commander-walkthrough-title" className="text-lg font-semibold text-white">Club Commander Interactive Walkthrough</h3>
                 <button
                   type="button"
                   aria-label="Close Demo"
@@ -526,7 +529,7 @@ export default function CommanderLanding() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <div className="bg-[#070D1A] p-6 space-y-6">
+              <div className="p-6 space-y-6">
                 <div className="flex gap-2 overflow-x-auto pb-1">
                   {DEMO_TABS.map((tab) => {
                     const Icon = tab.icon;
@@ -536,6 +539,7 @@ export default function CommanderLanding() {
                         type="button"
                         key={tab.id}
                         onClick={() => setDemoTab(tab.id)}
+                        aria-pressed={active}
                         className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap border transition-colors ${
                           active
                             ? 'bg-[#0C55C0] border-[#38BDF8] text-white'
@@ -549,7 +553,7 @@ export default function CommanderLanding() {
                   })}
                 </div>
 
-                <div className="p-5 rounded-xl bg-[#0F1D32] border border-[#445E77] space-y-4">
+                <div className="cmd-device-sheet p-5 rounded-xl border border-[#445E77] space-y-4">
                   <div className="flex items-center gap-3">
                     {(() => {
                       const ActiveIcon = activeDemo.icon;

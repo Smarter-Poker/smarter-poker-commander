@@ -23,7 +23,7 @@ import {
   refuseWithoutDualCustody as sharedRefuseWithoutDualCustody,
 } from '../../src/lib/commander/dualCustody';
 
-const { guardStaff } = commanderAuth;
+const { guardStaff, guardCageSecondFactor } = commanderAuth;
 
 async function resolveVerifiedActor(req, terminalStaff) {
   const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
@@ -344,6 +344,9 @@ async function handleGet(req, res, staff) {
 
 export async function handlePost(req, res, staff, operation) {
   try {
+    // Cage money asks for the second factor when the role's policy row is ON
+    // (all Commander rows installed OFF; 2026-12-11, security lane X3).
+    if (!(await guardCageSecondFactor(req, res, staff))) return undefined;
     const {
       venue_id: rawVenueId,
       session_id,
@@ -718,6 +721,9 @@ async function respondMembership(req, res, { data, error }, actor, action) {
 
 export async function handlePatch(req, res, staff, operation) {
   try {
+    // Cage money asks for the second factor when the role's policy row is ON
+    // (all Commander rows installed OFF; 2026-12-11, security lane X3).
+    if (!(await guardCageSecondFactor(req, res, staff))) return undefined;
     const { transaction_id, void_reason: rawVoidReason } = req.body || {};
     if (!transaction_id) {
       return res.status(400).json({ success: false, error: 'Transaction ID Required' });

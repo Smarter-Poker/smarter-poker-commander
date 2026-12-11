@@ -311,9 +311,11 @@ export default function VenueQRCodePage() {
 
   if (!staff) {
     return (
-      <div className="cmd-page flex items-center justify-center min-h-screen bg-[#040D18]">
-        <div className="animate-pulse text-[#BDD0E2] text-base font-semibold">Loading...</div>
-      </div>
+      <CommanderLayout title={`QR Code | ${displayName}`} backHref="/commander/dashboard?card=waitlist">
+        <div className="cmd-page flex items-center justify-center min-h-screen bg-[#040D18]">
+          <div className="animate-pulse text-[#BDD0E2] text-base font-semibold">Loading...</div>
+        </div>
+      </CommanderLayout>
     );
   }
 

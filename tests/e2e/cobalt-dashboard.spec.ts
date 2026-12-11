@@ -155,10 +155,11 @@ type DashboardHarness = {
   open: (path?: string, options?: { waitForPulse?: boolean }) => Promise<void>;
   updateProfile: (profile: unknown) => Promise<void>;
 };
-const test = base.extend<{ staffRole: string; staffUserId: string | null; dashboard: DashboardHarness }>({
+const test = base.extend<{ staffRole: string; staffUserId: string | null; staffTier: string; dashboard: DashboardHarness }>({
   staffRole: ['owner', { option: true }],
   staffUserId: [null, { option: true }],
-  dashboard: async ({ page, context, baseURL, staffRole, staffUserId }, use) => {
+  staffTier: ['enterprise', { option: true }],
+  dashboard: async ({ page, context, baseURL, staffRole, staffUserId, staffTier }, use) => {
     const origin = localOrigin(baseURL);
     const localUrl = new URL(origin);
     let venueProfile: unknown = { id: 990001, name: 'Cobalt Verified Room' };
@@ -224,7 +225,7 @@ const test = base.extend<{ staffRole: string; staffUserId: string | null; dashbo
     });
 
     await page.clock.setFixedTime(new Date('2026-12-09T18:00:00Z'));
-    await context.addInitScript(({ role, userId, fixtureOrigin }) => {
+    await context.addInitScript(({ role, userId, tier, fixtureOrigin }) => {
       if (window.location.origin !== fixtureOrigin) return;
       if (sessionStorage.getItem('isolated-signed-out-entry')) return;
       const now = Date.now();
@@ -237,7 +238,7 @@ const test = base.extend<{ staffRole: string; staffUserId: string | null; dashbo
         session_ts: now, expires_at: new Date(now + 7 * 864e5).toISOString(),
       }));
       localStorage.setItem('commander_subscription', JSON.stringify({
-        venue_id: 990001, tier: 'enterprise', status: 'active', created_at: new Date(now).toISOString(),
+        venue_id: 990001, tier, status: 'active', created_at: new Date(now).toISOString(),
       }));
       localStorage.setItem('commander_venue', JSON.stringify({
         id: 990001, name: 'Cobalt Fixture Room', timezone: 'America/Chicago',
@@ -246,7 +247,7 @@ const test = base.extend<{ staffRole: string; staffUserId: string | null; dashbo
         venue_id: 990001, time_zone: 'America/Chicago',
       }));
       sessionStorage.removeItem('commander_explicit_logout');
-    }, { role: staffRole, userId: staffUserId, fixtureOrigin: origin });
+    }, { role: staffRole, userId: staffUserId, tier: staffTier, fixtureOrigin: origin });
 
     await use({
       updateProfile: async profile => {
@@ -1088,6 +1089,7 @@ test('floor bookmark opens actionable alerts and distinguishes an unavailable fe
   await page.route('**/api/commander/dealers/push-string?**', route => route.fulfill({ status: 503, json: { success: false } }));
   await dashboard.open('/commander/dashboard?card=floor');
   const alerts = page.getByRole('region', { name: 'Needs Attention' });
+  await expect(alerts.getByRole('link').first()).toHaveCSS('box-shadow', /inset.*0px 2px 2px/);
   await expect(alerts.getByRole('link', { name: /Table 12/ })).toHaveAttribute('href', '/commander/floor-calls?callId=call-12');
   await expect(alerts.getByText(/Dealer Coverage Unavailable/)).toBeVisible();
   await expect(alerts.getByText('No outstanding alerts.')).toHaveCount(0);
@@ -1177,6 +1179,7 @@ test('saved and discarded floor layouts across two staff contexts', async ({ pag
     await page.getByRole('button', { name: 'Unlock To Edit' }).click();
     await page.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
     await expect(page.locator('#floor-table-layout-table-7')).toHaveCSS('left', '40px');
+    await expect(page.locator('#floor-table-layout-table-7 [data-floor-table-face]')).toHaveCSS('box-shadow', /inset.*0px [2-9]px/);
     await page.getByRole('button', { name: 'Discard Edits' }).click();
     await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '200px');
     expect(writes).toBe(0);
@@ -1389,6 +1392,9 @@ test('floor staff review scoped cash, bulk, rotation and move requests before co
   await page.getByRole('button', { name: 'Advance Entire String', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Ash Goes To Table 2');
   await expect(page.getByRole('dialog')).toContainText('Sam Goes To Break');
+  const confirmation = page.getByRole('dialog');
+  await expect(confirmation.locator(':scope > div').first()).toHaveCSS('box-shadow', /inset.*0px 5px 9px/);
+  await expect(confirmation).toHaveCSS('box-shadow', 'none');
   expect(writes).toHaveLength(2);
   await page.getByRole('dialog').getByRole('button', { name: 'Advance Entire String' }).click();
   await expect.poll(() => writes[2]).toMatchObject({ incoming_dealer_id: 'incoming', slots: expect.any(Array), request_id: expect.any(String) });
@@ -1590,6 +1596,58 @@ test('members, CSV, tournaments and live tables honor the test data selector', a
   await expect(page.getByText(/Fixture Table/)).toHaveCount(0);
 });
 
+test.describe('Home Game Employee Maintenance', () => {
+  test.use({ staffTier: 'home_game' });
+
+  test('a PIN-verified owner can open Employee Maintenance and add and edit a staff member', async ({ page, dashboard }) => {
+    const fixtureId = '11111111-1111-4111-8111-111111111111';
+    let employee = { id: fixtureId, display_name: 'Fixture Employee', role: 'dealer', is_active: true };
+    let added = false;
+    await page.route('**/api/commander/staff/verify-pin', async route => {
+      expect(route.request().postDataJSON()).toMatchObject({ venue_id: 990001, pin_code: '5148' });
+      await route.fulfill({ json: { success: true, data: { valid: true, staff: { id: 'local-fixture-owner', role: 'owner', venue_id: 990001 } } } });
+    });
+    await page.route('**/api/commander/staff/venue/990001?*', route =>
+      route.fulfill({ json: { success: true, data: { staff: added ? [employee] : [] } } }));
+    await page.route('**/api/commander/staff', async route => {
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().postDataJSON()).toMatchObject({ venue_id: 990001, display_name: employee.display_name, role: 'dealer' });
+      added = true;
+      await route.fulfill({ status: 201, json: { success: true, data: { staff: employee } } });
+    });
+    await page.route('**/api/commander/staff/' + fixtureId, async route => {
+      expect(route.request().method()).toBe('PATCH');
+      expect(route.request().postDataJSON()).toMatchObject({ display_name: 'Updated Fixture Employee' });
+      employee = { ...employee, display_name: 'Updated Fixture Employee' };
+      await route.fulfill({ json: { success: true, data: { staff: employee } } });
+    });
+
+    await dashboard.open();
+    await roomTrigger(page, 'Staff & Operations').click();
+    const tools = roomDialog(page, 'Staff & Operations');
+    await expect(tools.getByRole('button', { name: 'Staff Schedule (Upgrade Required)', exact: true })).toBeVisible();
+    await tools.getByRole('button', { name: 'Employee Maintenance', exact: true }).click({ timeout: 10_000 });
+    await expect(page).toHaveURL(/\/commander\/staff$/);
+    await expect(page.getByRole('heading', { name: 'Access Restricted' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add Staff', exact: true })).toHaveCount(0);
+    await page.getByPlaceholder('• • • •').fill('5148');
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await page.getByRole('button', { name: 'Add Staff', exact: true }).click({ timeout: 10_000 });
+    const add = page.getByRole('dialog', { name: 'Add Employee' });
+    await add.getByPlaceholder('e.g., John Smith').fill(employee.display_name);
+    await add.getByRole('button', { name: 'Dealer', exact: true }).click();
+    await add.getByPlaceholder('Enter 4-Digit PIN').fill('4062');
+    await add.getByRole('button', { name: 'Add Staff', exact: true }).click();
+    await expect(page.getByText('Fixture Employee', { exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit Staff Member', exact: true }).click();
+    const edit = page.getByRole('dialog', { name: 'Edit Staff' });
+    await edit.getByPlaceholder('e.g., John Smith').fill('Updated Fixture Employee');
+    await edit.getByRole('button', { name: 'Save Changes', exact: true }).click();
+    await expect(page.getByText('Updated Fixture Employee', { exact: true })).toBeVisible();
+  });
+});
+
 test.describe('shared Smarter.Poker header', () => {
   test.use({ staffUserId: 'fixture-account-owner' });
 
@@ -1627,6 +1685,21 @@ test.describe('shared Smarter.Poker header', () => {
     }
     await page.goto('/commander/tournaments/example/clock-display?preview=1');
     await expect(header).toHaveCount(0);
+  });
+
+  test('initial staff loading screens render the shared header before hydration', async ({ request }) => {
+    const routes = [
+      'announcements', 'dashboard', 'dealers', 'floor-calls', 'marketplace', 'notifications',
+      'poker-room', 'promotions', 'qr-code', 'settings', 'streaming', 'table-assignments',
+    ];
+    for (const route of routes) {
+      const path = '/commander/' + route;
+      const response = await request.get(path);
+      expect(response.ok(), path).toBe(true);
+      const html = await response.text();
+      const headers = html.match(/<header[^>]*\bdata-cobalt-global-header=""[^>]*>/g) || [];
+      expect(headers, path).toHaveLength(1);
+    }
   });
 
   test('direct player and TV routes use one branding-only header', async ({ page, dashboard }) => {
@@ -1726,6 +1799,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
       { ...session, id: 101, status: 'active' }, { ...session, id: 102, status: 'completed', amount_paid: 12 },
     ] } }));
     await page.goto('/commander/time-billing');
+    const stop = page.getByRole('button', { name: 'Stop', exact: true });
+    await expect(stop).toHaveCSS('background-image', /satin-weave.*linear-gradient/);
+    await expect(stop).not.toHaveCSS('box-shadow', 'none');
     await page.getByRole('button', { name: /^(Collect Payment|Pay)$/ }).first().click();
     await expect(page.getByRole('dialog', { name: 'Record Payment' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('staged-payment.png') });
@@ -1767,6 +1843,15 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await relief.click();
     const confirm = page.getByRole('alertdialog', { name: 'The Clock Is On Break' });
     await expect(confirm).toBeVisible();
+    const push = confirm.getByRole('button', { name: 'Push Anyway' });
+    const wait = confirm.getByRole('button', { name: 'Wait' });
+    for (const action of [push, wait]) {
+      await expect(action).toHaveCSS('background-image', /linear-gradient/);
+      await expect(action).not.toHaveCSS('box-shadow', 'none');
+    }
+    expect(await push.evaluate(button => getComputedStyle(button).backgroundImage)).not.toBe(
+      await wait.evaluate(button => getComputedStyle(button).backgroundImage)
+    );
     await page.screenshot({ path: info.outputPath('staged-dealer-confirmation.png') });
     await confirm.getByRole('button', { name: 'Wait' }).click();
     await expect(confirm).toBeHidden();
@@ -1774,8 +1859,22 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await page.route('**/api/commander/marketplace/equipment?limit=50', route => route.fulfill({ json: { success: true, data: {
       equipment: [{ id: 9, name: 'Sample Table', category: 'tables', available: true, daily_rate: 25 }],
     } } }));
+    await page.route('**/api/commander/marketplace/equipment?my_rentals=*', route => route.fulfill({ json: { success: true, data: {
+      rentals: [{ id: 12, equipment_name: 'Sample Table', status: 'confirmed' }],
+    } } }));
     await page.goto('/commander/marketplace');
-    await page.getByRole('button', { name: 'Equipment', exact: true }).click();
+    const views = page.getByRole('group', { name: 'Marketplace Views' });
+    const requests = views.getByRole('button', { name: /My Bookings & Rentals/ });
+    await expect(requests).toContainText('1');
+    for (const tab of [requests, views.getByRole('button', { name: 'Dealers' }), views.getByRole('button', { name: 'Equipment' })]) {
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-pressed', 'true');
+      expect(await views.getByRole('button').evaluateAll(buttons => buttons.every(button => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= 0 && bounds.right <= innerWidth;
+      }))).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    }
     await page.getByRole('button', { name: 'Request Rental' }).click();
     await expect(page.getByRole('heading', { name: 'Request Equipment Rental' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('staged-rental.png') });
@@ -2056,5 +2155,59 @@ test('cashier totals and game and leaderboard actions fit the phone and desktop'
       if (width === 390) expect(editBox.y).toBeGreaterThanOrEqual(textBox.y + textBox.height);
       await page.screenshot({ path: info.outputPath(route + '-' + width + '.jpg') });
     }
+  }
+});
+
+for (const width of [390, 1440]) {
+  test('room dashboard uses the Members masthead and raised category surfaces at ' + width, async ({ page, dashboard }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await dashboard.open();
+    const masthead = page.locator('[data-cobalt-page-header]');
+    await expect(masthead.getByRole('heading', { level: 1 })).toHaveText('Cobalt Verified Room');
+    await expect(masthead).toHaveCSS('background-image', /satin-face/);
+    expect(await masthead.evaluate(el => getComputedStyle(el, '::after').borderImageSource)).toContain('satin-bezel');
+    await expect.poll(() => masthead.locator('img').evaluateAll(images => images.every(image =>
+      (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    const help = masthead.getByRole('button', { name: 'Help For Dashboard' });
+    await expect(help).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Seated Players: 7' })).toHaveCSS('box-shadow', /inset/);
+    if (width === 1440) {
+      const previewTool = page.locator('[data-room-card="tournaments"]').getByRole('button', { name: 'Tournament Manager', exact: true });
+      await expect(previewTool).toBeVisible();
+      await expect(previewTool).toHaveCSS('box-shadow', /inset.*rgb[a]?\([^)]+\) 0px 2px 3px/);
+    }
+    await page.screenshot({ path: info.outputPath('dashboard-' + width + '.jpg') });
+    await help.click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('dashboard-help-' + width + '.jpg') });
+    await page.keyboard.press('Escape');
+    await roomTrigger(page, 'Tournaments & Events').click();
+    const dialog = roomDialog(page, 'Tournaments & Events');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[data-cobalt-tool-card]').first()).toHaveCSS('box-shadow', /inset/);
+    await expect(dialog.getByRole('button', { name: 'Close Tools' })).toHaveCSS('box-shadow', /inset/);
+    await page.screenshot({ path: info.outputPath('dashboard-category-' + width + '.jpg') });
+  });
+}
+
+test('record-only staff resolution and removal actions keep their semantic materials', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const created_at = new Date().toISOString();
+  const fixture = async (suffix: string, data: unknown) => page.route('**/api/commander/' + suffix + '?*', route =>
+    route.request().method() === 'GET' ? route.fulfill({ json: { success: true, data } }) : route.abort());
+  await fixture('announcements', [{ id: 'fixture-notice', title: 'Room notice', message: 'Fixture notice', is_active: true, created_at }]);
+  await fixture('floor-calls', [{ id: 'fixture-call', table_number: 1, status: 'pending', priority: 'normal', reason: 'ruling', created_at }]);
+  await fixture('incidents', { incidents: [{ id: 'fixture-ruling', description: 'Fixture ruling', resolved: false, created_at }] });
+  const buttons = [
+    { path: 'announcements', opener: 'Remove Announcement', action: 'Remove', expected: /linear-gradient.*rgb\(116, 55, 70\)/ },
+    { path: 'floor-calls', opener: 'Resolve', action: 'Resolve', expected: /linear-gradient.*rgb\(2, 103, 240\)/ },
+    { path: 'incidents', opener: /Fixture ruling/, action: 'Mark As Resolved', expected: /linear-gradient.*rgb\(2, 103, 240\)/ },
+  ];
+  for (const { path, opener, action, expected } of buttons) {
+    await page.goto('/commander/' + path);
+    await page.getByRole('button', { name: opener, exact: typeof opener === 'string' }).first().click();
+    const key = page.getByRole('dialog').getByRole('button', { name: action, exact: true });
+    await expect(key).toHaveCSS('background-image', expected);
+    await expect(key).toHaveCSS('box-shadow', /inset/);
   }
 });

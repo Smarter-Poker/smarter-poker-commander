@@ -568,6 +568,9 @@ test('the phone uses its saved seat deadline after extension and reload', async 
   await page.goto('/commander/waitlist/status/test-call?k=fixture');
   await expect(page.getByText(/^(4:00|3:5\d)$/)).toBeVisible();
   await expect(page.getByText('Go To Table 8')).toBeVisible();
+  const callPanel = page.getByRole('region', { name: 'Your Seat Is Ready!' });
+  await expect(callPanel).toHaveCSS('background-image', /gradient/);
+  await expect(callPanel).toHaveCSS('box-shadow', /inset/);
   await expect(page.locator('time[datetime="2026-12-10T21:04:00Z"]')).toContainText('1:04 PM PST');
   await page.getByRole('button', { name: 'On My Way (+15m)' }).click();
   await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
@@ -1168,3 +1171,75 @@ test('desk add game reports partial table failure and retries only unfinished se
   await expect(table).toHaveCount(0);
   expect({ settings, starts }).toEqual({ settings: 1, starts: 2 });
 });
+
+for (const width of [390, 1440]) {
+  test('occupied dealer and tablet seat actions have sculpted material at ' + width, async ({ page, context, baseURL }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await room(page, context, baseURL);
+    const table = { ...tables[0], mode: 'tournament', tournament_id: 'fixture-event' };
+    const players = [{ seat_number: 1, player_name: 'Rowan Fixture', entry_id: 'entry-a', current_chips: 24000, status: 'active', is_tournament_player: true }];
+    const respond = (suffix: string, data: unknown) => page.route('**/api/commander/**' + suffix + '*', route =>
+      route.request().method() === 'GET' ? route.fulfill({ json: { success: true, data } }) : route.abort());
+    await respond('/tables/by-number', table);
+    await respond('/tablet-data', { table, players, access: 'public', venue_id: venueId });
+    await respond('/dealer/sessions', players);
+    await respond('/floor-view', { tournament: { name: 'Fixture Championship', status: 'running' }, tables: [{ ...table, players }] });
+    await page.goto('/commander/dealer/1?venue_id=' + venueId);
+    await page.getByRole('button', { name: /^Seat 1 - Rowan Fixture/ }).click();
+    const action = (name: string) => page.getByRole('dialog').getByRole('button', { name, exact: true });
+    for (const label of ['Move Player', 'Bust Out', 'Add-On']) {
+      await expect(action(label)).toHaveCSS('background-image', /linear-gradient/);
+      await expect(action(label)).toHaveCSS('box-shadow', /inset/);
+    }
+    expect(await action('Move Player').evaluate(el => getComputedStyle(el).backgroundImage)).not.toBe(
+      await action('Bust Out').evaluate(el => getComputedStyle(el).backgroundImage));
+    await page.goto('/commander/tablet/1?venue_id=' + venueId);
+    await page.locator('.ca-seat').filter({ hasText: 'Rowan' }).click();
+    const timer = page.locator('.cmd-device-form-sheet button[aria-pressed]').first();
+    await expect(timer).toHaveCSS('background-image', /linear-gradient/);
+    await expect(timer).toHaveCSS('box-shadow', /inset/);
+  });
+}
+
+for (const width of [390, 1440]) {
+  test(`standalone marketing, tablet and display controls have raised edges at ${width}px`, async ({ page, context, baseURL }) => {
+    await room(page, context, baseURL);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    async function expectRelief(surface: Locator) {
+      await expect(surface).toBeVisible();
+      await expect(surface).toHaveCSS('box-shadow', /inset/);
+      await expect(surface).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [1-9][\d.]*px [\d.]+px [\d.]+px(?:,|$)/);
+    }
+
+    await page.goto('/commander');
+    await expectRelief(page.locator('#pricing .cmd-device-sheet').first());
+    await page.getByRole('button', { name: 'Interactive Walkthrough' }).click();
+    const walkthrough = page.getByRole('dialog', { name: 'Club Commander Interactive Walkthrough' });
+    await expectRelief(walkthrough);
+    await expectRelief(walkthrough.getByRole('button', { pressed: true }).first());
+    await walkthrough.getByRole('button', { name: 'Close Demo' }).click();
+
+    await page.goto('/commander/tablet/1');
+    await expectRelief(page.getByRole('button', { name: 'QR Table Concierge' }));
+    const rules = await bounds(page.locator('.cmd-tablet-rule-tools'));
+    const actions = await bounds(page.locator('.cmd-tablet-action-tools'));
+    expect(rules.x + rules.width <= actions.x || rules.y + rules.height <= actions.y).toBe(true);
+    await page.goto('/commander/displays/announcements?manage=1');
+    const templates = page.locator('.mgmt-panel').getByRole('button', { name: 'Tournament Starting' });
+    await expectRelief(templates);
+    await expect.poll(async () => {
+      const box = await bounds(templates);
+      return box.x + box.width;
+    }).toBeLessThanOrEqual(width);
+    await templates.click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.goto('/commander/displays/leaderboard');
+    const poy = page.getByRole('button', { name: 'POY Standings' });
+    await expectRelief(poy);
+    await poy.click();
+    await expect(poy).toHaveAttribute('aria-pressed', 'true');
+    await page.goto('/commander/displays/stream-overlay');
+    await expect(page.locator('[data-commander-sd]')).toBeVisible();
+    await expect(page.locator('[data-standalone-material]')).toHaveCount(0);
+  });
+}

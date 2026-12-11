@@ -4,7 +4,7 @@
  * Reference: Phase 2 - Session Tracking
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../../src/lib/commander/auth';
+import { guardCageSecondFactor, guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -42,6 +42,10 @@ export default async function handler(req, res) {
     // work (the roles that see cage records), so a dealer, brush or security
     // session is refused.
     if (denyUnlessRole(res, _staff, CASHIER_VIEW_ROLES, 'Recording A Buy-In')) return;
+
+    // Cage money asks for the second factor when the role's policy row is ON
+    // (all Commander rows installed OFF; 2026-12-11, security lane X3).
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !(await guardCageSecondFactor(req, res, _staff))) return;
 
     const { id } = req.query;
 

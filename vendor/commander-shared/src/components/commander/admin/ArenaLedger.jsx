@@ -247,7 +247,7 @@ export default function ArenaLedger({ clubId, help = null }) {
                     <div className="col-span-4 text-sm text-[#A9BDD1]">
                       {log.amount != null && (
                         <span className="text-[#86DAFF] font-mono font-bold mr-3">
-                          {Number(log.amount) > 0 ? '+' : ''}{Number(log.amount)} chips
+                          {Number(log.amount) > 0 ? '+' : ''}{Number(log.amount)} Chips
                         </span>
                       )}
                       

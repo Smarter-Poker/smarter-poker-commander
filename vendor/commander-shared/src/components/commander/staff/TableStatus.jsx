@@ -107,7 +107,7 @@ export default function TableStatus({
       {table.status === 'available' && showDetails && (
         <div className="mt-3 pt-3 border-t border-[#445E77]">
           <p className="text-sm text-[#9FB3C8]">
-            {maxSeats} seats available
+            {maxSeats} Seats Available
           </p>
         </div>
       )}

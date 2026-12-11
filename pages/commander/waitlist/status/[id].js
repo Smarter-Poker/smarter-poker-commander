@@ -493,11 +493,11 @@ function PersonalStatus({ router, id }) {
 
           {/* CALLED - Urgent Notification With Live Countdown */}
           {isCalled && (
-            <div className="bg-[#0C55C0] rounded-2xl p-6 text-center shadow-lg">
-              <Bell className="w-12 h-12 text-white mx-auto mb-3 animate-bounce" />
-              <h2 className="text-2xl font-bold text-white mb-2">{t(lang, 'seatReady', 'Your Seat Is Ready!')}</h2>
+            <section aria-labelledby="seat-ready-title" className="cmd-panel p-6 text-center">
+              <Bell className="w-12 h-12 text-[#86DAFF] mx-auto mb-3 motion-safe:animate-bounce" />
+              <h2 id="seat-ready-title" className="text-2xl font-bold text-white mb-2">{t(lang, 'seatReady', 'Your Seat Is Ready!')}</h2>
               <p className="text-white/90 text-sm">{callDestination(entry, lang)}</p>
-              <div className="mt-4 py-3 px-4 rounded-xl bg-black/25 inline-block">
+              <div className="cmd-device-band mt-4 py-3 px-4 rounded-xl bg-[#040D18] inline-block">
                 <p className="text-xs text-white/80 uppercase tracking-wider">{t(lang, 'timeToRespond', 'Time To Respond')}</p>
                 <p className="text-4xl font-mono font-bold text-white tabular-nums mt-0.5">
                   {formatCallCountdown(callRemainingSec)}
@@ -506,12 +506,12 @@ function PersonalStatus({ router, id }) {
               {Number.isFinite(callDeadline) && <p className="text-white/75 text-xs mt-3">
                 {t(lang, 'respondBy', 'Respond By')} <time dateTime={entry.call_expires_at}>{showVenueTime(entry.call_expires_at, entry.venue_time_zone, lang)}</time>
               </p>}
-            </div>
+            </section>
           )}
 
           {/* SEATED - Done */}
           {isSeated && (
-            <div className="bg-[#0C55C0]/10 border-2 border-[#1981EC]/40 rounded-2xl p-6 text-center">
+            <div className="cmd-panel p-6 text-center">
               <CheckCircle2 className="w-12 h-12 text-[#86DAFF] mx-auto mb-3" />
               <h2 className="text-2xl font-bold text-white">{t(lang, 'seatedTitle', 'Seated')}</h2>
               <p className="text-[#BDD0E2] mt-1">{t(lang, 'enjoyYourGame', 'You Have Been Seated. Enjoy Your Game!')}</p>
@@ -546,7 +546,7 @@ function PersonalStatus({ router, id }) {
               </div>
 
               {estWait && (
-                <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-4 flex items-center gap-3">
+                <div className="cmd-panel p-4 flex items-center gap-3">
                   <Clock className="w-6 h-6 text-[#22D3EE] flex-shrink-0" />
                   <div>
                     <p className="text-base font-semibold text-white">~{estWait} Min · {t(lang, 'estimatedWait', 'Estimated Wait')}</p>

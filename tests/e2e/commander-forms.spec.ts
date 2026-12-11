@@ -51,6 +51,14 @@ test('Add Member protects drafts and sends one request from a short phone viewpo
   const open = page.getByRole('button', { name: 'Add Member', exact: true }).first();
   await open.click();
   const modal = page.getByRole('dialog', { name: 'New Club Member' });
+  for (const surface of [
+    modal.getByRole('button', { name: /Scan ID.*Camera/i }),
+    modal.getByPlaceholder('John', { exact: true }),
+  ]) {
+    const layers = await surface.evaluate(el => getComputedStyle(el).boxShadow.split(/,(?![^()]*\))/));
+    expect(layers.some(layer => layer.includes('inset') && layer.includes('0px 1px 0px'))).toBe(true);
+    expect(layers.some(layer => !layer.includes('inset') && /0px [2-9]px /.test(layer))).toBe(true);
+  }
   await modal.getByLabel('Close Add Member').click();
   await expect(modal).toHaveCount(0);
   await open.click();
@@ -83,18 +91,18 @@ test('Create and Edit Plan guard dirty dismissals and repeated saves on a phone'
   await page.goto('/commander/membership-plans');
   await page.getByRole('button', { name: 'Add Custom Plan' }).click();
   const modal = page.getByRole('dialog', { name: 'Add Custom Membership Plan' });
-  await modal.getByPlaceholder('vip', { exact: true }).fill('qa');
-  await modal.getByPlaceholder('VIP Founders Club').fill('Sample');
+  await modal.getByLabel(/^Tier Key/).fill('qa');
+  await modal.getByLabel('Plan Name', { exact: true }).fill('Sample');
   await modal.getByPlaceholder('99.00').fill('25');
   await modal.getByPlaceholder('Leave Blank For Unlimited').fill('25');
   await expect(modal.getByRole('button', { name: 'Cancel' })).toBeInViewport();
   const discard = page.waitForEvent('dialog').then(dialog => dialog.dismiss());
   await modal.getByRole('button', { name: 'Cancel' }).click();
   await discard;
-  await expect(modal.getByPlaceholder('VIP Founders Club')).toHaveValue('Sample');
+  await expect(modal.getByLabel('Plan Name', { exact: true })).toHaveValue('Sample');
   await modal.getByRole('button', { name: 'Create Plan' }).evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
   await expect(modal.getByRole('button', { name: 'Saving…' })).toBeDisabled();
-  await expect(modal.getByPlaceholder('VIP Founders Club')).toBeDisabled();
+  await expect(modal.getByLabel('Plan Name', { exact: true })).toBeDisabled();
   await expect.poll(() => desk.writes.length).toBe(1);
   expect(desk.writes[0].key).toMatch(/^[\da-f-]{36}$/);
   desk.release();
@@ -139,4 +147,59 @@ test('a dirty edit survives browser Back and menu navigation until discarded', a
   await menu.getByRole('button', { name: 'Members', exact: true }).click();
   await accept;
   await expect(page).toHaveURL(/\/members$/);
+});
+
+test('registration restores the next heading below the header and keeps the verified phone on Back', async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  expect(origin).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.context().routeWebSocket('**/*', socket => socket.close());
+  const phoneSteps: string[] = [];
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname.endsWith('/verify-sms')) {
+      const { action } = req.postDataJSON();
+      phoneSteps.push(action);
+      return route.fulfill({ json: action === 'send' ? { hash: 'local-challenge' } : { valid: true, phone_proof: 'local-proof' } });
+    }
+    if (url.pathname.endsWith('/create-subscription')) {
+      expect(req.postDataJSON().ownerInfo.phone_proof).toBe('local-proof');
+      return route.fulfill({ json: { success: true, venueId: 'fixture' } });
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { success: true, data: {} } });
+    return route.continue();
+  });
+  await page.goto('/commander/register?tier=charity');
+  await page.getByPlaceholder('Owner Or Manager Name').fill('Fixture Operator');
+  await page.getByPlaceholder('This Will Be Your Login Email').fill('fixture@example.invalid');
+  await page.getByPlaceholder('(555) 555-5555', { exact: true }).fill('2025550136');
+  await page.getByPlaceholder('Min 8 Characters').fill('fixture-only-pass');
+  await page.getByPlaceholder('Re-Enter Password').fill('fixture-only-pass');
+  const next = page.getByRole('button', { name: 'Continue To Venue Details' });
+  await next.click();
+  const modal = page.getByRole('dialog', { name: 'Verify Phone Number' });
+  await expect(modal).toBeInViewport({ ratio: 0.99 });
+  await expect(modal.getByRole('button', { name: 'Verify', exact: true })).toBeInViewport({ ratio: 0.99 });
+  await modal.getByPlaceholder('000000').fill('123456');
+  await modal.getByRole('button', { name: 'Verify', exact: true }).click();
+  const venue = page.getByPlaceholder('Enter Your Venue Name');
+  await venue.fill('Fixture Venue');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Create Your Account' })).toBeFocused();
+  await expect(page.getByPlaceholder('Owner Or Manager Name')).toHaveValue('Fixture Operator');
+  await next.click();
+  await expect(venue).toHaveValue('Fixture Venue');
+  await expect(modal).toHaveCount(0);
+  expect(phoneSteps).toEqual(['send', 'verify']);
+  await page.locator('#terms-inline').check();
+  await page.getByRole('button', { name: 'Create Account', exact: true }).click();
+  const title = page.getByRole('heading', { name: 'Welcome To Club Commander!' });
+  await expect(title).toBeFocused();
+  await expect.poll(() => title.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const header = document.querySelector('[data-cobalt-global-header]')!.getBoundingClientRect();
+    return r.top >= header.bottom && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  })).toBe(true);
 });

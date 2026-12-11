@@ -203,7 +203,7 @@ export default function PromotionBuilder({
               </button>
             </div>
             {useTemplate && (
-              <p className="text-xs text-[#9FB3C8] mb-3 -mt-2">Selecting a type will auto-fill recommended settings. You can edit everything on the next steps.</p>
+              <p className="text-xs text-[#9FB3C8] mb-3 -mt-2">Selecting A Type Will Auto-Fill Recommended Settings. You Can Edit Everything On The Next Steps.</p>
             )}
             <div className="grid grid-cols-3 gap-3">
               {PROMOTION_TYPES.map(type => {

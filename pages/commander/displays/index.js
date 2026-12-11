@@ -892,7 +892,7 @@ export default function DisplayManagement() {
             {screenFeed.updatedAt && <p className="text-sm">Last Successful Update {new Date(screenFeed.updatedAt).toLocaleString()}</p>}
             {screenFeed.unavailable && <div role="alert">Screen Status Unavailable <button type="button" onClick={() => fetchData()}>Retry Status</button></div>}
             {!loading && !screenFeed.unavailable && !devices.some(d => ['tv', 'monitor', 'projector'].includes(d.device_type)) && (
-              <p className="text-sm text-[#BDD0E2]">Pair A TV In <Link href="/commander/displays">All Displays</Link> to assign its tournament.</p>
+              <p className="text-sm text-[#BDD0E2]">Pair A TV In <Link href="/commander/displays">All Displays</Link> To Assign Its Tournament.</p>
             )}
             {devices.filter(d => ['tv', 'monitor', 'projector'].includes(d.device_type)).map(d => {
               const name = d.device_name || d.device_id;

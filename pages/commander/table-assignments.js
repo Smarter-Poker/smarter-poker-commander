@@ -374,9 +374,11 @@ export default function TableAssignments() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-        <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
-      </div>
+      <CommanderLayout title="Table Assignments" backHref="/commander/dashboard?card=floor">
+        <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+        </div>
+      </CommanderLayout>
     );
   }
 

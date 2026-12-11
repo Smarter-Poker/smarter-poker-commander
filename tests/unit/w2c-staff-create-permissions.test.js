@@ -18,6 +18,8 @@ vi.mock('../../src/lib/commander/auth', () => ({
     }
     return { staff: state.caller };
   }),
+  // The policy rows are installed OFF; staffSecondFactor.test.js covers ON.
+  guardStaffSecondFactor: vi.fn(async () => true),
 }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: async () => {}, AuditActions: { STAFF_ADD: 'a' } }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { write: {} } }));

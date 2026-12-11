@@ -1,0 +1,73 @@
+/* Staff-only materials. Native input focus, semantic colours and the artwork
+   in the global navigation retain their own styling. */
+@media screen and (forced-colors: none) {
+  .cmd-sd[data-staff-workspace],
+  body.cmd-sd:has([data-staff-workspace]) :is([role="dialog"], dialog[open]) {
+    --sd-field-depth: inset 0 1px 0 #a5c9e5a8, inset 1px 3px 5px #01060de6,
+      inset -1px -1px 2px #031124, 0 1px 0 #547695, 0 2px 1px #020913, 0 3px 5px #000a;
+  }
+
+  /* Camera and scanner actions use the same continuous rim as other keys.
+     File drop labels retain their dashed affordance. */
+  body.cmd-sd:has([data-staff-workspace]) :is([role="dialog"], dialog[open]) .border-dashed:is(button, label) {
+    background-image: var(--sd-control);
+    box-shadow: var(--sd-key-depth);
+    border-color: #6e90ad;
+  }
+  body.cmd-sd:has([data-staff-workspace]) :is([role="dialog"], dialog[open]) button.border-dashed {
+    border-style: solid;
+    border-width: 1px;
+  }
+  /* The shared confirmation and seat drawer put dialog semantics on their
+     backdrop. Their first child owns the face and an inline legacy shadow. */
+  body.cmd-sd:has([data-staff-workspace]) [role="dialog"][aria-modal="true"][style*="inset:"] > div[style*="max-width:"][style*="border-radius:"] {
+    background-image: var(--sd-navy) !important;
+    box-shadow: var(--sd-panel-depth), 0 12px 32px #0009 !important;
+  }
+  /* Shared ConfirmModal supplies the semantic variant as its inline fill.
+     Use only the confirm keys within that component's modal backdrop. */
+  body.cmd-sd:has([data-staff-workspace]) [role="dialog"][aria-modal="true"][style*="inset:"] button:is(
+    [style*="background:#ef4444" i], [style*="background: #ef4444" i], [style*="background: rgb(239, 68, 68)"]
+  ) {
+    background-image: var(--sd-danger-key) !important;
+    box-shadow: var(--sd-key-depth);
+  }
+  body.cmd-sd:has([data-staff-workspace]) [role="dialog"][aria-modal="true"][style*="inset:"] button:is(
+    [style*="background:#22d3ee" i], [style*="background: #22d3ee" i], [style*="background: rgb(34, 211, 238)"]
+  ) {
+    background-image: var(--sd-cobalt) !important;
+    box-shadow: var(--sd-key-depth);
+  }
+  .cmd-sd[data-staff-workspace] [data-power-host] > button,
+  body.cmd-sd:has([data-staff-workspace]) .cmd-tutorial-panel button[aria-label] {
+    background-image: var(--sd-control);
+    box-shadow: var(--sd-key-depth);
+    border-radius: 7px;
+  }
+
+  /* Compact membership and status pills keep the original category colour.
+     Their face is shallower than the surrounding profile and search actions. */
+  .cmd-sd[data-staff-workspace] .cmd-members :is(span, button).rounded-full,
+  .cmd-sd[data-staff-workspace] span[class*="rounded"][class*="px-"][class*="py-"][class*="text-"]:is(
+    [class*="bg-"], [class*="border"], [style*="background"]
+  ):not(:where(:empty, [data-cobalt-global-header] *, [data-artwork="approved-global-header"] *,
+    [aria-label="Mobile Commander Navigation"] *, .cmd-sd-header *)),
+  .cmd-sd[data-staff-workspace] :is(button, [role="tab"]).rounded-full:is(.border, .border-2):not(:where(
+    [data-artwork="approved-global-header"] *, [data-cobalt-global-header] *,
+    [aria-label="Mobile Commander Navigation"] *, .cmd-sd-header *, :has(> img)
+  )),
+  .cmd-sd[data-staff-workspace] [data-power-host] kbd {
+    box-shadow: var(--sd-row-depth);
+  }
+  .cmd-sd[data-staff-workspace] .cmd-attention-row {
+    margin-block: 3px;
+    padding-inline: .65rem;
+    border-radius: 6px;
+    background-image: var(--sd-navy);
+    box-shadow: var(--sd-row-depth);
+  }
+  /* The seat's round puck is the painted part of the larger floor hit area. */
+  .cmd-sd[data-staff-workspace] .ca-seat[role="button"] > .ca-seat__avatar {
+    box-shadow: var(--sd-key-depth);
+  }
+}

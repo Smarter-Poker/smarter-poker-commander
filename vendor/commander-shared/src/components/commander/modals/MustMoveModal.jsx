@@ -140,8 +140,8 @@ export default function MustMoveModal({
           {/* Info box */}
           <div className="p-3 bg-[#0D192E] rounded-lg">
             <p className="text-sm text-[#9FB3C8]">
-              When the main game is full, new players are seated at the must-move game.
-              As seats open in the main game, players move up in order.
+              When The Main Game Is Full, New Players Are Seated At The Must-Move Game.
+              As Seats Open In The Main Game, Players Move Up In Order.
             </p>
           </div>
 
@@ -218,7 +218,7 @@ export default function MustMoveModal({
                                 {g.table_name || `Table ${g.table_number}`}
                               </p>
                               <p className={`text-sm ${selectedGameId === g.id ? 'text-white/80' : 'text-[#9FB3C8]'}`}>
-                                {g.player_count || 0}/{g.max_players} players
+                                {g.player_count || 0}/{g.max_players} Players
                               </p>
                             </div>
                             {selectedGameId === g.id && (
