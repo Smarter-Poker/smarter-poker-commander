@@ -417,7 +417,7 @@ export default function AnnouncementsDisplay() {
       <div
         onClick={goFullscreen}
         style={{
-          height: useChrome ? 'calc(100vh - 56px)' : '100vh',
+          height: useChrome ? 'calc(100vh - 56px)' : 'var(--commander-public-viewport, 100vh)',
           background: '#040D18',
           color: '#F2F7FF',
           fontFamily: "var(--font-inter), sans-serif",

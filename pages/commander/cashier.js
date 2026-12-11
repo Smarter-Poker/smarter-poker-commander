@@ -112,13 +112,6 @@ const DEFAULT_TIME_DURATIONS = [
   { label: '5 Hr Pack', minutes: 300 },
   { label: '20 Hr Pack', minutes: 1200 },
 ];
-const DEFAULT_MEMBERSHIP_TIERS = [
-  { tier: 'daily', label: 'Daily', color: '#22D3EE', duration: 1 },
-  { tier: 'weekly', label: 'Weekly', color: '#31A24C', duration: 7 },
-  { tier: 'monthly', label: 'Monthly', color: '#22D3EE', duration: 30 },
-  { tier: 'yearly', label: 'Yearly', color: '#5AA9FF', duration: 365 },
-];
-
 function buildStaffOverrideHeaders(staff) {
   const headers = { 'Content-Type': 'application/json' };
   if (staff && typeof staff === 'object' && staff.sig) {
@@ -547,7 +540,7 @@ export default function Cashier() {
             if (action === 'addtime') {
               setShowAddTime(true);
             } else if (action === 'membership') {
-              setSelectedTier(m.membership_tier || null);
+              setSelectedTier(null);
               setShowMembership(true);
             } else if (action === 'cashout') {
               setCageOpMode('cash_out');
@@ -600,7 +593,7 @@ export default function Cashier() {
   })();
 
   // Build dynamic membership tiers without mutating React state (C-P0-8) — supports custom tiers cleanly
-  const MEMBERSHIP_TIERS = membershipPlans.length ? membershipPlans : DEFAULT_MEMBERSHIP_TIERS.map(t => ({ ...t, price: 0 }));
+  const MEMBERSHIP_TIERS = membershipPricingUnavailable ? [] : membershipPlans;
 
   // QR Scanner
   const startScan = async () => {
@@ -702,7 +695,7 @@ export default function Cashier() {
     else if (pendingModalRef.current === 'cash_out') setCageOpMode('cash_out');
     else if (pendingModalRef.current === 'addtime') setShowAddTime(true);
     else if (pendingModalRef.current === 'membership') {
-      setSelectedTier(member.membership_tier || null);
+      setSelectedTier(null);
       setShowMembership(true);
     }
     pendingModalRef.current = null;
@@ -1119,104 +1112,86 @@ export default function Cashier() {
       setMessage({ type: 'error', text: 'Waitlist Player Only, Register Them As A Member First' });
       return;
     }
-    const tierInfo = MEMBERSHIP_TIERS.find(t => t.tier === selectedTier);
-    const price = tierInfo?.price || 0;
+    const tierInfo = MEMBERSHIP_TIERS.find(t => t.planId === selectedTier);
+    if (!tierInfo?.planId) {
+      setMessage({ type: 'error', text: 'Select An Available Membership Plan' });
+      return;
+    }
+
+    const memberId = selectedPlayer.id;
+    const slot = `commander.membership.${JSON.stringify([venueId, memberId])}`;
+    const intent = JSON.stringify([tierInfo.planId, memberPayMethod, staff?.id]);
+    let operation;
+    let priceAtConfirmation;
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(slot));
+      if (pending && pending.intent !== intent) {
+        setMessage({ type: 'error', text: 'A Membership Receipt Is Unconfirmed. Retry With The Original Plan, Payment Method, And Staff PIN.' });
+        return;
+      }
+      operation = pending?.operation || crypto.randomUUID();
+      priceAtConfirmation = pending?.price ?? tierInfo.price;
+      sessionStorage.setItem(slot, JSON.stringify({ intent, operation, price: priceAtConfirmation }));
+    } catch {
+      setMessage({ type: 'error', text: 'The Cashier Cannot Save A Membership Receipt Key On This Device' });
+      return;
+    }
 
     setActionLoading(true);
     try {
       const headers = buildStaffOverrideHeaders(staff);
-      const expires = new Date();
-      expires.setDate(expires.getDate() + (tierInfo?.duration || 1));
-
-      // 1. Update member tier
-      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(selectedPlayer.id)}`, {
-        method: 'PUT',
-        headers,
+      const res = await commanderFetch('/api/commander/cashier/membership', {
+        method: 'POST',
+        headers: { ...headers, 'X-Idempotency-Key': `membership_${operation}` },
         body: JSON.stringify({
-          membership_tier: selectedTier,
-          membership_status: 'active',
-          membership_expires: expires.toISOString(),
+          venue_id: venueId, player_name: selectedPlayer.player_name, type: 'membership',
+          member_id: memberId, plan_id: tierInfo.planId, operation_id: operation,
+          amount: priceAtConfirmation, payment_method: memberPayMethod,
           override_staff_session: staff?.sig ? staff : undefined,
         }),
       });
       const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Failed To Update Membership') });
+      if (!res.ok || !json?.membership_settled) {
+        // Only an explicit database refusal proves this operation made no write.
+        if (json?.code === 'MEMBERSHIP_NOT_POSTED') sessionStorage.removeItem(slot);
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Membership Receipt Unconfirmed. Retry The Same Request.') });
+        return;
+      }
+      const transaction = apiData(json);
+      sessionStorage.removeItem(slot);
+      if (!club.current()) return;
+      const membership = json.membership;
+      setSelectedPlayer(prev => prev?.id === memberId ? { ...prev, ...membership } : prev);
+      fetchData();
+      broadcastChange('members');
+      if (transaction.voided_at) {
+        setMessage({ type: 'warning', text: 'This Membership Receipt Was Already Voided.' });
         return;
       }
 
-      // 2. Record transaction without prompting double-submit if member update already succeeded
-      let txLogged = false;
-      let txId = null;
-      try {
-        const txRes = await commanderFetch('/api/commander/cashier', {
-          method: 'POST',
-          headers: { ...headers, 'X-Idempotency-Key': createIdempotencyKey('cashier_membership') },
-          body: JSON.stringify({
-            venue_id: venueId,
-            player_name: selectedPlayer.player_name,
-            type: 'membership',
-            amount: price,
-            payment_method: memberPayMethod,
-            notes: `Membership: ${tierInfo?.label} (Expires ${expires.toLocaleDateString()}) [MEMBER:${selectedPlayer.id}]`,
-            override_staff_session: staff?.sig ? staff : undefined,
-          }),
-        });
-        const txJson = await readJson(txRes);
-        if (txRes.ok && txJson?.success) {
-          txLogged = true;
-          txId = apiData(txJson).id || null;
-        }
-      } catch (txErr) {
-        console.warn('Membership transaction log error:', txErr);
-      }
-
-      setSelectedPlayer(prev => prev ? {
-        ...prev,
-        membership_tier: selectedTier,
-        membership_status: 'active',
-        membership_expires: expires.toISOString(),
-      } : prev);
+      const price = Number(transaction.amount);
+      const name = transaction.player_name;
+      const planName = json.membership_plan_name || tierInfo.label;
+      const expires = new Date(json.membership_expires_at).toLocaleDateString();
       setShowMembership(false);
       playSuccessSound();
       busEmit.celebration('confetti');
       showSuccessPopup({
-        title: 'Membership Updated',
-        amount: formatCurrency(price),
-        detail: `${tierInfo?.label || selectedTier} Membership - ${selectedPlayer.player_name}`,
-        balance: `Expires: ${expires.toLocaleDateString()}`,
+        title: 'Membership Updated', amount: formatCurrency(price),
+        detail: `${planName} Membership - ${name}`, balance: `Expires: ${expires}`,
       });
       emitCustomerDisplay({
-        title: 'Membership Updated',
-        playerName: selectedPlayer.player_name,
-        items: [{ label: `${tierInfo?.label || selectedTier} Membership`, amount: price }],
-        total: price,
-        status: 'completed',
+        title: 'Membership Updated', playerName: name,
+        items: [{ label: `${planName} Membership`, amount: price }], total: price, status: 'completed',
       });
-      setMessage({
-        type: txLogged ? 'success' : 'warning',
-        text: txLogged
-          ? `${tierInfo?.label || selectedTier} Membership, ${formatCurrency(price)}, ${selectedPlayer.player_name}`
-          : `Membership Updated, Cashier Receipt Failed To Log - Check Log Before Retrying`,
-      });
-      fetchData();
-      broadcastChange('members');
-
+      setMessage({ type: 'success', text: `${planName} Membership, ${formatCurrency(price)}, ${name}` });
       const { printThermalReceipt } = await loadCashierUtils();
       printThermalReceipt({
-        id: txId,
-        type: 'membership',
-        player_name: selectedPlayer.player_name,
-        tier: tierInfo?.label || selectedTier,
-        expires: expires.toLocaleDateString(),
-        amount: price,
-        payment_method: memberPayMethod,
-        staff_name: staff?.display_name || 'Staff',
-        created_at: new Date().toISOString(),
+        ...transaction, tier: planName, expires, staff_name: staff?.display_name || 'Staff',
       });
     } catch (err) {
-      console.warn('Membership update error:', err);
-      setMessage({ type: 'error', text: 'Membership Update Failed, Please Try Again' });
+      console.warn('Membership settlement error:', err);
+      setMessage({ type: 'error', text: 'Check The Cashier Receipt. If Unconfirmed, Retry The Same Membership Request.' });
     } finally {
       setActionLoading(false);
     }
@@ -1245,14 +1220,13 @@ export default function Cashier() {
     await executeVoid(txId, type, details, actionLabel, verifiedStaff);
   };
 
-  // C-P0-3 & S2-P0-01 FIX: Use ConfirmModal 3-arg callback API (string message, callback, options)
-  // and PATCH original transaction FIRST before inserting void audit row and reversing balance atomically!
+  // Prepaid and membership refunds post both receipts and the card change in one request.
   const executeVoid = async (txId, type, details, actionLabel, staff) => {
     if (actionLoading) return;
     const taggedMember = String(details.notes || '').match(/\[MEMBER:([^\]]+)\]/);
     const memberId = details.member_id || taggedMember?.[1];
     const cardVoid = type === 'time' && !details.session_id && (details.prepaid_receipt_id || /^Time Purchase:/i.test(details.notes || ''));
-    if (((cardVoid && !details.prepaid_receipt_id) || type === 'membership') && !memberId) {
+    if (cardVoid && !details.prepaid_receipt_id && !memberId) {
       setMessage({ type: 'error', text: 'The Original Receipt Has No Member ID. Verify The Card Before Reversing This Transaction.' });
       return;
     }
@@ -1267,7 +1241,9 @@ export default function Cashier() {
           const voidAmount = parseFloat(details.amount) || 0;
 
           // 1. Mark the ORIGINAL transaction as voided FIRST (atomic double-void guard on server)
-          const patchRes = await commanderFetch(cardVoid ? '/api/commander/cashier/prepaid' : '/api/commander/cashier', {
+          const voidPath = type === 'membership' ? '/api/commander/cashier/membership'
+            : cardVoid ? '/api/commander/cashier/prepaid' : '/api/commander/cashier';
+          const patchRes = await commanderFetch(voidPath, {
             method: 'PATCH',
             headers,
             body: JSON.stringify({
@@ -1289,7 +1265,9 @@ export default function Cashier() {
           originalVoided = true;
 
           let auditConfirmed = true;
-          if (patchJson.prepaid_settled) {
+          if (patchJson.membership_settled) {
+            setSelectedPlayer(prev => prev?.id === patchJson.membership_member_id ? { ...prev, ...patchJson.membership } : prev);
+          } else if (patchJson.prepaid_settled) {
             if (selectedPlayer?.id === patchJson.prepaid_member_id) {
               setSelectedPlayer(prev => prev?.id === patchJson.prepaid_member_id ? { ...prev, time_balance_minutes: patchJson.prepaid_balance } : prev);
             }
@@ -1315,28 +1293,6 @@ export default function Cashier() {
               console.warn('Void audit record warning:', extractErrorMessage(voidJson, 'Audit Entry Warning'));
             }
 
-          }
-
-          if (type === 'membership' && memberId) {
-            const mRes = await commanderFetch(`/api/commander/members/${encodeURIComponent(memberId)}`, {
-              method: 'PUT',
-              headers,
-              body: JSON.stringify({
-                membership_tier: null,
-                membership_status: 'expired',
-                membership_expires: new Date().toISOString(),
-                override_staff_session: staff?.sig ? staff : undefined,
-              }),
-            });
-            if (!mRes.ok) throw new Error('Membership Update Unconfirmed');
-            if (selectedPlayer?.id === memberId) {
-              setSelectedPlayer(prev => prev ? {
-                ...prev,
-                membership_tier: null,
-                membership_status: 'expired',
-                membership_expires: null,
-              } : prev);
-            }
           }
 
           if (!auditConfirmed) throw new Error('Void Audit Receipt Unconfirmed');
@@ -1682,7 +1638,7 @@ export default function Cashier() {
                 {
                   label: 'Update Membership',
                   Icon: Crown,
-                  onClick: () => { setSelectedTier(selectedPlayer?.membership_tier || null); setShowMembership(true); },
+                  onClick: () => { setSelectedTier(MEMBERSHIP_TIERS.find(plan => plan.tier === selectedPlayer?.membership_tier)?.planId || null); setShowMembership(true); },
                 },
                 {
                   label: 'Tournament Registration',

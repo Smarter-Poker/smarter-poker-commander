@@ -42,11 +42,14 @@ describe('Wave 5A - Dashboard (D-P0-1, D-P0-2, D-P0-3, D-P1)', () => {
     expect(getTierConfig(billingReq).name).toBe('Club');
 
     const src = read('pages/commander/dashboard.js');
-    expect(src).toContain('getMinimumTier(featureKey)');
-    expect(src).toContain('displayTierPrice(requiredTier)');
-    expect(src).toContain('displayTierPeriod(requiredTier)');
-    expect(src).not.toContain('getUpgradeTier');
-    expect(src).toContain('COMMANDER_FREE_MODE');
+    const modal = read('src/components/commander/dashboard/DashboardUpgradeModal.jsx');
+    expect(src).toContain('setShowUpgradeModal({ href: baseHref, label: feat.label })');
+    expect(src).not.toContain('displayTierPrice');
+    expect(modal).toContain('getMinimumTier(NAV_ROUTE_FEATURES[feature.href])');
+    expect(modal).toContain('displayTierPrice(tier)');
+    expect(modal).toContain('displayTierPeriod(tier)');
+    expect(modal).not.toContain('getUpgradeTier');
+    expect(modal).toContain('COMMANDER_FREE_MODE');
   });
 
   it('D-P0-2: CARDS contains zero duplicate hrefs across all sections', () => {

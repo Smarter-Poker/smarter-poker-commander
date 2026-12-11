@@ -447,7 +447,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
 
   if (loading) {
     return (
-      <div style={{ minHeight: '100vh', background: c.bgColor, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: c.bgColor, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Loader2 className="animate-spin" size={36} color={c.accentColor} />
       </div>
     );

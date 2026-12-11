@@ -53,11 +53,11 @@ describe('staff screens speed', () => {
     expect(read('pages/commander/dashboard.js')).toContain("from '../../src/lib/commander/roleAccess'");
   });
 
-  it('the global header art is WebP with the PNG as fallback, proxied-origin safe, and WebKit aspect-ratio locked in both owners', () => {
+  it('the global header art is WebP with the PNG as fallback, proxied-origin safe, and WebKit aspect-ratio locked in the shared package fallback', () => {
     const nextCfg = read('next.config.js');
     expect(nextCfg).toMatch(/NEXT_PUBLIC_COMMANDER_ASSET_PREFIX:\s*COMMANDER_ASSET_PREFIX/);
     expect(nextCfg).toMatch(/VERCEL_ENV\s*===\s*'production'\s*\?\s*'https:\/\/commander\.smarter\.poker'\s*:\s*''/);
-    for (const [file, cls] of [[`${VENDOR}/components/commander/shared/CommanderLayout.jsx`, 'cmd'], ['src/components/commander/shared/StandaloneGlobalHeader.jsx', 'standalone']]) {
+    for (const [file, cls] of [[`${VENDOR}/components/commander/shared/CommanderLayout.jsx`, 'cmd']]) {
       const src = read(file);
       expect(src).toMatch(/const ASSET_PREFIX = process\.env\.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX \|\| '';/);
       expect(src).toMatch(new RegExp(`<picture className="${cls}-approved-header__picture">\\s*<source type="image/webp" srcSet=\\{\`\\$\\{ASSET_PREFIX\\}/images/global-header/global-header-824\\.webp 824w, \\$\\{ASSET_PREFIX\\}/images/global-header/global-header-desktop\\.webp 1648w\`\\} sizes="100vw" />\\s*<img src=\\{\`\\$\\{ASSET_PREFIX\\}/images/global-header/global-header-desktop\\.png\`\\}`));

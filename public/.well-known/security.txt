@@ -1,0 +1,6 @@
+Contact: mailto:security@smarter.poker
+Contact: mailto:support@smarter.poker
+Expires: 2027-12-09T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://commander.smarter.poker/.well-known/security.txt
+Policy: https://smarter.poker/terms

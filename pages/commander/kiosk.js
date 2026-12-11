@@ -1289,7 +1289,7 @@ export default function MembershipKiosk() {
   };
 
   if (staffMissing) return (
-    <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>
+    <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>
       <SEOHead title="Commander - Kiosk" description="Club Commander Poker Room Kiosk." noindex={true} />
       <AlertTriangle style={{ width: 44, height: 44, color: '#22D3EE' }} />
       <span style={{ fontSize: 20, fontWeight: 700 }}>Staff Sign-In Required</span>
@@ -1299,7 +1299,7 @@ export default function MembershipKiosk() {
   );
 
   if (loadError) return (
-    <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#F2F7FF' }}>
+    <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#F2F7FF' }}>
       <span style={{ fontSize: 18 }}>{loadError}</span>
       <button onClick={() => setLoadError(null)} style={{ padding: '8px 20px', background: '#0C55C0', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Dismiss</button>
     </div>
@@ -1315,12 +1315,6 @@ export default function MembershipKiosk() {
 
   return (
     <>
-      {/* Locked kiosk (open the kiosk with ?lock=1): the site header stays on
-          screen but cannot be tapped, so a player cannot leave the kiosk for
-          the menu, wallet or profile. */}
-      {kioskLocked && (
-        <InlineStyle css={`.standalone-approved-header, [data-page-image-header] { pointer-events: none !important; }`} />
-      )}
       {kioskLocked && unlockPrompt && (
         <div role="dialog" aria-modal="true" aria-label="Unlock Kiosk" className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
           <form
@@ -1562,7 +1556,7 @@ export default function MembershipKiosk() {
 
         {/* ===== INTERACTIVE MODES ===== */}
         {mode !== 'home' && (
-          <div className="w-full max-w-md mx-auto p-6" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+          <div className="w-full max-w-md mx-auto p-6" style={{ minHeight: 'var(--commander-public-viewport, 100vh)', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
 
             {/* Top-Left Back To Home Button */}
             <button

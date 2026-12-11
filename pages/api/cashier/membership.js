@@ -1,0 +1,23 @@
+// Separate path keeps old app instances from handling this as a ledger-only sale.
+import { handlePatch, handlePost } from '../cashier';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+
+export default async function membership(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!['POST', 'PATCH'].includes(req.method)) {
+    res.setHeader('Allow', ['POST', 'PATCH']);
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+  }
+  try {
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+    if (req.method === 'POST') return await handlePost(req, res, staff, 'membership');
+    return await handlePatch(req, res, staff, 'membership');
+  } catch (error) {
+    reportApiError(error, req);
+    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Membership Transaction Unconfirmed' });
+  }
+}

@@ -235,6 +235,8 @@ for (const [width, height] of [[1920, 1080], [768, 1024], [390, 844]]) {
       { ...entry('called', 'Alex Johnson', games[5], 1, 'called'), called_table_number: 6 },
     ], notice);
     await page.goto('/commander/displays/waitlist?venue_id=' + venueId + '&preview=1');
+    const brand = page.locator('[data-public-commander-header]');
+    await expect(brand).toBeVisible();
     const call = page.getByRole('status', { name: 'Seat calls' });
     await expect(call).toContainText('Alex J.');
     await expect(call).toContainText(games[5]);
@@ -252,6 +254,10 @@ for (const [width, height] of [[1920, 1080], [768, 1024], [390, 844]]) {
     expect(m.x + m.width <= q.x + 1 || m.y + m.height <= q.y + 1, 'Announcement and QR have disjoint layout boxes').toBe(true);
     expect(q.x + q.width).toBeLessThanOrEqual(width + 1);
     expect(q.y + q.height).toBeLessThanOrEqual(height + 1);
+    const bar = await bounds(brand);
+    const board = await bounds(page.getByRole('main'));
+    expect(board.y).toBeCloseTo(bar.y + bar.height, 0);
+    expect(board.y + board.height).toBeLessThanOrEqual(height + 1);
     const joinURL = 'https://smarter.poker/hub/commander/waitlist/' + venueId;
     await expect(qr).toHaveAttribute('href', joinURL);
     const scan = await readBarcodes(await qr.locator('svg').screenshot(), { formats: ['QRCode'] });

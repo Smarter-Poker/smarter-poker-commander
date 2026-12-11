@@ -18,16 +18,7 @@ import PokerToolArtwork from '../../src/components/commander/dashboard/PokerTool
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { supabase } from '../../src/lib/supabase';
-import {
-  canAccessRoute,
-  getMinimumTier,
-  getTierConfig,
-  NAV_ROUTE_FEATURES,
-  COMMANDER_FREE_MODE,
-  COMMANDER_FREE_TAGLINE,
-  displayTierPrice,
-  displayTierPeriod,
-} from '../../src/lib/commander/tierConfig';
+import { canAccessRoute } from '../../src/lib/commander/tierConfig';
 import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -64,10 +55,6 @@ const DashboardUpgradeModal = dynamic(
 );
 
 const DashboardToolsDialog = dynamic(() => import('../../src/components/commander/dashboard/DashboardToolsDialog'), { ssr: false });
-const CobaltDashboardHeader = dynamic(() => import('../../src/components/commander/dashboard/CobaltDashboardHeader'), {
-  ssr: false,
-  loading: () => <div className={styles.headerLoading} role="status" aria-label="Loading Navigation">Smarter<span>.Poker</span></div>,
-});
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 const noImageHeader = () => null;
 
@@ -125,24 +112,6 @@ export function computeHardStopCountdown(hardStopTime, timeZone, nowDate = new D
     time: hardStopTime,
     minutesLeft: diff,
     timeFormatted: formatClock24To12(h, m),
-  };
-}
-
-export function resolveUpgradeInfo(featHref, featLabel) {
-  const baseHref = stripQuery(featHref);
-  const featureKey = NAV_ROUTE_FEATURES[baseHref];
-  const requiredTier = getMinimumTier(featureKey) || 'club';
-  const tierConfig = getTierConfig(requiredTier);
-  const priceLabel = displayTierPrice(requiredTier);
-  const periodLabel = displayTierPeriod(requiredTier);
-  return {
-    label: featLabel,
-    requiredTier,
-    upgradeTierName: tierConfig?.name || 'Higher Tier',
-    freeMode: COMMANDER_FREE_MODE || priceLabel === 'Free',
-    freeTagline: COMMANDER_FREE_TAGLINE,
-    priceLabel,
-    periodLabel,
   };
 }
 
@@ -485,7 +454,7 @@ export default function CommanderDashboard() {
     if (allowed) {
       router.push(feat.href);
     } else {
-      setShowUpgradeModal(resolveUpgradeInfo(feat.href, feat.label));
+      setShowUpgradeModal({ href: baseHref, label: feat.label });
     }
   }, [currentTier, router]);
 
@@ -542,7 +511,7 @@ export default function CommanderDashboard() {
 
   return (
     <PageHeaderSlotContext.Provider value={noImageHeader}>
-      <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} renderGlobalHeader={props => <CobaltDashboardHeader {...props} availableCardIds={availableCardIds} onOpenTools={openTools} />}>
+      <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} dashboardCardIds={availableCardIds} dashboardOpenTools={openTools}>
         <SEOHead title="Commander Dashboard - Room Overview" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className={styles.dashboard} data-cobalt-dashboard="">
           <div className={styles.pageHeading} data-cobalt-page-header="">
@@ -586,7 +555,7 @@ export default function CommanderDashboard() {
             </div>
           )}
           {selectedCard && !showUpgradeModal && <DashboardToolsDialog card={selectedCard} staff={staff} tier={currentTier} onClose={closeTools} onSelect={handleFeatureClick} isLocked={featureIsLocked} badges={tileBadges} />}
-          {showUpgradeModal && <DashboardUpgradeModal modalInfo={showUpgradeModal} onClose={() => setShowUpgradeModal(null)} onViewPlans={() => { setShowUpgradeModal(null); router.push('/commander/settings?tab=subscription'); }} />}
+          {showUpgradeModal && <DashboardUpgradeModal feature={showUpgradeModal} onClose={() => setShowUpgradeModal(null)} onViewPlans={() => { setShowUpgradeModal(null); router.push('/commander/settings?tab=subscription'); }} />}
           {showOpenRoomWizard && <OpenRoomWizardModal venueId={staff.venue_id || null} onClose={() => setShowOpenRoomWizard(false)} onOpened={() => fetchHardStop()} />}
         </div>
       </CommanderLayout>

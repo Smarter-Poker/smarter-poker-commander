@@ -603,3 +603,20 @@ body.cmd-sd {
   .cmd-sd .cmd-lead-status-choices:popover-open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cmd-sd .cmd-lead-status-choices button { min-height: 44px; }
 }
+
+/* Reserve the header height while its navigation chunk loads. */
+.commander-global-header-loading { display: flex; align-items: center; min-height: calc(61px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 24px 0; box-sizing: border-box; border-bottom: 1px solid #1d374a; background: #060b10; color: #f7fafc; font: 800 20px/1.1 Arial, sans-serif; letter-spacing: -.8px; }
+.commander-global-header-loading span { color: #00aeff; }
+
+/* Public room screens retain a full viewport below the shared brand bar. */
+.commander-public-screen {
+  --commander-public-viewport: calc(100dvh - 61px - env(safe-area-inset-top, 0px));
+}
+.commander-public-screen > .h-screen { height: var(--commander-public-viewport); }
+.commander-public-screen > .min-h-screen { min-height: var(--commander-public-viewport); }
+@media (min-width: 768px) {
+  .commander-global-header-loading { min-height: calc(69px + env(safe-area-inset-top, 0px)); font-size: 24px; }
+  .commander-public-screen {
+    --commander-public-viewport: calc(100dvh - 69px - env(safe-area-inset-top, 0px));
+  }
+}
