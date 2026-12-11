@@ -2158,6 +2158,76 @@ test('cashier totals and game and leaderboard actions fit the phone and desktop'
   }
 });
 
+test.describe('Earned Rewards For Home Game Operators', () => {
+  test.use({ staffTier: 'home_game' });
+
+  test('Settings saves venue reward rules and reads the updated values on reload', async ({ page, dashboard }) => {
+    expect(dashboard).toBeDefined(); // Installs the isolated Home Game fixture.
+    let rules = { enabled: true, points_per_hour: 10, gold_points: 100, platinum_points: 250, vip_points: 500, revision: null as string | null };
+    let saves = 0;
+    await page.route(/\/api\/(?:commander\/)?memberships\/rewards\?/, async route => {
+      const request = route.request();
+      expect(new URL(request.url()).searchParams.get('venue_id')).toBe('990001');
+      if (request.method() === 'PUT') {
+        expect(request.postDataJSON()).toEqual({
+          enabled: true, points_per_hour: 20, gold_points: 100, platinum_points: 250, vip_points: 500, expected_revision: null,
+        });
+        saves += 1;
+        rules = { ...rules, points_per_hour: 20, revision: '10000000-0000-4000-8000-000000000002' };
+      }
+      await route.fulfill({ json: { success: true, data: { rules, can_edit: true } } });
+    });
+    await page.route('**/api/commander/staff/verify-pin', async route => {
+      expect(route.request().postDataJSON()).toMatchObject({ venue_id: 990001, pin_code: '5148' });
+      await route.fulfill({ json: { success: true, data: { valid: true, staff: { id: 'local-fixture-owner', role: 'owner', venue_id: 990001 } } } });
+    });
+    await page.goto('/commander/settings');
+    await page.getByPlaceholder('• • • •').fill('5148');
+    await page.getByRole('button', { name: 'Unlock' }).click();
+    const rewards = page.getByRole('region', { name: 'Earned Venue Rewards' });
+    await expect(rewards.getByText('Standard · Gold · Platinum · VIP')).toBeVisible();
+    await expect(rewards.getByRole('spinbutton', { name: 'Points Per Hour' })).toHaveValue('10');
+    await rewards.getByRole('spinbutton', { name: 'Points Per Hour' }).fill('20');
+    await rewards.getByRole('button', { name: 'Save Rewards Rules' }).click();
+    await expect(rewards.getByRole('status')).toHaveText('Rewards Rules Saved');
+    await page.reload();
+    await expect(rewards.getByRole('spinbutton', { name: 'Points Per Hour' })).toHaveValue('20');
+    expect(saves).toBe(1);
+  });
+});
+
+test('Membership Plans shows four standard access periods and excludes sale of earned tiers', async ({ page, dashboard }) => {
+  expect(dashboard).toBeDefined();
+  const plans = [
+    ...['Daily', 'Weekly', 'Monthly', 'Yearly'].map((name, index) => ({
+      id: `fixture-plan-${index}`, tier: name.toLowerCase(), name: `${name} Membership`, is_active: true,
+      [`price_${name.toLowerCase()}`]: 10 + index,
+    })),
+    { id: 'fixture-legacy-vip', tier: 'vip', name: 'VIP Membership', is_active: true, price_monthly: 50 },
+  ];
+  await page.route(/\/api\/(?:commander\/)?membership-plans\?/, route =>
+    route.fulfill({ json: { success: true, data: { plans } } }));
+  await page.route(/\/api\/(?:commander\/)?memberships\/rewards\?/, route => route.fulfill({ json: {
+    success: true, data: { can_edit: true, rules: { enabled: true, points_per_hour: 10, gold_points: 100, platinum_points: 250, vip_points: 500, revision: null } },
+  } }));
+  await page.route('**/api/commander/staff/verify-pin', route =>
+    route.fulfill({ json: { success: true, data: { valid: true, staff: { id: 'local-fixture-owner', role: 'owner', venue_id: 990001 } } } }));
+  await page.goto('/commander/membership-plans');
+  const gate = page.getByRole('heading', { name: 'Access Restricted' });
+  await expect(gate.or(page.getByRole('region', { name: 'Earned Venue Rewards' }))).toBeVisible();
+  if (await gate.isVisible()) {
+    await page.getByPlaceholder('• • • •').fill('5148');
+    await page.getByRole('button', { name: 'Unlock' }).click();
+  }
+  const paid = page.getByRole('region', { name: 'Membership Plans', exact: true });
+  for (const period of ['Daily', 'Weekly', 'Monthly', 'Yearly']) {
+    await expect(paid.getByRole('heading', { name: `${period} Membership`, exact: true })).toBeVisible();
+    await expect(paid.getByText(period, { exact: true })).toBeVisible();
+  }
+  await expect(paid.getByRole('heading', { name: 'VIP Membership' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Earned Venue Rewards' }).getByText('Standard · Gold · Platinum · VIP')).toBeVisible();
+});
+
 test('the Promotions & Displays artwork shows all four screens on the card and tool panel', async ({ page, dashboard }) => {
   await dashboard.open();
   const card = page.locator('[data-room-card="displays"]');

@@ -1,3 +1,4 @@
+import { isEarnedRewardPlan } from '../../../lib/commander/venueRewards';
 import { normalizeSdColor } from '../../../lib/commander/sdPalette';
 /**
  * Shared Cashier Cage utilities:
@@ -425,7 +426,8 @@ export function buildMemberCardHtml(member, venueName = 'SMARTER.POKER') {
 }
 
 export function pricedMembershipTiers(membershipPlans) {
-  return [...membershipPlans]
+  const availablePlans = membershipPlans.filter((plan) => !isEarnedRewardPlan(plan));
+  return availablePlans
     .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
     .map(plan => {
       const priceField =

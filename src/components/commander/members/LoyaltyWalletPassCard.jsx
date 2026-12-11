@@ -223,7 +223,7 @@ export default function LoyaltyWalletPassCard({
           </div>
           <div>
             <h3 className="text-sm font-bold text-[#F2F7FF]">Unified Live & Online Loyalty</h3>
-            <p className="text-xs text-[#BDD0E2]">Club Arena Tier Sync & Digital Wallet Pass</p>
+            <p className="text-xs text-[#BDD0E2]">Club Arena Tier Sync & Digital Wallet Pass. Venue Rewards Are Shown Separately.</p>
           </div>
         </div>
 
@@ -294,7 +294,7 @@ export default function LoyaltyWalletPassCard({
                 <span className="text-[#BDD0E2]">
                   {tierInfo.nextTier
                     ? `${tierInfo.pointsToNextTier.toLocaleString('en-US')} Points To ${tierInfo.nextTier}`
-                    : 'Maximum Enterprise Tier Reached'}
+                    : 'Highest Club Arena Tier Reached'}
                 </span>
               </div>
 

@@ -13,6 +13,7 @@ import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { isEarnedRewardPlan } from '../../../src/lib/commander/venueRewards';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 
@@ -211,7 +212,7 @@ export default async function handler(req, res) {
         memberCounts[tierKey] = (memberCounts[tierKey] || 0) + 1;
       }
 
-      const planRows = plansRes.data || [];
+      const planRows = (plansRes.data || []).filter((plan) => !isEarnedRewardPlan(plan));
       const configs = {};
       let enabledPlans = 0;
       let coveredMembers = 0;
@@ -307,7 +308,7 @@ export default async function handler(req, res) {
       console.warn('[AutoRenew] Plan lookup error:', planRes.error.message || planRes.error);
       return res.status(500).json({ success: false, error: 'Failed To Verify Membership Plan' });
     }
-    if (!planRes.data) {
+    if (!planRes.data || isEarnedRewardPlan(planRes.data)) {
       return res.status(404).json({ success: false, error: 'Membership Plan Not Found' });
     }
     if (settingsRes.error) {

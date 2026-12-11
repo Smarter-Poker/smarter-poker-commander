@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 111,
+  "tableCount": 113,
   "tables": {
     "commander_activity_log": {
       "actor_id": "string | null",
@@ -1791,6 +1791,24 @@
       "venue_response": "string | null",
       "visit_date": "string | null"
     },
+    "commander_reward_seat_intervals": {
+      "ended_at": "string | null",
+      "id": "number",
+      "member_id": "string",
+      "seat_number": "number",
+      "started_at": "string",
+      "table_number": "number",
+      "venue_id": "number"
+    },
+    "commander_venue_reward_rules": {
+      "enabled": "boolean",
+      "gold_points": "number",
+      "platinum_points": "number",
+      "points_per_hour": "number",
+      "revision": "string",
+      "venue_id": "number",
+      "vip_points": "number"
+    },
     "commander_venue_settings": {
       "auto_comp_rate": "number | null",
       "auto_refresh_interval": "number | null",
@@ -2482,6 +2500,10 @@
         "p_updates"
       ]
     },
+    "commander_member_play_rewards": {
+      "params": ["p_member", "p_venue"],
+      "sourceMigration": "20261211152000_commander_venue_membership_rewards.sql"
+    },
     "commander_end_table_session": {
       "params": [
         "p_session_id",
@@ -2904,5 +2926,5 @@
       ]
     }
   },
-  "rpcCount": 64
+  "rpcCount": 65
 }
