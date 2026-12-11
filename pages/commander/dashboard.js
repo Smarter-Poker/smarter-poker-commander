@@ -35,6 +35,7 @@ const VenueDeskArtwork = dynamic(() => import('../../src/components/commander/da
   loading: () => <picture className={styles.artwork}><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/waitlist-480.webp?v=venue-20261209`} alt="" width="960" height="400" /></picture>,
 });
 
+const TvOfflineAlert = dynamic(() => import('../../src/components/commander/dashboard/TvOfflineAlert'), { ssr: false });
 const DashboardPulseBar = dynamic(
   () => import('../../src/components/commander/dashboard/DashboardLive').then(module => module.DashboardPulseBar),
   { ssr: false }
@@ -546,6 +547,7 @@ export default function CommanderDashboard() {
             hardStop={hardStop?.venueId === activeVenueKey ? hardStop : null}
             roomControls={<>{staff.user_id && <button type="button" onClick={() => router.push('/commander/choose-club?settings=1')}>Sign-In Club</button>}{staff.venue_id && canOpenRoom ? <><button type="button" aria-expanded={showAnomalyRadar} onClick={() => setShowAnomalyRadar(value => !value)}><ShieldAlert size={16} aria-hidden="true" /><span>Anomaly Radar</span></button><button type="button" onClick={() => setShowOpenRoomWizard(true)}><Sparkles size={16} aria-hidden="true" /><span>Open Room Wizard</span></button></> : null}</>}
           />
+          {staff.venue_id && <TvOfflineAlert venueId={staff.venue_id} />}
           {staff.venue_id && showAnomalyRadar && <div className={styles.radar}><AnomalyRadarPanel venueId={staff.venue_id} compact /></div>}
           <h2 className={styles.sectionHeading}>{normalizedQuery ? 'Search Results' : 'Explore Your Room'}</h2>
           {normalizedQuery ? (
