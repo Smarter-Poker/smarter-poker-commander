@@ -37,59 +37,13 @@ async function teardownClosedGame(game, closedAtIso) {
       seated_at: null,
     })
     .eq('game_id', game.id);
-  if (seatsErr) {
-    console.warn('Commander game close commander_seats teardown warning:', seatsErr?.message || seatsErr);
-  }
+  if (seatsErr) throw seatsErr;
 
-  if (game.table_id) {
-    const { data: tblRow, error: tblLookupErr } = await getSupabase()
-      .from('commander_tables')
-      .select('id, table_number')
-      .eq('id', game.table_id)
-      .eq('venue_id', game.venue_id)
-      .maybeSingle();
-    if (tblLookupErr) {
-      console.warn('Commander game close table lookup warning:', tblLookupErr?.message || tblLookupErr);
-    }
-
-    const tableNumber = tblRow?.table_number ?? null;
-    if (tableNumber !== null) {
-      const { error: tsErr } = await getSupabase()
-        .from('commander_table_seats')
-        .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
-        .eq('venue_id', game.venue_id)
-        .eq('table_number', tableNumber);
-      if (tsErr) {
-        console.warn('Commander game close commander_table_seats teardown warning:', tsErr?.message || tsErr);
-      }
-
-      const { error: sessErr } = await getSupabase()
-        .from('commander_table_sessions')
-        .update({ status: 'ended', ended_at: closedAtIso })
-        .eq('venue_id', game.venue_id)
-        .eq('table_number', tableNumber)
-        .in('status', ['active', 'paused', 'meal_break']);
-      if (sessErr) {
-        console.warn('Commander game close commander_table_sessions teardown warning:', sessErr?.message || sessErr);
-      }
-    }
-
-    const { error: tblErr } = await getSupabase()
-      .from('commander_tables')
-      .update({
-        status: 'available',
-        current_game_id: null,
-        mode: 'inactive',
-        table_purpose: null,
-        game_type: null,
-        stakes: null,
-      })
-      .eq('id', game.table_id)
-      .eq('venue_id', game.venue_id);
-    if (tblErr) {
-      console.warn('Commander game close commander_tables release warning:', tblErr?.message || tblErr);
-    }
-  }
+  if (!game.table_id) return;
+  const { error } = await getSupabase().rpc('commander_clear_owned_cash_table', {
+    p_venue_id: game.venue_id, p_table_id: game.table_id, p_game_id: game.id, p_closed_at: closedAtIso
+  });
+  if (error) throw error;
 }
 
 export default async function handler(req, res) {
@@ -264,6 +218,7 @@ async function handlePatch(req, res, gameId) {
       .update(updates)
       .eq('id', gameId)
       .eq('venue_id', existingGame.venue_id)
+      .neq('status', 'closed')
       .select()
       .maybeSingle();
 
@@ -274,6 +229,10 @@ async function handlePatch(req, res, gameId) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Game' },
       });
     }
+
+    if (!game) return res.status(409).json({
+      success: false, error: { code: 'GAME_CHANGED', message: 'Game Changed. Refresh And Try Again.' },
+    });
 
     if (status === 'closed') {
       await teardownClosedGame(existingGame, closedAtIso);
@@ -305,7 +264,7 @@ async function handleDelete(req, res, gameId) {
 
     const { data: game, error: fetchError } = await getSupabase()
       .from('commander_games')
-      .select('id, venue_id, status, table_id')
+      .select('id, venue_id, status, table_id, closed_at')
       .eq('id', gameId)
       .maybeSingle();
 
@@ -318,23 +277,30 @@ async function handleDelete(req, res, gameId) {
 
     if (denyCrossVenue(res, authResult.staff, game, 'Game')) return;
 
-    const closedAtIso = new Date().toISOString();
-    const { error: updateError } = await getSupabase()
-      .from('commander_games')
-      .update({
-        status: 'closed',
-        closed_at: closedAtIso,
-        current_players: 0,
-      })
-      .eq('id', gameId)
-      .eq('venue_id', game.venue_id);
+    let closedAtIso = game.status === 'closed' ? game.closed_at : null;
+    if (!closedAtIso) {
+      const now = new Date().toISOString();
+      let close = getSupabase().from('commander_games')
+        .update({ status: 'closed', closed_at: now, current_players: 0 })
+        .eq('id', gameId)
+        .eq('venue_id', game.venue_id);
+      close = game.status === 'closed' ? close.is('closed_at', null) : close.neq('status', 'closed');
+      const { data: closed, error: updateError } = await close.select('closed_at').maybeSingle();
 
-    if (updateError) {
-      console.warn('Commander game DELETE error:', updateError);
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DATABASE_ERROR', message: 'Failed To Close Game' },
-      });
+      if (updateError) {
+        console.warn('Commander game DELETE error:', updateError);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Close Game' },
+        });
+      }
+      closedAtIso = closed?.closed_at;
+      if (!closedAtIso) {
+        const { data: winner, error: winnerError } = await getSupabase().from('commander_games')
+          .select('closed_at').eq('id', gameId).eq('venue_id', game.venue_id).eq('status', 'closed').maybeSingle();
+        if (winnerError || !winner?.closed_at) throw winnerError || new Error('Could Not Confirm Game Close');
+        closedAtIso = winner.closed_at;
+      }
     }
 
     await teardownClosedGame(game, closedAtIso);

@@ -55,3 +55,32 @@ echo 'Passed atomic clock history, stale snapshot prevention, rollback and role 
 "${psql[@]}" -c 'CREATE DATABASE tournament_day2_test'
 "${psql[@]}" -d tournament_day2_test -f tests/fixtures/tournament-day2-stacks.sql
 echo 'Passed Day 2 stack receipts, venue isolation, replay prevention and chair preservation.'
+
+day2_psql=("${psql[@]}" -d tournament_day2_test)
+"${day2_psql[@]}" -f tests/fixtures/tournament-day2-seating.sql
+day2_migration='supabase/migrations/20261211023500_commander_commit_day2_seating.sql'
+day2_proof="$(sed -n '1s/^-- @live-proof: //p' "$day2_migration")"
+[[ -n "$day2_proof" && "$("${day2_psql[@]}" -c "select $day2_proof")" = t ]]
+seat_day2() {
+  "${day2_psql[@]}" -c "select public.commander_commit_day2_seating(
+  '00000000-0000-4000-8000-00000000000$1',118,'registration','{}','[]',
+  jsonb_build_array(public.test_day2_entry($2,7,1)),'[]',null)"
+}
+# Both sessions plan the same available physical table for different Day 2s.
+seat_day2 1 51 > "$data/day2-first" 2>&1 &
+first=$!
+seat_day2 2 52 > "$data/day2-second" 2>&1 &
+second=$!
+first_status=0; second_status=0
+wait "$first" || first_status=$?
+wait "$second" || second_status=$?
+if [[ "$first_status" = 0 && "$second_status" != 0 ]]; then
+  grep -q TABLE_CHANGED "$data/day2-second"
+elif [[ "$first_status" != 0 && "$second_status" = 0 ]]; then
+  grep -q TABLE_CHANGED "$data/day2-first"
+else
+  cat "$data/day2-first" "$data/day2-second"
+  exit 1
+fi
+[[ "$("${day2_psql[@]}" -c 'select count(*)=1 and bool_and(e.tournament_id=t.tournament_id) from public.commander_tournament_entries e join public.commander_tables t using(table_number) where table_number=7')" = t ]]
+echo 'Passed atomic Day 2 table claims, entries, stack adjustments, rollback and two-session conflicts.'

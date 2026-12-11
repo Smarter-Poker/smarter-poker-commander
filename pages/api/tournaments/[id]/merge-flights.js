@@ -16,6 +16,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { collectedPrizePool } from './payout';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 
 let _supabase = null;
 function getSupabase() {
@@ -353,11 +354,12 @@ export default async function handler(req, res) {
     }
 
     // 3. Query surviving/bagged entries across all source flights
-    const { data: rawEntries, error: entriesErr } = await supabase
+    const { data: rawEntries, error: entriesErr } = await readTournamentRows(options => supabase
       .from('commander_tournament_entries')
-      .select('id, tournament_id, player_id, player_name, player_phone, status, current_chips, table_number, seat_number, metadata')
+      .select('id, tournament_id, player_id, player_name, player_phone, status, current_chips, table_number, seat_number, metadata', options)
       .in('tournament_id', sourceIds)
-      .limit(5000);
+      .in('status', LIVE_ENTRY_STATUSES)
+      .gt('current_chips', 0));
 
     if (entriesErr) {
       console.error('[merge-flights] source entries read failed', {
@@ -428,12 +430,7 @@ export default async function handler(req, res) {
     }
 
     // 5. Idempotency: inspect existing entries in target tournament
-    const { data: existingTargetEntries, error: existingErr } = await supabase
-      .from('commander_tournament_entries')
-      .select('id, player_id, player_name, player_phone, status, table_number, seat_number, metadata, current_chips')
-      .eq('tournament_id', tournamentId)
-      .neq('status', 'cancelled')
-      .limit(5000);
+    const { data: existingTargetEntries, error: existingErr } = await day2TargetEntries(supabase, tournamentId);
 
     if (existingErr) {
       console.error('[merge-flights] target entries read failed', {
@@ -481,24 +478,12 @@ export default async function handler(req, res) {
     }
     const totalSurrenderedBags = playersToSeat.reduce((sum, p) => sum + p.surrendered_bags, 0)
       + stackUpdates.reduce((sum, u) => sum + u.metadata.surrendered_bags - Number(u.entry.metadata.surrendered_bags || 0), 0);
-    if (stackUpdates.length) {
-      const { data, error } = await supabase.rpc('commander_merge_day2_stacks', {
-        p_tournament_id: tournamentId, p_venue_id: targetTournament.venue_id,
-        p_updates: stackUpdates.map(({ entry, chips, metadata }) => ({
-          id: entry.id, previous_chips: entry.current_chips, previous_metadata: entry.metadata, chips, metadata,
-        })),
-      });
-      if (error?.code === '40001') return res.status(409).json({ success: false, error: { code: 'STACK_CHANGED', message: 'Day 2 Stack Changed. Reload And Retry The Merge.' } });
-      if (error || data !== stackUpdates.length) throw error || new Error('Incomplete Stack Receipt');
-    }
     const skippedExisting = mergedPlayers.length - playersToSeat.length - stackUpdates.length;
 
     // 6. Fisher-Yates shuffle (crypto.randomInt) & balanced Day 2 table/seat assignment
-    const plannedAssignments = await drawRoomSeats(supabase, targetTournament, sourceIds, playersToSeat, existingRows, customTables, seatsPerTable);
+    const plannedAssignments = await drawRoomSeats(supabase, targetTournament, sourceIds, playersToSeat, existingRows, customTables, seatsPerTable, survivors);
     if (!plannedAssignments) return res.status(409).json({ success: false, error: { code: 'TABLE_CAPACITY', message: 'Choose Available Room Tables With Enough Open Seats For This Draw' } });
     const tablesUsed = [...new Set(plannedAssignments.map(row => row.table_number))].sort((a, b) => a - b);
-    const tableClaim = await claimDay2Tables(supabase, targetTournament, tablesUsed, sourceIds, staff);
-    if (tableClaim.blocked.length) return res.status(409).json({ success: false, error: { code: 'TABLE_CHANGED', message: 'Table Assignment Changed. Refresh The Draw.' } });
     const nowIso = new Date().toISOString();
 
     // 7. Insert merged Day 2 entries into commander_tournament_entries
@@ -527,30 +512,13 @@ export default async function handler(req, res) {
       },
     }));
 
-    const { data: insertedRows, error: insertErr } = insertRows.length ? await supabase
-      .from('commander_tournament_entries')
-      .insert(insertRows)
-      .select('id, player_id, player_name, table_number, seat_number, current_chips') : { data: [] };
+    const seating = await commitDay2Seating(supabase, targetTournament, sourceIds, survivors, insertRows, stackUpdates, staff);
+    if (seating.error) return returnSeatingError(res, seating.error);
 
-    if (insertErr) {
-      if (insertErr.code === '23505') return res.status(409).json({ success: false, error: { code: 'MERGE_CHANGED', message: 'Day 2 Players Or Seats Changed. Reload And Retry The Merge.' } });
-      console.error('[merge-flights] target entries insert failed', {
-        tournamentId,
-        count: insertRows.length,
-        code: insertErr.code,
-        message: insertErr.message,
-      });
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Failed To Insert Merged Day 2 Entries' },
-      });
-    }
-
-    const insertedList = Array.isArray(insertedRows) ? insertedRows : [];
     const assignments = plannedAssignments.map((item, idx) => {
-      const inserted = insertedList[idx] || {};
+      const inserted = seating.entriesById.get(insertRows[idx].id);
       return {
-        entry_id: inserted.id || null,
+        entry_id: inserted.id,
         player_id: item.player.player_id || null,
         player_name: item.player.player_name,
         table_number: item.table_number,
@@ -623,8 +591,8 @@ export default async function handler(req, res) {
         assignments,
         skipped_existing: skippedExisting,
         prize_pool: day2Pool,
-        tables_claimed: tableClaim.claimed,
-        tables_not_claimed: tableClaim.blocked,
+        tables_claimed: seating.claimed,
+        tables_not_claimed: [],
       },
     });
   } catch (err) {
@@ -701,12 +669,7 @@ async function handleOnlineFlightImport({
   }
 
   // Load existing target entries for idempotency and occupied seats
-  const { data: existingTargetEntries, error: existingErr } = await supabase
-    .from('commander_tournament_entries')
-    .select('id, player_id, player_name, status, table_number, seat_number, metadata')
-    .eq('tournament_id', tournamentId)
-    .neq('status', 'cancelled')
-    .limit(5000);
+  const { data: existingTargetEntries, error: existingErr } = await day2TargetEntries(supabase, tournamentId);
 
   if (existingErr) {
     console.error('[merge-flights] online import target entries read failed', {
@@ -766,8 +729,6 @@ async function handleOnlineFlightImport({
   if (!drawn) return res.status(409).json({ success: false, error: { code: 'TABLE_CAPACITY', message: 'Choose Available Room Tables With Enough Open Seats For This Draw' } });
   const planned = drawn.map(({ player: qualifier, table_number, seat_number }) => ({ qualifier, table_number, seat_number }));
   const tablesUsed = [...new Set(planned.map(row => row.table_number))].sort((a, b) => a - b);
-  const tableClaim = await claimDay2Tables(supabase, targetTournament, tablesUsed, [], staff);
-  if (tableClaim.blocked.length) return res.status(409).json({ success: false, error: { code: 'TABLE_CHANGED', message: 'Table Assignment Changed. Refresh The Draw.' } });
   const nowIso = new Date().toISOString();
 
   const insertRows = planned.map(({ qualifier, table_number, seat_number }) => ({
@@ -795,30 +756,13 @@ async function handleOnlineFlightImport({
     },
   }));
 
-  const { data: insertedRows, error: insertErr } = await supabase
-    .from('commander_tournament_entries')
-    .insert(insertRows)
-    .select('id, player_name, table_number, seat_number, current_chips');
+  const seating = await commitDay2Seating(supabase, targetTournament, [], [], insertRows, [], staff);
+  if (seating.error) return returnSeatingError(res, seating.error);
 
-  if (insertErr) {
-    if (insertErr.code === '23505') return res.status(409).json({ success: false, error: { code: 'MERGE_CHANGED', message: 'Day 2 Players Or Seats Changed. Reload And Retry The Import.' } });
-    console.error('[merge-flights] online qualifiers insert failed', {
-      tournamentId,
-      count: insertRows.length,
-      code: insertErr.code,
-      message: insertErr.message,
-    });
-    return res.status(500).json({
-      success: false,
-      error: { code: 'DB_ERROR', message: 'Failed To Import Online Qualifiers Into Day 2' },
-    });
-  }
-
-  const insertedList = Array.isArray(insertedRows) ? insertedRows : [];
   const assignments = planned.map((item, idx) => {
-    const inserted = insertedList[idx] || {};
+    const inserted = seating.entriesById.get(insertRows[idx].id);
     return {
-      entry_id: inserted.id || null,
+      entry_id: inserted.id,
       player_name: item.qualifier.player_name,
       club_arena_player_id: item.qualifier.club_arena_player_id,
       flight_label: item.qualifier.flight_label,
@@ -875,8 +819,8 @@ async function handleOnlineFlightImport({
       total_chips_imported: totalChipsImported,
       skipped_existing: skippedExisting,
       tables_used: tablesUsed,
-      tables_claimed: tableClaim.claimed,
-      tables_not_claimed: tableClaim.blocked,
+      tables_claimed: seating.claimed,
+      tables_not_claimed: [],
       assignments,
       mode: onlineMode,
     },
@@ -902,6 +846,7 @@ export function tablesToClaim(roomTables, tableNumbers, day2Id, sourceIds = [], 
   const blocked = [];
   for (const t of roomTables || []) {
     if (!wanted.has(Number(t.table_number))) continue;
+    if (['maintenance', 'reserved', 'closed'].includes(t.status) || t.current_game_id) { blocked.push(Number(t.table_number)); continue; }
     if (t.tournament_id && String(t.tournament_id) === String(day2Id)) continue;
     const heldBySource = t.tournament_id && sources.has(String(t.tournament_id));
     const free = !t.tournament_id && t.mode !== 'cash' && (!t.status || t.status === 'available');
@@ -929,16 +874,22 @@ async function endedTableHolders(supabase, room, targetId) {
 // Draw only actual room chairs. Explicit table numbers must all be eligible.
 // Without a selection, reuse the Day 2 tables first and take only the extra
 // tables needed. Both online imports and physical flight redraws use this.
-async function drawRoomSeats(supabase, target, sourceIds, players, entries, requested, seatsPerTable) {
+async function drawRoomSeats(supabase, target, sourceIds, players, entries, requested, seatsPerTable, sourceEntries = []) {
   if (!players.length) return [];
   const { data: room, error } = await supabase.from('commander_tables')
-    .select('id, table_number, max_seats, mode, status, tournament_id').eq('venue_id', target.venue_id)
+    .select('id, table_number, max_seats, mode, status, tournament_id, current_game_id').eq('venue_id', target.venue_id)
     .order('table_number').limit(500);
   if (error) throw error;
   const ended = await endedTableHolders(supabase, room, target.id);
   const numbers = requested.length ? requested : room.map(t => Number(t.table_number));
-  const {claim, blocked} = tablesToClaim(room, numbers, target.id, sourceIds, ended);
-  const own = room.filter(t => t.tournament_id === target.id && numbers.includes(Number(t.table_number)));
+  const occupiedSourceChairs = new Set(sourceEntries
+    .filter(entry => entry.table_number != null && entry.seat_number != null && entry.status !== 'bagged')
+    .map(entry => entry.tournament_id + ':' + entry.table_number));
+  const eligibleRoom = room.filter(table => ended.includes(table.tournament_id)
+    || !occupiedSourceChairs.has(table.tournament_id + ':' + table.table_number));
+  const {claim, blocked} = tablesToClaim(eligibleRoom, numbers, target.id, sourceIds, ended);
+  const own = room.filter(t => t.tournament_id === target.id && numbers.includes(Number(t.table_number))
+    && !blocked.includes(Number(t.table_number)));
   const tables = [...own, ...claim];
   if (requested.length && (blocked.length || tables.length !== requested.length)) return null;
   const seated = entries.filter(e => ['registered','seated','active'].includes(e.status) && e.table_number && e.seat_number);
@@ -964,55 +915,59 @@ async function drawRoomSeats(supabase, target, sourceIds, players, entries, requ
   });
 }
 
-async function claimDay2Tables(supabase, target, tableNumbers, sourceIds, staff) {
-  if (!tableNumbers || tableNumbers.length === 0) return { claimed: [], blocked: [] };
-  const { data: room, error } = await supabase
-    .from('commander_tables')
-    .select('id, table_number, mode, status, tournament_id')
-    .eq('venue_id', target.venue_id)
-    .in('table_number', tableNumbers)
-    .limit(300);
-  if (error) throw error;
-  const endedHolders = await endedTableHolders(supabase, room, target.id);
-  const { claim, blocked } = tablesToClaim(room, tableNumbers, target.id, sourceIds, endedHolders);
-  const claimed = [];
-  const assignedAt = new Date().toISOString();
-  const assignedBy = /^[0-9a-f-]{36}$/i.test(String(staff?.id || '')) ? staff.id : null;
-  for (const t of claim) {
-    let write = supabase
-      .from('commander_tables')
-      .update({
-        mode: 'tournament',
-        table_purpose: 'tournament',
-        tournament_id: target.id,
-        game_type: null,
-        stakes: null,
-        status: 'in_use',
-        assigned_at: assignedAt,
-        assigned_by: assignedBy,
-      })
-      .eq('id', t.id)
-      .eq('venue_id', target.venue_id);
-    // A cash session can start on an unclaimed table after the room read.
-    for (const column of ['mode','status','tournament_id']) {
-      write = t[column] == null ? write.is(column, null) : write.eq(column, t[column]);
-    }
-    const { data, error: upErr } = await write
-      .select('table_number')
-      .maybeSingle();
-    if (upErr) {
-      console.error('[merge-flights] claiming table failed', { table: t.table_number, code: upErr.code, message: upErr.message });
-      blocked.push(Number(t.table_number));
-    } else if (data) {
-      claimed.push(Number(data.table_number));
-    } else {
-      blocked.push(Number(t.table_number));
-    }
+function day2TargetEntries(supabase, tournamentId) {
+  return readTournamentRows(options => supabase
+    .from('commander_tournament_entries')
+    .select('id, player_id, player_name, player_phone, status, table_number, seat_number, metadata, current_chips', options)
+    .eq('tournament_id', tournamentId)
+    .neq('status', 'cancelled'));
+}
+
+async function commitDay2Seating(supabase, target, sourceIds, sourceEntries, entries, updates, staff) {
+  if (!entries.length && !updates.length) return { entriesById: new Map(), claimed: [] };
+  const actorId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(staff?.id ?? '')) ? staff.id : null;
+  const { data, error } = await supabase.rpc('commander_commit_day2_seating', {
+    p_tournament_id: target.id,
+    p_venue_id: target.venue_id,
+    p_expected_status: target.status,
+    p_source_ids: sourceIds,
+    p_source_entries: sourceEntries.map(e => ({
+      id: e.id, tournament_id: e.tournament_id, status: e.status, current_chips: e.current_chips,
+      player_id: e.player_id ?? null, player_name: e.player_name ?? null, player_phone: e.player_phone ?? null,
+      member_id: e.metadata?.member_id == null ? null : String(e.metadata.member_id)
+    })),
+    p_entries: entries,
+    p_updates: updates.map(({ entry, chips, metadata }) => ({
+      id: entry.id, previous_chips: entry.current_chips, previous_metadata: entry.metadata, chips, metadata
+    })),
+    p_actor_id: actorId
+  });
+  if (error) return { error };
+  const entriesById = new Map((Array.isArray(data?.entries) ? data.entries : []).map(row => [row.id, row]));
+  if (entriesById.size !== entries.length || !entries.every(row => {
+    const saved = entriesById.get(row.id);
+    return saved?.table_number === row.table_number && saved?.seat_number === row.seat_number;
+  }) || data?.updated_stacks !== updates.length || !Array.isArray(data?.claimed)) {
+    return { error: { code: 'RECEIPT_UNAVAILABLE' } };
   }
-  // Table numbers with no row in the room at all cannot be claimed either.
-  const known = new Set((room || []).map((t) => Number(t.table_number)));
-  for (const n of tableNumbers) if (!known.has(Number(n))) blocked.push(Number(n));
-  return { claimed: claimed.sort((a, b) => a - b), blocked: [...new Set(blocked)].sort((a, b) => a - b) };
+  return { entriesById, claimed: data.claimed.sort((a, b) => a - b) };
+}
+
+function returnSeatingError(res, error) {
+  if (error.code === '23505' || error.code === '40P01' || error.code === '40001') {
+    if (error.message === 'TABLE_CHANGED') {
+      return res.status(409).json({ success: false, error: { code: 'TABLE_CHANGED', message: 'Table Assignment Changed. Refresh The Draw.' } });
+    }
+    if (error.message === 'FLIGHT_CHANGED') {
+      return res.status(409).json({ success: false, error: { code: 'FLIGHT_CHANGED', message: 'Source Flight Changed. Reload Before Merging.' } });
+    }
+    if (error.message === 'Day 2 stack changed') {
+      return res.status(409).json({ success: false, error: { code: 'STACK_CHANGED', message: 'Day 2 Stack Changed. Reload And Retry The Merge.' } });
+    }
+    return res.status(409).json({ success: false, error: { code: 'MERGE_CHANGED', message: 'Day 2 Event, Players Or Seats Changed. Reload And Retry.' } });
+  }
+  console.warn('[merge-flights] seating receipt unavailable:', error.code || error.message);
+  return res.status(503).json({ success: false, error: { code: 'SEATING_UNCONFIRMED', message: 'Could Not Verify The Seating Result. Review The Day 2 Roster Before Trying Again.' } });
 }
 
 /**
@@ -1027,12 +982,11 @@ export function day2PrizePool(flightPools, directPool) {
 }
 
 async function countsFor(supabase, tournamentId, onlyDirect) {
-  const { data, error } = await supabase
+  const { data, error } = await readTournamentRows(options => supabase
     .from('commander_tournament_entries')
-    .select('status, rebuy_count, addon_taken, metadata')
+    .select('id, status, rebuy_count, addon_taken, metadata', options)
     .eq('tournament_id', tournamentId)
-    .neq('status', 'cancelled')
-    .limit(5000);
+    .neq('status', 'cancelled'));
   if (error) throw error;
   const rows = (data || []).filter((e) => !onlyDirect || !(e.metadata && (e.metadata.merged_from_flights || e.metadata.merge_mode)));
   return {
@@ -1057,6 +1011,9 @@ async function pinDay2PrizePool(supabase, target, newSourceIds) {
     .in('id', mergedIds)
     .eq('venue_id', day2.venue_id);
   if (fErr) throw fErr;
+  if (!Array.isArray(flights) || mergedIds.some(id => !flights.some(flight => flight.id === id))) {
+    throw new Error('Could Not Confirm Every Merged Flight');
+  }
   const flightPools = [];
   for (const f of flights || []) {
     flightPools.push(collectedPrizePool(f, await countsFor(supabase, f.id, false)));
