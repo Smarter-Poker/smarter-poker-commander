@@ -377,7 +377,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                         <button
                           type="button"
                           onClick={() => setRecordDraw(d)}
-                          className="text-xs text-[#86DAFF] underline min-h-[44px]"
+                          className="cmd-btn cmd-btn-secondary mt-1 min-h-[44px] px-3 text-xs"
                         >
                           View Drawing Record
                         </button>

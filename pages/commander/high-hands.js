@@ -335,6 +335,8 @@ export default function HighHands() {
   const [highHands, setHighHands] = useState([]);
   const [currentHigh, setCurrentHigh] = useState(null);
   const [periodWinner, setPeriodWinner] = useState(null);
+  // Period end evaluated by the list route (highHandPeriod.js, 2026-12-11).
+  const [periodState, setPeriodState] = useState(null);
   const [activePromo, setActivePromo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -419,6 +421,7 @@ export default function HighHands() {
         setCurrentHigh(cur);
         const awarded = Boolean(hhJson.period_awarded ?? hhData.period_awarded);
         setPeriodWinner(awarded ? (hhJson.period_winner || hhData.period_winner || {}) : null);
+        setPeriodState(hhJson.period || hhData.period || null);
       }
 
       if (promoJson) {
@@ -1249,6 +1252,15 @@ export default function HighHands() {
                 {!canPayOut && (
                   <p className="mt-3 text-xs text-[#BDD0E2]">
                     Paying A Winner, Closing The Period And Rolling The Prize Over Need An Owner Or Manager.
+                  </p>
+                )}
+                {periodState && periodState.state !== 'running' && (
+                  <p role="status" data-testid="hh-period-ended" className="mt-3 text-sm font-semibold text-[#FCA5A5]">
+                    {periodState.state === 'ready_to_award'
+                      ? `Period Ended: Ready To Award. ${periodState.winner?.player_name || 'The Leader'} Leads. Nothing Is Paid Until Someone Awards The Winner.`
+                      : periodState.state === 'ready_to_close'
+                        ? 'Period Ended. The Winner Was Already Paid; Close The Period To Start The Next One.'
+                        : 'Period Ended With No Verified Hand. Roll The Prize Over Or Verify A Hand.'}
                   </p>
                 )}
               </div>

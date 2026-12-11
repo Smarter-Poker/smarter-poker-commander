@@ -67,6 +67,7 @@ export function buildPromotionsNow({
         action: 'highhand.close_period',
         id: `period:${period.ended_at}`,
         hand_id: period.winner.id,
+        player_name: nameOf(period.winner),
         promotion_id: period.promotion_id,
         ended_at: period.ended_at,
         amount: period.prize_pool > 0 ? period.prize_pool : Number(period.winner.prize_amount) || 0,
@@ -134,6 +135,7 @@ export function buildPromotionsNow({
       action: 'highhand.pay',
       id: `pay-hand:${h.id}`,
       hand_id: h.id,
+      player_name: nameOf(h),
       amount: Number(h.prize_amount),
       title: `Pay High Hand: ${nameOf(h)}`,
       detail: `${money(h.prize_amount)}${h.table_number ? ` - Table ${h.table_number}` : ''}`,
@@ -149,6 +151,7 @@ export function buildPromotionsNow({
       action: isPending ? 'award.approve' : 'award.pay',
       id: `award:${a.id}`,
       award_id: a.id,
+      player_name: nameOf(a),
       promotion_id: a.promotion_id,
       amount: Number(a.prize_value) || 0,
       title: `${isPending ? 'Approve' : 'Pay'} Award: ${nameOf(a)}`,
@@ -171,7 +174,8 @@ export function buildPromotionsNow({
     });
   }
 
-  const leader = period?.state === 'running' ? period.winner : null;
+  // While running: the leader. Once ended: the hand to award (or the paid winner).
+  const leader = period?.winner || null;
   return {
     running,
     later_today: laterToday,

@@ -135,7 +135,9 @@ export default async function handler(req, res) {
     ].filter(Boolean))];
     let staffNames = new Map();
     if (staffIds.length) {
-      const { data: staffRows } = await sb.from('commander_staff').select('id, display_name').in('id', staffIds).limit(500);
+      const { data: staffRows, error: staffErr } = await sb.from('commander_staff').select('id, display_name').in('id', staffIds).limit(500);
+      // Names are a convenience; the ledger still loads without them.
+      if (staffErr) console.warn('[promotions/ledger] staff names failed:', staffErr.message || staffErr);
       staffNames = new Map((staffRows || []).map((s) => [s.id, s.display_name || 'Staff']));
     }
 
