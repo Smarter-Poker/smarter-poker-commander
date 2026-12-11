@@ -160,6 +160,28 @@ function formatDurationMinutes(totalMins) {
   return h > 0 ? `${h}h${mins > 0 ? ` ${mins}m` : ''}` : `${mins}m`;
 }
 
+// In-page "?" help (2026-12-11). Says what each tab does today, including
+// what the rate multipliers do not do yet: no comp-earning path in this
+// repository reads them (docs/changelog/2026-12-11-promo-displays-crosscutting.md).
+const COMPS_HELP_STEPS = [
+  {
+    title: 'Dashboard',
+    body: 'Awarded Today, This Week, All-Time Awarded And Total Redeemed Count Every Comp Log Entry, Not Just The Latest Few Thousand. Top Comp Balances Lists Who Holds The Most.',
+  },
+  {
+    title: 'Issue Comp And Redeem',
+    body: 'Issue Comp Adds To A Member Balance With A Manager PIN. Redeem Spends A Balance On A Voucher Or Table Time. Every Award And Redemption Lands In The Comp Log.',
+  },
+  {
+    title: 'Auto Rake-Back',
+    body: 'When A Seat Timer Or Dealer Session Ends, The Member Earns The Room Auto Rake-Back Rate Per Hour Played. That Hourly Rate Is The Only Rate Applied Automatically.',
+  },
+  {
+    title: 'Rates And Multipliers',
+    body: 'Rates Stores Your Earn Rules, Including Weekday, Weekend, Happy Hour And VIP Multipliers. The Multipliers Are Saved With Each Rate But Are Not Yet Applied When Comps Are Earned.',
+  },
+];
+
 export default function CompSystem() {
   const router = useRouter();
 
@@ -1374,6 +1396,7 @@ export default function CompSystem() {
           <PageBar
             title="Comp System"
             summary="Manage Player Comps And Rewards. Dashboard Shows Venue Totals And Top Balances, Issue Comp Awards Comps With Manager PIN, Redeem Spends Comp Balances For Vouchers Or Table Time, Comp Log Audits Every Entry, And Rates Configures Earn Rules."
+            steps={COMPS_HELP_STEPS}
             className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
           >
             <span className="text-xs px-2 py-0.5 rounded-full bg-[#5AA9FF]/20 text-[#5AA9FF] font-medium">

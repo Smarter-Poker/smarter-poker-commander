@@ -1,6 +1,9 @@
 /**
- * Staff Streaming Management Page
- * Configure and control feature table streams, OBS overlays, and RFID delay locks
+ * Staff Streaming Page: Feature Table Tracker
+ * Marks which feature tables are on air, keeps their overlay and RFID delay
+ * settings, and generates OBS / vMix overlay URLs. Commander never carries
+ * video: the broadcast itself runs in OBS or vMix (2026-12-11, lane 4).
+ * "Mark Table Live" only records a commander_streams status row.
  * #SMARTERDESIGN theme
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -73,10 +76,18 @@ const DELAY_PRESETS = [
   { minutes: 30, label: '30m' }
 ];
 
-const HELP_STEPS = [
+const STREAMING_HELP_STEPS = [
+  {
+    title: 'The Stream Runs In OBS Or vMix',
+    body: 'Commander Does Not Send Video Anywhere. Start And End The Broadcast In OBS Studio Or vMix; This Page Tracks Which Feature Tables Are On Air And Gives You Their Overlays.'
+  },
+  {
+    title: 'Mark Table Live And Mark Table Off Air',
+    body: 'Mark Table Live Records That A Table Is On Air So Overlays And Staff Screens Show It. Mark Table Off Air Clears That Record. Neither Button Starts Or Stops The Video.'
+  },
   {
     title: 'Configure Feature Table',
-    body: 'Tap Settings On Any Table To Choose Streaming Platforms, OBS Overlay Elements, And RFID Security Delay.'
+    body: 'Tap Settings On Any Table To Set Its Broadcast Title, Overlay Elements And RFID Security Delay. Platforms And The RTMP Endpoint Are Notes For Your Crew; Enter The Real Stream Key In OBS Or vMix.'
   },
   {
     title: 'Copy OBS Browser-Source URL',
@@ -223,7 +234,7 @@ function StreamCard({
           <div className="text-center mt-3">
             <div className="flex items-center justify-center gap-2 text-[#EF4444] font-bold text-sm mb-1">
               <span className="w-2.5 h-2.5 bg-[#EF4444] rounded-full animate-pulse" />
-              LIVE
+              On Air
               {stream.started_at && (
                 <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#EF4444]/15 text-[#F2F7FF]">
                   {formatDurationClock(stream.started_at, nowMs)}
@@ -238,7 +249,7 @@ function StreamCard({
           <div className="text-center mt-3">
             <Video className="w-10 h-10 text-[#7F97B0] mx-auto mb-1" />
             <p className="text-xs text-[#93A9C0]">
-              {overlay.streamTitle || 'Offline Feature Table'}
+              {overlay.streamTitle || 'Off Air Feature Table'}
             </p>
           </div>
         )}
@@ -253,11 +264,11 @@ function StreamCard({
           {isLive ? (
             <span className="px-2.5 py-1 bg-[#EF4444]/15 text-[#EF4444] text-xs font-semibold rounded-md flex items-center gap-1 shrink-0">
               <Wifi className="w-3.5 h-3.5" />
-              Live
+              On Air
             </span>
           ) : (
             <span className="px-2.5 py-1 bg-[#132A42] text-[#93A9C0] text-xs font-semibold rounded-md shrink-0">
-              Standby
+              Off Air
             </span>
           )}
         </div>
@@ -316,7 +327,7 @@ function StreamCard({
               className="flex-1 min-h-[44px] py-2 bg-[#EF4444] text-white text-sm font-semibold rounded-lg hover:bg-[#DC2626] transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
             >
               {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Square className="w-4 h-4" />}
-              Stop Stream
+              Mark Table Off Air
             </button>
           ) : (
             <button
@@ -326,7 +337,7 @@ function StreamCard({
               className="flex-1 min-h-[44px] py-2 bg-[#0C55C0] text-white text-sm font-semibold rounded-lg hover:bg-[#0C55C0] transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
             >
               {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-              Start Stream
+              Mark Table Live
             </button>
           )}
           <button
@@ -498,7 +509,7 @@ function ConfigureModal({ stream, venueId, origin, staffRole, onSave, onClose, o
           {/* RTMP Ingest URL */}
           <div>
             <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-1.5">
-              RTMP Ingest Endpoint (Optional)
+              RTMP Ingest Endpoint (Note For Your Crew)
             </label>
             <input
               type="text"
@@ -512,8 +523,9 @@ function ConfigureModal({ stream, venueId, origin, staffRole, onSave, onClose, o
           {/* Platforms */}
           <div>
             <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-2">
-              Broadcast Platforms
+              Broadcast Platforms (Notes Only)
             </label>
+            <p className="text-xs text-[#93A9C0] mb-2">Commander Does Not Send Video To These. Set Up Each Destination In OBS Or vMix.</p>
             <div className="flex gap-2">
               {PLATFORMS.map(platform => {
                 const Icon = platform.icon;
@@ -880,17 +892,17 @@ export default function StreamingPage() {
       });
       const json = await readJson(res);
       if (!res.ok || json?.success !== true) {
-        setToast({ type: 'error', text: extractApiError(json, `Failed To Start Stream (${res.status})`) });
+        setToast({ type: 'error', text: extractApiError(json, `Failed To Mark Table Live (${res.status})`) });
         // Another staff member may have started it: show the table as it is.
         await fetchStreams(null, true);
         return;
       }
-      setToast({ type: 'success', text: `Table ${stream.table_number} Stream Started` });
+      setToast({ type: 'success', text: `Table ${stream.table_number} Marked Live` });
       await fetchStreams(null, true);
       broadcastChange('streaming');
     } catch (err) {
       console.warn('Start stream failed:', err);
-      setToast({ type: 'error', text: 'Failed To Start Stream. Please Try Again.' });
+      setToast({ type: 'error', text: 'Failed To Mark Table Live. Please Try Again.' });
     } finally {
       busyRef.current = false;
       setBusyTableId(null);
@@ -909,17 +921,17 @@ export default function StreamingPage() {
       });
       const json = await readJson(res);
       if (!res.ok || json?.success !== true) {
-        setToast({ type: 'error', text: extractApiError(json, `Failed To Stop Stream (${res.status})`) });
+        setToast({ type: 'error', text: extractApiError(json, `Failed To Mark Table Off Air (${res.status})`) });
         // Already stopped elsewhere: stop showing it as live.
         await fetchStreams(null, true);
         return;
       }
-      setToast({ type: 'success', text: `Table ${stream.table_number} Stream Stopped` });
+      setToast({ type: 'success', text: `Table ${stream.table_number} Marked Off Air` });
       await fetchStreams(null, true);
       broadcastChange('streaming');
     } catch (err) {
       console.warn('Stop stream failed:', err);
-      setToast({ type: 'error', text: 'Failed To Stop Stream. Please Try Again.' });
+      setToast({ type: 'error', text: 'Failed To Mark Table Off Air. Please Try Again.' });
     } finally {
       busyRef.current = false;
       setBusyTableId(null);
@@ -929,9 +941,9 @@ export default function StreamingPage() {
   function handleStopStream(stream) {
     if (busyRef.current) return;
     requestConfirm({
-      title: `Stop Table ${stream.table_number} Stream?`,
-      message: 'This Will Immediately End The Live Broadcast Feed For All Viewers.',
-      confirmLabel: 'Stop Stream',
+      title: `Mark Table ${stream.table_number} Off Air?`,
+      message: 'This Only Updates Commander. End The Broadcast Itself In OBS Or vMix.',
+      confirmLabel: 'Mark Table Off Air',
       variant: 'danger',
       onConfirm: () => executeStopStream(stream)
     });
@@ -1019,16 +1031,16 @@ export default function StreamingPage() {
     <CommanderLayout title="Streaming" backHref="/commander/dashboard?card=displays">
       <SEOHead
         title="Commander - Streaming"
-        description="Club Commander Live Feature Table Streaming And OBS Overlay Controls."
+        description="Club Commander Feature Table Tracker And OBS Or vMix Overlay URLs."
         noindex={true}
       />
 
       <div className="cmd-page">
         <PageBar
-          title="Feature Table Streaming"
-          summary="Open An OBS Overlay Or Choose A Feature Table To Configure Its Stream."
-          steps={HELP_STEPS}
-          status={`${summary.live_count} Live | ${summary.total_tables} Tables`}
+          title="Feature Table Tracker"
+          summary="Mark Which Feature Tables Are On Air And Copy Their OBS Or vMix Overlays."
+          steps={STREAMING_HELP_STEPS}
+          status={`${summary.live_count} On Air | ${summary.total_tables} Tables`}
         >
           <button
             type="button"
@@ -1042,6 +1054,12 @@ export default function StreamingPage() {
         </PageBar>
 
         <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-white">Feature Table Tracker</h2>
+            <p data-stream-honesty className="text-sm text-[#BDD0E2]">
+              The Actual Stream Runs In OBS Or vMix. Commander Does Not Send Video; It Tracks Which Tables Are On Air And Builds The Overlay URLs You Add To OBS Or vMix.
+            </p>
+          </div>
           <nav aria-label="Streaming Tools" className="flex flex-wrap gap-2">
             <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#broadcast-overlay">Set Up OBS Overlay</a>
             <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#feature-table-streams">Manage Feature Tables</a>
@@ -1053,7 +1071,7 @@ export default function StreamingPage() {
             <div className="cmd-panel p-4 border border-[#2A4560]">
               <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
                 <Radio className="w-4 h-4 text-[#EF4444]" />
-                Live Tables
+                Tables On Air
               </div>
               <p className="text-2xl font-bold text-white mt-1">{summary.live_count}</p>
             </div>
@@ -1298,7 +1316,7 @@ export default function StreamingPage() {
                 <section>
                   <h2 className="font-semibold text-white mb-3 flex items-center gap-2">
                     <span className="w-2.5 h-2.5 bg-[#EF4444] rounded-full animate-pulse" />
-                    Live Now ({liveStreams.length})
+                    On Air Now ({liveStreams.length})
                   </h2>
                   <div className="grid md:grid-cols-2 gap-4">
                     {liveStreams.map(stream => (
@@ -1350,7 +1368,7 @@ export default function StreamingPage() {
                 <div className="cmd-panel p-8 text-center border border-[#2A4560]">
                   <Video className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
                   <p className="text-[#BDD0E2] font-medium">No Tables Configured For Streaming</p>
-                  <p className="text-xs text-[#93A9C0] mt-1">Add Tables In Floor Management To Enable Feature Table Streaming.</p>
+                  <p className="text-xs text-[#93A9C0] mt-1">Add Tables In Floor Management To Track Them As Feature Tables.</p>
                 </div>
               )}
 
