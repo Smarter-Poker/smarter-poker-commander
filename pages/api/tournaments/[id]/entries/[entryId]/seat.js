@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { recordTournamentCorrection } from '../../../../../../src/lib/commander/tournamentCorrectionAudit';
 /**
  * Seat Change API
  * PUT /api/commander/tournaments/[id]/entries/[entryId]/seat
@@ -94,6 +96,9 @@ export default async function handler(req, res) {
       }
       if (!entry) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
 
+      const expectedMoveId = req.body?.expected_move_id;
+      if (expectedMoveId !== undefined && (expectedMoveId !== entry.metadata?.last_move_id ||
+          req.body?.expected_status !== entry.status)) return rejectChangedEntry(res);
       if (seatHasChanged(entry, req.body?.expected_seat)) return rejectChangedEntry(res, entry);
 
       // Only live entries hold seats. Without this an eliminated or cancelled
@@ -166,6 +171,7 @@ export default async function handler(req, res) {
         ? 'seated'
         : entry.status;
 
+      const moveId = randomUUID();
       const write = getSupabase()
         .from('commander_tournament_entries')
         .update({
@@ -175,6 +181,7 @@ export default async function handler(req, res) {
           metadata: {
             ...(entry.metadata || {}),
             last_moved_at: new Date().toISOString(),
+            last_move_id: moveId,
             last_moved_from: { table: fromTable, seat: fromSeat },
             move_reason: 'seat_change'
           }
@@ -196,6 +203,18 @@ export default async function handler(req, res) {
       }
 
       if (!updated) return rejectChangedEntry(res);
+
+      await recordTournamentCorrection(getSupabase(), {
+        staff: _g, req, tournamentId, entryId: entryId, action: 'seat_correction',
+        changes: {
+          table_number: { old: fromTable, new: tableNum },
+          seat_number: { old: fromSeat, new: seatNum }
+        },
+        metadata: {
+          player_name: entry.metadata?.ticket_name || entry.player_name,
+          move_id: moveId, previous_status: entry.status, current_status: newStatus
+        }
+      });
 
       return res.status(200).json({
         success: true,

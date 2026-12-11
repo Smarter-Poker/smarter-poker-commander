@@ -19,6 +19,9 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 
+import { TOURNAMENT_CORRECTION_ACTIONS } from '../../../../src/lib/commander/tournamentCorrectionAudit';
+import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -52,8 +55,9 @@ export default async function handler(req, res) {
           case 'registration': return registrationReport(req, res, tournamentId, _staff);
           case 'cashier': return cashierReport(req, res, tournamentId, _staff);
           case 'activity': return activityReport(req, res, tournamentId, _staff);
+          case 'corrections': return await correctionReport(res, tournamentId, _staff);
           default:
-              return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Type Required: Registration, Cashier, Or Activity' } });
+              return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Select Registration, Cashier, Activity, Or Corrections' } });
       }
 
   } catch (err) {
@@ -449,4 +453,43 @@ async function activityReport(req, res, tournamentId, staff) {
         console.warn('Activity report error:', error);
         return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
     }
+}
+
+async function correctionReport(res, tournamentId, staff) {
+    const db = getSupabase();
+    const { data: event, error: eventError } = await db.from('commander_tournaments')
+        .select('id, venue_id').eq('id', tournamentId).maybeSingle();
+    if (eventError) throw eventError;
+    if (!event) return res.status(404).json({ success: false, error: 'Tournament Not Found' });
+    if (denyCrossVenue(res, staff, event)) return;
+
+    const columns = 'id, action, staff_id, user_id, actor_name, created_at, changes, metadata';
+    const query = () => db.from('commander_audit_logs').select(columns)
+        .eq('venue_id', event.venue_id).eq('action_category', 'tournament')
+        .order('created_at', { ascending: false }).limit(100);
+    const [corrections, clock] = await Promise.all([
+        query().in('action', TOURNAMENT_CORRECTION_ACTIONS).contains('metadata', { tournament_id: event.id }),
+        query().eq('target_type', 'commander_tournaments').eq('target_id', event.id).like('action', 'clock_%')
+    ]);
+    if (corrections.error) throw corrections.error;
+    if (clock.error) throw clock.error;
+
+    const rows = [...(corrections.data || []), ...(clock.data || [])]
+        .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at))
+        .slice(0, 100)
+        .map(row => ({
+            id: row.id,
+            action: row.action,
+            at: row.created_at,
+            actor: row.metadata?.staff_name || row.actor_name || row.staff_id || row.user_id || 'Staff',
+            entry_id: row.metadata?.entry_id ?? null,
+            player_name: row.metadata?.player_name ?? null,
+            changes: row.changes,
+            correction_id: row.metadata?.correction_id ?? null,
+            move_id: row.metadata?.move_id ?? null,
+            current_status: row.metadata?.current_status ?? null,
+            can_restore_seat: Boolean(row.metadata?.current_status &&
+                row.metadata.previous_status === row.metadata.current_status)
+        }));
+    return res.json({ success: true, data: { corrections: rows, can_correct: isTournamentDirector(staff) } });
 }

@@ -17,7 +17,7 @@ import {
   isOneSignalConfigured
 } from '../../../../src/lib/commander/pushNotifications';
 import { checkAndExecuteAutoBreak } from '../../../../src/lib/commander/tournamentAutoBreak';
-import { logAction } from '../../../../src/lib/commander/audit';
+import { recordTournamentCorrection } from '../../../../src/lib/commander/tournamentCorrectionAudit';
 // Shared payout math so the public Payouts tab always matches the TD screen.
 import {
   effectivePrizePool,
@@ -1424,15 +1424,16 @@ async function handleClockAction(req, res, tournamentId, staff) {
       }
     }
 
-    // Audit log
-    await logAction({ action: `clock_${action}`, category: 'tournament' }, {
-      venueId: updated.venue_id,
-      staffId: staff.id,
-      targetId: tournamentId,
-      targetType: 'commander_tournaments',
-      targetName: updated.name,
-      metadata: { action, level: updates.current_level },
-      req
+    await recordTournamentCorrection(getSupabase(), {
+      staff, req, tournamentId, action: `clock_${action}`,
+      changes: {
+        current_level: { old: tournament.current_level, new: updated.current_level },
+        status: { old: tournament.status, new: updated.status },
+        level_started_at: { old: settings.clock_state?.levelStartedAt ?? null, new: clockState?.levelStartedAt ?? null },
+        paused_at: { old: settings.clock_state?.pausedAt ?? null, new: clockState?.pausedAt ?? null },
+        running: { old: Boolean(settings.clock_state?.isRunning), new: Boolean(clockState?.isRunning) }
+      },
+      metadata: { action, level: updates.current_level }
     });
 
     const postNowMs = Date.now();

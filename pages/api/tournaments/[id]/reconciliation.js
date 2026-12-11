@@ -142,7 +142,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const built = await buildReconciliation(id, staff);
+    const built = await buildReconciliation(id, staff, { includeStandings: req.query.view === 'closeout' });
     if (built.error) return res.status(built.status).json({ success: false, error: built.error });
 
     return res.status(200).json({ success: true, data: built.data });
@@ -168,7 +168,20 @@ export default async function handler(req, res) {
  * @param {object} staff  the verified staff session (venue scoping)
  * @returns {Promise<{status?:number, error?:object, data?:object}>}
  */
-export async function buildReconciliation(tournamentId, staff) {
+export function closeoutStandings(entries) {
+  return entries
+    .filter(entry => Number(entry.finish_position) > 0 || Number(entry.payout_amount) > 0)
+    .map(entry => ({
+      entry_id: entry.id,
+      player_name: entry.profiles?.display_name || entry.player_name || 'Player',
+      finish_position: Number(entry.finish_position) || null,
+      payout_amount: money(entry.payout_amount),
+      paid: isPaidOut(entry)
+    }))
+    .sort((left, right) => (left.finish_position ?? Infinity) - (right.finish_position ?? Infinity));
+}
+
+export async function buildReconciliation(tournamentId, staff, { includeStandings = false } = {}) {
   const { data: tournament, error: tErr } = await getSupabase()
     .from('commander_tournaments')
     .select('*')
@@ -538,6 +551,10 @@ export async function buildReconciliation(tournamentId, staff) {
           : (overShort > 0 ? 'Over' : 'Short')
       },
       balanced,
+      ...(includeStandings && {
+        standings: closeoutStandings(live),
+        eliminations: live.filter(entry => entry.status === 'eliminated' || entry.eliminated_at).length
+      }),
       discrepancies,
       unpaid_itm: unpaidItm,
       w2g_candidates: w2gCandidates,

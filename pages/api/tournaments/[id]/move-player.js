@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { recordTournamentCorrection } from '../../../../src/lib/commander/tournamentCorrectionAudit';
 /**
  * Move Player API
  * POST /api/commander/tournaments/[id]/move-player
@@ -163,6 +165,7 @@ export default async function handler(req, res) {
         : entry.status;
 
       // Execute move
+      const moveId = randomUUID();
       const write = getSupabase()
         .from('commander_tournament_entries')
         .update({
@@ -172,6 +175,7 @@ export default async function handler(req, res) {
           metadata: {
             ...entry.metadata,
             last_moved_at: new Date().toISOString(),
+            last_move_id: moveId,
             last_moved_from: { table: fromTable, seat: fromSeat }
           }
         })
@@ -193,6 +197,18 @@ export default async function handler(req, res) {
       }
 
       if (!updated) return rejectChangedEntry(res);
+
+      await recordTournamentCorrection(getSupabase(), {
+        staff: _g, req, tournamentId, entryId: entry_id, action: 'seat_correction',
+        changes: {
+          table_number: { old: fromTable, new: to_table },
+          seat_number: { old: fromSeat, new: to_seat }
+        },
+        metadata: {
+          player_name: entry.metadata?.ticket_name || entry.player_name,
+          move_id: moveId, previous_status: entry.status, current_status: movedStatus
+        }
+      });
 
       return res.status(200).json({
         success: true,
