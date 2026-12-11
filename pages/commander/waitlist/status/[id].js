@@ -422,7 +422,7 @@ function PersonalStatus({ router, id }) {
         description="Live Poker Room Waitlist Position And Seat-Ready Alerts."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col items-center justify-center p-6">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-sm space-y-5">
 
           {/* Header EN / ES / ZH / VI Language Toggle */}

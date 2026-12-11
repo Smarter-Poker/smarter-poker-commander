@@ -494,7 +494,7 @@ export default function StaffActivity() {
         description="Club Commander Staff Operations, Venue Audit Trail, And Shift Accountability."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <div className="bg-[#0A1829] border-b border-[#445E77]">
           <PageBar
             title="Staff Operations"

@@ -1371,7 +1371,7 @@ export default function DealerTablet() {
         @keyframes pulse-warn { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
         .time-warn { animation: pulse-warn 1.5s ease-in-out infinite; }
       `} />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col">
         {/* Header */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-center justify-between gap-2 flex-shrink-0" data-page-bar="">
           <div className="min-w-0" role="status">
