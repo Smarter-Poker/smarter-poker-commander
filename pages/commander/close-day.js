@@ -54,6 +54,11 @@ const AnomalyRadarPanel = dynamic(
   () => import('../../src/components/commander/reports/AnomalyRadarPanel'),
   { ssr: false }
 );
+// One list of everything still open, shown before the final confirm (2026-12-11).
+const CloseoutChecklist = dynamic(
+  () => import('../../src/components/commander/ops/CloseoutChecklist'),
+  { ssr: false }
+);
 const CageVaultMarkersDrawer = dynamic(
   () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
   { ssr: false }
@@ -140,6 +145,10 @@ export default function CloseDay() {
   const [openFloorCalls, setOpenFloorCalls] = useState([]);
   const [pendingHandoffs, setPendingHandoffs] = useState([]);
   const [roomOpen, setRoomOpen] = useState(false);
+  // Blocking items on the Close Day checklist (null until it has loaded), and
+  // a counter that makes it recheck whenever the room status is reloaded.
+  const [checklistBlocking, setChecklistBlocking] = useState(null);
+  const [statusVersion, setStatusVersion] = useState(0);
 
   // Z-Report & revenue state
   const [dayStats, setDayStats] = useState({});
@@ -331,6 +340,7 @@ export default function CloseDay() {
     } finally {
       if (!(signal instanceof AbortSignal && signal.aborted)) hasLoadedOnce.current = true;
       setLoading(false);
+      setStatusVersion((v) => v + 1);
       setRefreshing(false);
     }
   }, [venueId]);
@@ -1611,6 +1621,14 @@ export default function CloseDay() {
                 <ChevronLeft className="w-4 h-4" /> Back To Z-Report
               </button>
 
+              {venueId && (
+                <CloseoutChecklist
+                  venueId={venueId}
+                  refreshKey={statusVersion}
+                  onBlockingChange={setChecklistBlocking}
+                />
+              )}
+
               {/* Collapsible Pre-Close Anomaly Check (Lazy) */}
               <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
                 <button
@@ -1698,7 +1716,7 @@ export default function CloseDay() {
 
                 <button
                   onClick={submitClose}
-                  disabled={pin.length !== 4 || verifying}
+                  disabled={pin.length !== 4 || verifying || checklistBlocking > 0}
                   className="w-full mt-4 py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#22558D] disabled:opacity-35"
                 >
                   {verifying ? <Loader2 className="w-5 h-5 animate-spin" /> : <Lock className="w-5 h-5" />}

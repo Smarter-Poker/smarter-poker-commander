@@ -8,6 +8,11 @@
  *  2. Optionally flags/pauses the declining seat (`action: 'lock_seat' | 'back_of_queue' | 'cash_out'`)
  *  3. Computes and returns the auto-promoted NEXT longest-seated player in the feeder game
  *
+ * A `request_id` (floorOperationKey on the Must-Move page) makes a double tap
+ * or a retry after a timeout record ONE decline: the first request claims the
+ * ID in commander_floor_operation_receipts and stores its answer there, and a
+ * repeat gets that answer back without writing again.
+ *
  * Auth: STAFF (`guardStaff` + `denyCrossVenue`)
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
@@ -19,6 +24,9 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { releaseTableSeatsForGameSeats } from '../../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import {
+  claimFloorReceipt, settleFloorReceipt, receiptConflict, isFloorRequestId, invalidRequestId,
+} from '../../../../src/lib/commander/floorOperationServer';
 
 let _supabase = null;
 function getSupabase() {
@@ -65,6 +73,7 @@ export function resolveMustMoveDeclineQueue(seats = [], declinedSeatId, policy =
 // Auth: STAFF - requires valid staff session scoped to venue
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
+  let receipt = null;
 
   try {
     if (!applyRateLimit(req, res, LIMITS.write)) return;
@@ -83,7 +92,8 @@ export default async function handler(req, res) {
 
     const gameId = req.query.id;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const { seat_id, seat_number, player_name, policy: rawPolicy, reason } = body;
+    const { seat_id, seat_number, player_name, policy: rawPolicy, reason, request_id } = body;
+    if (request_id && !isFloorRequestId(request_id)) return invalidRequestId(res);
 
     if (!gameId) {
       return res.status(400).json({ success: false, error: 'Game ID Is Required' });
@@ -109,6 +119,18 @@ export default async function handler(req, res) {
       return res.status(404).json({ success: false, error: 'Game Not Found' });
     }
     if (denyCrossVenue(res, staff, game, 'Must-Move Game')) return;
+
+    if (request_id) {
+      const intent = { game_id: String(game.id), seat_id: seat_id ? String(seat_id) : null,
+        seat_number: seat_number ?? null, policy };
+      const claim = await claimFloorReceipt(supabase, game.venue_id, request_id, 'must_move_decline', intent);
+      if (claim.state === 'replay') {
+        res.setHeader('X-Idempotent-Replay', 'true');
+        return res.status(200).json({ success: true, data: claim.result });
+      }
+      if (claim.state !== 'claimed') return receiptConflict(res, claim);
+      receipt = { venueId: game.venue_id, key: request_id };
+    }
 
     const { data: seats, error: seatsErr } = await supabase
       .from('commander_seats')
@@ -178,25 +200,32 @@ export default async function handler(req, res) {
       }), 'games/[id]/must-move-decline:commander_audit_logs.insert');
     } catch { /* non-fatal */ }
 
-    return res.status(200).json({
-      success: true,
-      data: {
-        game_id: game.id,
-        policy,
-        declined_player: declined?.player_name || player_name || null,
-        declined_seat_number: declined?.seat_number || seat_number || null,
-        next_candidate: next_candidate
-          ? {
-              seat_id: next_candidate.id,
-              seat_number: next_candidate.seat_number,
-              player_name: next_candidate.player_name,
-              seated_at: next_candidate.seated_at,
-            }
-          : null,
-        remaining_queue_count: ordered_queue.length,
-      },
-    });
+    const answer = {
+      game_id: game.id,
+      policy,
+      declined_player: declined?.player_name || player_name || null,
+      declined_seat_number: declined?.seat_number || seat_number || null,
+      next_candidate: next_candidate
+        ? {
+            seat_id: next_candidate.id,
+            seat_number: next_candidate.seat_number,
+            player_name: next_candidate.player_name,
+            seated_at: next_candidate.seated_at,
+          }
+        : null,
+      remaining_queue_count: ordered_queue.length,
+    };
+    if (receipt) {
+      const settled = await settleFloorReceipt(supabase, receipt.venueId, receipt.key, answer);
+      if (settled.error) console.warn('[must-move-decline] Receipt not recorded:', settled.error.message || settled.error);
+      receipt = null;
+    }
+    return res.status(200).json({ success: true, data: answer });
   } catch (err) {
+    if (receipt) {
+      // Let a retry of the same request run again instead of waiting on a dead claim.
+      try { await settleFloorReceipt(getSupabase(), receipt.venueId, receipt.key, { status: 'failed' }); } catch { /* non-fatal */ }
+    }
     try { reportApiError(err, req); } catch { /* non-fatal */ }
     console.warn('[API Error /games/[id]/must-move-decline]', err?.message || err);
     if (!res.headersSent) {

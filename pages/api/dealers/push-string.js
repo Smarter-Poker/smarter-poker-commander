@@ -286,3 +286,7 @@ export async function advanceDealerString(req, res, venueId, staff) {
   plan.actor = staff.id || null;
   return await floorTransaction(res, request_id, p_key => getSupabase().rpc('commander_floor_push', { p_key, p_venue: venueId, p_plan: plan }), table_ids ? 201 : 200);
 }
+
+// The combined Needs Attention read (pages/api/floor/attention.js) reuses this
+// read after its own staff check, so both answers come from one place.
+export { handleGet as readPushStringForStaff };
