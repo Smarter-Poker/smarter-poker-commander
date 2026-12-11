@@ -18,7 +18,10 @@ describe('public live feeds', () => {
   });
   it('the public waitlist shows only the last day', () => {
     const src = fs.readFileSync('pages/api/waitlist/venue/[venueId].js', 'utf8');
-    expect(src).toMatch(/\.gte\('created_at', new Date\(Date\.now\(\) - 24 \* 60 \* 60 \* 1000\)\.toISOString\(\)\)/);
+    const reader = fs.readFileSync('src/lib/commander/publicWaitlistAccess.js', 'utf8');
+    expect(src).toMatch(/await readPublicWaitlist\(/);
+    expect(reader).toMatch(/const since = new Date\(now - 24 \* 60 \* 60 \* 1000\)\.toISOString\(\)/);
+    expect(reader).toContain(".gte('created_at', since)");
   });
   it('a hidden room has no public waiting list', () => {
     const src = fs.readFileSync('pages/api/waitlist/venue/[venueId].js', 'utf8');

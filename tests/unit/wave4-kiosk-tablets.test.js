@@ -469,8 +469,9 @@ describe('Wave 4B UI pages preserve all P0/P1 wiring and safety invariants', () 
     expect(checkinSrc).toContain('activeSession?.session_id');
 
     const wlSrc = read('pages/commander/waitlist/status/[id].js');
-    expect(wlSrc).toContain('/api/commander/waitlist/arrive');
-    expect(wlSrc).toContain("method: 'DELETE'");
+    expect(wlSrc).toContain('/api/commander/waitlist/checkin');
+    expect(wlSrc).not.toContain('/api/commander/waitlist/arrive');
+    expect(wlSrc).toMatch(/self_leave: true }, 'DELETE'/);
     expect(wlSrc).toContain('if (!supabase || !router.isReady || !id) return;');
   });
 });

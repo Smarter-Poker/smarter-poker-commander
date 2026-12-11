@@ -33,11 +33,10 @@ describe('waitlist metrics range and median', () => {
     expect(result.body.data.wait_times.median_minutes).toBe(5);
   });
 
-  it('includes both source tables beyond a database response limit', async () => {
+  it('includes the entire signup cohort beyond a database response limit', async () => {
     for (let i = 0; i < 1002; i++) {
       const record = fixture(`record-${String(i).padStart(4, '0')}`, '2026-12-10T15:00:00Z', null);
       harness.db.tables.commander_waitlist.push(record);
-      harness.db.tables.commander_waitlist_history.push({ ...record, was_seated: false });
     }
     harness.db.tables.commander_waitlist.sort((a, b) => a.id.localeCompare(b.id));
     const from = harness.db.client.from;
@@ -48,8 +47,35 @@ describe('waitlist metrics range and median', () => {
       return q;
     };
     const result = await call(metrics, { headers: await staffHeader(owner), query });
-    expect(result.body.data.summary).toMatchObject({ total_entries: 2007, removed: 1002 });
+    expect(result.body.data.summary).toMatchObject({ total_entries: 1005, removed: 0 });
     expect(result.body.data.hourly_demand[15]).toBe(1002);
+  });
+
+  it('counts each saved entry once and does not count a restored or repeated removal as another signup', async () => {
+    const createdAt = '2026-12-10T15:00:00Z';
+    const restored = { ...fixture('restored', createdAt, null), status: 'waiting' };
+    const removed = { ...fixture('removed', createdAt, null), status: 'removed' };
+    harness.db.tables.commander_waitlist.push(restored, removed);
+    harness.db.tables.commander_waitlist_history = [
+      { ...restored, id: 'past-removal', was_seated: false },
+      { ...removed, id: 'removal-retry-1', was_seated: false },
+      { ...removed, id: 'removal-retry-2', was_seated: false },
+    ];
+    const result = await call(metrics, { headers: await staffHeader(owner), query });
+    expect(result.statusCode).toBe(200);
+    expect(result.body.data.summary).toMatchObject({
+      total_entries: 5, currently_waiting: 1, removed: 1, abandonment_rate: 25,
+    });
+    expect(result.body.data.game_breakdown).toMatchObject([{ total: 5, removed: 1 }]);
+    expect(result.body.data.signup_sources).toMatchObject([{ count: 5 }]);
+  });
+
+  it('returns an error instead of an empty report if the queue cannot be read', async () => {
+    harness.db.failTables.commander_waitlist = true;
+    const response = await call(metrics, { headers: await staffHeader(owner), query });
+    expect(response.statusCode).toBe(500);
+    expect(response.body).toMatchObject({ success: false });
+    expect(response.body.data).toBeUndefined();
   });
 
   it.each([{ start: '' }, { end: '2026-12-09' }, { end: 'invalid' }])('rejects invalid range %o', async invalid => {

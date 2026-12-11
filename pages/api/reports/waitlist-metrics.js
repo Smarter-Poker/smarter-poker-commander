@@ -81,43 +81,32 @@ export default async function handler(req, res) {
     const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
     const { start, end } = getDateRange(range, customStart, customEnd, timeZone);
 
-    const withinRange = (table, columns) => readWaitlistPages(() => getSupabase()
-      .from(table)
-      .select(columns)
+    const { data: entries, error } = await readWaitlistPages(() => getSupabase()
+      .from('commander_waitlist')
+      .select('id, game_type, stakes, status, created_at, last_called_at, seated_at, player_phone, signup_method, pass_count')
       .eq('venue_id', venueId)
       .gte('created_at', start)
       .lt('created_at', end), 500);
-    const [entriesRes, historyRes] = await Promise.all([
-      withinRange('commander_waitlist', 'id, game_type, stakes, status, created_at, last_called_at, seated_at, player_phone, signup_method, pass_count'),
-      withinRange('commander_waitlist_history', 'id, was_seated'),
-    ]);
 
-    if (entriesRes.error) {
+    if (error) {
       console.error('[reports/waitlist-metrics] commander_waitlist read failed', {
         venue_id: venueId,
-        code: entriesRes.error.code,
-        message: entriesRes.error.message,
+        code: error.code,
+        message: error.message,
       });
-      throw entriesRes.error;
+      throw error;
     }
-    if (historyRes.error) throw historyRes.error;
 
-    const all = entriesRes.data || [];
-    // History rows include entries that were deleted from commander_waitlist when removed/abandoned
-    const historyRows = Array.isArray(historyRes.data) ? historyRes.data : [];
-    const removedHistory = historyRows.filter((h) => h.was_seated === false);
-
+    // Each retained signup contributes its current outcome once. History records
+    // actions without linking to a signup, so undone and repeated actions cannot
+    // be counted as additional entries or walk-aways.
+    const all = entries || [];
     const seated = all.filter((e) => e.status === 'seated');
     const called = all.filter((e) => e.status === 'called');
     const noShows = all.filter((e) => e.status === 'no_show' || e.status === 'passed');
-    const removedLive = all.filter((e) => e.status === 'removed' || e.status === 'cancelled');
+    const totalRemoved = all.filter((e) => e.status === 'removed' || e.status === 'cancelled').length;
     const waiting = all.filter((e) => e.status === 'waiting');
-
-    // Only count history walk-aways beyond what is already captured as removed/cancelled/no_show in live rows
-    const liveRemovedCount = removedLive.length;
-    const extraAbandonedFromHistory = Math.max(0, removedHistory.length - liveRemovedCount);
-    const totalRemoved = liveRemovedCount + extraAbandonedFromHistory;
-    const total = all.length + extraAbandonedFromHistory;
+    const total = all.length;
 
     // Wait times: created_at -> seated_at || last_called_at
     const waitTimes = [];

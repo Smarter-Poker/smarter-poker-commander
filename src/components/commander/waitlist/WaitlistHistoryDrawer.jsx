@@ -10,7 +10,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { History, X, RefreshCw, Loader2, RotateCcw } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData } from '../../../lib/commander/apiShape';
+import { CLUB_CHANGED } from '../../../lib/commander/clubConfirmation';
 import { titleCase } from '../../../lib/commander/formatters';
 
 const STATUS_LABEL = { removed: 'Removed', passed: 'No-Show / Passed' };
@@ -22,7 +22,7 @@ function minutesAgo(iso) {
   return m < 60 ? `Joined ${m}m Ago` : `Joined ${Math.floor(m / 60)}h ${m % 60}m Ago`;
 }
 
-export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRestored }) {
+export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRestored, isCurrentClub }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -39,8 +39,11 @@ export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRest
         setError(json?.error?.message || 'Failed To Load Waitlist History');
         return;
       }
-      const data = apiData(json);
-      setRows(Array.isArray(data) ? data : []);
+      if (!Array.isArray(json.data)) {
+        setError('Waitlist History Unavailable');
+        return;
+      }
+      setRows(json.data);
     } catch {
       setError('Connection Error Loading Waitlist History');
     } finally {
@@ -54,13 +57,14 @@ export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRest
 
   const restore = async (row) => {
     if (!row?.id || busyId) return;
+    if (isCurrentClub && !isCurrentClub()) return setError(CLUB_CHANGED);
     setBusyId(row.id);
     setError(null);
     try {
       const res = await commanderFetch(`/api/commander/waitlist/${row.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'waiting' }),
+        body: JSON.stringify({ status: 'waiting', expected_status: row.status }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.success) {
@@ -143,7 +147,7 @@ export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRest
               <button
                 type="button"
                 onClick={() => restore(row)}
-                disabled={busyId === row.id}
+                disabled={Boolean(busyId)}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0C55C0] border border-[#22D3EE] text-white text-xs font-bold disabled:opacity-60"
               >
                 {busyId === row.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
