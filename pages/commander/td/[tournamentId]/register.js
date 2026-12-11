@@ -735,7 +735,7 @@ export default function TDRegisterPlayer() {
 
                 {/* Re-Entry banner */}
                 {reentryName && (
-                    <div style={{ padding: '10px 14px', borderRadius: 12, background: 'rgba(49,162,76,0.15)', border: '1px solid rgba(49,162,76,0.4)', color: '#31A24C', fontSize: 13, fontWeight: 600, marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ padding: '10px 14px', borderRadius: 12, background: 'rgba(90, 169, 255,0.15)', border: '1px solid rgba(90, 169, 255,0.4)', color: '#5AA9FF', fontSize: 13, fontWeight: 600, marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <RotateCcw size={16} />
                             Re-Entry #{reentryNumber} Detected For {reentryName}. Confirm Below.
@@ -753,8 +753,8 @@ export default function TDRegisterPlayer() {
                     <div style={{
                         padding: '12px 16px', borderRadius: 12, display: 'flex', alignItems: 'center', gap: 8,
                         fontSize: 13, fontWeight: 600, marginBottom: 12,
-                        background: message.type === 'success' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
-                        color: message.type === 'success' ? '#10B981' : '#EF4444' }}>
+                        background: message.type === 'success' ? 'rgba(90, 169, 255,0.15)' : 'rgba(239,68,68,0.15)',
+                        color: message.type === 'success' ? '#5AA9FF' : '#EF4444' }}>
                         {message.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
                         {message.text}
                     </div>
@@ -764,7 +764,7 @@ export default function TDRegisterPlayer() {
                 {lastResult && (
                     <div style={{
                         background: '#0A1829', borderRadius: 12, padding: 16, marginBottom: 12,
-                        border: `1px solid ${lastResult.isAlternate ? 'rgba(34, 211, 238,0.4)' : 'rgba(49,162,76,0.4)'}` }}>
+                        border: `1px solid ${lastResult.isAlternate ? 'rgba(34, 211, 238,0.4)' : 'rgba(90, 169, 255,0.4)'}` }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                             <p style={{ fontSize: 13, fontWeight: 700, color: '#fff', margin: 0 }}>
                                 {lastResult.playerName} · Ticket {ticketNumber(lastResult.entryId)}
@@ -790,7 +790,7 @@ export default function TDRegisterPlayer() {
                                     <div key={b.label} style={{ textAlign: 'center' }}>
                                         <p style={{ fontSize: 11, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '0 0 4px' }}>{b.label}</p>
                                         <div style={{
-                                            minWidth: 72, minHeight: 60, border: '2px solid #31A24C', borderRadius: 10,
+                                            minWidth: 72, minHeight: 60, border: '2px solid #5AA9FF', borderRadius: 10,
                                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                                             fontSize: 30, fontWeight: 800, color: '#fff' }}>
                                             {b.value}
@@ -805,8 +805,8 @@ export default function TDRegisterPlayer() {
                         )}
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 12 }}>
-                            <Printer size={13} color={lastResult.printed ? '#31A24C' : '#22D3EE'} />
-                            <span style={{ fontSize: 12, color: lastResult.printed ? '#31A24C' : '#22D3EE' }}>
+                            <Printer size={13} color={lastResult.printed ? '#5AA9FF' : '#22D3EE'} />
+                            <span style={{ fontSize: 12, color: lastResult.printed ? '#5AA9FF' : '#22D3EE' }}>
                                 {lastResult.printed
                                     ? 'Buy-In And Seat Ticket Queued At The Print Station'
                                     : 'Tap Below To Queue Or Print Thermal Buy-In And Seat Ticket.'}
@@ -848,7 +848,7 @@ export default function TDRegisterPlayer() {
                         <div style={{ flex: 1 }}>
                             <p style={{ fontSize: 13, fontWeight: 700, color: '#fff', margin: 0 }}>{tournament.name || 'Tournament'}</p>
                             <div style={{ display: 'flex', gap: 12, marginTop: 2 }}>
-                                {tournament.buyin_amount > 0 && <span style={{ fontSize: 11, color: '#31A24C' }}><DollarSign size={11} style={{ display: 'inline' }} /> ${tournament.buyin_amount}{tournament.buyin_fee > 0 ? ` + $${tournament.buyin_fee}` : ''}</span>}
+                                {tournament.buyin_amount > 0 && <span style={{ fontSize: 11, color: '#5AA9FF' }}><DollarSign size={11} style={{ display: 'inline' }} /> ${tournament.buyin_amount}{tournament.buyin_fee > 0 ? ` + $${tournament.buyin_fee}` : ''}</span>}
                                 {tournament.starting_chips > 0 && <span style={{ fontSize: 11, color: '#BDD0E2' }}>{Number(tournament.starting_chips).toLocaleString()} Chips</span>}
                             </div>
                         </div>
@@ -1054,7 +1054,7 @@ export default function TDRegisterPlayer() {
                             {convertResult && (
                                 <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #2A4560' }}>
                                     {convertResult.converted?.map(c => (
-                                        <p key={c.waitlist_id} style={{ fontSize: 11, color: '#31A24C', margin: '0 0 2px' }}>
+                                        <p key={c.waitlist_id} style={{ fontSize: 11, color: '#5AA9FF', margin: '0 0 2px' }}>
                                             {c.player_name} Registered
                                             {c.is_alternate
                                                 ? ', On The Alternates List'
@@ -1124,7 +1124,7 @@ export default function TDRegisterPlayer() {
                     style={{
                         width: '100%', padding: '14px 0', borderRadius: 12, border: 'none',
                         cursor: selectedPlayer && !registering && !isTournamentEnded ? 'pointer' : 'not-allowed',
-                        background: selectedPlayer && !isTournamentEnded ? '#31A24C' : '#132240',
+                        background: selectedPlayer && !isTournamentEnded ? '#5AA9FF' : '#132240',
                         color: '#fff', fontSize: 15, fontWeight: 700,
                         opacity: selectedPlayer && !registering && !isTournamentEnded ? 1 : 0.5,
                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}

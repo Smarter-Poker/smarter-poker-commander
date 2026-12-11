@@ -32,3 +32,5 @@
 @media (min-width: 768px) { .dashboard { padding: 18px 24px 70px; } .pageHeading { margin-bottom: 18px; } .pageHeading h1 { font-size: 32px; } .pageHeading p { font-size: 13px; } .cards { gap: 16px; } .artwork { aspect-ratio: 3; } .sectionHeading { margin-bottom: 14px; font-size: 27px; } .dashboard .cardTitle { min-height: 42px; padding: 6px 8px; font-size: clamp(20px, 2vw, 27px); } .featurePreview { display: grid; gap: 2px; padding: 0 8px 8px; } .allTools { display: flex; } .searchResults { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 1100px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } .searchResults { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
+
+.featureArtwork { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 6px; object-fit: contain; }

@@ -38,7 +38,7 @@ const MODE_CONFIG = {
     title: 'Table Chip Credit',
     subtitle: 'Return Excess Chips From Table To Cage',
     submitPrefix: 'Record Table Credit',
-    color: '#31A24C',
+    color: '#5AA9FF',
     Icon: ArrowDownLeft,
     quickAmounts: TABLE_CHIP_QUICK_AMOUNTS,
     defaultMethod: 'chips',
@@ -285,10 +285,10 @@ export default function CageOperationModal({
 
         {/* PIN Cached Indicator & Submit */}
         {isPinCached && (
-          <div className="flex items-center justify-between p-2 rounded-lg bg-[#31A24C]/10 mb-2">
+          <div className="flex items-center justify-between p-2 rounded-lg bg-[#0C55C0]/10 mb-2">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[#31A24C]" aria-hidden="true" />
-              <span className="text-xs text-[#31A24C] font-medium">
+              <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
+              <span className="text-xs text-[#5AA9FF] font-medium">
                 Verified As {verifiedStaff?.display_name || 'Staff'}
               </span>
             </div>

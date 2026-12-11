@@ -399,7 +399,7 @@ export default function VenueQRCodePage() {
             {toast && (
               <div className={`rounded-xl px-4 py-3 text-sm font-semibold border ${
                 toast.type === 'success'
-                  ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                   : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
               }`}>
                 {toast.text}
@@ -465,7 +465,7 @@ export default function VenueQRCodePage() {
                   aria-label="Copy URL"
                   className="shrink-0 min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
                 >
-                  {copied ? <CheckCircle2 className="w-4 h-4 text-[#31A24C]" /> : <Copy className="w-4 h-4 text-[#86DAFF]" />}
+                  {copied ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4 text-[#86DAFF]" />}
                   {copied ? 'Copied' : 'Copy'}
                 </button>
               </div>
@@ -562,7 +562,7 @@ export default function VenueQRCodePage() {
                     aria-label="Copy Embed URL"
                     className="min-h-[38px] px-3 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
                   >
-                    {embedUrlCopied ? <CheckCircle2 className="w-4 h-4 text-[#10B981]" /> : <Copy className="w-4 h-4 text-[#86DAFF]" />}
+                    {embedUrlCopied ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4 text-[#86DAFF]" />}
                     {embedUrlCopied ? 'Copied' : 'Copy URL'}
                   </button>
                   {embedPreviewHref && (

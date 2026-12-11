@@ -315,7 +315,7 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
         </div>
         <div className="rounded-xl bg-[#0D192E] border border-[#2A4560] p-3">
           <p className="text-xs font-semibold text-[#7F97B0] uppercase tracking-wider">Current Leader</p>
-          <p className="text-sm font-bold text-[#31A24C] mt-1 truncate">
+          <p className="text-sm font-bold text-[#5AA9FF] mt-1 truncate">
             {leader ? `${leader.player_name} (${Number(leader.total_points || 0).toLocaleString()} Pts)` : 'No Leader Yet'}
           </p>
         </div>
@@ -323,7 +323,7 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
 
       {/* Inline Status / Error Banner */}
       {statusNotice && (
-        <div className="mx-5 mt-4 px-4 py-2.5 rounded-xl bg-[#31A24C]/15 border border-[#31A24C]/40 text-xs font-semibold text-[#F2F7FF] print:hidden">
+        <div className="mx-5 mt-4 px-4 py-2.5 rounded-xl bg-[#0C55C0]/15 border border-[#5AA9FF]/40 text-xs font-semibold text-[#F2F7FF] print:hidden">
           {statusNotice}
         </div>
       )}
@@ -405,7 +405,7 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
                       <td className="py-3 px-3 text-right font-mono font-extrabold text-[#22D3EE]">
                         {Number(row.total_points || 0).toLocaleString()}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-[#31A24C]">
+                      <td className="py-3 px-3 text-right font-mono font-bold text-[#5AA9FF]">
                         {Number(row.wins || 0).toLocaleString()}
                       </td>
                       <td className="py-3 px-3 text-right font-mono text-[#86DAFF]">

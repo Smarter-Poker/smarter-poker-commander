@@ -18,7 +18,7 @@ export default function PasswordStrength({ password }) {
     text = 'Medium';
   }
   if (score >= 4) {
-    color = '#10B981'; // Green
+    color = '#5AA9FF'; // Strong
     text = 'Strong';
   }
 

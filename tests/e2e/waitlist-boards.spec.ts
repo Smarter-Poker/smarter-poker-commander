@@ -898,6 +898,49 @@ test('the TV masks cached names after a settings failure and clears them on acce
   await expect(page.getByText('Alex E.', { exact: true })).toHaveCount(0);
 });
 
+test('standalone kiosk signup keeps its satin form scrollable at phone keyboard height', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/commander/kiosk');
+  await page.getByRole('button', { name: 'New Member' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New Player Sign-Up' });
+  const sheet = dialog.locator('.cmd-device-form-sheet');
+  await expect(sheet).toBeVisible();
+  await expect(sheet).not.toHaveCSS('box-shadow', 'none');
+  await page.setViewportSize({ width: 320, height: 420 });
+  expect(await sheet.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await dialog.getByLabel('Email (Optional)').scrollIntoViewIfNeeded();
+  await expect(dialog.getByLabel('Email (Optional)')).toBeInViewport();
+  const close = dialog.getByRole('button', { name: 'Close' });
+  expect((await bounds(close)).width).toBeGreaterThanOrEqual(44);
+  await close.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New Member' })).toBeVisible();
+});
+
+test('player check-in keeps each metric centered with equally sized labels and values', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await context.route('**/api/commander/checkin/self', route => route.fulfill({ json: {
+    success: true, data: {
+      member: { first_name: 'Alex', total_visits: 12, last_visit: '2026-12-01' },
+      membership_active: true, time_balance_minutes: 120, comp_balance: 60, venue: { id: venueId, name: 'Fixture Poker Room' }
+    }
+  } }));
+  await page.goto('/commander/check-in/fixture-card');
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    const cards = page.locator('.cmd-metric-card');
+    await expect(cards).toHaveCount(4);
+    for (const card of await cards.all()) {
+      const value = card.locator('.cmd-metric-value'), label = card.locator('.cmd-metric-label');
+      const valueSize = await value.evaluate(el => getComputedStyle(el).fontSize);
+      await expect(label).toHaveCSS('font-size', valueSize);
+      await expect(label).toHaveCSS('text-align', 'center');
+      await expect(card).toHaveCSS('justify-content', 'center');
+    }
+  }
+});
+
 test('TV settings notifications mask a name while the replacement policy is pending', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL, [entry('private', 'River Baker', games[0], 1, 'called')]);
   let hide = false;

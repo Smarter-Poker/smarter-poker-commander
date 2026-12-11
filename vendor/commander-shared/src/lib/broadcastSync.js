@@ -34,7 +34,7 @@ function debugLog(direction, channelName, message) {
         const ts = new Date().toISOString().slice(11, 23);
         console.debug(
             `%c[BC ${direction} ${ts}] %c${channelName}`,
-            direction === '📡 SEND' ? 'color:#00E0FF;font-weight:bold' : 'color:#22c55e;font-weight:bold',
+            direction === '📡 SEND' ? 'color:#00E0FF;font-weight:bold' : 'color:#5AA9FF;font-weight:bold',
             'color:#22D3EE',
             message
         );

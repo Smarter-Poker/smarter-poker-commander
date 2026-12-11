@@ -244,7 +244,7 @@ export default function PinEntry() {
             </div>
 
             {notice && (
-              <div className="p-3 rounded-lg bg-[#31A24C]/10 border border-[#31A24C]/30 text-[#31A24C] text-sm text-center">
+              <div className="p-3 rounded-lg bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 text-[#5AA9FF] text-sm text-center">
                 {notice}
               </div>
             )}

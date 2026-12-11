@@ -2,7 +2,7 @@
  * #SMARTERDESIGN APPROVED COLOURS FOR EVERY SAVED COLOUR SETTING (2026-11-28)
  *
  * Dan's #SMARTERDESIGN law (World Hub docs/SMARTERDESIGN.md) prohibits
- * yellow, gold, amber, purple, violet, lavender, pink and magenta anywhere.
+ * green, yellow, gold, amber, purple, violet, lavender, pink and magenta anywhere.
  * PR #166 moved every colour written in source to the approved tokens, but four
  * editors still offered a free browser colour wheel (clock presets, chip
  * denominations, game types, the waitlist desk theme) and the boards painted
@@ -24,7 +24,7 @@
 
 /**
  * The approved swatches, in picker order. `role`: 'neutral' (white, silvers,
- * black), 'semantic' (green / red, for felt and alerts), none for the blues.
+ * black), 'semantic' (red for alerts), none for the blues.
  */
 export const SD_SWATCHES = Object.freeze([
   { hex: '#FFFFFF', label: 'White', role: 'neutral' },
@@ -40,13 +40,12 @@ export const SD_SWATCHES = Object.freeze([
   { hex: '#1981EC', label: 'Cobalt' },
   { hex: '#0C55C0', label: 'Royal Blue' },
   { hex: '#07377E', label: 'Deep Cobalt' },
+  { hex: '#122B46', label: 'Navy' },
   { hex: '#132A42', label: 'Deep Blue' },
   { hex: '#0D192E', label: 'Midnight' },
   { hex: '#0A1829', label: 'Surface' },
   { hex: '#040D18', label: 'Ink' },
   { hex: '#000000', label: 'Black', role: 'neutral' },
-  { hex: '#31A24C', label: 'Green', role: 'semantic' },
-  { hex: '#0A3D0A', label: 'Felt Green', role: 'semantic' },
   { hex: '#EF4444', label: 'Red', role: 'semantic' },
   { hex: '#2A0A0A', label: 'Deep Red', role: 'semantic' },
 ].map(Object.freeze));
@@ -57,6 +56,16 @@ const REPLACEMENTS = SD_SWATCHES.filter((s) => !s.role);
 // CSS colour names a saved setting might hold, as [r, g, b]. Written as numbers,
 // not hex, so scripts/smarterdesign-palette.mjs has nothing here to rewrite.
 const NAMED = {
+  green: [0, 128, 0], lime: [0, 255, 0], limegreen: [50, 205, 50], forestgreen: [34, 139, 34],
+  darkgreen: [0, 100, 0], palegreen: [152, 251, 152], lightgreen: [144, 238, 144],
+  seagreen: [46, 139, 87], darkseagreen: [143, 188, 143], mediumseagreen: [60, 179, 113],
+  springgreen: [0, 255, 127], mediumspringgreen: [0, 250, 154], greenyellow: [173, 255, 47],
+  yellowgreen: [154, 205, 50], lawngreen: [124, 252, 0], chartreuse: [127, 255, 0],
+  olive: [128, 128, 0], darkolivegreen: [85, 107, 47], olivedrab: [107, 142, 35],
+  aquamarine: [127, 255, 212], mediumaquamarine: [102, 205, 170], mintcream: [245, 255, 250],
+  paleturquoise: [175, 238, 238], darkcyan: [0, 139, 139],
+  darkslategray: [47, 79, 79], darkslategrey: [47, 79, 79], honeydew: [240, 255, 240], teal: [0, 128, 128], turquoise: [64, 224, 208],
+  mediumturquoise: [72, 209, 204], lightseagreen: [32, 178, 170],
   yellow: [255, 255, 0], gold: [255, 215, 0], goldenrod: [218, 165, 32], darkgoldenrod: [184, 134, 11],
   orange: [255, 165, 0], amber: [255, 191, 0], khaki: [240, 230, 140], purple: [128, 0, 128],
   violet: [238, 130, 238], darkviolet: [148, 0, 211], blueviolet: [138, 43, 226], lavender: [230, 230, 250],
@@ -69,11 +78,11 @@ const NAMED = {
 export function parseColor(value) {
   if (typeof value !== 'string') return null;
   const v = value.trim().toLowerCase();
-  if (NAMED[v]) { const [r, g, b] = NAMED[v]; return { r, g, b, a: null, form: 'hex' }; }
-  let m = v.match(/^#([0-9a-f]{3})$/);
+  if (Object.prototype.hasOwnProperty.call(NAMED, v)) { const [r, g, b] = NAMED[v]; return { r, g, b, a: null, form: 'hex' }; }
+  let m = v.match(/^#([0-9a-f]{3})([0-9a-f])?$/);
   if (m) {
     const [r, g, b] = m[1].split('').map((c) => parseInt(c + c, 16));
-    return { r, g, b, a: null, form: 'hex' };
+    return { r, g, b, a: m[2] ? m[2] + m[2] : null, form: 'hex' };
   }
   m = v.match(/^#([0-9a-f]{6})([0-9a-f]{2})?$/);
   if (m) {
@@ -82,8 +91,24 @@ export function parseColor(value) {
       a: m[2] ? m[2] : null, form: 'hex',
     };
   }
-  m = v.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([\d.]+%?)\s*)?\)$/);
-  if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] ?? null, form: 'rgb' };
+  m = v.match(/^rgba?\(\s*([\d.]+%?)[,\s]+([\d.]+%?)[,\s]+([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+  if (m) {
+    const channel = (x) => Math.min(255, Math.round(parseFloat(x) * (x.endsWith('%') ? 2.55 : 1)));
+    return { r: channel(m[1]), g: channel(m[2]), b: channel(m[3]), a: m[4] ?? null, form: 'rgb' };
+  }
+  m = v.match(/^hsla?\(\s*(-?[\d.]+)(deg|turn|rad|grad)?[,\s]+([\d.]+)%[,\s]+([\d.]+)%(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+  if (m) {
+    const units = { deg: 1, turn: 360, rad: 180 / Math.PI, grad: 0.9 };
+    const h = (((+m[1] * units[m[2] || 'deg']) % 360) + 360) % 360;
+    const sat = Math.min(100, +m[3]) / 100;
+    const light = Math.min(100, +m[4]) / 100;
+    const amplitude = sat * Math.min(light, 1 - light);
+    const channel = (n) => {
+      const k = (n + h / 30) % 12;
+      return Math.round(255 * (light - amplitude * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+    };
+    return { r: channel(0), g: channel(8), b: channel(4), a: m[5] ?? null, form: 'rgb' };
+  }
   return null;
 }
 
@@ -116,9 +141,12 @@ function lightness({ r, g, b }) {
 export function isBannedColor(value) {
   const c = typeof value === 'string' ? parseColor(value) : value;
   if (!c) return false;
+  // Include green tints and dark felt even at low saturation. A pure teal setting
+  // also reads green beside an ice-blue or cobalt surface.
+  if (c.g > c.r && c.g >= c.b && c.g - c.r >= 6) return true;
   const { h, s, l } = rgbToHsl(c);
   if (s < 0.2 || l < 0.05 || l > 0.97) return false;
-  if (h >= 33 && h < 72) return true;
+  if (h >= 33 && h < 180) return true;
   if (h >= 250 && h < 345) return true;
   if (h >= 235 && h < 250 && l >= 0.8) return true;
   if (h >= 345 && l >= 0.7) return true;
@@ -146,13 +174,27 @@ function nearestApproved(c) {
  * Every read of a saved colour goes through this. Approved and non-banned
  * colours come back unchanged (same string); a banned hue comes back as the
  * nearest approved colour, keeping any alpha. Unparseable values (gradients,
- * empty) come back unchanged, or as `fallback` when one is given and the value
- * is empty.
+ * empty) use the supplied fallback. Gradients with literal colour stops are
+ * normalised while retaining their direction, stop positions and transparency.
  */
 export function normalizeSdColor(value, fallback) {
   if (value == null || value === '') return fallback !== undefined ? fallback : value;
   const c = parseColor(value);
-  if (!c || !isBannedColor(c)) return value;
+  if (!c) {
+    if (typeof value === 'string' && /gradient\(/i.test(value)) {
+      if (/\b(?:color|color-mix|var|url|oklch|oklab|lab|lch|hwb)\(/i.test(value)) return fallback ?? '#132A42';
+      return value.replace(/#[\da-f]{3,8}\b|(?:rgba?|hsla?)\([^()]*\)|[a-z]+/gi, (token) => {
+        const stop = parseColor(token);
+        return stop && isBannedColor(stop) ? normalizeSdColor(token) : token;
+      });
+    }
+    // These fields store editable colours, so unsupported CSS expressions cannot
+    // supply an unscreened colour. Transparent remains a valid overlay setting.
+    // Preserve other CSS colour names, including red and blue. Unrecognised
+    // names are inert as CSS colours. Green names were parsed above.
+    return typeof value === 'string' && /^[a-z]+$/i.test(value) ? value : fallback ?? '#132A42';
+  }
+  if (!isBannedColor(c)) return value;
   const hex = nearestApproved(c);
   if (c.form === 'hex') return c.a ? `${hex}${c.a.toUpperCase()}` : hex;
   const p = parseColor(hex);

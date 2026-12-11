@@ -56,7 +56,7 @@ export default function DisplayAccessibilityBar({
         onClick={() => onChange({ ...prefs, burnInShift: !prefs.burnInShift })}
         aria-pressed={Boolean(prefs.burnInShift)}
         className={`px-2 py-1 rounded-lg font-bold inline-flex items-center gap-1 ${
-          prefs.burnInShift ? 'bg-[#31A24C] text-white' : 'text-[#BDD0E2] hover:text-white'
+          prefs.burnInShift ? 'bg-[#0C55C0] text-white' : 'text-[#BDD0E2] hover:text-white'
         }`}
         title="Toggle OLED/LED Burn-In Pixel-Shift Protection"
       >

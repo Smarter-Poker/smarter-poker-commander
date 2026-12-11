@@ -2407,6 +2407,13 @@
         "p_link_path"
       ]
     },
+    "check_rate_limit_strict": {
+      "params": [
+        "p_key",
+        "p_limit",
+        "p_window_seconds"
+      ]
+    },
     "claim_stripe_webhook_event": {
       "params": [
         "p_event_id",
@@ -2897,5 +2904,5 @@
       ]
     }
   },
-  "rpcCount": 63
+  "rpcCount": 64
 }

@@ -38,7 +38,7 @@ const INCIDENT_TYPES = [
 ];
 
 const SEVERITY_LEVELS = [
-  { value: 'low', label: 'Low', color: '#31A24C', icon: Shield },
+  { value: 'low', label: 'Low', color: '#5AA9FF', icon: Shield },
   { value: 'medium', label: 'Medium', color: '#38BDF8', icon: AlertTriangle },
   { value: 'high', label: 'High', color: '#22D3EE', icon: Flame },
   { value: 'critical', label: 'Critical', color: '#EF4444', icon: Zap },
@@ -99,7 +99,7 @@ function IncidentCard({ incident, now, onClick }) {
         border: `2px solid ${incident.resolved ? '#2A4560' : `${sev.color}40`}`,
         borderRadius: 12,
         padding: 14,
-        borderLeft: `4px solid ${incident.resolved ? '#31A24C' : sev.color}`,
+        borderLeft: `4px solid ${incident.resolved ? '#5AA9FF' : sev.color}`,
       }}
     >
       <div className="flex items-start justify-between mb-2 gap-2">
@@ -160,8 +160,8 @@ function IncidentCard({ incident, now, onClick }) {
         </div>
         {incident.resolved ? (
           <span style={{
-            background: '#31A24C18',
-            color: '#31A24C',
+            background: '#5AA9FF18',
+            color: '#5AA9FF',
             padding: '2px 8px',
             borderRadius: 6,
             fontSize: 12,
@@ -766,7 +766,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
               {typeInfo.label}
             </span>
             {incident.resolved && (
-              <span style={{ background: '#31A24C18', color: '#31A24C', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ background: '#5AA9FF18', color: '#5AA9FF', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Check size={12} /> Resolved
               </span>
             )}
@@ -846,9 +846,9 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
 
           {/* Resolution / Reopen */}
           {incident.resolved ? (
-            <div style={{ background: '#31A24C14', border: '1px solid #31A24C35', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ background: '#5AA9FF14', border: '1px solid #5AA9FF35', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div>
-                <div style={{ fontSize: 12, color: '#31A24C', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>Resolution</div>
+                <div style={{ fontSize: 12, color: '#5AA9FF', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>Resolution</div>
                 <div style={{ fontSize: 14, color: '#F2F7FF', lineHeight: 1.5 }}>{incident.resolution || 'Resolved'}</div>
                 <div style={{ fontSize: 12, color: '#9FB3C8', marginTop: 6 }}>
                   {incident.resolved_by_name ? `Resolved By ${incident.resolved_by_name}` : 'Resolved'}
@@ -943,7 +943,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
                 style={{
                   width: '100%',
                   height: 44,
-                  background: '#31A24C',
+                  background: '#5AA9FF',
                   color: '#FFFFFF',
                   border: 'none',
                   borderRadius: 10,
@@ -1323,7 +1323,7 @@ export default function IncidentsPage() {
               <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>High / Critical</div>
             </div>
             <div style={{ background: '#0A1829', borderRadius: 10, padding: 12, textAlign: 'center', border: '1px solid #2A4560' }}>
-              <div style={{ fontSize: 24, fontWeight: 800, color: resolvedCount > 0 ? '#31A24C' : '#9FB3C8' }}>{resolvedCount}</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: resolvedCount > 0 ? '#5AA9FF' : '#9FB3C8' }}>{resolvedCount}</div>
               <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>Resolved</div>
             </div>
           </div>
@@ -1505,7 +1505,7 @@ export default function IncidentsPage() {
           style={{
             position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+            background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
             color: '#FFFFFF', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,

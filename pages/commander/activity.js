@@ -29,26 +29,26 @@ import { businessDateKey } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
 
 const EVENT_TYPES = {
-  check_in: { icon: UserCheck, color: '#31A24C', label: 'Check-In' },
+  check_in: { icon: UserCheck, color: '#5AA9FF', label: 'Check-In' },
   check_out: { icon: LogOut, color: '#BDD0E2', label: 'Check-Out' },
   seated: { icon: Users, color: '#1981EC', label: 'Seated' },
   removed: { icon: XCircle, color: '#EF4444', label: 'Removed' },
   time_purchased: { icon: DollarSign, color: '#22D3EE', label: 'Time Purchase' },
   time_expired: { icon: Timer, color: '#EF4444', label: 'Time Expired' },
   time_low: { icon: Clock, color: '#22D3EE', label: 'Low Time' },
-  table_opened: { icon: Play, color: '#31A24C', label: 'Table Opened' },
+  table_opened: { icon: Play, color: '#5AA9FF', label: 'Table Opened' },
   table_closed: { icon: Pause, color: '#BDD0E2', label: 'Table Closed' },
   waitlist_added: { icon: Clock, color: '#1981EC', label: 'Waitlist Join' },
-  waitlist_called: { icon: Bell, color: '#31A24C', label: 'Waitlist Call' },
-  buy_in: { icon: DollarSign, color: '#31A24C', label: 'Buy-In' },
+  waitlist_called: { icon: Bell, color: '#5AA9FF', label: 'Waitlist Call' },
+  buy_in: { icon: DollarSign, color: '#5AA9FF', label: 'Buy-In' },
   cash_out: { icon: DollarSign, color: '#86DAFF', label: 'Cash-Out' },
   cashier_void: { icon: XCircle, color: '#EF4444', label: 'Voided' },
   incident: { icon: AlertTriangle, color: '#EF4444', label: 'Incident' },
   floor_call: { icon: AlertTriangle, color: '#22D3EE', label: 'Floor Call' },
   announcement: { icon: Bell, color: '#1981EC', label: 'Announcement' },
-  win_back_outreach: { icon: Bell, color: '#10B981', label: 'Win-Back' },
+  win_back_outreach: { icon: Bell, color: '#5AA9FF', label: 'Win-Back' },
   churn_snoozed: { icon: Clock, color: '#93A9C0', label: 'Snoozed' },
-  clock_in: { icon: LogIn, color: '#31A24C', label: 'Clock-In' },
+  clock_in: { icon: LogIn, color: '#5AA9FF', label: 'Clock-In' },
   clock_out: { icon: LogOut, color: '#BDD0E2', label: 'Clock-Out' },
   // Staff changes recorded by recordStaffAction (incidents, handoffs, schedule,
   // dealers, room presets, logo, claim links).
@@ -437,7 +437,7 @@ export default function ActivityFeed() {
               paused
                 ? 'bg-[#132A42] text-[#BDD0E2] border border-[#445E77]'
                 : syncState?.isLive
-                  ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30'
+                  ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
                   : 'bg-[#0C55C0]/15 text-[#86DAFF] border border-[#1981EC]/30'
             }`}
           >
@@ -450,7 +450,7 @@ export default function ActivityFeed() {
             className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
             aria-label={paused ? 'Resume Live Stream' : 'Pause Live Stream'}
           >
-            {paused ? <Play className="w-3.5 h-3.5 text-[#31A24C]" /> : <Pause className="w-3.5 h-3.5 text-[#22D3EE]" />}
+            {paused ? <Play className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Pause className="w-3.5 h-3.5 text-[#22D3EE]" />}
             {paused ? 'Resume' : 'Pause'}
           </button>
           <button

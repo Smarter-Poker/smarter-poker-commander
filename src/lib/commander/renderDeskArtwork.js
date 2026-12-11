@@ -109,7 +109,7 @@ export function drawDeskName(context, venueName, sign = DESK_SIGN) {
   context.textBaseline = 'middle';
   const metallic = context.createLinearGradient(0, 8, 0, sign.height - 8);
   metallic.addColorStop(0, '#b8cbd0');
-  metallic.addColorStop(0.42, '#e2e9e6');
+  metallic.addColorStop(0.42, '#DFE9F2');
   metallic.addColorStop(0.6, '#8da4ad');
   metallic.addColorStop(1, '#bfd0d0');
   const lineHeight = fit.fontSize * 1.15;

@@ -38,7 +38,7 @@ function LeaderboardDisplay({
 
   const getStatusColor = (status) => {
     switch (status) {
-      case 'active': return '#22C55E';
+      case 'active': return '#86DAFF';
       case 'upcoming': return '#3B82F6';
       case 'completed': return '#6B7280';
       default: return '#6B7280';

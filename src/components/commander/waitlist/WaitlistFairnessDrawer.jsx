@@ -103,7 +103,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
             </div>
             <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
               <div className="flex items-center gap-1 text-xs text-[#9FB3C8]">
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#31A24C]" /> Priority Rate
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#5AA9FF]" /> Priority Rate
               </div>
               <p className="text-lg font-bold text-white mt-1">
                 {data?.checked_in_priority_rate ?? 100}%

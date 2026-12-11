@@ -95,7 +95,7 @@ export default function MultiVenueRollupPanel() {
         </div>
         <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
           <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
-            <DollarSign className="w-3.5 h-3.5 text-[#31A24C]" /> 24h Payouts
+            <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" /> 24h Payouts
           </div>
           <p className="text-xl font-bold text-white mt-1">
             ${Math.round(totals.recent_payouts_total || 0).toLocaleString()}
@@ -146,7 +146,7 @@ export default function MultiVenueRollupPanel() {
                         className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                           flags > 0
                             ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
-                            : 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40'
+                            : 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
                         }`}
                       >
                         {flags > 0 ? `${flags} Pending` : 'Clear'}

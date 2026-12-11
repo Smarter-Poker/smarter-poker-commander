@@ -220,7 +220,7 @@ export default function FloorTableActionSheet({
           <Users size={14} color="#BDD0E2" />
           <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>{occupied}/{maxSeats}</span>
           {occupied < maxSeats && (
-            <span style={{ fontSize: 11, color: '#31A24C', fontWeight: 600 }}>{maxSeats - occupied} Open</span>
+            <span style={{ fontSize: 11, color: '#5AA9FF', fontWeight: 600 }}>{maxSeats - occupied} Open</span>
           )}
         </div>
         {elapsed && (
@@ -316,7 +316,7 @@ export default function FloorTableActionSheet({
           <button
             type="button"
             onClick={() => router.push({ pathname: '/commander/open-game', query: { tableId: table.id } })}
-            style={sheetBtn('rgba(49,162,76,0.18)', '#31A24C', '#31A24C50', false)}
+            style={sheetBtn('rgba(90,169,255,0.18)', '#5AA9FF', '#5AA9FF50', false)}
           >
             <Play size={15} /> Open Game
           </button>

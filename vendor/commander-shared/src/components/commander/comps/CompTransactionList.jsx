@@ -7,7 +7,7 @@ import React from 'react';
 import { TrendingUp, TrendingDown, RefreshCw, Gift, Clock, User } from 'lucide-react';
 
 const TRANSACTION_STYLES = {
-  earn: { icon: TrendingUp, color: '#22C55E', label: 'Earned' },
+  earn: { icon: TrendingUp, color: '#86DAFF', label: 'Earned' },
   bonus: { icon: Gift, color: '#5AA9FF', label: 'Bonus' },
   redeem: { icon: TrendingDown, color: '#EF4444', label: 'Redeemed' },
   adjust: { icon: RefreshCw, color: '#22D3EE', label: 'Adjustment' },
@@ -121,7 +121,7 @@ function CompTransactionList({
                   {/* Amount */}
                   <div className="text-right flex-shrink-0">
                     <div className={`font-semibold ${
-                      isPositive ? 'text-green-400' : 'text-red-400'
+                      isPositive ? 'text-[#86DAFF]' : 'text-red-400'
                     }`}>
                       {isPositive ? '+' : ''}${Math.abs(amount).toFixed(2)}
                     </div>

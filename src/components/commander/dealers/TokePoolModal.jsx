@@ -544,7 +544,7 @@ export default function TokePoolModal({
                 Cash Toke Pool ($)
               </label>
               <div className="relative">
-                <DollarSign className="w-4 h-4 text-[#10B981] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <DollarSign className="w-4 h-4 text-[#5AA9FF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="cash-toke-pool-input"
                   type="number"
@@ -554,7 +554,7 @@ export default function TokePoolModal({
                   value={cashPoolInput}
                   onChange={handlePoolChange(setCashPoolInput)}
                   placeholder="0.00"
-                  className="w-full h-11 pl-9 pr-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-base font-bold text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#10B981]"
+                  className="w-full h-11 pl-9 pr-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-base font-bold text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#5AA9FF]"
                 />
               </div>
               <p className="text-xs text-[#9FB3C8] mt-1.5">
@@ -612,7 +612,7 @@ export default function TokePoolModal({
             </div>
             <div className="rounded-xl bg-[#0A1829] border border-[#1E3A5F] p-3">
               <div className="text-xs font-medium text-[#9FB3C8]">Cash Rate Per Down</div>
-              <div className="text-xl font-bold text-[#10B981] mt-1">{formatMoney(summary.cash_rate_per_down)}</div>
+              <div className="text-xl font-bold text-[#5AA9FF] mt-1">{formatMoney(summary.cash_rate_per_down)}</div>
             </div>
             <div className="rounded-xl bg-[#0A1829] border border-[#1E3A5F] p-3">
               <div className="text-xs font-medium text-[#9FB3C8]">Tournament Rate Per Down</div>
@@ -623,7 +623,7 @@ export default function TokePoolModal({
               <div className="flex items-center gap-2 mt-1">
                 <span className="text-xl font-bold text-white">{formatMoney(summary.distributed_total)}</span>
                 {summary.reconciled && summary.total_pool > 0 && (
-                  <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#31A24C]/20 text-[#10B981] border border-[#31A24C]/40">
+                  <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#0C55C0]/20 text-[#5AA9FF] border border-[#5AA9FF]/40">
                     Exact
                   </span>
                 )}
@@ -645,9 +645,9 @@ export default function TokePoolModal({
           {successMsg && (
             <div
               role="status"
-              className="p-3 rounded-xl bg-[#31A24C]/15 border border-[#10B981]/40 flex items-center gap-2 text-sm text-white"
+              className="p-3 rounded-xl bg-[#0C55C0]/15 border border-[#5AA9FF]/40 flex items-center gap-2 text-sm text-white"
             >
-              <CheckCircle className="w-4 h-4 text-[#10B981] flex-shrink-0" />
+              <CheckCircle className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
               <span className="flex-1">{successMsg}</span>
             </div>
           )}
@@ -711,7 +711,7 @@ export default function TokePoolModal({
                         <td className="py-2.5 px-3 text-right text-[#86DAFF] tabular-nums">
                           {dealer.tournament_downs}
                         </td>
-                        <td className="py-2.5 px-3 text-right text-[#10B981] font-medium tabular-nums">
+                        <td className="py-2.5 px-3 text-right text-[#5AA9FF] font-medium tabular-nums">
                           {formatMoney(dealer.cash_share)}
                         </td>
                         <td className="py-2.5 px-3 text-right text-[#22D3EE] font-medium tabular-nums">
@@ -729,9 +729,9 @@ export default function TokePoolModal({
                       <td className="py-3 px-3 text-right tabular-nums">{summary.total_hours.toFixed(2)}</td>
                       <td className="py-3 px-3 text-right tabular-nums">{summary.total_cash_downs}</td>
                       <td className="py-3 px-3 text-right text-[#86DAFF] tabular-nums">{summary.total_tournament_downs}</td>
-                      <td className="py-3 px-3 text-right text-[#10B981] tabular-nums">{formatMoney(summary.distributed_cash_total)}</td>
+                      <td className="py-3 px-3 text-right text-[#5AA9FF] tabular-nums">{formatMoney(summary.distributed_cash_total)}</td>
                       <td className="py-3 px-3 text-right text-[#22D3EE] tabular-nums">{formatMoney(summary.distributed_tournament_total)}</td>
-                      <td className="py-3 px-4 text-right text-[#10B981] tabular-nums">{formatMoney(summary.distributed_total)}</td>
+                      <td className="py-3 px-4 text-right text-[#5AA9FF] tabular-nums">{formatMoney(summary.distributed_total)}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -755,9 +755,9 @@ export default function TokePoolModal({
                 type="button"
                 onClick={() => handleDownloadCsv('gusto')}
                 disabled={rows.length === 0}
-                className="h-11 px-4 rounded-xl bg-[#132240] border border-[#445E77] hover:border-[#10B981] text-sm font-semibold text-[#10B981] flex items-center gap-2 disabled:opacity-50"
+                className="h-11 px-4 rounded-xl bg-[#132240] border border-[#445E77] hover:border-[#5AA9FF] text-sm font-semibold text-[#5AA9FF] flex items-center gap-2 disabled:opacity-50"
               >
-                <Download className="w-4 h-4 text-[#10B981]" />
+                <Download className="w-4 h-4 text-[#5AA9FF]" />
                 Gusto Payroll CSV
               </button>
             </div>
@@ -827,7 +827,7 @@ export default function TokePoolModal({
                         <button
                           type="button"
                           onClick={() => handleDownloadSavedRunCsv(run, 'gusto')}
-                          className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#10B981] hover:border-[#10B981] font-semibold"
+                          className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#5AA9FF] hover:border-[#5AA9FF] font-semibold"
                         >
                           Gusto CSV
                         </button>

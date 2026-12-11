@@ -402,13 +402,13 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete }) {
                     const offY = (h - vh * cover) / 2;
                     const pts = quad.map((p) => ({ x: p.x * s * cover + offX, y: p.y * s * cover + offY }));
                     const ready = stableCountRef.current >= AUTO.stableFrames;
-                    const accent = ready ? '#31A24C' : '#1981EC';
+                    const accent = ready ? '#86DAFF' : '#1981EC';
 
                     ctx.beginPath();
                     ctx.moveTo(pts[0].x, pts[0].y);
                     for (let i = 1; i < 4; i++) ctx.lineTo(pts[i].x, pts[i].y);
                     ctx.closePath();
-                    ctx.fillStyle = ready ? 'rgba(49,162,76,0.14)' : 'rgba(25, 129, 236,0.10)';
+                    ctx.fillStyle = ready ? 'rgba(134, 218, 255,0.14)' : 'rgba(25, 129, 236,0.10)';
                     ctx.fill();
                     ctx.strokeStyle = accent;
                     ctx.lineWidth = ready ? 4 : 3;
@@ -684,8 +684,8 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete }) {
                 </div>
 
                 {/* Privacy banner. Stated where staff and the member can see it. */}
-                <div className="mx-4 mt-3 p-2.5 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-lg flex items-start gap-2">
-                    <ShieldCheck className="w-4 h-4 text-[#31A24C] flex-shrink-0 mt-0.5" />
+                <div className="mx-4 mt-3 p-2.5 bg-[#0C55C0]/10 border border-[#86DAFF]/30 rounded-lg flex items-start gap-2">
+                    <ShieldCheck className="w-4 h-4 text-[#86DAFF] flex-shrink-0 mt-0.5" />
                     <p className="text-xs text-[#BDD0E2]">
                         ID Images Are Never Saved To This Device And Are Never Uploaded. Only The
                         Details Read From The Card Are Kept.
@@ -720,7 +720,7 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete }) {
                                 <canvas ref={overlayRef} className="absolute top-0 left-0 pointer-events-none" />
 
                                 <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-1.5 bg-black/70 rounded-full">
-                                    <span className={`w-2 h-2 rounded-full ${detected ? (stability >= 1 ? 'bg-[#31A24C]' : 'bg-[#0C55C0]') : 'bg-[#9FB3C8]'}`} />
+                                    <span className={`w-2 h-2 rounded-full ${detected ? (stability >= 1 ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]') : 'bg-[#9FB3C8]'}`} />
                                     <span className="text-xs text-[#F2F7FF] font-medium">{status}</span>
                                 </div>
 
@@ -770,10 +770,10 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete }) {
                             )}
 
                             {side === 'back' && !busy && decodeState === 'ok' && parsed && (
-                                <div className="bg-[#040D18] rounded-xl p-4 space-y-3 border border-[#31A24C]/30">
+                                <div className="bg-[#040D18] rounded-xl p-4 space-y-3 border border-[#86DAFF]/30">
                                     <div className="flex items-center gap-2">
-                                        <Check className="w-4 h-4 text-[#31A24C]" />
-                                        <p className="text-sm font-medium text-[#31A24C]">Details Read From The ID</p>
+                                        <Check className="w-4 h-4 text-[#86DAFF]" />
+                                        <p className="text-sm font-medium text-[#86DAFF]">Details Read From The ID</p>
                                     </div>
                                     <div className="grid grid-cols-2 gap-2 text-sm">
                                         <Detail label="Name" value={`${parsed.fields.first_name || ''} ${parsed.fields.last_name || ''}`.trim()} span />
@@ -863,7 +863,7 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete }) {
                             </button>
                         ) : (
                             <button onClick={finish} disabled={busy}
-                                className="flex-1 flex items-center justify-center gap-2 py-3 bg-[#31A24C] disabled:bg-[#132A42] text-white rounded-lg text-sm font-medium">
+                                className="flex-1 flex items-center justify-center gap-2 py-3 bg-[#0C55C0] disabled:bg-[#132A42] text-white rounded-lg text-sm font-medium">
                                 <Check className="w-4 h-4" />
                                 {decodeState === 'ok' ? 'Use These Details'
                                     : decodeState === 'face' ? 'Use These Details After Checking'

@@ -611,7 +611,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
   return (
     <>
       <Head>
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
         {title && <title>{title} | Club Commander</title>}
       </Head>
 
@@ -1308,7 +1308,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
               {/* Dynamic Club Page Link */}
               <button
                 className="cmd-menu-item"
-                style={{ color: clubPageId ? '#1981EC' : '#31A24C', fontWeight: 600 }}
+                style={{ color: clubPageId ? '#1981EC' : '#86DAFF', fontWeight: 600 }}
                 onClick={() => {
                   setMenuOpen(false);
                   if (clubPageId) {

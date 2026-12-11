@@ -655,8 +655,8 @@ export default function CommanderSettingsPage() {
 
             {/* Alerts */}
             {success && (
-              <div className="p-4 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl">
-                <p className="text-sm text-[#31A24C] font-medium">{success}</p>
+              <div className="p-4 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl">
+                <p className="text-sm text-[#5AA9FF] font-medium">{success}</p>
               </div>
             )}
             {error && (
@@ -699,7 +699,7 @@ export default function CommanderSettingsPage() {
                       disabled={!settingsLoaded}
                       aria-label="Toggle Security Gate"
                       className={`w-12 h-7 rounded-full transition-colors relative shrink-0 ${
-                        settings.security_gate_enabled ? 'bg-[#31A24C]' : 'bg-[#132A42]'
+                        settings.security_gate_enabled ? 'bg-[#0C55C0]' : 'bg-[#132A42]'
                       } disabled:opacity-50`}
                     >
                       <span
@@ -1087,7 +1087,7 @@ export default function CommanderSettingsPage() {
                   <span
                     className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
                       settings.twilio_configured
-                        ? 'bg-[#31A24C]/15 text-[#31A24C] border-[#31A24C]/30'
+                        ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/30'
                         : 'bg-[#22D3EE]/10 text-[#22D3EE] border-[#22D3EE]/30'
                     }`}
                   >
@@ -1140,7 +1140,7 @@ export default function CommanderSettingsPage() {
                     {weeklySending ? 'Sending...' : "Send Last Week's Report Now"}
                   </button>
                   {weeklyResult && (
-                    <p role="status" className={`mt-2 text-xs ${weeklyResult.ok ? 'text-[#4ADE80]' : 'text-[#F87171]'}`}>{weeklyResult.text}</p>
+                    <p role="status" className={`mt-2 text-xs ${weeklyResult.ok ? 'text-[#86DAFF]' : 'text-[#F87171]'}`}>{weeklyResult.text}</p>
                   )}
                 </div>
                 <SettingNumber
@@ -1245,8 +1245,8 @@ export default function CommanderSettingsPage() {
             <section className="cmd-panel">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-[#31A24C]/10 rounded-lg flex items-center justify-center">
-                    <Users className="w-5 h-5 text-[#31A24C]" />
+                  <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
+                    <Users className="w-5 h-5 text-[#5AA9FF]" />
                   </div>
                   <h2 className="font-semibold text-white">Display</h2>
                 </div>
@@ -1643,7 +1643,7 @@ export default function CommanderSettingsPage() {
                             <span
                               className={
                                 pkg.hours > 0 && pkg.price / pkg.hours < settings.time_billing_rate
-                                  ? 'text-[#31A24C]'
+                                  ? 'text-[#5AA9FF]'
                                   : 'text-[#BDD0E2]'
                               }
                             >

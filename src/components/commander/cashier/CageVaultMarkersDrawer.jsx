@@ -44,7 +44,7 @@ const PAYMENT_METHODS = [
 const DENOM_RING_STYLE = {
   1: 'bg-[#FFFFFF] text-[#040D18] border-[#BDD0E2]',
   5: 'bg-[#2A0A0A] text-[#F87171] border-[#DC2626]',
-  25: 'bg-[#0A3D0A] text-[#31A24C] border-[#31A24C]',
+  25: 'bg-[#132A42] text-[#5AA9FF] border-[#5AA9FF]',
   100: 'bg-[#000000] text-[#F2F7FF] border-[#7F97B0]',
   500: 'bg-[#07377E] text-[#86DAFF] border-[#5AA9FF]',
   1000: 'bg-[#0D192E] text-[#22D3EE] border-[#22D3EE]',
@@ -55,7 +55,7 @@ function getVarianceBadgeMeta(status, withinTolerance) {
   if (status === 'balanced') {
     return {
       label: 'Balanced',
-      classes: 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40',
+      classes: 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40',
     };
   }
   if (status === 'over') {
@@ -78,7 +78,7 @@ function getMarkerStatusMeta(status) {
   if (String(status || '').toLowerCase() === 'paid') {
     return {
       label: 'Paid',
-      classes: 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40',
+      classes: 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40',
     };
   }
   return {
@@ -604,7 +604,7 @@ export default function CageVaultMarkersDrawer({
             role="status"
             className={`mx-4 mt-3 px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 shrink-0 ${
               localToast.type === 'success'
-                ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                 : 'bg-[#2A0A0A] border-[#DC2626]/60 text-[#F87171]'
             }`}
           >
@@ -655,7 +655,7 @@ export default function CageVaultMarkersDrawer({
                     </div>
                     <div className="p-3 rounded-xl bg-[#0A1829] border border-[#445E77]">
                       <p className="text-xs font-semibold text-[#BDD0E2]">Cash Bills</p>
-                      <p className="text-base font-extrabold text-[#31A24C] mt-0.5">
+                      <p className="text-base font-extrabold text-[#5AA9FF] mt-0.5">
                         {formatCurrency(liveVaultBalance.cashBillsUsd)}
                       </p>
                       <p className="text-xs text-[#7F97B0]">Vault Currency</p>
@@ -1002,7 +1002,7 @@ export default function CageVaultMarkersDrawer({
                         <p
                           className={`text-sm font-extrabold mt-0.5 ${
                             liveDropPreview.status === 'balanced'
-                              ? 'text-[#31A24C]'
+                              ? 'text-[#5AA9FF]'
                               : liveDropPreview.withinTolerance
                                 ? 'text-[#22D3EE]'
                                 : 'text-[#F87171]'
@@ -1023,7 +1023,7 @@ export default function CageVaultMarkersDrawer({
                         <p className="text-xs text-[#7F97B0]">Tolerance Status</p>
                         <p
                           className={`text-xs font-bold mt-1 ${
-                            liveDropPreview.withinTolerance ? 'text-[#31A24C]' : 'text-[#F87171]'
+                            liveDropPreview.withinTolerance ? 'text-[#5AA9FF]' : 'text-[#F87171]'
                           }`}
                         >
                           {liveDropPreview.withinTolerance ? 'Within Tolerance' : 'PIN Required'}
@@ -1141,7 +1141,7 @@ export default function CageVaultMarkersDrawer({
                                   </strong>
                                 </span>
                                 {item.manager_signoff_verified && (
-                                  <span className="text-[#31A24C] font-semibold">
+                                  <span className="text-[#5AA9FF] font-semibold">
                                     Signed By {item.manager_signoff_actor || 'Manager'}
                                   </span>
                                 )}
@@ -1163,9 +1163,9 @@ export default function CageVaultMarkersDrawer({
                 <div className="space-y-4">
                   {/* Ageing Summary Cards */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <div className="p-3 rounded-xl bg-[#0A1829] border border-[#31A24C]/40">
+                    <div className="p-3 rounded-xl bg-[#0A1829] border border-[#5AA9FF]/40">
                       <p className="text-xs font-semibold text-[#BDD0E2]">Current (0-7d)</p>
-                      <p className="text-sm font-extrabold text-[#31A24C] mt-0.5">
+                      <p className="text-sm font-extrabold text-[#5AA9FF] mt-0.5">
                         {formatCurrency(markerAgeing.current_0_7d.amountUsd)}
                       </p>
                       <p className="text-xs text-[#7F97B0]">
@@ -1286,7 +1286,7 @@ export default function CageVaultMarkersDrawer({
                           className={
                             liveMarkerEval.code === 'CREDIT_LIMIT_EXCEEDED'
                               ? 'text-[#F87171]'
-                              : 'text-[#31A24C]'
+                              : 'text-[#5AA9FF]'
                           }
                         >
                           {formatCurrency(liveMarkerEval.availableCreditUsd)}
@@ -1423,7 +1423,7 @@ export default function CageVaultMarkersDrawer({
                                   </span>
                                   <span>
                                     Repaid:{' '}
-                                    <strong className="text-[#31A24C]">
+                                    <strong className="text-[#5AA9FF]">
                                       {formatCurrency(m.repaid_usd || 0)}
                                     </strong>
                                   </span>
@@ -1456,7 +1456,7 @@ export default function CageVaultMarkersDrawer({
                               </div>
 
                               {m.manager_pin_verified && (
-                                <p className="text-xs text-[#31A24C] font-semibold">
+                                <p className="text-xs text-[#5AA9FF] font-semibold">
                                   Manager Co-Sign: {m.manager_pin_actor || 'Verified'}
                                 </p>
                               )}
@@ -1505,7 +1505,7 @@ export default function CageVaultMarkersDrawer({
                                       type="button"
                                       disabled={repayingId === m.id}
                                       onClick={() => handleRepayMarker(m)}
-                                      className="px-3.5 py-2 rounded-lg bg-[#31A24C] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                                      className="px-3.5 py-2 rounded-lg bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                                     >
                                       {repayingId === m.id ? (
                                         <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />

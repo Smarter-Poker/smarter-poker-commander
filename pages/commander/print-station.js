@@ -266,10 +266,10 @@ const JOB_TYPE_LABELS = {
 const JOB_TYPE_COLORS = {
   seat_change: '#1981EC',
   table_break: '#1981EC',
-  buyin: '#31A24C',
+  buyin: '#5AA9FF',
   rebuy: '#22D3EE',
   addon: '#22D3EE',
-  payout: '#31A24C',
+  payout: '#5AA9FF',
   chip_race: '#22D3EE',
   custom: '#BDD0E2',
 };
@@ -277,7 +277,7 @@ const JOB_TYPE_COLORS = {
 const STATUS_COLORS = {
   queued: '#22D3EE',
   printing: '#1981EC',
-  printed: '#31A24C',
+  printed: '#5AA9FF',
   voided: '#EF4444',
 };
 
@@ -1075,7 +1075,7 @@ export default function PrintStation() {
               <button
                 onClick={() => runAction(job, 'printed')}
                 disabled={busyId === `${job.id}-printed`}
-                className="flex-1 min-w-[110px] min-h-[44px] rounded-xl bg-[#31A24C]/15 border border-[#31A24C]/40 text-[#31A24C] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                className="flex-1 min-w-[110px] min-h-[44px] rounded-xl bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
               >
                 <Check className="w-4 h-4" /> Mark Printed
               </button>
@@ -1185,10 +1185,10 @@ export default function PrintStation() {
 
             {/* New Cards Flash */}
             {flash && (
-              <div className="bg-[#31A24C]/15 border border-[#31A24C] rounded-xl p-4 flex items-center gap-3 animate-pulse">
-                <Bell className="w-6 h-6 text-[#31A24C] shrink-0" />
+              <div className="bg-[#5AA9FF]/15 border border-[#5AA9FF] rounded-xl p-4 flex items-center gap-3 animate-pulse">
+                <Bell className="w-6 h-6 text-[#5AA9FF] shrink-0" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-[#31A24C]">
+                  <p className="text-sm font-bold text-[#5AA9FF]">
                     New Cards, {Number(flash.count || 0).toLocaleString()} To Collect
                   </p>
                   <p className="text-xs text-[#BDD0E2] truncate">{flash.label}</p>
@@ -1219,7 +1219,7 @@ export default function PrintStation() {
                 </button>
                 <button
                   onClick={openMemberCardModal}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#31A24C] flex items-center justify-center gap-2 active:scale-[0.98]"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#5AA9FF] flex items-center justify-center gap-2 active:scale-[0.98]"
                 >
                   <CreditCard className="w-4 h-4 shrink-0" /> Member Club Card
                 </button>
@@ -1244,7 +1244,7 @@ export default function PrintStation() {
                 <span
                   className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
                     thermalConnected
-                      ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                      ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                       : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
@@ -1265,7 +1265,7 @@ export default function PrintStation() {
                   onClick={handleToggleSilentAutoPrint}
                   className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] ${
                     silentAutoPrint
-                      ? 'bg-[#31A24C]/20 border-[#31A24C]/50 text-[#31A24C]'
+                      ? 'bg-[#5AA9FF]/20 border-[#5AA9FF]/50 text-[#5AA9FF]'
                       : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
@@ -1411,7 +1411,7 @@ export default function PrintStation() {
                 onClick={toggleAutoPrint}
                 className={`min-h-[44px] px-4 rounded-xl text-sm font-bold flex items-center gap-2 active:scale-[0.98] ${
                   autoPrint
-                    ? 'bg-[#31A24C] text-white'
+                    ? 'bg-[#0C55C0] text-white'
                     : 'bg-[#132A42] text-[#BDD0E2]'
                 }`}
               >
@@ -1425,7 +1425,7 @@ export default function PrintStation() {
               <div
                 className={`rounded-xl px-4 py-3 text-sm font-semibold flex items-center gap-2 ${
                   toast.type === 'success'
-                    ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40'
+                    ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
                     : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
                 }`}
               >

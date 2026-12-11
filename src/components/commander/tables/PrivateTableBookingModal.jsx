@@ -10,7 +10,7 @@ import { tableDisplayName } from '../../../lib/commander/tableLabel';
 
 const STATUS_BADGE = {
   reserved: { bg: 'rgba(34, 211, 238, 0.14)', border: '#22D3EE', text: '#22D3EE', label: 'Escrow Held' },
-  completed: { bg: 'rgba(16, 185, 129, 0.14)', border: '#10B981', text: '#10B981', label: 'Deposit Released' },
+  completed: { bg: 'rgba(90, 169, 255, 0.14)', border: '#5AA9FF', text: '#5AA9FF', label: 'Deposit Released' },
   cancelled: { bg: 'rgba(239, 68, 68, 0.14)', border: '#EF4444', text: '#EF4444', label: 'Refunded & Cancelled' },
 };
 
@@ -581,8 +581,8 @@ export default function PrivateTableBookingModal({
                               onClick={() => triggerBookingAction(b, 'release_deposit')}
                               style={{
                                 padding: '6px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 700,
-                                background: 'rgba(16, 185, 129, 0.16)', border: '1px solid #10B981',
-                                color: '#10B981', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px',
+                                background: 'rgba(90, 169, 255, 0.16)', border: '1px solid #5AA9FF',
+                                color: '#5AA9FF', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px',
                                 opacity: isBusy ? 0.5 : 1,
                               }}
                             >

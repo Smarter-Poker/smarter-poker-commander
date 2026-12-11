@@ -492,9 +492,9 @@ export default function CommanderAnnouncementsPage() {
         <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
           {/* Alerts */}
           {success && (
-            <div role="status" className="p-4 bg-[#10B981]/15 border border-[#10B981]/40 rounded-xl flex items-center gap-3">
-              <CheckCircle className="w-5 h-5 text-[#10B981] shrink-0" />
-              <p className="text-sm text-[#10B981] font-semibold">{success}</p>
+            <div role="status" className="p-4 bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 rounded-xl flex items-center gap-3">
+              <CheckCircle className="w-5 h-5 text-[#5AA9FF] shrink-0" />
+              <p className="text-sm text-[#5AA9FF] font-semibold">{success}</p>
             </div>
           )}
           {error && (
@@ -878,7 +878,7 @@ export default function CommanderAnnouncementsPage() {
                                 ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                 : item.status === 'pending'
                                   ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                                  : 'bg-[#10B981]/15 text-[#10B981]'
+                                  : 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
                             }`}
                           >
                             {item.status || 'sent'}

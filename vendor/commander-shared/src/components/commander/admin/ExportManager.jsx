@@ -38,7 +38,7 @@ const FORMAT_OPTIONS = [
 const STATUS_CONFIG = {
   pending: { color: '#22D3EE', icon: Clock, label: 'Pending' },
   processing: { color: '#3B82F6', icon: Loader, label: 'Processing' },
-  completed: { color: '#10B981', icon: CheckCircle, label: 'Completed' },
+  completed: { color: '#86DAFF', icon: CheckCircle, label: 'Completed' },
   failed: { color: '#EF4444', icon: XCircle, label: 'Failed' },
   expired: { color: '#6B7280', icon: Clock, label: 'Expired' }
 };
@@ -363,7 +363,7 @@ export default function ExportManager({
           <p className="text-sm text-[#9FB3C8] mt-1">
             For Tournament Results, Use The Dedicated Hendon Mob Export Format Via The API:
           </p>
-          <code className="block mt-2 p-2 rounded bg-[#0B1426] text-xs text-green-400">
+          <code className="block mt-2 p-2 rounded bg-[#0B1426] text-xs text-[#86DAFF]">
             GET /api/commander/exports/hendon-mob?tournament_id=YOUR_ID
           </code>
         </div>

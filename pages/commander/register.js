@@ -685,7 +685,7 @@ export default function RegisterPage() {
               <div
                 className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold ${
                   displayStep > idx + 1
-                    ? 'bg-[#31A24C] text-white'
+                    ? 'bg-[#0C55C0] text-white'
                     : displayStep === idx + 1
                       ? 'bg-[#0C55C0] text-white ring-4 ring-[#1981EC]/30'
                       : 'bg-[#132A42] text-[#9FB3C8]'
@@ -741,7 +741,7 @@ export default function RegisterPage() {
                     style={{ paddingRight: '40px' }}
                   />
                   {ownerName.trim().length >= 2 && (
-                    <Check className="w-5 h-5 text-[#10B981] absolute right-3 top-1/2 -translate-y-1/2" />
+                    <Check className="w-5 h-5 text-[#5AA9FF] absolute right-3 top-1/2 -translate-y-1/2" />
                   )}
                 </div>
               </div>
@@ -771,7 +771,7 @@ export default function RegisterPage() {
                     style={{ paddingRight: '40px' }}
                   />
                   {ownerEmail.includes('@') && ownerEmail.includes('.') && ownerEmail.length > 5 && (
-                    <Check className="w-5 h-5 text-[#10B981] absolute right-3 top-1/2 -translate-y-1/2" />
+                    <Check className="w-5 h-5 text-[#5AA9FF] absolute right-3 top-1/2 -translate-y-1/2" />
                   )}
                 </div>
               </div>
@@ -791,7 +791,7 @@ export default function RegisterPage() {
                     style={{ paddingRight: '40px' }}
                   />
                   {ownerPhone && isValidPhoneNumber(ownerPhone, 'US') && (
-                    <Check className="w-5 h-5 text-[#10B981] absolute right-3 top-1/2 -translate-y-1/2" />
+                    <Check className="w-5 h-5 text-[#5AA9FF] absolute right-3 top-1/2 -translate-y-1/2" />
                   )}
                 </div>
               </div>
@@ -883,7 +883,7 @@ export default function RegisterPage() {
                   </button>
                 </div>
                 {promoMessage && (
-                  <p className={`text-sm mt-2 ${promoStatus === 'valid' ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
+                  <p className={`text-sm mt-2 ${promoStatus === 'valid' ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
                     {promoMessage}
                   </p>
                 )}
@@ -919,7 +919,7 @@ export default function RegisterPage() {
                     style={{ paddingRight: '40px' }}
                   />
                   {clubInfo.name.trim().length >= 2 && (
-                    <Check className="w-5 h-5 text-[#10B981] absolute right-3 top-1/2 -translate-y-1/2" />
+                    <Check className="w-5 h-5 text-[#5AA9FF] absolute right-3 top-1/2 -translate-y-1/2" />
                   )}
                 </div>
               </div>
@@ -1061,7 +1061,7 @@ export default function RegisterPage() {
               {/* Inline Terms + Plan Summary when ?tier= locks the plan (Step 3 skipped) */}
               {lockedTier && (
                 <div className="border-t border-[#445E77] pt-5 mt-5 space-y-4">
-                  <div className="p-4 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl text-[#F2F7FF] text-sm">
+                  <div className="p-4 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl text-[#F2F7FF] text-sm">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="font-semibold mb-1">
@@ -1160,7 +1160,7 @@ export default function RegisterPage() {
                   </button>
                 ))}
               </div>
-              <div className="p-4 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl text-center text-[#F2F7FF] text-sm">
+              <div className="p-4 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl text-center text-[#F2F7FF] text-sm">
                 <span className="font-semibold">{displayTierTrialTagline()}</span> - {COMMANDER_FREE_SUBTEXT}
               </div>
               <div className="flex items-start gap-3">
@@ -1198,7 +1198,7 @@ export default function RegisterPage() {
           {/* Step 4: Complete + 5-Minute Setup Checklist */}
           {step === 4 && (
             <div className="text-center space-y-6 animate-step">
-              <div className="w-20 h-20 bg-[#31A24C] rounded-full flex items-center justify-center mx-auto text-white">
+              <div className="w-20 h-20 bg-[#0C55C0] rounded-full flex items-center justify-center mx-auto text-white">
                 <Check className="w-10 h-10" />
               </div>
               <h2 className="text-2xl font-bold text-[#F2F7FF]">
@@ -1261,7 +1261,7 @@ export default function RegisterPage() {
               {registrationResult?.checkoutUrl && (
                 <a
                   href={registrationResult.checkoutUrl}
-                  className="block w-full py-4 bg-[#31A24C] hover:bg-[#2B8F43] text-white rounded-xl font-semibold text-lg text-center transition-colors"
+                  className="block w-full py-4 bg-[#0C55C0] hover:bg-[#0C55C0] text-white rounded-xl font-semibold text-lg text-center transition-colors"
                 >
                   Pay $1 And Start Your {TIERS[selectedTier]?.name || ''} Plan
                 </a>
@@ -1372,7 +1372,7 @@ export default function RegisterPage() {
               className="w-full px-4 py-3 bg-[#040D18] border border-[#445E77] rounded-lg text-white text-2xl text-center tracking-[0.5em] font-mono mb-4 focus:outline-none focus:border-[#38BDF8]"
             />
             {smsNotice && (
-              <p className="text-sm text-[#31A24C] mb-3 font-medium">{smsNotice}</p>
+              <p className="text-sm text-[#5AA9FF] mb-3 font-medium">{smsNotice}</p>
             )}
             {error && (
               <p className="text-sm text-[#EF4444] mb-3 font-medium">{error}</p>

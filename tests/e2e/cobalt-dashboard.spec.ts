@@ -326,7 +326,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
 
     for (const card of EXPECTED_CARDS) {
       const cardSection = page.locator(`[data-room-card="${card.id}"]`);
-      const artwork = cardSection.locator('img');
+      const artwork = roomTrigger(page, card.title).locator('img');
       // The neutral desk image is deliberately replaced after compositing.
       // Scroll its persistent card instead of the image node being replaced.
       await cardSection.scrollIntoViewIfNeeded();
@@ -338,6 +338,9 @@ for (const width of [320, 375, 393, 430, 1440]) {
         continue;
       }
       const assetName = card.id === 'staff' ? 'operations' : card.id;
+      if (assetName === 'floor' || assetName === 'operations') {
+        await expect(artwork).toHaveCSS('filter', /grayscale\(1\).*hue-rotate\(165deg\)/);
+      }
       await expect.poll(() => artwork.evaluate((image: HTMLImageElement) => ({
         // srcset width descriptors make naturalWidth density-corrected, so it
         // need not equal the file's physical 480/960 pixel width on mobile.
@@ -404,12 +407,12 @@ for (const viewport of [
       const dialog = roomDialog(page, card.title);
       await expect(dialog).toBeVisible();
       await expect(dialog.locator('[data-cobalt-tool-title]')).toHaveText(card.features.map(([label]) => label));
-      if (card.id === 'floor' || card.id === 'tournaments') {
-        const seals = dialog.locator('[data-cobalt-tool-card] img[alt=""]');
-        await expect(seals).toHaveCount(card.features.length);
-        await expect.poll(() => seals.evaluateAll(images => images.every(image => (image as HTMLImageElement).naturalWidth > 0))).toBeTruthy();
-        expect(new Set(await seals.evaluateAll(images => images.map(image => image.getAttribute('src')))).size).toBe(card.features.length);
-      } else await expect(dialog.locator('svg[data-cobalt-tool-illustration][aria-hidden="true"]')).toHaveCount(card.features.length);
+      const icons = dialog.locator('img[data-poker-tool-art][aria-hidden="true"]');
+      await expect(icons).toHaveCount(card.features.length);
+      await expect.poll(() => icons.evaluateAll(images => images.every(image =>
+        (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth === 160))).toBe(true);
+      expect(await icons.evaluateAll(items => items.map(item => item.getAttribute('data-poker-tool-art')))).toEqual(card.features.map(([, href]) => href));
+      expect(new Set(await icons.evaluateAll(items => items.map(item => item.getAttribute('src')))).size).toBe(card.features.length);
       const hero = dialog.locator('[data-cobalt-tools-hero]');
       await expect.poll(() => hero.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
       const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
@@ -645,7 +648,9 @@ test('keyboard feature search and all five quick actions dispatch their preserve
   await search.fill('Revenue Report');
   await expect(page.getByRole('heading', { name: 'Search Results', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Revenue Report', exact: true }).locator('svg.lucide-dollar-sign')).toHaveCount(1);
+  const revenueArt = page.getByRole('button', { name: 'Revenue Report', exact: true }).locator('img[data-poker-tool-art]');
+  await expect(revenueArt).toHaveAttribute('src', /\/poker-tools\/reports-revenue\.webp$/);
+  await expect.poll(() => revenueArt.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(160);
   await expect(page.locator('[data-room-card]')).toHaveCount(0);
   await expectNavigation(page, '/commander/reports/revenue', () => search.press('Enter'));
   await search.press('Escape');
@@ -1697,6 +1702,112 @@ test('cashier customer display ignores snapshots and clears from other clubs', a
   await expect(page.getByText('Other Club Cage Receipt')).toHaveCount(0);
   await broadcast({ venueId: '990001', clear: true });
   await expect(page.getByText('Welcome To The Poker Cage')).toBeVisible();
+});
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000 }]) {
+  test(`staff can inspect staged billing, dealer relief and rental screens at ${viewport.width}px`, async ({ page, dashboard }, info) => {
+    await page.setViewportSize(viewport);
+    await dashboard.open();
+    const session = { player_name: 'Sample Member', table_number: 2, seat_number: 3,
+      started_at: '2026-12-09T17:00:00Z', duration_minutes: 60, rate_per_hour: 12, total_charge: 12 };
+    await page.route('**/api/commander/time-billing/sessions?**', route => route.fulfill({ json: { success: true, data: [
+      { ...session, id: 101, status: 'active' }, { ...session, id: 102, status: 'completed', amount_paid: 12 },
+    ] } }));
+    await page.goto('/commander/time-billing');
+    await page.getByRole('button', { name: /^(Collect Payment|Pay)$/ }).first().click();
+    await expect(page.getByRole('dialog', { name: 'Record Payment' })).toBeVisible();
+    await page.screenshot({ path: info.outputPath('staged-payment.png') });
+    await page.getByRole('button', { name: 'Close Payment Modal' }).click();
+    await page.getByRole('button', { name: /^Completed \(1\)/ }).click();
+    // Freeze the application's deferred print callback so the receipt can be
+    // inspected without invoking an operating-system printer.
+    await page.clock.install({ time: new Date('2026-12-09T18:00:00Z') });
+    await page.clock.pauseAt(new Date('2026-12-09T18:01:00Z'));
+    const [receipt] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.getByRole('button', { name: 'Print Receipt' }).click(),
+    ]);
+    await expect(receipt.getByText('Sample Member')).toBeVisible();
+    await expect(receipt.getByText('$12.00', { exact: true })).toBeVisible();
+    await receipt.screenshot({ path: info.outputPath('staged-receipt.png') });
+    await receipt.close();
+    await page.clock.resume();
+
+    await page.route('**/api/commander/tournaments/42/dealers', route => {
+      if (route.request().method() === 'POST') {
+        expect(route.request().postDataJSON()).toEqual({ action: 'push_table', table_number: 2, dealer_id: 8 });
+        return route.fulfill({ status: 409, json: { error: { code: 'ON_BREAK', message: 'Scheduled break in progress.' } } });
+      }
+      return route.fulfill({ json: { success: true, data: {
+      tournament: { id: 42, venue_id: 990001, name: 'Sample Tournament' },
+      tables: [{ table_number: 2, current_dealer: { id: 7, name: 'Sample Dealer' }, next_dealer: { id: 8, name: 'Relief Dealer' } }],
+      available_dealers: [{ id: 8, name: 'Relief Dealer' }],
+      } } });
+    });
+    await page.goto('/commander/td/42/dealers');
+    await expect(page.getByRole('button', { name: 'Push This Table' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Bring A Dealer In' }).click();
+    const relief = page.getByRole('button', { name: /Relief Dealer.*Available/ });
+    await expect(relief).toBeVisible();
+    await relief.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('staged-dealer-relief.png') });
+
+    await relief.click();
+    const confirm = page.getByRole('alertdialog', { name: 'The Clock Is On Break' });
+    await expect(confirm).toBeVisible();
+    await page.screenshot({ path: info.outputPath('staged-dealer-confirmation.png') });
+    await confirm.getByRole('button', { name: 'Wait' }).click();
+    await expect(confirm).toBeHidden();
+
+    await page.route('**/api/commander/marketplace/equipment?limit=50', route => route.fulfill({ json: { success: true, data: {
+      equipment: [{ id: 9, name: 'Sample Table', category: 'tables', available: true, daily_rate: 25 }],
+    } } }));
+    await page.goto('/commander/marketplace');
+    await page.getByRole('button', { name: 'Equipment', exact: true }).click();
+    await page.getByRole('button', { name: 'Request Rental' }).click();
+    await expect(page.getByRole('heading', { name: 'Request Equipment Rental' })).toBeVisible();
+    await page.screenshot({ path: info.outputPath('staged-rental.png') });
+  });
+}
+
+test('assignment cards show floor occupancy, preserve seat navigation and support keyboard allocation', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const tables = [
+    { id: 'cash', table_number: 4, table_name: 'Feature Table', max_seats: 9, active_players: 6, mode: 'cash', game_type: 'nlh', stakes: '$1/$3' },
+    { id: 'idle', table_number: 9, max_seats: 8, active_players: 0, mode: 'inactive' },
+  ];
+  const writes: string[] = [];
+  await page.route('**/api/commander/table-assignments', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().method());
+    return route.fulfill({ json: { success: true, data: { tables, tournaments: [] } } });
+  });
+  await page.goto('/commander/table-assignments');
+  const grid = page.locator('[data-tour="ta-grid"]');
+  await expect(grid).toContainText('6 / 9 Seated');
+  await expect(grid).toContainText('3 Open');
+  await expect(grid).toContainText('Off Floor');
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await expect(page.locator('button[data-mode="cash"] strong')).toHaveCSS('color', 'rgb(134, 218, 255)');
+    await expect(grid.getByText('Cash Game', { exact: true })).toHaveCSS('color', 'rgb(134, 218, 255)');
+    await expect.poll(() => grid.locator('img').evaluateAll(images =>
+      images.length === 2 && images.every(el => (el as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    expect(await grid.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await grid.getByRole('button', { name: 'Assign', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Assign Table 4' });
+    await expect(dialog.getByRole('button', { name: 'Cash Game', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.getByLabel('Stakes *')).toHaveValue('$1/$3');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  }
+  await page.getByRole('button', { name: 'Bulk Assign' }).click();
+  const idle = grid.getByRole('button', { name: 'Select Table 9' });
+  await idle.focus();
+  await idle.press('Space');
+  await expect(idle).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Done Bulk' }).click();
+  await grid.getByRole('button', { name: 'Manage Seats' }).click();
+  await expect(page).toHaveURL(/\/commander\/table\/cash$/);
+  expect(writes).toEqual([]);
 });
 
 test('cashier membership retries the same receipt intent after a lost response and reload', async ({ page, dashboard }) => {

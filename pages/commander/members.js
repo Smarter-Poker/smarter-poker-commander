@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
  * USB barcode/QR wedge scan, ScanMemberModal callbacks, Full Profile links, detail view.
  * NO EMOJIS (per /no-emoji-commander)
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import useSWR from 'swr';
 import Image from 'next/image';
 import { useRouter } from 'next/router';
@@ -36,7 +36,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 const TIER_COLORS = {
   daily: '#3B82F6',
   weekly: '#22D3EE',
-  monthly: '#10B981',
+  monthly: '#5AA9FF',
   yearly: '#5AA9FF',
   vip: '#86DAFF',
   standard: '#BDD0E2',
@@ -50,7 +50,7 @@ const TIER_LABELS = {
   standard: 'No Plan',
 };
 const STATUS_COLORS = {
-  active: '#31A24C',
+  active: '#5AA9FF',
   suspended: '#22D3EE',
   expired: '#9FB3C8',
   banned: '#EF4444',
@@ -93,6 +93,10 @@ function formatTierLabel(tier) {
   return TIER_LABELS[key] || key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+// Keep the last directory entry in tab memory only. Search terms may contain
+// member contact details, so they never go in a URL or persistent storage.
+let previousDirectoryView;
+
 export default function MembersPage() {
   const router = useRouter();
   const [staff, setStaff] = useState(null);
@@ -114,6 +118,10 @@ export default function MembersPage() {
   const [sortBy, setSortBy] = useState('created_at');
   const [sortDir, setSortDir] = useState('desc');
   const [showFilters, setShowFilters] = useState(false);
+
+  const entryKey = useRef(null);
+  const restoreScroll = useRef(null);
+  const detailOrigin = useRef(null);
 
   // Actions / UI state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -141,6 +149,24 @@ export default function MembersPage() {
     try {
       const data = JSON.parse(stored);
       if (!data?.venue_id) { toLogin(); return; }
+      const key = window.history.state?.key;
+      if (key && entryKey.current !== key) {
+        entryKey.current = key;
+        const view = previousDirectoryView;
+        if (view?.key === key && view.venueId === data.venue_id && view.staffId === (data.id || data.user_id)) {
+          setSearch(view.searchInput);
+          setSearchInput(view.searchInput);
+          setQuickFilter(view.quickFilter);
+          setStatusFilter(view.statusFilter);
+          setTierFilter(view.tierFilter);
+          setTestData(view.testData);
+          setSortBy(view.sortBy);
+          setSortDir(view.sortDir);
+          setShowFilters(view.showFilters);
+          setPage(view.page);
+          restoreScroll.current = view.scrollY;
+        }
+      }
       setStaff(data);
       setVenueId(data.venue_id);
       setVenueName(data.venue_name || '');
@@ -148,6 +174,19 @@ export default function MembersPage() {
       toLogin();
     }
   }, [router]);
+
+  useEffect(() => {
+    if (!staff || !entryKey.current) return;
+    const remember = () => {
+      previousDirectoryView = {
+        key: entryKey.current, staffId: staff.id || staff.user_id, venueId: staff.venue_id,
+        searchInput, quickFilter, statusFilter, tierFilter, testData,
+        sortBy, sortDir, showFilters, page, scrollY: window.scrollY,
+      };
+    };
+    router.events.on('routeChangeStart', remember);
+    return () => router.events.off('routeChangeStart', remember);
+  }, [router.events, staff, searchInput, quickFilter, statusFilter, tierFilter, testData, sortBy, sortDir, showFilters, page]);
 
   const buildMembersParams = useCallback((override = {}) => {
     const params = new URLSearchParams({
@@ -196,8 +235,13 @@ export default function MembersPage() {
   );
 
   useEffect(() => {
-    setPage(1);
-  }, [quickFilter, statusFilter, tierFilter, sortBy, sortDir]);
+    if (restoreScroll.current === null || !members.length || loading) return;
+    const frame = requestAnimationFrame(() => {
+      window.scrollTo({ top: restoreScroll.current, behavior: 'instant' });
+      restoreScroll.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [members, loading]);
 
   useEffect(() => {
     if (membersData?.success) {
@@ -224,13 +268,15 @@ export default function MembersPage() {
   // Search debounce
   const debouncedSearchInput = useDebounce(searchInput, 300);
   useEffect(() => {
+    if (debouncedSearchInput !== searchInput || debouncedSearchInput === search) return;
     setSearch(debouncedSearchInput);
     setPage(1);
-  }, [debouncedSearchInput]);
+  }, [debouncedSearchInput, searchInput, search]);
 
   // Open MemberDetailPanel with fresh full record (ensures DOB / ID / Notes are present)
-  const openMemberDetail = useCallback(async (m) => {
+  const openMemberDetail = useCallback(async (m, trigger) => {
     if (!m) return;
+    detailOrigin.current = trigger ? { trigger, top: window.scrollY } : null;
     setSelectedMember(m);
     try {
       const res = await commanderFetch(`/api/commander/members/${m.id}`);
@@ -241,6 +287,16 @@ export default function MembersPage() {
       }
     } catch { /* keep list row if refresh fails */ }
   }, []);
+
+  const closeMemberDetail = () => {
+    setSelectedMember(null);
+    const origin = detailOrigin.current;
+    detailOrigin.current = null;
+    if (origin?.trigger.isConnected) {
+      origin.trigger.focus({ preventScroll: true });
+      window.scrollTo({ top: origin.top, behavior: 'instant' });
+    }
+  };
 
   // USB Barcode / QR Wedge auto-scan directly in the search input
   const handleSearchKeyDown = async (e) => {
@@ -348,6 +404,7 @@ export default function MembersPage() {
   };
 
   const toggleSort = (col) => {
+    setPage(1);
     if (sortBy === col) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -504,6 +561,7 @@ export default function MembersPage() {
                 </div>
                 <button
                   type="button"
+                  aria-expanded={showFilters}
                   onClick={() => setShowFilters(!showFilters)}
                   className={`flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors ${showFilters ? 'bg-[#0C55C0] text-white' : 'bg-[#0A1829] border border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'}`}
                 >
@@ -522,6 +580,7 @@ export default function MembersPage() {
                       key={chip.id}
                       type="button"
                       onClick={() => {
+                        setPage(1);
                         setQuickFilter(chip.id);
                         if (chip.id === 'all') { setStatusFilter(''); setTierFilter(''); }
                         else { setStatusFilter(''); }
@@ -535,6 +594,7 @@ export default function MembersPage() {
                           : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'
                       }`}
                     >
+                      {active && <Check aria-hidden="true" className="inline-block w-3 h-3 mr-1" />}
                       {chip.label}
                     </button>
                   );
@@ -663,7 +723,7 @@ export default function MembersPage() {
 
                           return (
                             <tr key={m.id} className="border-b border-[#445E77] last:border-0 hover:bg-[#132A42]/30 transition-colors">
-                              <td className="px-4 py-3 cursor-pointer" onClick={() => openMemberDetail(m)}>
+                              <td className="px-4 py-3 cursor-pointer" onClick={event => openMemberDetail(m, event.currentTarget)}>
                                 <div className="flex items-center gap-3">
                                   <div className="w-9 h-9 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
                                     {m.photo_url
@@ -747,8 +807,8 @@ export default function MembersPage() {
                                   className="flex items-center gap-1.5 hover:opacity-80 transition-opacity"
                                   title="Click To Manage Comps"
                                 >
-                                  <DollarSign className="w-3.5 h-3.5 text-[#10B981]" />
-                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#10B981]' : 'text-[#9FB3C8]'}`}>
+                                  <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" />
+                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#9FB3C8]'}`}>
                                     ${Number(compBal).toFixed(2)}
                                   </span>
                                 </button>
@@ -792,16 +852,16 @@ export default function MembersPage() {
 
                       return (
                         <div key={m.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 hover:bg-[#132A42]/30 transition-colors">
-                          <div className="flex items-center gap-3 mb-3">
-                            <button type="button" onClick={() => openMemberDetail(m)} className="flex items-center gap-3 flex-1 min-w-0 text-left">
-                              <div className="w-10 h-10 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
+                          <div className="cmd-member-identity">
+                            <button type="button" onClick={event => openMemberDetail(m, event.currentTarget)} className="flex items-center gap-3 flex-1 min-w-0 text-left">
+                              <div className="cmd-member-avatar w-10 h-10 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
                                 {m.photo_url
                                   ? <Image src={m.photo_url} alt="" width={40} height={40} className="w-10 h-10 rounded-full object-cover" />
                                   : <User className="w-5 h-5 text-[#BDD0E2]" />}
                               </div>
                               <div className="flex-1 min-w-0">
-                                <div className="text-sm font-semibold text-[#F2F7FF] truncate">{m.first_name} {m.last_name}</div>
-                                <div className="flex items-center gap-2 mt-0.5">
+                                <div className="text-sm font-semibold text-[#F2F7FF] [overflow-wrap:anywhere]">{m.first_name} {m.last_name}</div>
+                                <div className="flex flex-wrap items-center gap-1 mt-0.5">
                                   <span
                                     className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
                                     style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
@@ -827,7 +887,7 @@ export default function MembersPage() {
                             </button>
                           </div>
 
-                          <div className="grid grid-cols-3 gap-2">
+                          <div className="cmd-member-balances">
                             <button
                               type="button"
                               onClick={() => router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
@@ -852,7 +912,7 @@ export default function MembersPage() {
                               className="bg-[#040D18] rounded-lg p-2 text-center hover:bg-[#132A42]/50 transition-colors"
                             >
                               <div className="text-[10px] text-[#9FB3C8] mb-0.5">Comps</div>
-                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#10B981]' : 'text-[#9FB3C8]'}`}>
+                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#9FB3C8]'}`}>
                                 <DollarSign className="w-3 h-3" />{Number(compBal).toFixed(2)}
                               </div>
                             </button>
@@ -895,7 +955,7 @@ export default function MembersPage() {
           <MemberDetailPanel
             member={selectedMember}
             venueName={venueName}
-            onClose={() => setSelectedMember(null)}
+            onClose={closeMemberDetail}
             onUpdate={handleMemberUpdated}
           />
         )}
@@ -905,7 +965,7 @@ export default function MembersPage() {
           <div
             role="status"
             className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl text-white text-sm font-semibold shadow-2xl flex items-center gap-2 max-w-sm"
-            style={{ background: toast.type === 'success' ? '#31A24C' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#5AA9FF' : '#EF4444' }}
           >
             {toast.type === 'success' ? <Check className="w-4 h-4 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}
             <span>{toast.text}</span>
@@ -916,6 +976,24 @@ export default function MembersPage() {
         )}
 
         <InlineStyle css={`
+          .cmd-member-identity {
+            display: flex; flex-wrap: wrap;
+            align-items: center; gap: .5rem; margin-bottom: .75rem;
+          }
+          .cmd-member-identity button:first-child { flex: 1 1 7rem; }
+          .cmd-member-identity button { min-height: 44px; }
+          .cmd-member-balances {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(min(5.5rem, 100%), 1fr));
+            gap: .5rem; overflow-wrap: anywhere;
+          }
+          .cmd-member-balances button { min-width: 0; }
+          .cmd-members [aria-label="Quick Member Filters"] button:active {
+            transform: translateY(1px);
+            box-shadow: inset 0 2px 4px #020912;
+          }
+          @media (max-width: 384px) {
+            .cmd-member-identity .cmd-member-avatar { display: none; }
+          }
 `} />
       </>
     </CommanderLayout>

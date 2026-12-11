@@ -639,7 +639,7 @@ export default function LeaderboardBuilder() {
           <div className={`fixed top-20 right-5 z-50 px-5 py-3 rounded-xl font-semibold text-sm shadow-2xl border ${
             toast.type === 'error'
               ? 'bg-[#EF4444] text-white border-[#EF4444]'
-              : 'bg-[#10B981] text-[#040D18] border-[#10B981]'
+              : 'bg-[#0C55C0] text-[#040D18] border-[#5AA9FF]'
           }`}>
             {toast.msg}
           </div>
@@ -902,7 +902,7 @@ export default function LeaderboardBuilder() {
                   {/* LB-P1-1: Structured Prize Payout Table */}
                   <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-bold text-[#10B981] uppercase tracking-wider">Prize Payout Structure</h3>
+                      <h3 className="text-xs font-bold text-[#5AA9FF] uppercase tracking-wider">Prize Payout Structure</h3>
                       <button
                         type="button"
                         onClick={() => setBoardForm(prev => ({
@@ -1015,7 +1015,7 @@ export default function LeaderboardBuilder() {
                   <div
                     key={board.id}
                     className={`bg-[#0A1829] border border-[#2A4560] rounded-2xl overflow-hidden border-l-4 ${
-                      isActive ? 'border-l-[#10B981]' : isCompleted ? 'border-l-[#38BDF8]' : 'border-l-[#9FB3C8]'
+                      isActive ? 'border-l-[#5AA9FF]' : isCompleted ? 'border-l-[#38BDF8]' : 'border-l-[#9FB3C8]'
                     }`}
                   >
                     {/* Board Header */}
@@ -1032,7 +1032,7 @@ export default function LeaderboardBuilder() {
                             <h3 className="text-base font-bold text-white truncate">{board.name}</h3>
                             <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
                               isActive
-                                ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
+                                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
                                 : 'bg-[#132A42] text-[#9FB3C8] border border-[#2A4560]'
                             }`}>
                               {isActive ? 'On Display' : (board.status ? board.status.charAt(0).toUpperCase() + board.status.slice(1) : 'Draft')}
@@ -1070,7 +1070,7 @@ export default function LeaderboardBuilder() {
                           className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold border disabled:opacity-50 ${
                             isActive
                               ? 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/35'
-                              : 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/35'
+                              : 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/35'
                           }`}
                         >
                           {isActive ? 'Complete' : 'Activate'}
@@ -1107,7 +1107,7 @@ export default function LeaderboardBuilder() {
                               </span>
                             ))}
                             {prizesList.map((p, i) => (
-                              <span key={i} className="px-2.5 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981] font-semibold">
+                              <span key={i} className="px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] font-semibold">
                                 {p.description || `${p.place || `Place ${i + 1}`}: $${p.amount}`}
                               </span>
                             ))}
@@ -1143,7 +1143,7 @@ export default function LeaderboardBuilder() {
                               type="button"
                               disabled={isBusy}
                               onClick={() => handleFinalizeBoard(board)}
-                              className="min-h-[44px] px-3.5 rounded-xl bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold flex items-center gap-1.5 ml-auto disabled:opacity-50"
+                              className="min-h-[44px] px-3.5 rounded-xl bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold flex items-center gap-1.5 ml-auto disabled:opacity-50"
                             >
                               <CheckCircle2 className="w-4 h-4" />
                               Finalize And Mark Prizes Paid
@@ -1197,7 +1197,7 @@ export default function LeaderboardBuilder() {
                                               type="button"
                                               disabled={rowBusy}
                                               onClick={() => handleAdjustEntry(board.id, entry, 10)}
-                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg bg-[#10B981]/15 border border-[#10B981]/35 text-[#10B981] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
+                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/35 text-[#5AA9FF] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Add 10 Points"
                                             >
                                               <Plus className="w-3.5 h-3.5" />10

@@ -7,6 +7,7 @@
  * - Live table grid with properly unwrapped commander_games arrays
  * - Live Waitlist counts per cash game + Pending Floor Calls alert strip
  */
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -402,14 +403,14 @@ export default function PokerRoomFunctions() {
               canManageRoom ? 'active:scale-[0.99] cursor-pointer' : 'cursor-default'
             } ${
               roomOpen
-                ? 'bg-[#31A24C]/10 border-[#31A24C]/40'
+                ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/40'
                 : 'bg-[#EF4444]/10 border-[#EF4444]/40'
             }`}
           >
             <div className="flex items-center gap-4">
               {roomOpen ? (
-                <div className="w-14 h-14 rounded-2xl bg-[#31A24C]/20 flex items-center justify-center">
-                  <Wifi className="w-7 h-7 text-[#31A24C]" />
+                <div className="w-14 h-14 rounded-2xl bg-[#5AA9FF]/20 flex items-center justify-center">
+                  <Wifi className="w-7 h-7 text-[#5AA9FF]" />
                 </div>
               ) : (
                 <div className="w-14 h-14 rounded-2xl bg-[#EF4444]/20 flex items-center justify-center">
@@ -430,7 +431,7 @@ export default function PokerRoomFunctions() {
               </div>
             </div>
             {canManageRoom && (
-              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${roomOpen ? 'bg-[#EF4444]' : 'bg-[#31A24C]'}`}>
+              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${roomOpen ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'}`}>
                 {toggling
                   ? <Loader2 className="w-6 h-6 text-white animate-spin" />
                   : roomOpen
@@ -457,7 +458,7 @@ export default function PokerRoomFunctions() {
                     type="button"
                     disabled={toggling}
                     onClick={() => updateRoomOpenState(true)}
-                    className="px-3 py-1.5 rounded-lg bg-[#31A24C] text-white text-xs font-semibold"
+                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold"
                   >
                     Re-Open Room
                   </button>
@@ -504,14 +505,14 @@ export default function PokerRoomFunctions() {
         {/* Live Stats Bar */}
         <div className="px-4 py-2">
           <div className="grid grid-cols-4 gap-2">
-            <StatCard value={cashTables.length} label="Cash" icon={LayoutGrid} color="#31A24C" />
+            <StatCard value={cashTables.length} label="Cash" icon={LayoutGrid} color="#5AA9FF" />
             <StatCard value={tournamentTables.length} label="Tourney" icon={Trophy} color="#22D3EE" />
             <StatCard value={totalSeated} label="Seated" icon={Users} color="#1981EC" />
             <StatCard
               value={`${occupancyPct}%`}
               label="Full"
               icon={Zap}
-              color={occupancyPct > 80 ? '#EF4444' : occupancyPct > 50 ? '#22D3EE' : '#31A24C'}
+              color={occupancyPct > 80 ? '#EF4444' : occupancyPct > 50 ? '#22D3EE' : '#5AA9FF'}
             />
           </div>
         </div>
@@ -519,14 +520,14 @@ export default function PokerRoomFunctions() {
         {/* Active Cash Games Breakdown with Live Waitlist Counts */}
         {Object.keys(cashGameGroups).length > 0 && (
           <div className="px-4 py-2">
-            <h3 className="text-xs font-semibold text-[#31A24C] uppercase tracking-wider mb-2">
+            <h3 className="text-xs font-semibold text-[#5AA9FF] uppercase tracking-wider mb-2">
               Cash Games ({cashTables.length})
             </h3>
             <div className="space-y-1.5">
               {Object.entries(cashGameGroups).map(([game, data]) => (
                 <div key={game} className="bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-2 h-2 rounded-full bg-[#31A24C] animate-pulse flex-shrink-0" />
+                    <div className="w-2 h-2 rounded-full bg-[#0C55C0] animate-pulse flex-shrink-0" />
                     <span className="text-sm font-medium text-white truncate">{game}</span>
                   </div>
                   <div className="flex items-center gap-3 flex-shrink-0">
@@ -535,7 +536,7 @@ export default function PokerRoomFunctions() {
                       {data.players} <span className="text-[#BDD0E2] font-normal text-xs">Players</span>
                     </span>
                     {data.waiting > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30">
                         {data.waiting} Waiting
                       </span>
                     )}
@@ -605,7 +606,7 @@ export default function PokerRoomFunctions() {
                       isActive
                         ? isTournament
                           ? 'bg-[#0A1829] border-[#22D3EE]/40'
-                          : 'bg-[#0A1829] border-[#31A24C]/40'
+                          : 'bg-[#0A1829] border-[#5AA9FF]/40'
                         : 'bg-[#0A1829]/60 border-[#445E77]/50 opacity-70'
                     }`}
                   >
@@ -613,7 +614,7 @@ export default function PokerRoomFunctions() {
                       className={`absolute top-1 right-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
                         isTournament
                           ? 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/30'
-                          : 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30'
+                          : 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
                       }`}
                     >
                       {isTournament ? 'T' : 'C'}
@@ -623,21 +624,21 @@ export default function PokerRoomFunctions() {
                       <>
                         <div
                           className={`text-xl font-black ${
-                            fillPct >= 90 ? 'text-[#EF4444]' : fillPct >= 60 ? 'text-[#22D3EE]' : 'text-[#31A24C]'
+                            fillPct >= 90 ? 'text-[#EF4444]' : fillPct >= 60 ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'
                           }`}
                         >
                           {players}/{maxSeats}
                         </div>
                         {game && <div className="text-[11px] text-[#BDD0E2] truncate mt-0.5">{game}</div>}
                         {stakes && (
-                          <div className={`text-xs font-medium ${isTournament ? 'text-[#22D3EE]' : 'text-[#31A24C]'}`}>
+                          <div className={`text-xs font-medium ${isTournament ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
                             {stakes}
                           </div>
                         )}
                         <div className="mt-1.5 h-1 bg-[#132A42] rounded-full overflow-hidden">
                           <div
                             className={`h-full rounded-full ${
-                              fillPct >= 90 ? 'bg-[#EF4444]' : fillPct >= 60 ? 'bg-[#22D3EE]' : 'bg-[#31A24C]'
+                              fillPct >= 90 ? 'bg-[#EF4444]' : fillPct >= 60 ? 'bg-[#22D3EE]' : 'bg-[#0C55C0]'
                             }`}
                             style={{ width: `${fillPct}%` }}
                           />
@@ -737,7 +738,7 @@ export default function PokerRoomFunctions() {
               </div>
               <div className="flex justify-between">
                 <span className="text-[#BDD0E2]">Waiting Players</span>
-                <span className="font-bold text-[#31A24C]">{waitlist.length}</span>
+                <span className="font-bold text-[#5AA9FF]">{waitlist.length}</span>
               </div>
             </div>
 
@@ -782,7 +783,7 @@ export default function PokerRoomFunctions() {
           role="status"
           className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 max-w-sm border ${
             toast.type === 'success'
-              ? 'bg-[#0A1829] border-[#31A24C] text-[#31A24C]'
+              ? 'bg-[#0A1829] border-[#5AA9FF] text-[#5AA9FF]'
               : 'bg-[#0A1829] border-[#EF4444] text-[#EF4444]'
           }`}
         >
@@ -816,11 +817,11 @@ export default function PokerRoomFunctions() {
 
 function StatCard({ value, label, icon: Icon, color }) {
   return (
-    <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-2.5 text-center">
-      <Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />
-      <p className="text-lg font-bold text-white">{value}</p>
-      <p className="text-lg text-[#BDD0E2] uppercase">{label}</p>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value}
+      className="p-2.5 text-lg"
+      header={<Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />}
+    />
   );
 }
 

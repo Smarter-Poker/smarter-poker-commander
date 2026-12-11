@@ -77,10 +77,10 @@ function resolveRiskVisuals(level) {
       };
     default:
       return {
-        accent: '#31A24C',
-        border: '#31A24C',
+        accent: '#5AA9FF',
+        border: '#5AA9FF',
         badgeBg: '#0A1829',
-        barColor: '#31A24C',
+        barColor: '#5AA9FF',
       };
   }
 }
@@ -315,8 +315,8 @@ export default function AnomalyRadarPanel({
 
               {/* Anomaly Cards */}
               {filteredAnomalies.length === 0 ? (
-                <div className="p-4 rounded-lg bg-[#040D18] border border-[#31A24C]/40 flex items-center gap-3">
-                  <ShieldCheck className="w-5 h-5 text-[#31A24C] shrink-0" aria-hidden="true" />
+                <div className="p-4 rounded-lg bg-[#040D18] border border-[#5AA9FF]/40 flex items-center gap-3">
+                  <ShieldCheck className="w-5 h-5 text-[#5AA9FF] shrink-0" aria-hidden="true" />
                   <div>
                     <p className="text-sm font-bold text-[#FFFFFF]">No Operational Anomalies Detected</p>
                     <p className="text-xs text-[#BDD0E2] mt-0.5">

@@ -680,3 +680,62 @@ describe('Wave 2B Page Contracts & CSV Parser', () => {
     expect(src).not.toMatch(/\.insert\([\s\S]*?\)\.catch\(/);
   });
 });
+
+describe('Member and membership plan form save operations', () => {
+  const headers = { 'idempotency-key': '6144a60a-c03c-4c7b-82f8-9fd35c20c2f9' };
+  it.each(['member', 'plan'])('concurrent %s creates and a lost-response retry return the single stored record', async type => {
+    const member = type === 'member';
+    const { default: handler } = member ? await import('../../pages/api/members/index.js') : await import('../../pages/api/membership-plans.js');
+    const table = member ? 'commander_members' : 'commander_membership_plans';
+    const body = member ? { venue_id: 101, first_name: 'Member', last_name: 'Example', member_number: 'QA-123' }
+      : { name: 'QA Monthly', tier: 'qa', price_monthly: 12 };
+    const rows = [];
+    mockTables[table] = state => {
+      if (state.op === 'insert') {
+        const row = { ...state.payload };
+        if (rows.some(existing => existing.id === row.id)) return { error: { code: '23505' }, data: null };
+        rows.push(row);
+        return { error: null, data: row };
+      }
+      const hits = rows.filter(row => state.eqs.every(([key, val]) => String(row[key]) === String(val)) &&
+        state.ilikes.every(([key, val]) => row[key] === val));
+      return { error: null, data: hits, count: hits.length };
+    };
+    async function send(payload = body) {
+      const { req, res } = makeReqRes({ method: 'POST', headers, query: { venue_id: '101' }, body: payload });
+      await handler(req, res);
+      return res;
+    }
+    const pair = await Promise.all([send(), send()]);
+    expect(pair.map(r => r.statusCode).sort()).toEqual([200, 201]);
+    const replay = await send();
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.data[type].id).toBe(rows[0].id);
+    expect(await send(member ? { ...body, first_name: 'Different' } : { ...body, price_monthly: 13 })).toHaveProperty('statusCode', 409);
+    expect(rows).toHaveLength(1);
+  });
+
+  it('a retried edit succeeds without a second update and a stale, different edit gets a conflict', async () => {
+    const { default: handler } = await import('../../pages/api/membership-plans.js');
+    const revision = '2026-12-01T00:00:00.000Z';
+    const row = { id: 'plan-1', venue_id: 101, name: 'Old', updated_at: revision };
+    let writes = 0;
+    mockTables.commander_membership_plans = state => {
+      if (!state.eqs.every(([key, val]) => String(row[key]) === String(val))) return { data: null };
+      if (state.op === 'update') {
+        writes += 1;
+        Object.assign(row, state.payload);
+      }
+      return { data: row };
+    };
+    async function send(name) {
+      const { req, res } = makeReqRes({ method: 'PUT', query: { venue_id: 101, id: row.id }, body: { name, expected_updated_at: revision } });
+      await handler(req, res);
+      return res.statusCode;
+    }
+    expect(await Promise.all([send('Updated'), send('Updated')])).toEqual([200, 200]);
+    expect(await send('Different')).toBe(409);
+    expect(writes).toBe(1);
+    expect(row.name).toBe('Updated');
+  });
+});

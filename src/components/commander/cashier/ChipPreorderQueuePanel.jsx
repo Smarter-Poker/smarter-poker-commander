@@ -148,7 +148,7 @@ export default function ChipPreorderQueuePanel() {
         <div
           className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
             notice.type === 'success'
-              ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
               : 'bg-[#2A0A0A] border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -233,7 +233,7 @@ export default function ChipPreorderQueuePanel() {
             <button
               type="submit"
               disabled={submitting || previewTotal <= 0}
-              className="px-4 py-2 rounded-lg bg-[#31A24C] hover:bg-[#28883F] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#285681] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
             >
               {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
               Queue Rack Order
@@ -283,7 +283,7 @@ export default function ChipPreorderQueuePanel() {
                   type="button"
                   disabled={busyId === order.id}
                   onClick={() => handleTransition(order.id, 'delivered')}
-                  className="px-3 py-1.5 rounded-lg bg-[#31A24C] hover:bg-[#28883F] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#285681] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Deliver

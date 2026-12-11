@@ -394,7 +394,7 @@ export default function TDDealers() {
                             onClick={() => push({ action: 'push_table', tableNumber: t.table_number, dealerId: dealer.id })}
                             className="w-full min-h-[44px] px-3 rounded-lg bg-[#132A42] text-left text-sm text-[#F2F7FF] flex items-center justify-between active:bg-[#1B3753]">
                             <span className="truncate">{dealer.name}</span>
-                            <span className="text-xs text-[#31A24C] flex-shrink-0">Available</span>
+                            <span className="text-xs text-[#5AA9FF] flex-shrink-0">Available</span>
                           </button>
                         ))}
                         {(data.on_break_dealers || []).map(dealer => (
@@ -419,12 +419,12 @@ export default function TDDealers() {
         {/* ===== BREAK CONFIRM ===== */}
         {breakConfirm && (
           <div className="fixed inset-0 bg-black/70 flex items-end sm:items-center justify-center z-50 p-4">
-            <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 w-full max-w-md">
+            <div role="alertdialog" aria-modal="true" aria-labelledby="dealer-break-title" aria-describedby="dealer-break-description" className="cmd-panel bg-[#0A1829] rounded-xl border border-[#445E77] p-4 w-full max-w-md">
               <div className="flex items-center gap-2 mb-2">
                 <Coffee className="w-5 h-5 text-[#22D3EE]" />
-                <p className="text-base font-bold text-white">The Clock Is On Break</p>
+                <p id="dealer-break-title" className="text-base font-bold text-white">The Clock Is On Break</p>
               </div>
-              <p className="text-sm text-[#BDD0E2] mb-4">{breakConfirm.message}</p>
+              <p id="dealer-break-description" className="text-sm text-[#BDD0E2] mb-4">{breakConfirm.message}</p>
               <div className="flex gap-2">
                 <button onClick={() => setBreakConfirm(null)}
                   className="flex-1 min-h-[44px] rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold">
@@ -444,7 +444,7 @@ export default function TDDealers() {
         {toast && (
           <div className="fixed left-4 right-4 bottom-20 z-50">
             <div className={`rounded-xl px-4 py-3 text-sm font-medium flex items-center gap-2 max-w-lg mx-auto ${toast.type === 'success'
-              ? 'bg-[#31A24C] text-white'
+              ? 'bg-[#0C55C0] text-white'
               : 'bg-[#EF4444] text-white'}`}>
               <span className="flex-1">{toast.text}</span>
               <button onClick={() => setToast(null)} aria-label="Dismiss" className="p-1">

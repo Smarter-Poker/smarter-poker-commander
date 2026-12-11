@@ -10,6 +10,7 @@
  * - Full CRUD UI for per-game/tier Comp Rates
  * - Server-aggregated KPI totals, Top Earners, and full-venue void tracking
  */
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -62,7 +63,7 @@ const COMP_CATEGORIES = [
   { key: 'free_membership', label: 'Free Membership', icon: CreditCard, color: '#5AA9FF', desc: 'Comp Membership Period' },
   { key: 'free_chips', label: 'Free Chips', icon: Coins, color: '#22D3EE', desc: 'Bonus Chips' },
   { key: 'free_food', label: 'Food & Beverage', icon: UtensilsCrossed, color: '#EF4444', desc: 'Meals, Drinks, Snacks' },
-  { key: 'cash_bonus', label: 'Cash Bonus', icon: DollarSign, color: '#31A24C', desc: 'Straight Cash Comp' },
+  { key: 'cash_bonus', label: 'Cash Bonus', icon: DollarSign, color: '#5AA9FF', desc: 'Straight Cash Comp' },
   { key: 'tournament_entry', label: 'Tournament Entry', icon: Ticket, color: '#38BDF8', desc: 'Free Tournament Seat' },
   { key: 'merchandise', label: 'Merchandise', icon: ShoppingBag, color: '#06B6D4', desc: 'Club Store Items' },
   { key: 'other', label: 'Other', icon: FileText, color: '#9FB3C8', desc: 'Custom Comp' },
@@ -1039,7 +1040,7 @@ export default function CompSystem() {
       return {
         title: 'Manager PIN Required',
         subtitle: `Authorize ${COMP_CATEGORIES.find(c => c.key === selectedCategory)?.label || 'Comp'} For ${selectedMember?.first_name || ''} ${selectedMember?.last_name || ''}`,
-        accent: '#31A24C',
+        accent: '#5AA9FF',
         cta: 'Authorize',
       };
     }
@@ -1089,11 +1090,11 @@ export default function CompSystem() {
           {successOverlay && (
             <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80">
               <div className="text-center px-6">
-                <div className="w-24 h-24 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-5">
-                  <Check className="w-14 h-14 text-[#31A24C]" />
+                <div className="w-24 h-24 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center mx-auto mb-5">
+                  <Check className="w-14 h-14 text-[#5AA9FF]" />
                 </div>
                 <h2 className="text-2xl font-bold text-white mb-2">{successOverlay.title}</h2>
-                <p className="text-4xl font-black text-[#31A24C] mb-3">{successOverlay.amount}</p>
+                <p className="text-4xl font-black text-[#5AA9FF] mb-3">{successOverlay.amount}</p>
                 <p className="text-base text-[#BDD0E2] mb-1">{successOverlay.detail}</p>
                 {successOverlay.balance && (
                   <p className="text-sm font-semibold text-[#86DAFF] mt-2 bg-[#0C55C0]/10 px-4 py-2 rounded-xl inline-block">
@@ -1295,7 +1296,7 @@ export default function CompSystem() {
             summary="Manage Player Comps And Rewards. Dashboard Shows Venue Totals And Top Balances, Issue Comp Awards Comps With Manager PIN, Redeem Spends Comp Balances For Vouchers Or Table Time, Comp Log Audits Every Entry, And Rates Configures Earn Rules."
             className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
           >
-            <span className="text-xs px-2 py-0.5 rounded-full bg-[#31A24C]/20 text-[#31A24C] font-medium">
+            <span className="text-xs px-2 py-0.5 rounded-full bg-[#5AA9FF]/20 text-[#5AA9FF] font-medium">
               ${autoCompRate.toFixed(2)}/hr Rake-Back
             </span>
             <button
@@ -1335,15 +1336,15 @@ export default function CompSystem() {
               <div className="space-y-4">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <StatCard label="Awarded Today" value={`$${stats.today.toFixed(2)}`} icon={Clock} color="#1981EC" />
-                  <StatCard label="This Week" value={`$${stats.week.toFixed(2)}`} icon={TrendingUp} color="#31A24C" />
+                  <StatCard label="This Week" value={`$${stats.week.toFixed(2)}`} icon={TrendingUp} color="#5AA9FF" />
                   <StatCard label="All-Time Awarded" value={`$${stats.allTime.toFixed(2)}`} icon={Award} color="#22D3EE" />
                   <StatCard label="Total Redeemed" value={`$${stats.totalRedeemed.toFixed(2)}`} icon={Receipt} color="#5AA9FF" />
                 </div>
 
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-lg bg-[#31A24C]/10 flex items-center justify-center shrink-0">
-                      <DollarSign className="w-5 h-5 text-[#31A24C]" />
+                    <div className="w-10 h-10 rounded-lg bg-[#5AA9FF]/10 flex items-center justify-center shrink-0">
+                      <DollarSign className="w-5 h-5 text-[#5AA9FF]" />
                     </div>
                     <div>
                       <p className="text-sm font-medium text-white">Auto Rake-Back Rate</p>
@@ -1352,7 +1353,7 @@ export default function CompSystem() {
                       </p>
                     </div>
                   </div>
-                  <div className="text-2xl font-bold text-[#31A24C] font-mono">
+                  <div className="text-2xl font-bold text-[#5AA9FF] font-mono">
                     ${autoCompRate.toFixed(2)}<span className="text-sm text-[#BDD0E2] font-normal">/hr</span>
                   </div>
                 </div>
@@ -1372,7 +1373,7 @@ export default function CompSystem() {
                             <p className="text-sm font-medium text-white truncate">{m.first_name} {m.last_name}</p>
                             {m.member_number && <p className="text-xs text-[#93A9C0]">{m.member_number}</p>}
                           </div>
-                          <span className="text-base font-bold text-[#31A24C] font-mono">${asNumber(m.comp_balance, 0).toFixed(2)}</span>
+                          <span className="text-base font-bold text-[#5AA9FF] font-mono">${asNumber(m.comp_balance, 0).toFixed(2)}</span>
                           <button
                             onClick={() => { setSelectedMember(m); setTab('redeem'); resetRedeemFlow(); }}
                             className="px-2.5 py-1 rounded-lg bg-[#0C55C0] text-white text-xs font-medium"
@@ -1400,8 +1401,8 @@ export default function CompSystem() {
 
                 {awarded && lastAwardData ? (
                   <div className="py-10 text-center bg-[#0A1829] border border-[#445E77] rounded-2xl p-6">
-                    <div className="w-16 h-16 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-4">
-                      <Check className="w-9 h-9 text-[#31A24C]" />
+                    <div className="w-16 h-16 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center mx-auto mb-4">
+                      <Check className="w-9 h-9 text-[#5AA9FF]" />
                     </div>
                     <h2 className="text-2xl font-bold text-white">Comp Issued</h2>
                     <p className="text-[#BDD0E2] mt-2">
@@ -1414,7 +1415,7 @@ export default function CompSystem() {
                         Membership Active Through {new Date(lastAwardData.newExpires).toLocaleDateString()}
                       </p>
                     )}
-                    <p className="text-xs text-[#31A24C] mt-1">PIN Verified And Documented · Authorized By: {lastAwardData.authorizedBy}</p>
+                    <p className="text-xs text-[#5AA9FF] mt-1">PIN Verified And Documented · Authorized By: {lastAwardData.authorizedBy}</p>
                     <div className="flex justify-center gap-3 mt-5">
                       <button
                         onClick={() => printCompReceipt(lastAwardData)}
@@ -1514,7 +1515,7 @@ export default function CompSystem() {
                             {compAmount && (
                               <div className="w-full px-4 py-3 bg-[#0A1829] border border-[#5A7590] rounded-xl text-center">
                                 <p className="text-xs text-[#BDD0E2] mb-1">Membership Value (Club Expense)</p>
-                                <span className="text-2xl font-bold text-[#31A24C]">${membershipCost || '0.00'}</span>
+                                <span className="text-2xl font-bold text-[#5AA9FF]">${membershipCost || '0.00'}</span>
                               </div>
                             )}
                           </>
@@ -1539,7 +1540,7 @@ export default function CompSystem() {
                             {timeMinutes && (
                               <div className="w-full px-4 py-3 bg-[#0A1829] border border-[#5A7590] rounded-xl text-center">
                                 <p className="text-xs text-[#BDD0E2] mb-1">Comp Value (Based On Time Billing Rate)</p>
-                                <span className="text-2xl font-bold text-[#31A24C]">${compAmount || '0.00'}</span>
+                                <span className="text-2xl font-bold text-[#5AA9FF]">${compAmount || '0.00'}</span>
                                 <span className="text-sm text-[#93A9C0] ml-2">
                                   ({formatDurationMinutes(timeMinutes)} × ${timeBillingRate.toFixed(2)}/hr)
                                 </span>
@@ -1553,7 +1554,7 @@ export default function CompSystem() {
                                 <button
                                   key={amt}
                                   onClick={() => setCompAmount(String(amt))}
-                                  className={`py-2.5 rounded-xl text-sm font-semibold ${compAmount === String(amt) ? 'bg-[#31A24C] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}
+                                  className={`py-2.5 rounded-xl text-sm font-semibold ${compAmount === String(amt) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}
                                 >
                                   ${amt}
                                 </button>
@@ -1598,7 +1599,7 @@ export default function CompSystem() {
                         <button
                           onClick={() => openPinModal('award')}
                           disabled={issueDisabled}
-                          className="w-full py-4 rounded-xl bg-[#31A24C] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#28883F] disabled:opacity-50"
+                          className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50"
                         >
                           {awarding ? <Loader2 className="w-5 h-5 animate-spin" /> : <Shield className="w-5 h-5" />}
                           {selectedCategory === 'free_membership'
@@ -1627,14 +1628,14 @@ export default function CompSystem() {
 
                 {redeemedVoucher ? (
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 text-center space-y-3">
-                    <div className="w-16 h-16 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto">
-                      <Check className="w-9 h-9 text-[#31A24C]" />
+                    <div className="w-16 h-16 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center mx-auto">
+                      <Check className="w-9 h-9 text-[#5AA9FF]" />
                     </div>
                     <h2 className="text-xl font-bold text-white">Voucher Issued</h2>
                     <p className="text-sm font-mono px-3 py-1 rounded-lg bg-[#132A42] text-[#86DAFF] inline-block">
                       {redeemedVoucher.voucher_code}
                     </p>
-                    <p className="text-3xl font-black text-[#31A24C]">
+                    <p className="text-3xl font-black text-[#5AA9FF]">
                       ${asNumber(redeemedVoucher.amount, 0).toFixed(2)}
                     </p>
                     <p className="text-sm text-[#BDD0E2]">
@@ -1892,7 +1893,7 @@ export default function CompSystem() {
                               {isVoidEntry ? <span className="text-[#EF4444] font-semibold">VOID - </span> : null}
                               {isRedeemEntry ? <span className="text-[#86DAFF] font-semibold">REDEEM - </span> : null}
                               {t.reason || cat.label}
-                              {t.authorized_pin && <span className="text-[#31A24C] ml-1">[PIN]</span>}
+                              {t.authorized_pin && <span className="text-[#5AA9FF] ml-1">[PIN]</span>}
                             </p>
                             {t.authorized_by && (
                               <p className="text-xs text-[#8FA6BE]">By: {t.authorized_by}</p>
@@ -1907,7 +1908,7 @@ export default function CompSystem() {
                                 ? 'text-[#EF4444]'
                                 : isVoided
                                   ? 'text-[#93A9C0] line-through'
-                                  : 'text-[#31A24C]'
+                                  : 'text-[#5AA9FF]'
                             }`}>
                               {isVoidEntry || isRedeemEntry ? '-' : '+'}${amtVal.toFixed(2)}
                             </p>
@@ -1940,8 +1941,8 @@ export default function CompSystem() {
               <div className="space-y-4">
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-lg bg-[#31A24C]/10 flex items-center justify-center">
-                      <TrendingUp className="w-5 h-5 text-[#31A24C]" />
+                    <div className="w-10 h-10 rounded-lg bg-[#5AA9FF]/10 flex items-center justify-center">
+                      <TrendingUp className="w-5 h-5 text-[#5AA9FF]" />
                     </div>
                     <div>
                       <p className="text-base font-bold text-white">Default Auto Rake-Back</p>
@@ -1949,7 +1950,7 @@ export default function CompSystem() {
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="text-2xl font-bold text-[#31A24C] font-mono">
+                    <span className="text-2xl font-bold text-[#5AA9FF] font-mono">
                       ${autoCompRate.toFixed(2)}/hr
                     </span>
                     <button
@@ -1993,7 +1994,7 @@ export default function CompSystem() {
                                 </span>
                               )}
                               <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
-                                r.is_active === false ? 'bg-[#EF4444]/15 text-[#EF4444]' : 'bg-[#31A24C]/15 text-[#31A24C]'
+                                r.is_active === false ? 'bg-[#EF4444]/15 text-[#EF4444]' : 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
                               }`}>
                                 {r.is_active === false ? 'Inactive' : 'Active'}
                               </span>
@@ -2092,7 +2093,7 @@ export default function CompSystem() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
@@ -2150,7 +2151,7 @@ function MemberSearchPanel({ searchQuery, setSearchQuery, searching, searchResul
                 </p>
                 <p className="text-xs text-[#BDD0E2] truncate">{m.phone || m.email || m.member_number || ''}</p>
               </div>
-              <span className="text-sm font-bold text-[#31A24C] font-mono">${asNumber(m.comp_balance, 0).toFixed(2)}</span>
+              <span className="text-sm font-bold text-[#5AA9FF] font-mono">${asNumber(m.comp_balance, 0).toFixed(2)}</span>
             </button>
           ))}
         </div>
@@ -2175,7 +2176,7 @@ function SelectedMemberBanner({ member, onClear }) {
           )}
         </p>
         <p className="text-xs text-[#BDD0E2]">
-          Comp Balance: <span className="text-[#31A24C] font-bold font-mono">${asNumber(member.comp_balance, 0).toFixed(2)}</span>
+          Comp Balance: <span className="text-[#5AA9FF] font-bold font-mono">${asNumber(member.comp_balance, 0).toFixed(2)}</span>
           {asNumber(member.time_balance_minutes, 0) > 0 && (
             <span className="ml-2 text-[#86DAFF]">· Time: {formatDurationMinutes(member.time_balance_minutes)}</span>
           )}
@@ -2190,12 +2191,10 @@ function SelectedMemberBanner({ member, onClear }) {
 
 function StatCard({ label, value, icon: Icon, color }) {
   return (
-    <div className="cmd-metric-card bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
-      <div className="flex items-center justify-center gap-2 mb-1">
-        <Icon className="w-4 h-4" style={{ color }} />
-        <span className="text-xl text-[#BDD0E2]">{label}</span>
-      </div>
-      <p className="text-xl font-bold text-white font-mono">{value}</p>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value} labelFirst
+      className="p-4 text-xl"
+      header={<Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />}
+    />
   );
 }

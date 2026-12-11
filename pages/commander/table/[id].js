@@ -283,7 +283,7 @@ export default function TableSeating() {
         : liveRem <= 0 ? '#EF4444'
           : liveRem <= 300 ? '#EF4444'
             : liveRem <= 900 ? '#22D3EE'
-              : '#31A24C';
+              : '#5AA9FF';
       return { text: formatSeconds(liveRem), color };
     }
 
@@ -341,7 +341,7 @@ export default function TableSeating() {
   const displayGameType = (activeGame?.game_type || table.game_type || 'Cash').toUpperCase();
   const displayStakes = activeGame?.stakes || table.stakes || '';
   const statusBadge = table.status === 'in_use'
-    ? { cls: 'bg-[#31A24C]/20 text-[#31A24C]', label: 'In Use' }
+    ? { cls: 'bg-[#5AA9FF]/20 text-[#5AA9FF]', label: 'In Use' }
     : table.status === 'available'
       ? { cls: 'bg-[#0C55C0]/20 text-[#86DAFF]', label: 'Available' }
       : table.status === 'maintenance'
@@ -576,7 +576,7 @@ export default function TableSeating() {
                 <span>{occupiedCount} / {maxSeats} Seated · {waitlist.length} On Room Waitlist</span>
               </div>
               <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#BDD0E2]">
-                <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#31A24C]" /> Active</span>
+                <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#0C55C0]" /> Active</span>
                 <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#22D3EE]" /> Break / Low / Held</span>
                 <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#EF4444]" /> Critical / Expired</span>
                 <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full border border-[#445E77]" /> Open Seat</span>
@@ -613,7 +613,7 @@ export default function TableSeating() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
           display: 'flex', alignItems: 'center', gap: 8,

@@ -275,7 +275,7 @@ export default function DocumentationIndexPage() {
                   className="flex items-center justify-between gap-3 p-3 rounded-lg bg-[#040D18] border border-[#445E77]/60 hover:border-[#38BDF8] transition-colors"
                 >
                   <div className="flex items-center gap-3">
-                    <CheckCircle2 className="w-4 h-4 text-[#31A24C] shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" />
                     <span className="text-sm text-[#F2F7FF]">{item.text}</span>
                   </div>
                   <ArrowRight className="w-4 h-4 text-[#86DAFF] shrink-0" />

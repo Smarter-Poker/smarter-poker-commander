@@ -11,6 +11,7 @@
  * - New Call modal with live tappable active table grid + manual fallback
  * - History with response time metrics & CSV export
  */
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
@@ -75,14 +76,14 @@ const STATUS_CONFIG = {
   pending: { color: '#EF4444', label: 'Pending', icon: Bell },
   acknowledged: { color: '#22D3EE', label: 'Claimed', icon: Check },
   en_route: { color: '#1981EC', label: 'En Route', icon: ArrowRight },
-  resolved: { color: '#31A24C', label: 'Resolved', icon: CheckCircle2 },
+  resolved: { color: '#5AA9FF', label: 'Resolved', icon: CheckCircle2 },
   cancelled: { color: '#9FB3C8', label: 'Cancelled', icon: X },
 };
 
 const REASON_CONFIG = {
   dispute: { icon: Gavel, label: 'Dispute', color: '#EF4444' },
   chip_fill: { icon: DollarSign, label: 'Chip Fill', color: '#22D3EE' },
-  buyin: { icon: DollarSign, label: 'Buy-In / Cash', color: '#31A24C' },
+  buyin: { icon: DollarSign, label: 'Buy-In / Cash', color: '#5AA9FF' },
   player_issue: { icon: Users, label: 'Player Issue', color: '#38BDF8' },
   security: { icon: Shield, label: 'Security', color: '#EF4444' },
   food_beverage: { icon: Utensils, label: 'Food & Drink', color: '#86DAFF' },
@@ -669,7 +670,7 @@ export default function FloorCalls() {
               <Plus size={16} /> New Call
             </button>
             <button type="button" onClick={() => setSoundOn(!soundOn)} style={iconBtnStyle} title={soundOn ? 'Mute Alerts' : 'Unmute Alerts'} aria-label={soundOn ? 'Mute Alerts' : 'Unmute Alerts'}>
-              {soundOn ? <Volume2 size={18} color="#31A24C" /> : <VolumeX size={18} color="#9FB3C8" />}
+              {soundOn ? <Volume2 size={18} color="#5AA9FF" /> : <VolumeX size={18} color="#9FB3C8" />}
             </button>
             <button type="button" onClick={() => fetchCalls()} style={iconBtnStyle} aria-label="Refresh">
               <RefreshCw size={18} color="#BDD0E2" />
@@ -702,7 +703,7 @@ export default function FloorCalls() {
           {[
             { key: 'active', label: loading || loadError ? 'Live Queue' : `Live Queue (${calls.length})`, color: '#EF4444' },
             { key: 'runner', label: loading || loadError ? 'Runner Queue' : `Runner Queue (${runnerCalls.length})`, color: '#22D3EE' },
-            { key: 'history', label: loading || historyError ? 'History' : `History (${resolved.length})`, color: '#31A24C' },
+            { key: 'history', label: loading || historyError ? 'History' : `History (${resolved.length})`, color: '#5AA9FF' },
           ].map(t => (
             <button
               type="button"
@@ -794,8 +795,8 @@ export default function FloorCalls() {
             {tab === 'active' && (
               filtered.length === 0 ? (
                 <div style={{ padding: '60px 0', textAlign: 'center' }}>
-                  <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(49,162,76,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
-                    <Check size={28} color="#31A24C" />
+                  <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(90, 169, 255,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+                    <Check size={28} color="#5AA9FF" />
                   </div>
                   <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>{calls.length ? 'No Matching Calls' : 'All Clear'}</p>
                   <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>{calls.length ? 'Change The Priority Or Reason To See More Calls.' : 'No Active Floor Calls'}</p>
@@ -920,7 +921,7 @@ export default function FloorCalls() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                                style={{ ...actionBtnStyle, color: '#31A24C', borderRight: '1px solid #2A4560' }}
+                                style={{ ...actionBtnStyle, color: '#5AA9FF', borderRight: '1px solid #2A4560' }}
                               >
                                 <CheckCircle2 size={14} /> Resolve
                               </button>
@@ -957,7 +958,7 @@ export default function FloorCalls() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                                style={{ ...actionBtnStyle, color: '#31A24C', borderRight: '1px solid #2A4560' }}
+                                style={{ ...actionBtnStyle, color: '#5AA9FF', borderRight: '1px solid #2A4560' }}
                               >
                                 <CheckCircle2 size={14} /> Resolve
                               </button>
@@ -986,7 +987,7 @@ export default function FloorCalls() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                                style={{ ...actionBtnStyle, color: '#31A24C', borderRight: '1px solid #2A4560' }}
+                                style={{ ...actionBtnStyle, color: '#5AA9FF', borderRight: '1px solid #2A4560' }}
                               >
                                 <CheckCircle2 size={14} /> Mark Resolved
                               </button>
@@ -1128,8 +1129,8 @@ export default function FloorCalls() {
                             style={{
                               ...actionBtnStyle,
                               flex: 2,
-                              background: 'rgba(49,162,76,0.14)',
-                              color: '#31A24C',
+                              background: 'rgba(90, 169, 255,0.14)',
+                              color: '#5AA9FF',
                               fontWeight: 700,
                               borderRight: '1px solid #2A4560',
                             }}
@@ -1158,8 +1159,8 @@ export default function FloorCalls() {
             {tab === 'history' && (
               <>
                 {resolved.length > 0 && (
-                  <div style={{ display: 'flex', gap: 12, marginBottom: 12, overflowX: 'auto', alignItems: 'center' }}>
-                    <StatCard label="Total Closed" value={resolved.length} color="#31A24C" />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 12, alignItems: 'center' }}>
+                    <StatCard label="Total Closed" value={resolved.length} color="#5AA9FF" />
                     <StatCard label="Avg Response" value={formatDuration(avgResponse)} color="#86DAFF" />
                     <button
                       type="button"
@@ -1195,10 +1196,10 @@ export default function FloorCalls() {
                         >
                           <div style={{
                             width: 34, height: 34, borderRadius: 8,
-                            background: isCancelled ? 'rgba(159,179,200,0.12)' : 'rgba(49,162,76,0.12)',
+                            background: isCancelled ? 'rgba(159,179,200,0.12)' : 'rgba(90, 169, 255,0.12)',
                             display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                           }}>
-                            {isCancelled ? <X size={16} color="#9FB3C8" /> : <CheckCircle2 size={16} color="#31A24C" />}
+                            {isCancelled ? <X size={16} color="#9FB3C8" /> : <CheckCircle2 size={16} color="#5AA9FF" />}
                           </div>
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1460,9 +1461,9 @@ export default function FloorCalls() {
                     onClick={() => setResolveNote(q)}
                     style={{
                       padding: '8px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600,
-                      background: resolveNote === q ? '#31A24C' : '#040D18',
+                      background: resolveNote === q ? '#5AA9FF' : '#040D18',
                       color: resolveNote === q ? '#fff' : '#BDD0E2',
-                      border: `1px solid ${resolveNote === q ? '#31A24C' : '#2A4560'}`,
+                      border: `1px solid ${resolveNote === q ? '#5AA9FF' : '#2A4560'}`,
                       cursor: 'pointer',
                     }}
                   >
@@ -1483,7 +1484,7 @@ export default function FloorCalls() {
                   type="button"
                   onClick={handleResolve}
                   disabled={submitting}
-                  style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#31A24C', color: '#fff', fontSize: 14, fontWeight: 700, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                  style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#5AA9FF', color: '#fff', fontSize: 14, fontWeight: 700, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
                 >
                   {submitting ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <CheckCircle2 size={16} />}
                   Resolve
@@ -1528,7 +1529,7 @@ export default function FloorCalls() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
@@ -1556,13 +1557,10 @@ export default function FloorCalls() {
 
 function StatCard({ label, value, color }) {
   return (
-    <div className="cmd-metric-card" style={{
-      background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12,
-      padding: '10px 16px', minWidth: 120, flexShrink: 0,
-    }}>
-      <div style={{ fontSize: 20, fontWeight: 800, color }}>{value}</div>
-      <div style={{ fontSize: 20, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', marginTop: 2 }}>{label}</div>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value} color={color}
+      className="basis-32 grow p-3 text-xl"
+    />
   );
 }
 

@@ -447,7 +447,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                         <span className="px-1.5 py-0.5 rounded bg-[#22D3EE]/15 text-[#22D3EE] text-[10px] font-semibold">
                           {info.startingBB} BB
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-[#10B981]/15 text-[#10B981] text-[10px] font-semibold">
+                        <span className="px-1.5 py-0.5 rounded bg-[#0C55C0]/15 text-[#86DAFF] text-[10px] font-semibold">
                           BBA
                         </span>
                         {template.is_multi_day && (
@@ -481,7 +481,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
             {selectedTemplate && (
               <div className="flex items-center justify-between gap-2 text-xs text-[#9FB3C8] px-3 py-2 bg-[#0A1829] border border-[#1E3A5F] rounded-lg">
                 <div className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                  <Check className="w-3.5 h-3.5 text-[#86DAFF]" />
                   <span>Template: <strong className="text-white">{selectedTemplate.name}</strong></span>
                 </div>
                 <span className="text-[#22D3EE] font-medium">
@@ -655,7 +655,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                     }}
                     aria-pressed={allowsRebuys}
                     aria-label="Allow Rebuys"
-                    className={`w-10 h-6 rounded-full transition-colors ${allowsRebuys ? 'bg-[#10B981]' : 'bg-[#1E3A5F]'}`}
+                    className={`w-10 h-6 rounded-full transition-colors ${allowsRebuys ? 'bg-[#0C55C0]' : 'bg-[#1E3A5F]'}`}
                   >
                     <div className={`w-4 h-4 bg-white rounded-full transition-transform ${allowsRebuys ? 'translate-x-5' : 'translate-x-1'}`}></div>
                   </button>
@@ -801,7 +801,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                   <button
                     type="button"
                     onClick={() => opt.setter(!opt.value)}
-                    className={`w-10 h-6 rounded-full transition-colors ${opt.value ? 'bg-[#10B981]' : 'bg-[#1E3A5F]'}`}
+                    className={`w-10 h-6 rounded-full transition-colors ${opt.value ? 'bg-[#0C55C0]' : 'bg-[#1E3A5F]'}`}
                   >
                     <div className={`w-4 h-4 bg-white rounded-full transition-transform ${opt.value ? 'translate-x-5' : 'translate-x-1'}`}></div>
                   </button>

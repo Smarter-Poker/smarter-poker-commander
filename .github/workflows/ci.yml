@@ -83,8 +83,12 @@ jobs:
           exit $CODE
       # Vendor <-> upstream ratchet (2026-09-04). vendor/commander-shared is a
       # copy of Smarter-Poker/commander-shared; a vendor file that differs
-      # from upstream main and is not in scripts/ci/vendor-upstream-divergence.json
-      # fails here. Land the change upstream first, then sync. CLAUDE.md 3.5.
+      # from the upstream commit it was last synced from
+      # (vendor/commander-shared/UPSTREAM_SYNC.json, since 2026-12-10; upstream
+      # main until then, which turned every PR red on each upstream merge) and
+      # is not in scripts/ci/vendor-upstream-divergence.json fails here.
+      # Upstream main being ahead is a notice. Land the change upstream first,
+      # then sync. CLAUDE.md 3.5.
       # The ratchet clones the PRIVATE upstream repo, which GITHUB_TOKEN cannot
       # see (it is scoped to this repo). Mint an App installation token scoped
       # to commander-shared - the same App agent-open-pr / agent-autopilot use,
@@ -168,10 +172,11 @@ jobs:
       # for this: previews are SSO-protected on this project.
       - name: Start the build and probe it (login-bridge, local mode)
         env:
+          COMMANDER_PIN_SESSION_SECRET: local-commander-metrics-test-only
           PROBE_LOCAL: '1'
           PROBE_COMMANDER_ORIGIN: http://127.0.0.1:3199
         run: |
-          npx next start -p 3199 > /tmp/next-start.log 2>&1 &
+          npx next start -p 3199 -H 127.0.0.1 > /tmp/next-start.log 2>&1 &
           for i in $(seq 1 30); do
             if curl -sf --max-time 3 http://127.0.0.1:3199/api/health > /dev/null; then break; fi
             sleep 1
@@ -187,7 +192,7 @@ jobs:
         run: |
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
           if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the Cobalt dashboard check"; exit 1; fi
-          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-director-operations.spec.ts tests/e2e/tournament-operations-review.spec.ts tests/e2e/tournament-setup.spec.ts tests/e2e/tournament-clock-screen.spec.ts tests/e2e/tournament-schedule.spec.ts --project=chromium --reporter=line
+          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-director-operations.spec.ts tests/e2e/tournament-operations-review.spec.ts tests/e2e/tournament-setup.spec.ts tests/e2e/tournament-clock-screen.spec.ts tests/e2e/tournament-schedule.spec.ts tests/e2e/member-directory.spec.ts tests/e2e/commander-forms.spec.ts tests/e2e/commander-metrics.spec.ts --project=chromium --reporter=line
       # 2026-11-28: no staff page white-screens on a bad API answer. The same
       # `next start` build (still running from the step above) opens every
       # route in the header registry with every /api answer replaced by an

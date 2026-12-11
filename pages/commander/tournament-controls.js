@@ -113,7 +113,7 @@ function formatClockMMSS(sec) {
 }
 
 const STATUS_COLORS = {
-    running: { bg: 'bg-[#31A24C]/10', text: 'text-[#31A24C]', label: 'Running' },
+    running: { bg: 'bg-[#5AA9FF]/10', text: 'text-[#5AA9FF]', label: 'Running' },
     break: { bg: 'bg-[#22D3EE]/10', text: 'text-[#22D3EE]', label: 'On Break' },
     paused: { bg: 'bg-[#22D3EE]/10', text: 'text-[#22D3EE]', label: 'Paused' },
     final_table: { bg: 'bg-[#5AA9FF]/10', text: 'text-[#5AA9FF]', label: 'Final Table' },
@@ -389,7 +389,7 @@ export default function TournamentDirector() {
                                                             <Users className="w-3 h-3" /> {playersLeft}/{t.current_entries || 0}
                                                         </span>
                                                         {prizePool > 0 && (
-                                                            <span className="text-xs text-[#31A24C] font-semibold flex items-center gap-0.5">
+                                                            <span className="text-xs text-[#5AA9FF] font-semibold flex items-center gap-0.5">
                                                                 <DollarSign className="w-3 h-3" />{prizePool.toLocaleString()}
                                                             </span>
                                                         )}
@@ -398,8 +398,8 @@ export default function TournamentDirector() {
 
                                                 <div className="flex items-center gap-2 flex-shrink-0">
                                                     {isLive && (
-                                                        <span className="flex items-center gap-1 text-xs font-medium text-[#31A24C]">
-                                                            <span className="w-2 h-2 bg-[#31A24C] rounded-full animate-pulse" />
+                                                        <span className="flex items-center gap-1 text-xs font-medium text-[#5AA9FF]">
+                                                            <span className="w-2 h-2 bg-[#0C55C0] rounded-full animate-pulse" />
                                                             LIVE
                                                         </span>
                                                     )}
@@ -410,7 +410,7 @@ export default function TournamentDirector() {
                                                             title={isPaused ? 'Resume Clock' : 'Pause Clock'}
                                                             aria-label={isPaused ? 'Resume Clock' : 'Pause Clock'}
                                                             className={`min-h-[36px] px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${isPaused
-                                                                ? 'bg-[#31A24C] text-white'
+                                                                ? 'bg-[#0C55C0] text-white'
                                                                 : 'bg-[#132A42] text-[#22D3EE] border border-[#22D3EE]/30 hover:bg-[#1B3753]'
                                                                 }`}
                                                         >
@@ -434,7 +434,7 @@ export default function TournamentDirector() {
                                                         {blinds && <span className="text-xs text-[#F2F7FF] font-semibold">Blinds {blinds}</span>}
                                                     </div>
                                                     {clockStr && (
-                                                        <span className={`text-sm font-mono font-bold flex items-center gap-1 ${isPaused ? 'text-[#22D3EE]' : 'text-[#31A24C]'}`}>
+                                                        <span className={`text-sm font-mono font-bold flex items-center gap-1 ${isPaused ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
                                                             <Clock className="w-3.5 h-3.5" /> {clockStr}
                                                         </span>
                                                     )}
@@ -455,7 +455,7 @@ export default function TournamentDirector() {
                                                 onClick={() => router.push(`/commander/td/${t.id}/register`)}
                                                 className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
                                             >
-                                                <UserPlus className="w-4 h-4 text-[#31A24C]" />
+                                                <UserPlus className="w-4 h-4 text-[#5AA9FF]" />
                                                 <span className="text-[#F2F7FF] font-medium">Entries &amp; Tickets</span>
                                             </button>
                                             <button onClick={() => router.push(`/commander/td/${t.id}/players`)} className="min-h-[48px] text-sm text-[#D2E4F4]">Player Corrections</button>
@@ -484,7 +484,7 @@ export default function TournamentDirector() {
 
                 {toast && (
                     <div className="fixed bottom-6 left-4 right-4 z-50 flex justify-center">
-                        <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#31A24C]'}`}>
+                        <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'}`}>
                             {toast.text}
                         </div>
                     </div>

@@ -11,7 +11,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 const TIER_COLORS = {
     daily: '#3B82F6',
     weekly: '#22D3EE',
-    monthly: '#10B981',
+    monthly: '#86DAFF',
     yearly: '#5AA9FF',
     standard: '#BDD0E2',
     gold: '#22D3EE',
@@ -274,7 +274,7 @@ export default function ScanMemberModal({
                 </div>
                 <div className="p-4 space-y-4">
                     {error && <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2"><AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" /><p className="text-sm text-[#EF4444]">{error}</p></div>}
-                    {actionNotice && <div className="p-3 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-lg flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-[#31A24C] flex-shrink-0" /><p className="text-sm text-[#31A24C]">{actionNotice}</p></div>}
+                    {actionNotice && <div className="p-3 bg-[#0C55C0]/10 border border-[#86DAFF]/30 rounded-lg flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-[#86DAFF] flex-shrink-0" /><p className="text-sm text-[#86DAFF]">{actionNotice}</p></div>}
                     {loading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Looking Up Member...</p></div>}
 
                     {member && !loading && (

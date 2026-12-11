@@ -22,6 +22,71 @@ function getSupabase() {
     }
     return _supabase;
 }
+// [2026-12-10, W1-E] Each call bills a model (grok-3, 1500 tokens, up to 60
+// groups and games in the prompt). The limiter above is in-memory per
+// instance, so a new instance started every caller at zero. This durable
+// per-account cap is the same database counter the World Hub model routes use
+// (check_rate_limit_strict), and it fails closed.
+export const MATCHMAKER_MODEL_CAPS = [
+  { scope: 'min', max: 5, windowSeconds: 60 },
+  { scope: 'day', max: 50, windowSeconds: 86400 },
+];
+export const MATCHMAKER_FILTER_MAX = 80;
+export const MATCHMAKER_REASON_MAX = 300;
+
+/** true when the account is under every cap; otherwise answers and returns false. */
+async function underModelCap(res, userId) {
+  for (const cap of MATCHMAKER_MODEL_CAPS) {
+    const { data, error } = await getSupabase().rpc('check_rate_limit_strict', {
+      p_key: `home-game-matchmaker-model:${cap.scope}:${userId}`,
+      p_limit: cap.max,
+      p_window_seconds: cap.windowSeconds,
+    });
+    if (error) {
+      res.status(503).json({ success: false, error: { code: 'RATE_LIMIT_UNAVAILABLE', message: 'Request Protection Is Temporarily Unavailable' } });
+      return false;
+    }
+    if (data !== true) {
+      res.setHeader('Retry-After', String(cap.windowSeconds));
+      res.status(429).json({ success: false, error: { code: 'RATE_LIMITED', message: 'Too Many Requests. Please Try Again Later.' } });
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * [2026-12-10, W1-E] The model's answer is shaped by text other players wrote
+ * (public group names and descriptions are in the prompt), so it is never
+ * trusted: a match is kept only when its type and id name a candidate this
+ * request actually sent, the name shown is the candidate's own, and the
+ * reason is plain bounded text.
+ */
+export function keepOfferedMatches(matches, groups, games, maxResults) {
+  const offered = new Map();
+  for (const g of groups) offered.set(`group:${g.id}`, g.name || 'Unknown');
+  for (const g of games) offered.set(`game:${g.id}`, `${g.title} (${g.group_name})`);
+  const seen = new Set();
+  const out = [];
+  for (const m of Array.isArray(matches) ? matches : []) {
+    if (!m || (m.type !== 'game' && m.type !== 'group')) continue;
+    const key = `${m.type}:${m.id}`;
+    if (!offered.has(key) || seen.has(key)) continue;
+    const score = Number(m.score);
+    if (!Number.isFinite(score)) continue;
+    seen.add(key);
+    out.push({
+      type: m.type,
+      id: m.id,
+      name: offered.get(key),
+      score: Math.min(100, Math.max(0, Math.round(score))),
+      reason: typeof m.reason === 'string' ? m.reason.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, MATCHMAKER_REASON_MAX) : '',
+    });
+    if (out.length >= maxResults) break;
+  }
+  return out;
+}
+
 /** Escape SQL LIKE wildcards */
 function escapeIlike(s) { return (s || '').replace(/[%_\\]/g, c => '\\' + c); }
 
@@ -59,6 +124,14 @@ export default async function handler(req, res) {
       }
 
       const { city, state, game_type, max_results = 5 } = req.query;
+      for (const value of [city, state, game_type]) {
+        if (value !== undefined && (typeof value !== 'string' || value.length > MATCHMAKER_FILTER_MAX)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: `Filters Must Be Text Of At Most ${MATCHMAKER_FILTER_MAX} Characters` },
+          });
+        }
+      }
 
       // Gather player context in parallel
       const [
@@ -133,6 +206,8 @@ export default async function handler(req, res) {
           }
         });
       }
+
+      if (!(await underModelCap(res, user.id))) return;
 
       // Call Grok for intelligent matching
       const matches = await getGrokMatches(
@@ -408,19 +483,7 @@ Find the best matches for this player.`;
     }
 
     const parsed = JSON.parse(cleaned);
-    const matches = parsed.matches || [];
-
-    // Validate and enrich each match
-    return matches
-      .filter(m => m.id && m.type && m.score != null)
-      .slice(0, maxResults)
-      .map(m => ({
-        type: m.type,
-        id: m.id,
-        name: m.name || 'Unknown',
-        score: Math.min(100, Math.max(0, m.score)),
-        reason: m.reason || ''
-      }));
+    return keepOfferedMatches(parsed?.matches, groups, games, maxResults);
 
   } catch (err) {
     console.warn('Grok matchmaker error:', err);

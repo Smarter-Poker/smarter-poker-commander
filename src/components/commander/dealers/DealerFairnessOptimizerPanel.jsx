@@ -39,9 +39,9 @@ function getFairnessTone(score) {
   if (score >= 80) {
     return {
       label: 'Balanced',
-      textColor: '#31A24C',
-      borderColor: '#31A24C',
-      bgColor: '#0A3D0A',
+      textColor: '#5AA9FF',
+      borderColor: '#5AA9FF',
+      bgColor: '#132A42',
     };
   }
   if (score >= 60) {
@@ -372,8 +372,8 @@ export default function DealerFairnessOptimizerPanel({
           role="status"
           className="mt-3 flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold"
           style={{
-            borderColor: toast.type === 'success' ? '#31A24C' : toast.type === 'error' ? '#DC2626' : '#22D3EE',
-            backgroundColor: toast.type === 'success' ? '#0A3D0A' : toast.type === 'error' ? '#2A0A0A' : '#132A42',
+            borderColor: toast.type === 'success' ? '#5AA9FF' : toast.type === 'error' ? '#DC2626' : '#22D3EE',
+            backgroundColor: toast.type === 'success' ? '#132A42' : toast.type === 'error' ? '#2A0A0A' : '#132A42',
             color: toast.type === 'success' ? '#F2F7FF' : toast.type === 'error' ? '#F2F7FF' : '#86DAFF',
           }}
         >
@@ -456,7 +456,7 @@ export default function DealerFairnessOptimizerPanel({
           </div>
           <div
             className="mt-1 text-2xl font-extrabold"
-            style={{ color: overdueBreakCount > 0 ? '#DC2626' : '#31A24C' }}
+            style={{ color: overdueBreakCount > 0 ? '#DC2626' : '#5AA9FF' }}
           >
             {loading ? '--' : overdueBreakCount}
           </div>
@@ -500,8 +500,8 @@ export default function DealerFairnessOptimizerPanel({
         </div>
 
         {imbalanceAlerts.length === 0 ? (
-          <div className="flex items-center gap-2 rounded-xl border border-[#31A24C] bg-[#0A3D0A] px-3.5 py-2.5 text-xs font-semibold text-[#F2F7FF]">
-            <CheckCircle2 className="w-4 h-4 text-[#31A24C] shrink-0" />
+          <div className="flex items-center gap-2 rounded-xl border border-[#5AA9FF] bg-[#132A42] px-3.5 py-2.5 text-xs font-semibold text-[#F2F7FF]">
+            <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" />
             <span>All Active Dealers Are Within Break Compliance And Fairness Thresholds</span>
           </div>
         ) : (
@@ -553,7 +553,7 @@ export default function DealerFairnessOptimizerPanel({
               <span className="inline-flex items-center gap-1 rounded-md border border-[#2A4560] bg-[#0D192E] px-2 py-0.5 text-xs font-bold text-[#F2F7FF]">
                 <span>{fairnessScore}</span>
                 <ArrowRight className="w-3 h-3 text-[#22D3EE]" />
-                <span style={{ color: scoreDelta >= 0 ? '#31A24C' : '#22D3EE' }}>
+                <span style={{ color: scoreDelta >= 0 ? '#5AA9FF' : '#22D3EE' }}>
                   {projectedScore}
                 </span>
                 <span className="text-[#9FB3C8]">Projected Score</span>
@@ -723,8 +723,8 @@ export default function DealerFairnessOptimizerPanel({
                             Off Duty
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-[#31A24C] bg-[#0A3D0A] px-2 py-0.5 text-[11px] font-bold text-[#F2F7FF]">
-                            <CheckCircle2 className="w-3 h-3 text-[#31A24C]" />
+                          <span className="inline-flex items-center gap-1 rounded-md border border-[#5AA9FF] bg-[#132A42] px-2 py-0.5 text-[11px] font-bold text-[#F2F7FF]">
+                            <CheckCircle2 className="w-3 h-3 text-[#5AA9FF]" />
                             Compliant
                           </span>
                         )}

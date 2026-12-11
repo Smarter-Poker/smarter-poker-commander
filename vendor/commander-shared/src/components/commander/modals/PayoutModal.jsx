@@ -166,7 +166,7 @@ export default function PayoutModal({
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-[#10B981] rounded-lg flex items-center justify-center">
+            <div className="w-10 h-10 bg-[#0C55C0] rounded-lg flex items-center justify-center">
               <DollarSign className="w-5 h-5 text-white" />
             </div>
             <div>
@@ -191,9 +191,9 @@ export default function PayoutModal({
 
           {/* Prize Pool Summary */}
           <div className="grid grid-cols-2 gap-4">
-            <div className="p-4 bg-[#10B981]/10 rounded-lg">
+            <div className="p-4 bg-[#0C55C0]/10 rounded-lg">
               <p className="text-sm text-[#9FB3C8]">Prize Pool</p>
-              <p className="text-2xl font-bold text-[#10B981]">
+              <p className="text-2xl font-bold text-[#86DAFF]">
                 ${prizePool.toLocaleString()}
               </p>
             </div>
@@ -235,7 +235,7 @@ export default function PayoutModal({
               <label className="text-sm font-medium text-white">
                 Payout Structure
               </label>
-              <span className={`text-sm font-medium ${Math.abs(totalPercentage - 100) > 0.5 ? 'text-[#EF4444]' : 'text-[#10B981]'
+              <span className={`text-sm font-medium ${Math.abs(totalPercentage - 100) > 0.5 ? 'text-[#EF4444]' : 'text-[#86DAFF]'
                 }`}>
                 Total: {totalPercentage.toFixed(1)}%
               </span>
@@ -249,7 +249,7 @@ export default function PayoutModal({
                 return (
                   <div
                     key={payout.position}
-                    className={`flex items-center gap-3 p-3 rounded-lg ${isPaid ? 'bg-[#10B981]/10' : 'bg-[#0D192E]'
+                    className={`flex items-center gap-3 p-3 rounded-lg ${isPaid ? 'bg-[#0C55C0]/10' : 'bg-[#0D192E]'
                       }`}
                   >
                     <div className="w-8 h-8 bg-[#0B1426] rounded-full flex items-center justify-center">
@@ -262,7 +262,7 @@ export default function PayoutModal({
 
                     <div className="flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-[#10B981] text-lg">
+                        <span className="font-semibold text-[#86DAFF] text-lg">
                           {payout.position}{payout.position === 1 ? 'st' : payout.position === 2 ? 'nd' : payout.position === 3 ? 'rd' : 'th'}
                         </span>
                         {finisher && (
@@ -285,7 +285,7 @@ export default function PayoutModal({
                     <span className="text-sm text-[#9FB3C8] w-6">%</span>
 
                     <div className="w-24 text-right">
-                      <span className="font-semibold text-[#10B981] text-lg">
+                      <span className="font-semibold text-[#86DAFF] text-lg">
                         ${payout.amount.toLocaleString()}
                       </span>
                     </div>
@@ -294,7 +294,7 @@ export default function PayoutModal({
                       <button
                         onClick={() => markAsPaid(payout.position)}
                         className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${isPaid
-                          ? 'bg-[#10B981] text-white'
+                          ? 'bg-[#0C55C0] text-white'
                           : 'border border-[#445E77] text-[#9FB3C8] hover:bg-[#132240]'
                           }`}
                       >
@@ -313,7 +313,7 @@ export default function PayoutModal({
           <button
             onClick={handleSaveStructure}
             disabled={Math.abs(totalPercentage - 100) > 0.5 || submitting}
-            className="w-full h-12 bg-[#10B981] text-white font-semibold rounded-lg hover:bg-[#059669] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            className="w-full h-12 bg-[#0C55C0] text-white font-semibold rounded-lg hover:bg-[#0A4AA8] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
             {submitting ? (
               <>

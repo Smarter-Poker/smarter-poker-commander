@@ -74,7 +74,7 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
             </div>
             <div>
               <h2 className="text-base font-bold text-white">60-Second Guided Sandbox Preview</h2>
-              <p className="text-xs text-[#31A24C] font-semibold">
+              <p className="text-xs text-[#5AA9FF] font-semibold">
                 100% In-Memory Simulation: Zero Database, Social, Or Poker Near Me Writes
               </p>
             </div>
@@ -127,14 +127,14 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
                   onClick={onClick}
                   className={`p-3 rounded-xl border text-left transition-colors ${
                     done
-                      ? 'bg-[#31A24C]/15 border-[#31A24C]/60'
+                      ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/60'
                       : 'bg-[#040D18] border-[#2A4560] hover:border-[#86DAFF]/60'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="text-xs font-bold text-[#86DAFF]">Step {s.step}</span>
                     {done ? (
-                      <CheckCircle2 className="w-4 h-4 text-[#31A24C]" />
+                      <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
                     ) : (
                       <Icon className="w-4 h-4 text-[#22D3EE]" />
                     )}
@@ -186,7 +186,7 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
                         w.status === 'called'
                           ? 'bg-[#22D3EE]/15 text-[#22D3EE]'
                           : w.status === 'seated'
-                            ? 'bg-[#31A24C]/15 text-[#31A24C]'
+                            ? 'bg-[#0C55C0]/15 text-[#5AA9FF]'
                             : 'bg-[#132A42] text-[#BDD0E2]'
                       }`}
                     >
@@ -205,7 +205,7 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
                 <h3 className="text-sm font-extrabold text-[#86DAFF] uppercase tracking-wider">
                   Wall-TV Board Preview: {tvBoard.venueName}
                 </h3>
-                <span className="text-xs font-bold text-[#31A24C]">
+                <span className="text-xs font-bold text-[#5AA9FF]">
                   {tvBoard.totalOpenTables} Tables | {tvBoard.totalWaiting} Waiting
                 </span>
               </div>

@@ -736,7 +736,7 @@ async function createAutoStory(playerId, storyType, tournament, position, payout
   };
 
   const gradients = {
-    itm: 'linear-gradient(135deg, #10B981 0%, #059669 100%)',
+    itm: 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)',
     winner: 'linear-gradient(135deg, #22D3EE 0%, #22D3EE 50%, #22D3EE 100%)'
   };
 

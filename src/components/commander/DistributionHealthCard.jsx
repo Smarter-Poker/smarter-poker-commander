@@ -237,7 +237,7 @@ export default function DistributionHealthCard() {
           <span
             className={`px-2.5 py-1 rounded-full text-xs font-bold ${
               status === 'healthy'
-                ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40'
+                ? 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
                 : 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40'
             }`}
           >
@@ -259,7 +259,7 @@ export default function DistributionHealthCard() {
         <div
           className={`mx-4 mt-4 rounded-xl px-3.5 py-2.5 text-xs font-medium border ${
             notice.type === 'success'
-              ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
               : 'bg-[#2A0A0A] border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -278,7 +278,7 @@ export default function DistributionHealthCard() {
               >
                 <span className="text-[#F2F7FF] font-medium">{c.label}</span>
                 {c.passed ? (
-                  <CheckCircle2 className="w-4 h-4 text-[#31A24C] shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" />
                 ) : (
                   <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
                 )}
@@ -364,7 +364,7 @@ export default function DistributionHealthCard() {
                 onClick={handleCopyEmbed}
                 className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1981EC]/30 border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5"
               >
-                {copiedEmbed ? <Check className="w-3.5 h-3.5 text-[#31A24C]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedEmbed ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedEmbed ? 'Copied' : 'Copy Embed Code'}
               </button>
             </div>
@@ -430,7 +430,7 @@ export default function DistributionHealthCard() {
             <button
               type="submit"
               disabled={sendingBlast}
-              className="px-4 py-2 rounded-lg bg-[#31A24C] hover:bg-[#31A24C]/90 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0C55C0]/90 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
             >
               {sendingBlast ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Megaphone className="w-3.5 h-3.5" />}
               Broadcast Alert
@@ -448,7 +448,7 @@ export default function DistributionHealthCard() {
               <span
                 className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                   vapidConfigured === true
-                    ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40'
+                    ? 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
                     : vapidConfigured === false
                       ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
                       : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
@@ -502,7 +502,7 @@ export default function DistributionHealthCard() {
                   type="button"
                   onClick={handlePublishRecap}
                   disabled={publishingRecap}
-                  className="px-3 py-1.5 rounded-lg bg-[#31A24C] hover:bg-[#28883F] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#285681] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {publishingRecap ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Megaphone className="w-3.5 h-3.5" />}
                   Publish Recap Now

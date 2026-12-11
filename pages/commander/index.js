@@ -206,7 +206,7 @@ function PricingCard({ plan, highlighted, onAction }) {
       <ul className="space-y-3 mb-6 flex-1">
         {plan.features.map((feature, i) => (
           <li key={i} className="flex items-start gap-2 text-sm">
-            <Check size={18} className="text-[#31A24C] flex-shrink-0 mt-0.5" />
+            <Check size={18} className="text-[#5AA9FF] flex-shrink-0 mt-0.5" />
             <span className="text-[#A9BDD1]">{feature}</span>
           </li>
         ))}
@@ -564,7 +564,7 @@ export default function CommanderLanding() {
                   <ul className="space-y-2.5">
                     {activeDemo.bullets.map((bullet, idx) => (
                       <li key={idx} className="flex items-start gap-2.5 text-sm text-[#BDD0E2]">
-                        <Check className="w-4 h-4 text-[#31A24C] shrink-0 mt-0.5" />
+                        <Check className="w-4 h-4 text-[#5AA9FF] shrink-0 mt-0.5" />
                         <span>{bullet}</span>
                       </li>
                     ))}

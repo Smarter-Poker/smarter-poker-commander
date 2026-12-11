@@ -36,6 +36,8 @@ export default function CommanderImageHeader({ title: layoutTitle }) {
   const dynamicTitle = entry.useLayoutTitle ? cleanLayoutTitle(layoutTitle) : '';
   const title = dynamicTitle || entry.title;
   const asset = `${ASSET_PREFIX}/images/smarterdesign/headers/${entry.art}`;
+  const toolSeal = entry.toolSealByTitle?.[title] || entry.toolSeal;
+  const seal = toolSeal ? `${ASSET_PREFIX}/images/commander/poker-tools/${toolSeal}.webp` : `${asset}-seal.webp`;
   const help = (host && host.registered) || {};
   const sceneWidth = HEADER_SCENE_640[entry.art];
   const sceneSrcSet = sceneWidth ? `${asset}-scene-640.webp 640w, ${asset}-scene.webp ${sceneWidth}w` : undefined;
@@ -56,7 +58,7 @@ export default function CommanderImageHeader({ title: layoutTitle }) {
           aria-hidden="true"
         />
         <span className="cmd-sd-header__seal" aria-hidden="true">
-          <img src={`${asset}-seal.webp`} alt="" width="176" height="176" />
+          <img src={seal} alt="" width="176" height="176" />
         </span>
         <div className="cmd-sd-header__copy">
           {entry.parent ? <div className="cmd-sd-header__parent">{entry.parent}</div> : null}

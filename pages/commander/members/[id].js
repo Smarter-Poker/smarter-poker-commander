@@ -10,6 +10,7 @@
  * - Tabs: Overview, Sessions (member_id filtered), Transactions (Cashier), Comps, Tournaments, Notes
  * NO EMOJIS (per /no-emoji-commander)
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import dynamic from 'next/dynamic';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { returnToPreviousPage } from '../../../src/lib/commander/returnToPreviousPage';
@@ -57,7 +58,7 @@ const LoyaltyWalletPassCard = dynamic(() => import('../../../src/components/comm
 const TIER_COLORS = {
   daily: '#3B82F6',
   weekly: '#22D3EE',
-  monthly: '#10B981',
+  monthly: '#5AA9FF',
   yearly: '#5AA9FF',
   vip: '#86DAFF',
   standard: '#BDD0E2',
@@ -73,7 +74,7 @@ const TIER_LABELS = {
 };
 
 const STATUS_COLORS = {
-  active: '#31A24C',
+  active: '#5AA9FF',
   suspended: '#22D3EE',
   expired: '#9FB3C8',
   banned: '#EF4444',
@@ -747,7 +748,7 @@ export default function MemberProfile() {
                       <p className="text-[10px] text-[#BDD0E2]">Time Balance</p>
                     </div>
                     <div className="bg-black/20 rounded-xl p-3 text-center">
-                      <DollarSign className="w-5 h-5 text-[#31A24C] mx-auto mb-1" />
+                      <DollarSign className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />
                       <p className="text-lg font-bold text-white">${Number(m.comp_balance || 0).toFixed(2)}</p>
                       <p className="text-[10px] text-[#BDD0E2]">Comp Balance</p>
                     </div>
@@ -772,7 +773,7 @@ export default function MemberProfile() {
                 <button
                   type="button"
                   onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${id}`)}
-                  className="flex-1 min-w-[130px] py-3 rounded-xl bg-[#31A24C] text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#28883F]"
+                  className="flex-1 min-w-[130px] py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#22558D]"
                 >
                   <DollarSign className="w-4 h-4" /> Award Comp
                 </button>
@@ -792,7 +793,7 @@ export default function MemberProfile() {
                   <button
                     type="button"
                     onClick={() => requestStatusChange('active')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#31A24C]/20 border border-[#31A24C]/40 text-[#31A24C] text-xs font-semibold hover:bg-[#31A24C]/30"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold hover:bg-[#5AA9FF]/30"
                   >
                     <Check className="w-3.5 h-3.5" /> Reinstate Active
                   </button>
@@ -960,7 +961,7 @@ export default function MemberProfile() {
                               </p>
                             </div>
                             <div className="text-right">
-                              <span className={`text-xs font-bold ${s.status === 'active' ? 'text-[#31A24C]' : 'text-[#BDD0E2]'}`}>
+                              <span className={`text-xs font-bold ${s.status === 'active' ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]'}`}>
                                 {formatStatus(s.status)}
                               </span>
                               <p className="text-[11px] text-[#BDD0E2]">{mins}m</p>
@@ -1004,7 +1005,7 @@ export default function MemberProfile() {
                                 {displayTxNotes(tx.notes) ? ` - ${displayTxNotes(tx.notes)}` : ''}
                               </p>
                             </div>
-                            <span className={`text-sm font-bold flex-shrink-0 ${isVoided ? 'line-through text-[#7F97B0]' : isCashOut ? 'text-[#22D3EE]' : 'text-[#31A24C]'}`}>
+                            <span className={`text-sm font-bold flex-shrink-0 ${isVoided ? 'line-through text-[#7F97B0]' : isCashOut ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
                               ${Number(tx.amount || 0).toFixed(2)}
                             </span>
                           </div>
@@ -1022,7 +1023,7 @@ export default function MemberProfile() {
                       <button
                         type="button"
                         onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${id}`)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#31A24C] text-white rounded-lg text-xs font-semibold"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0C55C0] text-white rounded-lg text-xs font-semibold"
                       >
                         <Award className="w-3.5 h-3.5" /> Award Or Redeem Comp
                       </button>
@@ -1044,7 +1045,7 @@ export default function MemberProfile() {
                                 {entry.created_at ? new Date(entry.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
                               </p>
                             </div>
-                            <span className={`text-sm font-bold ${isNegative ? 'text-[#EF4444]' : 'text-[#31A24C]'}`}>
+                            <span className={`text-sm font-bold ${isNegative ? 'text-[#EF4444]' : 'text-[#5AA9FF]'}`}>
                               {isNegative ? '-' : '+'}${Math.abs(amount).toFixed(2)}
                             </span>
                           </div>
@@ -1061,13 +1062,13 @@ export default function MemberProfile() {
                     {tournamentSummary && (
                       <div className="grid grid-cols-3 gap-2">
                         <StatTile label="Events" value={(tournamentSummary.events_played || 0).toLocaleString()} />
-                        <StatTile label="Cashes" value={(tournamentSummary.cashes || 0).toLocaleString()} color="#31A24C" />
+                        <StatTile label="Cashes" value={(tournamentSummary.cashes || 0).toLocaleString()} color="#5AA9FF" />
                         <StatTile label="ITM Rate" value={`${tournamentSummary.itm_rate || 0}%`} color="#1981EC" />
-                        <StatTile label="Winnings" value={`$${(tournamentSummary.total_winnings || 0).toLocaleString()}`} color="#31A24C" />
+                        <StatTile label="Winnings" value={`$${(tournamentSummary.total_winnings || 0).toLocaleString()}`} color="#5AA9FF" />
                         <StatTile
                           label="Net"
                           value={`${(tournamentSummary.net || 0) < 0 ? '-$' : '$'}${Math.abs(tournamentSummary.net || 0).toLocaleString()}`}
-                          color={(tournamentSummary.net || 0) < 0 ? '#EF4444' : '#31A24C'}
+                          color={(tournamentSummary.net || 0) < 0 ? '#EF4444' : '#5AA9FF'}
                         />
                         <StatTile
                           label="Best Finish"
@@ -1102,7 +1103,7 @@ export default function MemberProfile() {
                                 <span className="text-xs text-[#BDD0E2]">{formatStatus(t.status || 'Entered')}</span>
                               )}
                               {t.payout > 0 && (
-                                <p className="text-xs text-[#31A24C] font-medium">${Number(t.payout).toLocaleString()}</p>
+                                <p className="text-xs text-[#5AA9FF] font-medium">${Number(t.payout).toLocaleString()}</p>
                               )}
                             </div>
                           </div>
@@ -1247,7 +1248,7 @@ export default function MemberProfile() {
           style={{
             position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+            background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
             color: '#fff', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,
@@ -1286,10 +1287,10 @@ function ordinalPlace(n) {
 
 function StatTile({ label, value, color }) {
   return (
-    <div className="cmd-metric-card bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-      <p className="text-base text-[#BDD0E2] uppercase tracking-wider">{label}</p>
-      <p className="text-base font-bold" style={{ color: color || '#F2F7FF' }}>{value}</p>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value} color={color} labelFirst
+      className="p-3 text-base"
+    />
   );
 }
 

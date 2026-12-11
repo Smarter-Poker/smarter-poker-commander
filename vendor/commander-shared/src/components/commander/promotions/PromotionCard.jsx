@@ -44,7 +44,7 @@ const PROMOTION_TYPE_COLORS = {
   new_player: '#5AA9FF',
   referral: '#38BDF8',
   loyalty: '#22D3EE',
-  tournament_bonus: '#10B981',
+  tournament_bonus: '#86DAFF',
   cash_back: '#3B82F6',
   drawing: '#F97316',
   custom: '#6B7280',
@@ -54,7 +54,7 @@ const PROMOTION_TYPE_COLORS = {
 const STATUS_STYLES = {
   draft: { bg: 'rgba(107,114,128,0.15)', text: '#9CA3AF', border: 'rgba(107,114,128,0.3)', label: 'Draft' },
   scheduled: { bg: 'rgba(59,130,246,0.15)', text: '#60A5FA', border: 'rgba(59,130,246,0.3)', label: 'Scheduled' },
-  active: { bg: 'rgba(34,197,94,0.15)', text: '#4ADE80', border: 'rgba(34,197,94,0.3)', label: 'Active' },
+  active: { bg: 'rgba(134, 218, 255,0.15)', text: '#86DAFF', border: 'rgba(134, 218, 255,0.3)', label: 'Active' },
   paused: { bg: 'rgba(34, 211, 238,0.15)', text: '#22D3EE', border: 'rgba(34, 211, 238,0.3)', label: 'Paused' },
   expired: { bg: 'rgba(239,68,68,0.15)', text: '#F87171', border: 'rgba(239,68,68,0.3)', label: 'Expired' },
   completed: { bg: 'rgba(107,114,128,0.15)', text: '#9CA3AF', border: 'rgba(107,114,128,0.3)', label: 'Completed' },
@@ -287,7 +287,7 @@ export default function PromotionCard({
       <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         {/* Prize Row */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <DollarSign size={14} color="#31A24C" style={{ flexShrink: 0 }} />
+          <DollarSign size={14} color="#86DAFF" style={{ flexShrink: 0 }} />
           <span style={{ fontSize: 12, color: '#9FB3C8', flexShrink: 0 }}>Prize:</span>
           <span style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>{formatPrize()}</span>
         </div>
@@ -307,13 +307,13 @@ export default function PromotionCard({
           <div style={{
             display: 'flex', alignItems: 'center', gap: 8,
             padding: '6px 10px', borderRadius: 8,
-            background: countdown.urgent ? 'rgba(239,68,68,0.1)' : 'rgba(34,197,94,0.08)',
-            border: `1px solid ${countdown.urgent ? 'rgba(239,68,68,0.2)' : 'rgba(34,197,94,0.15)'}`,
+            background: countdown.urgent ? 'rgba(239,68,68,0.1)' : 'rgba(134, 218, 255,0.08)',
+            border: `1px solid ${countdown.urgent ? 'rgba(239,68,68,0.2)' : 'rgba(134, 218, 255,0.15)'}`,
           }}>
-            <Timer size={14} color={countdown.urgent ? '#F87171' : '#4ADE80'} style={{ flexShrink: 0 }} />
+            <Timer size={14} color={countdown.urgent ? '#F87171' : '#86DAFF'} style={{ flexShrink: 0 }} />
             <span style={{
               fontSize: 12, fontWeight: 600,
-              color: countdown.urgent ? '#F87171' : '#4ADE80',
+              color: countdown.urgent ? '#F87171' : '#86DAFF',
             }}>
               {countdown.text}
             </span>

@@ -65,10 +65,10 @@ const RISK_STYLES = {
     label: 'Medium Risk',
   },
   low: {
-    badgeBg: 'bg-[#10B981]/15',
-    badgeText: 'text-[#10B981]',
+    badgeBg: 'bg-[#5AA9FF]/15',
+    badgeText: 'text-[#5AA9FF]',
     border: 'border-[#445E77]',
-    bar: '#10B981',
+    bar: '#5AA9FF',
     label: 'Low Risk',
   },
 };
@@ -551,7 +551,7 @@ export default function ChurnPrediction() {
           <div className="max-w-4xl mx-auto px-4 pt-3">
             <div className={`px-4 py-2.5 rounded-xl text-sm font-medium ${
               toast.type === 'success'
-                ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30'
+                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
             }`}>
               {toast.text}
@@ -582,7 +582,7 @@ export default function ChurnPrediction() {
                 { label: 'Analyzed', val: summary.total_players_analyzed ?? 0, color: '#1981EC', icon: Users },
                 { label: 'High Risk', val: summary.high_risk ?? 0, color: '#EF4444', icon: AlertTriangle },
                 { label: 'Medium Risk', val: summary.medium_risk ?? 0, color: '#22D3EE', icon: TrendingDown },
-                { label: 'Low Risk', val: summary.low_risk ?? 0, color: '#10B981', icon: Users },
+                { label: 'Low Risk', val: summary.low_risk ?? 0, color: '#5AA9FF', icon: Users },
               ].map(c => (
                 <div key={c.label} className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3.5 text-center">
                   <c.icon className="w-4 h-4 mx-auto mb-1.5" style={{ color: c.color }} />
@@ -680,13 +680,13 @@ export default function ChurnPrediction() {
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold text-sm text-white truncate">{p.player_name}</span>
                             {offerSentAmt !== undefined && (
-                              <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] font-semibold">
+                              <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] font-semibold">
                                 <CheckCircle2 className="w-3 h-3" />
                                 Offer Sent (${offerSentAmt})
                               </span>
                             )}
                             {offerSentAmt === undefined && p.outreach_status === 'contacted' && (
-                              <span className="text-xs px-2 py-0.5 rounded-full bg-[#31A24C]/15 text-[#31A24C] font-semibold">
+                              <span className="text-xs px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 text-[#5AA9FF] font-semibold">
                                 Contacted
                               </span>
                             )}
@@ -711,7 +711,7 @@ export default function ChurnPrediction() {
                             onClick={() => openComeBackDrawer(p)}
                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
                               offerSentAmt !== undefined
-                                ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#10B981]'
+                                ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                                 : 'bg-[#0C55C0] hover:bg-[#1981EC] border-[#1981EC] text-[#F2F7FF]'
                             }`}
                           >
@@ -762,11 +762,11 @@ export default function ChurnPrediction() {
 
                         <div className="grid grid-cols-3 gap-2">
                           <div className={`p-2.5 rounded-lg text-center ${
-                            p.visits_last_30 < p.visits_prev_30 ? 'bg-[#EF4444]/10' : 'bg-[#10B981]/10'
+                            p.visits_last_30 < p.visits_prev_30 ? 'bg-[#EF4444]/10' : 'bg-[#5AA9FF]/10'
                           }`}>
                             <div className="text-xs text-[#BDD0E2]">Last 30d</div>
                             <div className={`text-lg font-extrabold ${
-                              p.visits_last_30 < p.visits_prev_30 ? 'text-[#EF4444]' : 'text-[#10B981]'
+                              p.visits_last_30 < p.visits_prev_30 ? 'text-[#EF4444]' : 'text-[#5AA9FF]'
                             }`}>
                               {p.visits_last_30}
                             </div>
@@ -815,7 +815,7 @@ export default function ChurnPrediction() {
                           <button
                             type="button"
                             onClick={() => openOutreachModal(p, 'comp')}
-                            className="px-3.5 py-2 rounded-lg bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-semibold flex items-center gap-1.5"
+                            className="px-3.5 py-2 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold flex items-center gap-1.5"
                           >
                             <Gift className="w-3.5 h-3.5" />
                             Issue Welcome-Back Comp
@@ -825,7 +825,7 @@ export default function ChurnPrediction() {
                             onClick={() => handleMarkStatus(p, 'contacted')}
                             className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#31A24C]" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#5AA9FF]" />
                             Mark Contacted
                           </button>
                           <button
@@ -996,7 +996,7 @@ export default function ChurnPrediction() {
                         type="button"
                         onClick={handleIssueComp}
                         disabled={submittingOutreach}
-                        className="w-full py-3 rounded-xl bg-[#10B981] hover:bg-[#31A24C] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                        className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#0C55C0] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
                       >
                         {submittingOutreach ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" />}
                         Issue Welcome-Back Comp
@@ -1109,7 +1109,7 @@ export default function ChurnPrediction() {
                     type="button"
                     onClick={handleSendComeBackOffer}
                     disabled={submittingComeBack}
-                    className="flex-1 py-3 rounded-xl bg-[#10B981] hover:bg-[#31A24C] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                    className="flex-1 py-3 rounded-xl bg-[#0C55C0] hover:bg-[#0C55C0] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
                   >
                     {submittingComeBack ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" />}
                     <span>Send ${comeBackAmount} Come-Back Offer</span>

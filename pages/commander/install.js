@@ -219,12 +219,12 @@ export default function CommanderInstall() {
           <div className="absolute inset-0 bg-gradient-to-b from-[#0C55C0]/10 via-transparent to-transparent" />
           <div className="relative px-4 pt-8 pb-4 text-center">
             {isStandalone ? (
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#31A24C]/20 border border-[#31A24C]/40 text-[#31A24C] text-xs font-semibold mb-4">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold mb-4">
                 <CheckCircle2 className="w-4 h-4" />
                 Already Running In Full-Screen App Mode
               </div>
             ) : (
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/30 text-[#31A24C] text-xs font-medium mb-4">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] text-xs font-medium mb-4">
                 <Tablet className="w-3.5 h-3.5" />
                 Free - No App Store Required
               </div>
@@ -241,7 +241,7 @@ export default function CommanderInstall() {
                 <button
                   type="button"
                   onClick={handleOneTapInstall}
-                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#31A24C] hover:bg-[#2B8C42] text-white font-bold text-sm shadow-lg transition-colors"
+                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#0C55C0] text-white font-bold text-sm shadow-lg transition-colors"
                 >
                   <Download className="w-4 h-4" />
                   Install Club Commander Now
@@ -274,7 +274,7 @@ export default function CommanderInstall() {
               onClick={() => setTab('android')}
               className={`flex-1 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${
                 tab === 'android'
-                  ? 'bg-[#31A24C] text-white shadow-lg'
+                  ? 'bg-[#0C55C0] text-white shadow-lg'
                   : 'bg-[#0A1829] text-[#BDD0E2] border border-[#445E77]'
               }`}
             >
@@ -304,7 +304,7 @@ export default function CommanderInstall() {
                         <h3 className="text-white font-bold text-sm">{step.title}</h3>
                       </div>
                       <p className="text-[#BDD0E2] text-xs leading-relaxed mb-2">{step.desc}</p>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#31A24C]/10 border border-[#31A24C]/25 text-[#31A24C] text-xs font-medium">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#5AA9FF]/10 border border-[#5AA9FF]/25 text-[#5AA9FF] text-xs font-medium">
                         <CheckCircle2 className="w-3 h-3" />
                         {step.highlight}
                       </span>
@@ -364,7 +364,7 @@ export default function CommanderInstall() {
                     }}
                     className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                   >
-                    {copiedStation ? <Check className="w-3.5 h-3.5 text-[#31A24C]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedStation ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedStation ? 'Copied URL' : 'Copy Station URL'}
                   </button>
                   <Link

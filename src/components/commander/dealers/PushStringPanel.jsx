@@ -300,7 +300,7 @@ export default function PushStringPanel({
             </span>
           </div>
           {!loading && !errorMsg && <p className="mt-1 text-xs text-[#9FB3C8]">
-            On Deck: <span className="font-semibold text-[#10B981]">{onDeck.length}</span>
+            On Deck: <span className="font-semibold text-[#5AA9FF]">{onDeck.length}</span>
             {' · '}
             On Break: <span className="font-semibold text-[#22D3EE]">{onBreak.length}</span>
             {incomingOnDeck ? ` · Next In: ${incomingOnDeck.name}` : ' · No Dealer On Deck'}
@@ -407,7 +407,7 @@ export default function PushStringPanel({
       )}
       {advanceReason && <p className="text-sm text-[#BDD0E2]">{advanceReason}</p>}
       {statusNote && !errorMsg && !actionError && (
-        <div className="mt-3 rounded-xl border border-[#10B981] bg-[#040D18] px-3.5 py-2 text-xs font-semibold text-[#10B981]">
+        <div className="mt-3 rounded-xl border border-[#5AA9FF] bg-[#040D18] px-3.5 py-2 text-xs font-semibold text-[#5AA9FF]">
           {statusNote}
         </div>
       )}
@@ -425,8 +425,8 @@ export default function PushStringPanel({
         ) : (
           <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
             {/* On Deck Card */}
-            <div className="min-w-[156px] shrink-0 rounded-xl border border-[#10B981] bg-[#040D18] px-3 py-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#10B981] uppercase">
+            <div className="min-w-[156px] shrink-0 rounded-xl border border-[#5AA9FF] bg-[#040D18] px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#5AA9FF] uppercase">
                 <UserCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>On Deck</span>
               </div>

@@ -12,7 +12,7 @@
  *  - Explicit Tailwind classes (no dynamic `${color}/20`), WCAG text-white active pill
  *  - Source badge, CSV Export, Convert To Pilot, Lock Admin, and useCommanderSync
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { useRouter } from 'next/router';
 import useDebounce from '../../../src/hooks/useDebounce';
@@ -21,13 +21,14 @@ import {
   MoreVertical, Download, Save, Loader2, Lock, Rocket,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { busEmit } from '../../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
-import { apiData, asArray, asObject } from '../../../src/lib/commander/apiShape';
+import { apiData, isPlainObject } from '../../../src/lib/commander/apiShape';
 
 const STATUS_CONFIG = {
   new: { label: 'New', dot: 'bg-blue-500', badge: 'bg-blue-500/20 text-blue-300 border-blue-500/40', textColor: 'text-blue-400' },
@@ -36,8 +37,8 @@ const STATUS_CONFIG = {
   demo_completed: { label: 'Demo Completed', dot: 'bg-sky-400', badge: 'bg-sky-400/20 text-sky-200 border-sky-400/40', textColor: 'text-sky-300' },
   negotiating: { label: 'Negotiating', dot: 'bg-blue-400', badge: 'bg-blue-400/20 text-blue-200 border-blue-400/40', textColor: 'text-blue-300' },
   signed: { label: 'Signed', dot: 'bg-cyan-400', badge: 'bg-cyan-400/20 text-cyan-200 border-cyan-400/40', textColor: 'text-cyan-300' },
-  setup: { label: 'In Setup', dot: 'bg-teal-500', badge: 'bg-teal-500/20 text-teal-300 border-teal-500/40', textColor: 'text-teal-400' },
-  live: { label: 'Live', dot: 'bg-emerald-500', badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', textColor: 'text-emerald-400' },
+  setup: { label: 'In Setup', dot: 'bg-sky-500', badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40', textColor: 'text-sky-400' },
+  live: { label: 'Live', dot: 'bg-sky-500', badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40', textColor: 'text-sky-400' },
   declined: { label: 'Declined', dot: 'bg-red-500', badge: 'bg-red-500/20 text-red-300 border-red-500/40', textColor: 'text-red-400' },
   lost: { label: 'Lost', dot: 'bg-slate-500', badge: 'bg-slate-500/20 text-slate-300 border-slate-500/40', textColor: 'text-slate-400' },
 };
@@ -59,7 +60,9 @@ export default function LeadManagementPage() {
   const router = useRouter();
 
   const [leads, setLeads] = useState([]);
-  const [stats, setStats] = useState({});
+  const [stats, setStats] = useState(null);
+  const [partial, setPartial] = useState(false);
+  const readVersion = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionMessage, setActionMessage] = useState('');
@@ -70,6 +73,7 @@ export default function LeadManagementPage() {
   const [savingNotes, setSavingNotes] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showStatusMenu, setShowStatusMenu] = useState(null);
+  const menuRef = useRef(null);
   const [venueId, setVenueId] = useState(null);
 
   const debouncedSearchTerm = useDebounce(searchTerm, 300);
@@ -92,9 +96,32 @@ export default function LeadManagementPage() {
     if (!showStatusMenu) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') setShowStatusMenu(null); };
     const onClick = () => setShowStatusMenu(null);
+    const menu = menuRef.current;
+    if (!menu) return undefined;
+    if (menu.showPopover && !menu.matches(':popover-open')) menu.showPopover();
+    function placeMenu() {
+      const anchor = showStatusMenu.anchor.getBoundingClientRect();
+      const top = Math.max(8, Math.min(window.innerHeight - 8, anchor.top));
+      const bottom = Math.max(8, Math.min(window.innerHeight - 8, anchor.bottom));
+      const below = window.innerHeight - bottom;
+      const above = top;
+      const opensAbove = above > below && below < menu.scrollHeight + 12;
+      menu.style.setProperty('--lead-left', Math.max(8, Math.min(anchor.left, window.innerWidth - 200)) + 'px');
+      menu.style.setProperty('--lead-top', opensAbove ? 'auto' : bottom + 4 + 'px');
+      menu.style.setProperty('--lead-bottom', opensAbove ? window.innerHeight - top + 4 + 'px' : 'auto');
+      menu.style.setProperty('--lead-height', Math.max(48, (opensAbove ? above : below) - 12) + 'px');
+    }
+    placeMenu();
+    const onScroll = (event) => {
+      if (!menu.contains(event.target)) placeMenu();
+    };
+    document.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', placeMenu);
     window.addEventListener('keydown', onKey);
     window.addEventListener('click', onClick);
     return () => {
+      document.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', placeMenu);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('click', onClick);
     };
@@ -105,6 +132,9 @@ export default function LeadManagementPage() {
   }, [selectedLead]);
 
   const fetchLeads = useCallback(async ({ signal } = {}) => {
+    const version = ++readVersion.current;
+    setStats(null);
+    setPartial(false);
     setLoading(true);
     setError('');
     try {
@@ -112,21 +142,12 @@ export default function LeadManagementPage() {
         `/api/commander/admin/leads?status=${encodeURIComponent(statusFilter)}`,
         signal ? { signal } : {}
       );
-      if (data?.success) {
-        const d = apiData(data);
-        const fetchedLeads = asArray(d.leads);
-        setLeads(fetchedLeads);
-        // Use server-computed global unfiltered stats so KPI cards & tabs never zero out
-        if (d.stats && typeof d.stats === 'object') {
-          setStats(asObject(d.stats));
-        } else {
-          const fallbackStats = {};
-          for (const lead of fetchedLeads) {
-            const s = lead.status || 'new';
-            fallbackStats[s] = (fallbackStats[s] || 0) + 1;
-          }
-          setStats(fallbackStats);
-        }
+      if (signal?.aborted || version !== readVersion.current) return;
+      const d = apiData(data);
+      if (data?.success && Array.isArray(d.leads)) {
+        setLeads(d.leads);
+        setPartial(Boolean(d.partial));
+        setStats(isPlainObject(d.stats) ? d.stats : null);
       } else {
         const msg = typeof data?.error === 'string'
           ? data.error
@@ -134,10 +155,10 @@ export default function LeadManagementPage() {
         setError(msg);
       }
     } catch (err) {
-      if (err?.name === 'AbortError') return;
-      setError('Failed To Load Leads');
+      if (err?.name === 'AbortError' || signal?.aborted || version !== readVersion.current) return;
+      setError(err?.message || 'Failed To Load Leads');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted && version === readVersion.current) setLoading(false);
     }
   }, [statusFilter]);
 
@@ -178,7 +199,7 @@ export default function LeadManagementPage() {
       setLeads((prev) =>
         prev.map((lead) => (lead.id === leadId ? { ...lead, status: newStatus } : lead))
       );
-      setStats((prev) => ({
+      setStats((prev) => prev === null ? null : ({
         ...prev,
         [prevStatus]: Math.max(0, (prev[prevStatus] || 0) - 1),
         [newStatus]: (prev[newStatus] || 0) + 1,
@@ -285,6 +306,16 @@ export default function LeadManagementPage() {
       ? (((stats.signed || 0) + (stats.setup || 0) + (stats.live || 0)) / totalLeads) * 100
       : 0;
 
+  const unknownMetric = loading ? 'Loading…' : 'Unavailable';
+  const leadMetrics = [
+    ['Total Leads', totalLeads, '#F2F7FF'],
+    ['New', stats?.new || 0, '#60A5FA'],
+    ['Demos Scheduled', stats?.demo_scheduled || 0, '#22D3EE'],
+    ['Signed', stats?.signed || 0, '#67E8F9'],
+    ['Live', stats?.live || 0, '#5AA9FF'],
+    ['Conversion', `${conversionRate.toFixed(1)}%`, '#86DAFF'],
+  ];
+
   return (
     <CommanderLayout title="Lead Management" backHref="/commander/admin">
       <SEOHead
@@ -312,7 +343,7 @@ export default function LeadManagementPage() {
             <button
               type="button"
               onClick={handleExportCsv}
-              disabled={filteredLeads.length === 0}
+              disabled={loading || partial || Boolean(error) || filteredLeads.length === 0}
               className="px-3 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-40"
             >
               <Download className="w-4 h-4" />
@@ -335,38 +366,25 @@ export default function LeadManagementPage() {
 
         <div className="max-w-7xl mx-auto px-4 py-4">
           {actionMessage && (
-            <div className="mb-4 p-3 rounded-lg bg-[#31A24C]/15 border border-[#31A24C]/30 text-[#31A24C] text-sm font-medium">
+            <div className="mb-4 p-3 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] text-sm font-medium">
               {actionMessage}
             </div>
           )}
 
           {/* Global Unfiltered Stats Overview */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-6">
-            <div className="cmd-panel cmd-metric-card p-4">
-              <div className="text-2xl font-bold text-white">{totalLeads}</div>
-              <div className="text-2xl text-[#BDD0E2]">Total Leads</div>
-            </div>
-            <div className="cmd-panel cmd-metric-card p-4">
-              <div className="text-2xl font-bold text-blue-400">{stats.new || 0}</div>
-              <div className="text-2xl text-[#BDD0E2]">New</div>
-            </div>
-            <div className="cmd-panel cmd-metric-card p-4">
-              <div className="text-2xl font-bold text-cyan-400">{stats.demo_scheduled || 0}</div>
-              <div className="text-2xl text-[#BDD0E2]">Demos Scheduled</div>
-            </div>
-            <div className="cmd-panel cmd-metric-card p-4">
-              <div className="text-2xl font-bold text-cyan-300">{stats.signed || 0}</div>
-              <div className="text-2xl text-[#BDD0E2]">Signed</div>
-            </div>
-            <div className="cmd-panel cmd-metric-card p-4">
-              <div className="text-2xl font-bold text-emerald-400">{stats.live || 0}</div>
-              <div className="text-2xl text-[#BDD0E2]">Live</div>
-            </div>
-            <div className="cmd-panel cmd-metric-card p-4">
-              <div className="text-2xl font-bold text-[#86DAFF]">{conversionRate.toFixed(1)}%</div>
-              <div className="text-2xl text-[#BDD0E2]">Conversion</div>
-            </div>
+            {leadMetrics.map(([label, value, color]) => (
+              <CommanderMetricCard key={label} label={label} value={stats ? value : unknownMetric}
+                color={color} className="p-4 text-2xl" />
+            ))}
           </div>
+
+          {partial && (
+            <p role="status" className="mb-4 text-[#BDD0E2]">
+              Only Some Lead Sources Loaded. Global Totals Are Unavailable.{' '}
+              <button type="button" className="underline" onClick={() => fetchLeads()}>Retry</button>
+            </p>
+          )}
 
           {/* Filter Tabs (WCAG contrast fixed: text-white on active cobalt pill) */}
           <div className="flex gap-2 overflow-x-auto pb-4 mb-4">
@@ -379,7 +397,7 @@ export default function LeadManagementPage() {
                   : 'bg-[#132A42] text-[#BDD0E2] hover:text-white'
               }`}
             >
-              All ({totalLeads})
+              All{stats && ` (${totalLeads})`}
             </button>
             {Object.entries(STATUS_CONFIG).map(([key, config]) => (
               <button
@@ -393,7 +411,7 @@ export default function LeadManagementPage() {
                 }`}
               >
                 <span className={`w-2 h-2 rounded-full ${config.dot}`} />
-                {config.label} ({stats[key] || 0})
+                {config.label}{stats && ` (${stats[key] || 0})`}
               </button>
             ))}
           </div>
@@ -408,7 +426,7 @@ export default function LeadManagementPage() {
               </div>
             ) : filteredLeads.length === 0 ? (
               <div className="p-8 text-center text-[#BDD0E2]">
-                {searchTerm ? `No Leads Matching "${searchTerm}"` : 'No Leads Found'}
+                {searchTerm ? `No Leads Matching "${searchTerm}"` : partial ? 'No Leads In The Available Sources' : 'No Leads Found'}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -428,6 +446,7 @@ export default function LeadManagementPage() {
                     {filteredLeads.map((lead) => {
                       const statusConfig = STATUS_CONFIG[lead.status] || STATUS_CONFIG.new;
                       const displayTitle = lead.venue_name || lead.email || 'Landing Page Lead';
+                      const menuOpen = Boolean(showStatusMenu && showStatusMenu.id === lead.id && showStatusMenu.source === lead.source);
                       const locationStr = [lead.city, lead.state].filter(Boolean).join(', ');
                       const sourceBadge = lead.source === 'landing' ? 'Landing Page' : 'Onboarding';
 
@@ -476,16 +495,22 @@ export default function LeadManagementPage() {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setShowStatusMenu(showStatusMenu === lead.id ? null : lead.id);
+                                  if (menuOpen) { setShowStatusMenu(null); return; }
+                                  setShowStatusMenu({ id: lead.id, source: lead.source, anchor: e.currentTarget });
                                 }}
+                                aria-expanded={menuOpen}
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-medium ${statusConfig.badge}`}
                               >
                                 <span className={`w-2 h-2 rounded-full ${statusConfig.dot}`} />
                                 {statusConfig.label}
                                 <ChevronDown className="w-3 h-3" />
                               </button>
-                              {showStatusMenu === lead.id && (
-                                <div className="absolute top-full left-0 mt-1 w-48 bg-[#0A1829] border border-[#445E77] rounded-lg shadow-xl z-30 py-1">
+                              {menuOpen && (
+                                <div
+                                  popover="manual" ref={menuRef}
+                                  role="group" aria-label="Lead Status Choices"
+                                  className="cmd-panel cmd-lead-status-choices text-white"
+                                >
                                   {Object.entries(STATUS_CONFIG).map(([key, config]) => (
                                     <button
                                       type="button"
@@ -677,7 +702,7 @@ export default function LeadManagementPage() {
                     <button
                       type="button"
                       onClick={() => router.push('/commander/admin/pilots')}
-                      className="flex-1 px-4 py-2 rounded-lg bg-[#31A24C] hover:bg-[#2B8C42] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+                      className="flex-1 px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
                     >
                       <Rocket className="w-4 h-4" />
                       Convert To Pilot

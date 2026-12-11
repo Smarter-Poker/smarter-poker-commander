@@ -58,7 +58,7 @@ function tableOccupancy(t) {
 
 const GAME_COLORS = {
   NLH: '#1981EC',
-  PLO: '#31A24C',
+  PLO: '#5AA9FF',
   MIXED: '#22D3EE',
   OMAHA: '#EF4444',
   STUD: '#5AA9FF',
@@ -284,7 +284,7 @@ export default function LobbyDisplay() {
         className="h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] select-none flex flex-col">
 
         {/* Header */}
-        <div className="bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
+        <div className="cmd-device-band bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-4">
             {logoUrl && (
               <img src={logoUrl} alt={clubName || 'Club Logo'} className="w-12 h-12 rounded-xl object-contain bg-white/10 p-1" />
@@ -407,7 +407,7 @@ export default function LobbyDisplay() {
                                   ))}
                                 </div>
                               </div>
-                              <span className={`text-sm font-semibold tabular-nums ${open > 0 ? 'text-[#31A24C]' : 'text-[#BDD0E2]/60'}`}>
+                              <span className={`text-sm font-semibold tabular-nums ${open > 0 ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]/60'}`}>
                                 {occupied}/{max}
                               </span>
                             </div>
@@ -435,7 +435,7 @@ export default function LobbyDisplay() {
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-base font-bold text-white truncate">{highHand.notes || highHand.cards || 'Qualifying Hand'}</p>
                       {highHand.prize_amount && (
-                        <span className="text-base font-bold text-[#31A24C] flex-shrink-0">
+                        <span className="text-base font-bold text-[#5AA9FF] flex-shrink-0">
                           ${Number(highHand.prize_amount).toLocaleString()}
                         </span>
                       )}
@@ -478,7 +478,7 @@ export default function LobbyDisplay() {
                     {tournaments.map(t => {
                       const statusColors = {
                         scheduled: '#BDD0E2', registering: '#86DAFF', registration: '#86DAFF',
-                        running: '#31A24C', break: '#22D3EE', final_table: '#5AA9FF'
+                        running: '#5AA9FF', break: '#22D3EE', final_table: '#5AA9FF'
                       };
                       const statusLabels = {
                         scheduled: 'Upcoming', registering: 'Reg Open', registration: 'Reg Open',
@@ -528,7 +528,7 @@ export default function LobbyDisplay() {
         </div>
 
         {/* Scrolling Promotions & High Hand Ticker */}
-        <div className="border-t border-[#445E77]/60 bg-[#0A1829] h-11 flex items-center overflow-hidden flex-shrink-0">
+        <div className="cmd-device-band border-t border-[#445E77]/60 bg-[#0A1829] h-11 flex items-center overflow-hidden flex-shrink-0">
           <div className="px-4 h-full bg-[#0C55C0] flex items-center gap-1.5 flex-shrink-0 z-10">
             <Sparkles className="w-4 h-4 text-white" />
             <span className="text-xs font-bold uppercase tracking-wider text-white">{t(lang, 'roomNews', 'Room News')}</span>

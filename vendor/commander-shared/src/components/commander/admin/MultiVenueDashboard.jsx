@@ -153,7 +153,7 @@ function VenueCard({ venue, onSelect, onViewDetails, isSelected }) {
         <div className="flex justify-between text-sm">
           <span className="text-[#9FB3C8]">{metrics.todaySessions} Sessions</span>
           <span className="text-[#9FB3C8]">{metrics.todayPlayers} Players</span>
-          <span className="text-green-400">${metrics.todayBuyin.toLocaleString()}</span>
+          <span className="text-[#86DAFF]">${metrics.todayBuyin.toLocaleString()}</span>
         </div>
       </div>
 
@@ -189,7 +189,7 @@ function SummaryCard({ icon: Icon, label, value, change, color = '#22D3EE' }) {
         </div>
         {change !== undefined && Number.isFinite(change) && (
           <div className={`flex items-center gap-1 text-xs ${
-            isPositive ? 'text-green-400' : isNegative ? 'text-red-400' : 'text-[#8FA6BE]'
+            isPositive ? 'text-[#86DAFF]' : isNegative ? 'text-red-400' : 'text-[#8FA6BE]'
           }`}>
             {isPositive ? <TrendingUp size={14} /> : isNegative ? <TrendingDown size={14} /> : null}
             {Math.abs(change).toFixed(1)}%
@@ -335,7 +335,7 @@ export default function MultiVenueDashboard({
             icon={Users}
             label="Total Waitlist"
             value={totalWaitlist}
-            color="#10B981"
+            color="#86DAFF"
           />
           <SummaryCard
             icon={DollarSign}
@@ -364,7 +364,7 @@ export default function MultiVenueDashboard({
               <div className="text-sm text-[#9FB3C8]">Play Hours</div>
             </div>
             <div>
-              <div className="text-2xl font-bold text-green-400">${asNumber(weekSummary.buyin, 0).toLocaleString()}</div>
+              <div className="text-2xl font-bold text-[#86DAFF]">${asNumber(weekSummary.buyin, 0).toLocaleString()}</div>
               <div className="text-sm text-[#9FB3C8]">Total Buy-Ins</div>
             </div>
           </div>
@@ -454,7 +454,7 @@ export default function MultiVenueDashboard({
                       <div className="text-xs text-[#8FA6BE]">Waiting</div>
                     </div>
                     <div className="text-center">
-                      <div className="text-green-400 font-medium">${metrics.todayBuyin.toLocaleString()}</div>
+                      <div className="text-[#86DAFF] font-medium">${metrics.todayBuyin.toLocaleString()}</div>
                       <div className="text-xs text-[#8FA6BE]">Today</div>
                     </div>
                     <ChevronRight size={20} className="text-[#8FA6BE]" />

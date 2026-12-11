@@ -73,7 +73,7 @@ function formatDate(iso) {
 
 function scoreColor(score) {
   const n = Number(score) || 0;
-  if (n >= 4) return '#10B981';
+  if (n >= 4) return '#5AA9FF';
   if (n >= 3) return '#00D4FF';
   if (n >= 2) return '#3B82F6';
   return '#EF4444';
@@ -439,8 +439,8 @@ export default function PlayerReputation() {
                   <p className="text-xs text-[#BDD0E2]">Venue Reviews</p>
                 </div>
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <Award className="w-5 h-5 text-[#10B981] mx-auto mb-1" />
-                  <p className="text-2xl font-bold text-[#10B981]">{loading ? '...' : kpis.highRated}</p>
+                  <Award className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />
+                  <p className="text-2xl font-bold text-[#5AA9FF]">{loading ? '...' : kpis.highRated}</p>
                   <p className="text-xs text-[#BDD0E2]">Top-Rated (4.0+)</p>
                 </div>
               </div>
@@ -622,12 +622,12 @@ export default function PlayerReputation() {
                                   key={v.label}
                                   className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg border ${
                                     v.verified
-                                      ? 'bg-[#10B981]/15 text-[#34D399] border-[#10B981]/40'
+                                      ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/40'
                                       : 'bg-[#132A42] text-[#9FB3C8] border-[#445E77]'
                                   }`}
                                 >
                                   {v.verified ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981]" />
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-[#5AA9FF]" />
                                   ) : (
                                     <Circle className="w-3.5 h-3.5 text-[#5A7590]" />
                                   )}
@@ -913,12 +913,12 @@ export default function PlayerReputation() {
             role="status"
             className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl border text-sm font-semibold flex items-center gap-2 max-w-sm ${
               toast.type === 'success'
-                ? 'bg-[#0A1829] border-[#10B981] text-[#F2F7FF]'
+                ? 'bg-[#0A1829] border-[#5AA9FF] text-[#F2F7FF]'
                 : 'bg-[#0A1829] border-[#EF4444] text-[#F2F7FF]'
             }`}
           >
             {toast.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" />
             ) : (
               <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
             )}

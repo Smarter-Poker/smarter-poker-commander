@@ -25,7 +25,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 
 const VIBE_STYLES = {
   'Action Game': { bg: 'rgba(239, 68, 68, 0.16)', text: '#EF4444', border: 'rgba(239, 68, 68, 0.5)', icon: Flame },
-  'Social Game': { bg: 'rgba(16, 185, 129, 0.16)', text: '#10B981', border: 'rgba(16, 185, 129, 0.5)', icon: Smile },
+  'Social Game': { bg: 'rgba(90, 169, 255, 0.16)', text: '#5AA9FF', border: 'rgba(90, 169, 255, 0.5)', icon: Smile },
   'Grinder Table': { bg: 'rgba(134, 218, 255, 0.14)', text: '#86DAFF', border: 'rgba(134, 218, 255, 0.45)', icon: Snowflake },
   'Fast Game': { bg: 'rgba(25, 129, 236, 0.18)', text: '#5AA9FF', border: 'rgba(25, 129, 236, 0.5)', icon: Zap },
   'Relaxed Pace': { bg: 'rgba(34, 211, 238, 0.14)', text: '#22D3EE', border: 'rgba(34, 211, 238, 0.45)', icon: Clock },
@@ -268,7 +268,7 @@ export default function TableVibes() {
             <div className={`rounded-xl px-4 py-3 text-sm font-semibold border ${
               toast.type === 'error'
                 ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
-                : 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                : 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
             }`}>
               {toast.text}
             </div>
@@ -297,7 +297,7 @@ export default function TableVibes() {
                 onClick={togglePublishToTv}
                 className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${
                   publishToTv
-                    ? 'bg-[#31A24C]/20 border-[#31A24C] text-[#31A24C]'
+                    ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
                     : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
                 }`}
               >
@@ -330,7 +330,7 @@ export default function TableVibes() {
                 </div>
                 <div className="bg-[#040D18] border border-[#445E77]/60 rounded-xl p-3">
                   <p className="text-xs font-semibold text-[#BDD0E2]">Avg Friendly</p>
-                  <p className="text-2xl font-black text-[#10B981] mt-0.5 font-mono">{summary.avgFriendly.toFixed(1)}</p>
+                  <p className="text-2xl font-black text-[#5AA9FF] mt-0.5 font-mono">{summary.avgFriendly.toFixed(1)}</p>
                 </div>
                 <div className="bg-[#040D18] border border-[#445E77]/60 rounded-xl p-3">
                   <p className="text-xs font-semibold text-[#BDD0E2]">Avg Pace</p>
@@ -413,7 +413,7 @@ export default function TableVibes() {
                     {/* Rating Bars */}
                     <div className="space-y-2">
                       {renderBar(v.avg_action, 'Action', '#EF4444')}
-                      {renderBar(v.avg_friendliness, 'Friendly', '#10B981')}
+                      {renderBar(v.avg_friendliness, 'Friendly', '#5AA9FF')}
                       {renderBar(v.avg_pace, 'Pace', '#3B82F6')}
                     </div>
 

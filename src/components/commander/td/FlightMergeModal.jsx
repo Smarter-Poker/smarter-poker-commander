@@ -886,10 +886,10 @@ export default function FlightMergeModal({
 
               {/* Merge Result Table */}
               {mergeResult && (
-                <div className="rounded-xl border border-[#10B981]/40 bg-[#040D18] overflow-hidden">
+                <div className="rounded-xl border border-[#5AA9FF]/40 bg-[#040D18] overflow-hidden">
                   <div className="px-4 py-3 border-b border-[#2A4560] flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
+                      <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
                       <span className="text-sm font-bold text-[#F2F7FF]">
                         Day 2 Redraw Complete ({mergeResult.merged_count || 0} Seated, {mergeResult.updated_stacks || 0} Stacks Updated)
                       </span>
@@ -898,7 +898,7 @@ export default function FlightMergeModal({
                       type="button"
                       onClick={handlePrintMergeAssignments}
                       disabled={assignments.length === 0}
-                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#10B981] text-[#040D18] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#0C55C0] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
                     >
                       <Printer className="w-4 h-4" /> Print Seat Assignments
                     </button>
@@ -919,7 +919,7 @@ export default function FlightMergeModal({
                     </div>
                     <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
                       <p className="text-xs text-[#9FB3C8]">Tables Used</p>
-                      <p className="text-base font-bold text-[#10B981]">
+                      <p className="text-base font-bold text-[#5AA9FF]">
                         {asArray(mergeResult.tables_used).length}
                       </p>
                     </div>
@@ -948,7 +948,7 @@ export default function FlightMergeModal({
                               <td className="px-3 py-2 font-semibold text-[#F2F7FF]">
                                 {a.player_name}
                               </td>
-                              <td className="px-3 py-2 text-right font-mono font-bold text-[#10B981]">
+                              <td className="px-3 py-2 text-right font-mono font-bold text-[#5AA9FF]">
                                 {Number(a.current_chips || 0).toLocaleString()}
                               </td>
                             </tr>
@@ -1129,7 +1129,7 @@ export default function FlightMergeModal({
                     </div>
                     <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
                       <p className="text-[11px] text-[#9FB3C8]">Total Chips</p>
-                      <p className="text-sm font-bold text-[#31A24C]">
+                      <p className="text-sm font-bold text-[#5AA9FF]">
                         {onlinePreview.totalChips.toLocaleString()}
                       </p>
                     </div>
@@ -1163,7 +1163,7 @@ export default function FlightMergeModal({
                               {q.bags_count}
                               {q.forfeited_bags > 0 ? ` (-${q.forfeited_bags})` : ''}
                             </td>
-                            <td className="px-3 py-2 text-right font-mono font-bold text-[#31A24C]">
+                            <td className="px-3 py-2 text-right font-mono font-bold text-[#5AA9FF]">
                               {q.chip_count.toLocaleString()}
                             </td>
                           </tr>
@@ -1198,10 +1198,10 @@ export default function FlightMergeModal({
 
               {/* Import Result Summary */}
               {onlineResult && (
-                <div className="rounded-xl border border-[#31A24C]/60 bg-[#040D18] overflow-hidden">
+                <div className="rounded-xl border border-[#5AA9FF]/60 bg-[#040D18] overflow-hidden">
                   <div className="px-4 py-3 border-b border-[#2A4560] flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-[#31A24C]" />
+                      <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
                       <span className="text-sm font-bold text-[#F2F7FF]">
                         Online Flight Imported ({onlineResult.imported_count || 0} Seated)
                       </span>
@@ -1210,7 +1210,7 @@ export default function FlightMergeModal({
                       type="button"
                       onClick={handlePrintOnlineAssignments}
                       disabled={asArray(onlineResult.assignments).length === 0}
-                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#31A24C] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
                     >
                       <Printer className="w-4 h-4" /> Print Seat Assignments
                     </button>
@@ -1218,7 +1218,7 @@ export default function FlightMergeModal({
                   <div className="grid grid-cols-4 gap-2 p-3 text-center">
                     <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
                       <p className="text-[11px] text-[#9FB3C8]">Imported</p>
-                      <p className="text-sm font-bold text-[#31A24C]">{onlineResult.imported_count || 0}</p>
+                      <p className="text-sm font-bold text-[#5AA9FF]">{onlineResult.imported_count || 0}</p>
                     </div>
                     <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
                       <p className="text-[11px] text-[#9FB3C8]">Deduplicated</p>
@@ -1390,7 +1390,7 @@ export default function FlightMergeModal({
                             <span
                               className={`px-2 py-0.5 rounded-md text-xs font-bold ${
                                 tk.status === 'redeemed'
-                                  ? 'bg-[#10B981]/20 text-[#10B981]'
+                                  ? 'bg-[#0C55C0]/20 text-[#5AA9FF]'
                                   : 'bg-[#22D3EE]/20 text-[#22D3EE]'
                               }`}
                             >

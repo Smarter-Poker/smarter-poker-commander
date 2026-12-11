@@ -270,12 +270,12 @@ export default function DealerRotationDisplay() {
 
         {/* "Up Next" Dealer Push Order Queue Strip */}
         {(nextIncomingDealer || dealing.length > 0) && (
-          <div className="bg-[#0A1829] border-b border-[#445E77]/60 px-8 py-3 flex items-center gap-3 overflow-x-auto flex-shrink-0">
+          <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77]/60 px-8 py-3 flex items-center gap-3 overflow-x-auto flex-shrink-0">
             <span className="text-xs font-extrabold uppercase tracking-widest text-[#22D3EE] shrink-0">
               Up Next Push String:
             </span>
             {nextIncomingDealer && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#31A24C]/20 border border-[#31A24C]/50 text-[#31A24C] text-sm font-bold shrink-0">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5AA9FF]/20 border border-[#5AA9FF]/50 text-[#5AA9FF] text-sm font-bold shrink-0">
                 {nextIncomingDealer.name}
               </span>
             )}
@@ -399,7 +399,7 @@ export default function DealerRotationDisplay() {
                 {/* Standby */}
                 <div>
                   <h2 className="text-lg font-bold text-[#BDD0E2] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
-                    <Users className="w-5 h-5 text-[#31A24C]" /> Standby ({standby.length})
+                    <Users className="w-5 h-5 text-[#5AA9FF]" /> Standby ({standby.length})
                   </h2>
                   {standby.length === 0 ? (
                     <p className="text-white/30 text-sm">No Dealers On Standby</p>
@@ -408,11 +408,11 @@ export default function DealerRotationDisplay() {
                       {standby.map((d, idx) => (
                         <div key={d.id} className="bg-white/5 border border-white/10 rounded-xl p-3.5 flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-2.5 h-2.5 rounded-full bg-[#31A24C] shrink-0" />
+                            <div className="w-2.5 h-2.5 rounded-full bg-[#0C55C0] shrink-0" />
                             <p className="text-lg font-semibold text-white/90 truncate">{d.name}</p>
                           </div>
                           {idx === 0 && (
-                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#31A24C]/20 text-[#31A24C] shrink-0">
+                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#5AA9FF]/20 text-[#5AA9FF] shrink-0">
                               Next Up
                             </span>
                           )}

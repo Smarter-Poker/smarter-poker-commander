@@ -31,7 +31,7 @@ export default function GroupCard({
             {group.is_private ? (
               <Lock className="w-4 h-4 text-[#9FB3C8]" />
             ) : (
-              <Globe className="w-4 h-4 text-[#10B981]" />
+              <Globe className="w-4 h-4 text-[#86DAFF]" />
             )}
           </div>
           {group.description && (
@@ -101,7 +101,7 @@ export default function GroupCard({
         )}
 
         {group.my_membership?.status === 'approved' && (
-          <span className="px-3 py-1 bg-[#10B981]/10 text-[#10B981] text-sm font-medium rounded-lg">
+          <span className="px-3 py-1 bg-[#0C55C0]/10 text-[#86DAFF] text-sm font-medium rounded-lg">
             Member
           </span>
         )}

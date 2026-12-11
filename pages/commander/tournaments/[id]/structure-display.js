@@ -216,12 +216,12 @@ export default function StructureDisplay() {
       <div className="structure-root h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] select-none flex flex-col">
 
         {/* Header */}
-        <div className="bg-[#0C55C0] px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0">
+        <div className="cmd-device-band bg-[#0C55C0] px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament Structure'}</h1>
               {isBbaStructure && (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#10B981]/25 border border-[#10B981]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#5AA9FF]/25 border border-[#5AA9FF]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
                   BBA
                 </span>
               )}
@@ -343,7 +343,7 @@ export default function StructureDisplay() {
                         className={`grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] gap-2 sm:gap-4 items-center px-4 py-3 rounded-lg ${
                           isCurrent ? 'bg-[#0C55C0]/25 border-2 border-[#1981EC] current-level text-white' :
                           isPast ? 'opacity-35 bg-[#0A1829]/50' :
-                          isLateRegEnd ? 'bg-[#0A1829] border border-[#10B981]/60' : 'bg-[#0A1829] border border-[#445E77]/40'
+                          isLateRegEnd ? 'bg-[#0A1829] border border-[#5AA9FF]/60' : 'bg-[#0A1829] border border-[#445E77]/40'
                         }`}
                       >
                         <div className="flex items-center gap-1.5">
@@ -354,7 +354,7 @@ export default function StructureDisplay() {
                             {level.small_blind?.toLocaleString()}
                           </span>
                           {isLateRegEnd && (
-                            <span className="px-2 py-0.5 rounded-full bg-[#10B981]/20 border border-[#10B981]/50 text-[#10B981] text-xs font-bold">
+                            <span className="px-2 py-0.5 rounded-full bg-[#5AA9FF]/20 border border-[#5AA9FF]/50 text-[#5AA9FF] text-xs font-bold">
                               Late Reg Ends
                             </span>
                           )}
@@ -372,7 +372,7 @@ export default function StructureDisplay() {
                             {level.ante > 0 ? level.ante.toLocaleString() : '-'}
                           </span>
                           {isRowBba && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#10B981]/20 border border-[#10B981]/50 text-[#10B981] text-[11px] font-extrabold tracking-wide">
+                            <span className="px-1.5 py-0.5 rounded bg-[#5AA9FF]/20 border border-[#5AA9FF]/50 text-[#5AA9FF] text-[11px] font-extrabold tracking-wide">
                               BBA
                             </span>
                           )}
@@ -383,11 +383,11 @@ export default function StructureDisplay() {
                       </div>
                       {isLateRegEnd && (
                         <div className="flex items-center gap-3 px-3 py-1">
-                          <div className="flex-1 border-t border-dashed border-[#10B981]/60" />
-                          <span className="text-xs font-bold text-[#10B981] tracking-wide">
+                          <div className="flex-1 border-t border-dashed border-[#5AA9FF]/60" />
+                          <span className="text-xs font-bold text-[#5AA9FF] tracking-wide">
                             Late Registration Closes After Level {levelNum}
                           </span>
-                          <div className="flex-1 border-t border-dashed border-[#10B981]/60" />
+                          <div className="flex-1 border-t border-dashed border-[#5AA9FF]/60" />
                         </div>
                       )}
                     </div>
@@ -411,7 +411,7 @@ export default function StructureDisplay() {
         </div>
 
         {/* Footer */}
-        <div className="border-t border-[#445E77]/60 px-6 py-3 flex items-center justify-between flex-shrink-0 bg-[#0A1829]">
+        <div className="cmd-device-band border-t border-[#445E77]/60 px-6 py-3 flex items-center justify-between flex-shrink-0 bg-[#0A1829]">
           <div className="flex gap-6 text-sm text-[#BDD0E2] flex-wrap">
             {tournament?.allows_rebuys && <span>Rebuys Thru Level {tournament.rebuy_end_level}</span>}
             {tournament?.allows_addon && <span>Add-On Available At Break</span>}

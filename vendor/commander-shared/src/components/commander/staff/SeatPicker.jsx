@@ -33,10 +33,10 @@ export default function SeatPicker({
   };
 
   return (
-    <div className="relative w-full h-64 bg-[#10B981]/20 rounded-[100px] border-4 border-[#10B981]">
+    <div className="relative w-full h-64 bg-[#0C55C0]/20 rounded-[100px] border-4 border-[#86DAFF]">
       {/* Table label */}
       <div className="absolute inset-0 flex items-center justify-center">
-        <span className="text-[#10B981] font-semibold">Select Seat</span>
+        <span className="text-[#86DAFF] font-semibold">Select Seat</span>
       </div>
 
       {/* Seats */}

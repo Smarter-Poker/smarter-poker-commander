@@ -302,9 +302,9 @@ export default function RulebookLookupModal({
                       <span
                         className="px-2.5 py-1 rounded-lg text-xs font-bold"
                         style={{
-                          background: isHouse ? 'rgba(16, 185, 129, 0.16)' : 'rgba(34, 211, 238, 0.14)',
-                          color: isHouse ? '#10B981' : '#22D3EE',
-                          border: `1px solid ${isHouse ? 'rgba(16, 185, 129, 0.4)' : 'rgba(34, 211, 238, 0.4)'}`,
+                          background: isHouse ? 'rgba(90, 169, 255, 0.16)' : 'rgba(34, 211, 238, 0.14)',
+                          color: isHouse ? '#5AA9FF' : '#22D3EE',
+                          border: `1px solid ${isHouse ? 'rgba(90, 169, 255, 0.4)' : 'rgba(34, 211, 238, 0.4)'}`,
                         }}
                       >
                         {isHouse ? `Cash Rule ${rule.number}` : `Rule ${rule.number}`}
@@ -380,12 +380,12 @@ export default function RulebookLookupModal({
                         className="px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
                         style={{
                           background: isCopied
-                            ? 'rgba(16, 185, 129, 0.18)'
+                            ? 'rgba(90, 169, 255, 0.18)'
                             : isCopyFailed
                               ? 'rgba(239, 68, 68, 0.18)'
                               : '#132240',
-                          color: isCopied ? '#10B981' : isCopyFailed ? '#EF4444' : '#86DAFF',
-                          border: `1px solid ${isCopied ? '#10B981' : isCopyFailed ? '#EF4444' : '#445E77'}`,
+                          color: isCopied ? '#5AA9FF' : isCopyFailed ? '#EF4444' : '#86DAFF',
+                          border: `1px solid ${isCopied ? '#5AA9FF' : isCopyFailed ? '#EF4444' : '#445E77'}`,
                         }}
                       >
                         {isCopied ? (
@@ -432,7 +432,7 @@ export default function RulebookLookupModal({
           style={{ background: '#0D192E', borderTop: '1px solid #1E3A5F', color: '#9FB3C8' }}
         >
           <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: '#31A24C' }} aria-hidden="true" />
+            <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: '#5AA9FF' }} aria-hidden="true" />
             <span>Floor Decisions Prioritize Fairness &amp; Best Interest Of The Game</span>
           </span>
           <button

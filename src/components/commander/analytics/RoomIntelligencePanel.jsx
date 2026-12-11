@@ -85,7 +85,7 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
           <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-4">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-semibold text-[#9FB3C8]">Active Seat Utilization</span>
-              <Users className="w-4 h-4 text-[#31A24C]" />
+              <Users className="w-4 h-4 text-[#5AA9FF]" />
             </div>
             <p className="text-2xl font-bold text-white">
               {intel.utilization?.active_seat_utilization_pct ?? 0}%

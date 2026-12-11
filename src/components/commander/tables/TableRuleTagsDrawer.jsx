@@ -237,7 +237,7 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
             )}
 
             {statusMsg && (
-              <div className="mb-3 px-3 py-2 rounded-lg bg-[#31A24C]/20 border border-[#31A24C]/40 text-xs text-[#86EFAC]">
+              <div className="mb-3 px-3 py-2 rounded-lg bg-[#0C55C0]/20 border border-[#5AA9FF]/40 text-xs text-[#86DAFF]">
                 {statusMsg}
               </div>
             )}

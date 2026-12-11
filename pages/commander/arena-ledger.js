@@ -103,7 +103,7 @@ function categoryStyle(category, actionType, voided) {
     if (actionType === 'table_credit') {
       return { badge: 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40', icon: ArrowDownCircle };
     }
-    return { badge: 'bg-[#10B981]/15 text-[#34D399] border-[#10B981]/40', icon: ArrowDownCircle };
+    return { badge: 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/40', icon: ArrowDownCircle };
   }
   if (category === 'time_billing') {
     return { badge: 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40', icon: Clock };
@@ -376,14 +376,14 @@ export default function ArenaLedgerPage() {
                     <span>Net Drop</span>
                     <DollarSign className="w-4 h-4 text-[#86DAFF]" />
                   </div>
-                  <p className={`text-xl font-bold ${summary.net_drop >= 0 ? 'text-[#34D399]' : 'text-[#EF4444]'}`}>
+                  <p className={`text-xl font-bold ${summary.net_drop >= 0 ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
                     {loading ? '...' : formatMoney(summary.net_drop)}
                   </p>
                 </div>
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
                   <div className="flex items-center justify-between text-xs text-[#BDD0E2] mb-1">
                     <span>Total Buy-Ins</span>
-                    <ArrowDownCircle className="w-4 h-4 text-[#10B981]" />
+                    <ArrowDownCircle className="w-4 h-4 text-[#5AA9FF]" />
                   </div>
                   <p className="text-xl font-bold text-white">
                     {loading ? '...' : formatMoney(summary.total_buy_ins)}
@@ -596,7 +596,7 @@ export default function ArenaLedgerPage() {
                                         ? 'line-through text-[#9FB3C8]'
                                         : entry.direction === 'out'
                                           ? 'text-[#86DAFF]'
-                                          : 'text-[#34D399]'
+                                          : 'text-[#5AA9FF]'
                                     }>
                                       {entry.direction === 'out' ? '-' : '+'}{formatMoney(entry.amount)}
                                     </span>
@@ -649,7 +649,7 @@ export default function ArenaLedgerPage() {
                                     ? 'line-through text-[#9FB3C8]'
                                     : entry.direction === 'out'
                                       ? 'text-[#86DAFF]'
-                                      : 'text-[#34D399]'
+                                      : 'text-[#5AA9FF]'
                                 }`}>
                                   {entry.direction === 'out' ? '-' : '+'}{formatMoney(entry.amount)}
                                 </span>

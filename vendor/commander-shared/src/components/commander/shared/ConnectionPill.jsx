@@ -10,7 +10,7 @@
  * on a poll rather than instantly.
  *
  * Deliberately subtle: a small pill, no animation, no colour on the healthy
- * path beyond a green dot. It sits next to the tournament status chips.
+ * path beyond a status dot. It sits next to the tournament status chips.
  *
  * @param {object} props
  * @param {object} props.conn  Return value of useTournamentRealtime / useCommanderSync
@@ -23,7 +23,7 @@ export default function ConnectionPill({ conn, showWhenLive = true }) {
     if (isLive && !showWhenLive) return null;
 
     const label = isLive ? 'Live' : (status === 'connecting' ? 'Connecting' : 'Reconnecting');
-    const color = isLive ? '#31A24C' : '#22D3EE';
+    const color = isLive ? '#86DAFF' : '#22D3EE';
 
     return (
         <span

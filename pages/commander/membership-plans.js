@@ -9,7 +9,8 @@
  * - Manager/owner-gated writes with clean error surfacing and LoadError recovery
  * NO EMOJIS (per /no-emoji-commander)
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useFormExitGuard, useFormViewport } from '@smarter-poker/commander-shared/hooks/useFormExitGuard';
 import { useRouter } from 'next/router';
 import {
   Loader2, Check, Plus, Edit2, Users, Sparkles, X,
@@ -179,6 +180,29 @@ export default function MembershipPlansPage() {
   const [qrReminderDays, setQrReminderDays] = useState('5');
   const [copiedPortal, setCopiedPortal] = useState(false);
 
+  const initialEdit = useRef(null);
+  const initialRevision = useRef(null);
+  const requestId = useRef(null);
+  const createSortOrder = useRef(0);
+  const formSaving = useRef(false);
+  const dirtyEdit = editingId != null && JSON.stringify(editForm) !== JSON.stringify(initialEdit.current);
+  const dirtyCreate = showCreateModal && JSON.stringify(createForm) !== JSON.stringify(emptyCreateForm());
+  const canLeave = useFormExitGuard(dirtyEdit || dirtyCreate, creating || !!savingId);
+  const overlay = useFormViewport(showCreateModal);
+
+  function dismissCreate() {
+    if (!formSaving.current && canLeave()) setShowCreateModal(false);
+  }
+
+  useEffect(() => {
+    if (!showCreateModal) return;
+    function onKey(event) {
+      if (event.key === 'Escape' && !event.defaultPrevented) dismissCreate();
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
+
   useEffect(() => {
     const toLogin = () => {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
@@ -257,11 +281,13 @@ export default function MembershipPlansPage() {
   useCommanderSync(venueId, () => fetchPlans(), { entities: ['settings', 'members'] });
 
   const startEdit = (plan) => {
+    if (formSaving.current || !canLeave()) return;
+    initialRevision.current = plan.updated_at;
     const interval = detectPlanInterval(plan);
     const price = getPlanPrice(plan);
     setEditingId(plan.id);
     setActionError(null);
-    setEditForm({
+    initialEdit.current = {
       name: plan.name || '',
       description: plan.description || '',
       interval,
@@ -277,7 +303,8 @@ export default function MembershipPlansPage() {
       free_food_drinks: Boolean(plan.free_food_drinks),
       free_parking: Boolean(plan.free_parking),
       is_active: plan.is_active !== false,
-    });
+    };
+    setEditForm(initialEdit.current);
   };
 
   const closeEditor = () => {
@@ -332,20 +359,21 @@ export default function MembershipPlansPage() {
   };
 
   const savePlan = async (plan) => {
-    if (!editForm || savingId) return;
+    if (!editForm || savingId || formSaving.current) return;
     const validationErr = validatePlanForm(editForm);
     if (validationErr) {
       setActionError(validationErr);
       return;
     }
 
+    formSaving.current = true;
     setSavingId(plan.id);
     setActionError(null);
     try {
       const res = await commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}&id=${plan.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildPlanPayload(editForm)),
+        body: JSON.stringify({ ...buildPlanPayload(editForm), expected_updated_at: initialRevision.current }),
       });
       const data = await readJson(res);
       if (!res.ok || !data?.success) {
@@ -359,6 +387,7 @@ export default function MembershipPlansPage() {
     } catch {
       setActionError('Network Error. Please Try Again.');
     } finally {
+      formSaving.current = false;
       setSavingId(null);
     }
   };
@@ -402,7 +431,7 @@ export default function MembershipPlansPage() {
 
   const handleCreatePlan = async (e) => {
     e.preventDefault();
-    if (creating) return;
+    if (creating || formSaving.current) return;
     const tierSlug = createForm.tier.trim().toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_-]/g, '');
     if (!tierSlug) {
       setActionError('Tier Key Is Required (Letters And Numbers)');
@@ -414,17 +443,19 @@ export default function MembershipPlansPage() {
       return;
     }
 
+    formSaving.current = true;
     setCreating(true);
     setActionError(null);
     try {
+      requestId.current ??= window.crypto.randomUUID();
       const payload = {
         ...buildPlanPayload(createForm),
         tier: tierSlug,
-        sort_order: plans.length + 1,
+        sort_order: createSortOrder.current,
       };
       const res = await commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': requestId.current },
         body: JSON.stringify(payload),
       });
       const data = await readJson(res);
@@ -440,6 +471,7 @@ export default function MembershipPlansPage() {
     } catch {
       setActionError('Network Error. Please Try Again.');
     } finally {
+      formSaving.current = false;
       setCreating(false);
     }
   };
@@ -557,7 +589,14 @@ export default function MembershipPlansPage() {
           </button>
           <button
             type="button"
-            onClick={() => { setActionError(null); setCreateForm(emptyCreateForm()); setShowCreateModal(true); }}
+            onClick={() => {
+              if (formSaving.current || !canLeave()) return;
+              closeEditor();
+              requestId.current = null;
+              createSortOrder.current = plans.length + 1;
+              setCreateForm(emptyCreateForm());
+              setShowCreateModal(true);
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1981EC] hover:bg-[#5AA9FF] text-white rounded-lg text-sm font-semibold transition-colors"
           >
             <Plus className="w-4 h-4" /> Add Custom Plan
@@ -689,7 +728,7 @@ export default function MembershipPlansPage() {
 
                   {/* Full Inline Plan Editor */}
                   {editing && editForm && (
-                    <div className="mp-editor">
+                    <fieldset className="mp-editor" disabled={savingId === plan.id}>
                       <div className="mp-editor__grid">
                         <label className="mp-field">
                           <span>Plan Name</span>
@@ -818,7 +857,7 @@ export default function MembershipPlansPage() {
                       {actionError && <p className="mp-plan__error" role="alert">{actionError}</p>}
 
                       <div className="mp-editor__footer">
-                        <button type="button" className="sd-button" onClick={closeEditor}>Cancel</button>
+                        <button type="button" className="sd-button" disabled={!!savingId} onClick={() => { if (canLeave()) closeEditor(); }}>Cancel</button>
                         <button
                           type="button"
                           className="sd-button sd-primary"
@@ -827,10 +866,10 @@ export default function MembershipPlansPage() {
                         >
                           {savingId === plan.id
                             ? <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                            : <Check size={14} aria-hidden="true" />} Save Plan
+                            : <Check size={14} aria-hidden="true" />} {savingId === plan.id ? 'Saving…' : 'Save Plan'}
                         </button>
                       </div>
-                    </div>
+                    </fieldset>
                   )}
                 </article>
               );
@@ -841,9 +880,9 @@ export default function MembershipPlansPage() {
 
       {/* Add Custom Plan Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/70" onClick={() => !creating && setShowCreateModal(false)} />
-          <div className="relative bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl">
+        <div ref={overlay} className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/70" onClick={dismissCreate} />
+          <div role="dialog" aria-modal="true" aria-label="Add Custom Membership Plan" className="relative bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-lg max-h-full overflow-y-auto shadow-2xl">
             <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-[#86DAFF]" />
@@ -851,7 +890,7 @@ export default function MembershipPlansPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setShowCreateModal(false)}
+                disabled={creating} onClick={dismissCreate}
                 className="p-1.5 hover:bg-[#132A42] rounded-lg text-[#BDD0E2]"
                 aria-label="Close Custom Plan Modal"
               >
@@ -859,7 +898,8 @@ export default function MembershipPlansPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreatePlan} className="p-5 space-y-4">
+            <form onSubmit={handleCreatePlan} className="p-5">
+              <fieldset disabled={creating} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="mp-field">
                   <span>Tier Key (VIP, Founders)</span>
@@ -998,10 +1038,10 @@ export default function MembershipPlansPage() {
 
               {actionError && <p className="mp-plan__error" role="alert">{actionError}</p>}
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="sticky bottom-0 flex justify-end gap-2 bg-[#0A1829] py-2">
                 <button
                   type="button"
-                  onClick={() => setShowCreateModal(false)}
+                  disabled={creating} onClick={dismissCreate}
                   className="sd-button"
                 >
                   Cancel
@@ -1011,9 +1051,10 @@ export default function MembershipPlansPage() {
                   disabled={creating}
                   className="sd-button sd-primary"
                 >
-                  {creating ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Create Plan
+                  {creating ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} {creating ? 'Saving…' : 'Create Plan'}
                 </button>
               </div>
+              </fieldset>
             </form>
           </div>
         </div>
@@ -1051,7 +1092,7 @@ export default function MembershipPlansPage() {
                   <div className="text-xs text-[#9FB3C8]">Auto-Renew Plans</div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
-                  <div className="text-lg font-bold text-[#10B981]">{Number(autoRenewSummary.covered_members || 0)}</div>
+                  <div className="text-lg font-bold text-[#5AA9FF]">{Number(autoRenewSummary.covered_members || 0)}</div>
                   <div className="text-xs text-[#9FB3C8]">Covered Members</div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
@@ -1147,7 +1188,7 @@ export default function MembershipPlansPage() {
                     onClick={() => handleCopyRenewalLink(activeRenewalPath)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#86DAFF]"
                   >
-                    {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#10B981]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedPortal ? 'Portal Link Copied' : 'Copy Self-Renewal Link'}
                   </button>
                 </div>
@@ -1218,7 +1259,7 @@ export default function MembershipPlansPage() {
         .mp-plan__meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
         .mp-plan__subs { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: #132A42; color: #86DAFF; font-size: .75rem; font-weight: 700; }
         .mp-plan__autorenew { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.35); color: #22D3EE; font-size: .72rem; font-weight: 700; }
-        .mp-plan__perk { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.28); color: #A7F3D0; font-size: .72rem; font-weight: 600; }
+        .mp-plan__perk { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(90, 169, 255, 0.12); border: 1px solid rgba(90, 169, 255, 0.28); color: #D3E7FA; font-size: .72rem; font-weight: 600; }
         .mp-plan__right { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
         .mp-plan__price { margin: 0; color: #F2F7FF; font: 700 clamp(1.25rem, 3vw, 1.65rem)/1 var(--sd-type); font-variant-numeric: tabular-nums; }
         .mp-plan__price span { color: #BDD0E2; font-size: .58em; font-weight: 600; }
@@ -1236,7 +1277,7 @@ export default function MembershipPlansPage() {
         .mp-plan__error { margin: 0; color: #F87171; font-size: .82rem; font-weight: 600; }
         .mp-empty { margin: 0; padding: 28px 8px; color: #BDD0E2; text-align: center; }
         .mp-toast { position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 60; padding: 10px 18px; border-radius: 10px; font-weight: 700; color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
-        .mp-toast.ok { background: #166534; }
+        .mp-toast.ok { background: #22558D; }
         .mp-toast.err { background: #991B1B; }
       `} />
     </CommanderLayout>

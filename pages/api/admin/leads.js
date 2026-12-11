@@ -64,12 +64,13 @@ export default async function handler(req, res) {
         supabase.from('commander_leads').select('*').order('created_at', { ascending: false }),
       ]);
 
+      const partial = Boolean(onboardingRes.error || landingRes.error);
+      if (partial) {
+        console.warn('[Admin Leads] Incomplete lead sources:', onboardingRes.error?.message, landingRes.error?.message);
+      }
       if (onboardingRes.error && landingRes.error) {
         return res.status(500).json({ success: false, error: 'Failed To Load Leads' });
       }
-      if (onboardingRes.error) console.warn('[Admin Leads] onboarding query error:', onboardingRes.error.message);
-      if (landingRes.error) console.warn('[Admin Leads] landing query error:', landingRes.error.message);
-
       const allLeads = [
         ...(onboardingRes.data || []).map((l) => ({ ...l, source: 'onboarding' })),
         ...(landingRes.data || []).map((l) => ({ ...l, original_source: l.source, source: 'landing' })),
@@ -91,8 +92,9 @@ export default async function handler(req, res) {
         success: true,
         data: {
           leads: filteredLeads,
-          stats,
-          total: allLeads.length,
+          partial,
+          stats: partial ? null : stats,
+          total: partial ? null : allLeads.length,
         },
       });
     }

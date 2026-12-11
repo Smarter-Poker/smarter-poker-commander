@@ -212,7 +212,7 @@ function StreamCard({
             {roster.length}/{stream.max_seats || 9} Seated
           </span>
           {securityLocked && (
-            <span className="px-2.5 py-1 rounded-md bg-[#10B981]/15 border border-[#10B981]/40 text-xs font-semibold text-[#10B981] flex items-center gap-1">
+            <span className="px-2.5 py-1 rounded-md bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-xs font-semibold text-[#5AA9FF] flex items-center gap-1">
               <Shield className="w-3.5 h-3.5" />
               RFID {delayMinutes}m Lock
             </span>
@@ -324,7 +324,7 @@ function StreamCard({
               type="button"
               disabled={isBusy}
               onClick={() => onStart(stream)}
-              className="flex-1 min-h-[44px] py-2 bg-[#31A24C] text-white text-sm font-semibold rounded-lg hover:bg-[#10B981] transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
+              className="flex-1 min-h-[44px] py-2 bg-[#0C55C0] text-white text-sm font-semibold rounded-lg hover:bg-[#0C55C0] transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
             >
               {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               Start Stream
@@ -539,7 +539,7 @@ function ConfigureModal({ stream, venueId, origin, onSave, onClose, onCopyUrl })
                 {securityViolation ? (
                   <ShieldAlert className="w-5 h-5 text-[#EF4444]" />
                 ) : (
-                  <Shield className="w-5 h-5 text-[#10B981]" />
+                  <Shield className="w-5 h-5 text-[#5AA9FF]" />
                 )}
                 <span className="text-sm font-semibold text-white">RFID / Hole-Card Security Lock</span>
               </div>
@@ -608,7 +608,7 @@ function ConfigureModal({ stream, venueId, origin, onSave, onClose, onCopyUrl })
             </div>
 
             {rfidActive && config.overlay_config.holeCardSecurityLock && (
-              <p className="text-xs text-[#10B981]">
+              <p className="text-xs text-[#5AA9FF]">
                 Security Lock Active: Minimum 15-Minute Delay Enforced While Hole Cards Are Broadcast.
               </p>
             )}
@@ -1030,7 +1030,7 @@ export default function StreamingPage() {
             </div>
             <div className="cmd-panel p-4 border border-[#2A4560]">
               <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
-                <Video className="w-4 h-4 text-[#10B981]" />
+                <Video className="w-4 h-4 text-[#5AA9FF]" />
                 Total Tables
               </div>
               <p className="text-2xl font-bold text-white mt-1">{summary.total_tables}</p>
@@ -1130,7 +1130,7 @@ export default function StreamingPage() {
                         : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                     }`}
                   >
-                    Chroma Key
+                    Blue Chroma Key (#0000FF)
                   </button>
                 </div>
               </div>
@@ -1389,7 +1389,7 @@ export default function StreamingPage() {
         <div
           role="status"
           className={`fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl text-white text-sm font-semibold shadow-xl flex items-center gap-2 max-w-sm ${
-            toast.type === 'success' ? 'bg-[#10B981]' : 'bg-[#EF4444]'
+            toast.type === 'success' ? 'bg-[#0C55C0]' : 'bg-[#EF4444]'
           }`}
         >
           <span>{toast.text}</span>

@@ -534,7 +534,7 @@ export default function TournamentLeaderboards() {
                                     </label>
                                     <button
                                         onClick={() => setForm({ ...form, is_active: !form.is_active })}
-                                        className={`w-full h-12 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${form.is_active ? 'bg-[#31A24C] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
+                                        className={`w-full h-12 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${form.is_active ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
                                     >
                                         {form.is_active ? <Check className="w-4 h-4" /> : <Power className="w-4 h-4" />}
                                         {form.is_active ? 'Active' : 'Inactive'}
@@ -620,7 +620,7 @@ export default function TournamentLeaderboards() {
                             <div
                                 key={board.id}
                                 className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden"
-                                style={{ borderLeft: `4px solid ${board.is_active ? '#31A24C' : '#2A4560'}` }}
+                                style={{ borderLeft: `4px solid ${board.is_active ? '#5AA9FF' : '#2A4560'}` }}
                             >
                                 <div className="p-4 flex items-center gap-2 flex-wrap">
                                     <button
@@ -629,7 +629,7 @@ export default function TournamentLeaderboards() {
                                     >
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <h3 className="text-base font-semibold text-white truncate">{board.name}</h3>
-                                            <span className={`text-xs font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${board.is_active ? 'bg-[#31A24C]/15 text-[#31A24C]' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                                            <span className={`text-xs font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${board.is_active ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
                                                 {board.is_active ? 'Active' : 'Inactive'}
                                             </span>
                                         </div>
@@ -651,7 +651,7 @@ export default function TournamentLeaderboards() {
                                     <button
                                         onClick={() => toggleActive(board)}
                                         disabled={busy}
-                                        className={`h-11 px-3 rounded-xl text-xs font-bold flex-shrink-0 disabled:opacity-50 ${board.is_active ? 'bg-[#132A42] text-[#EF4444]' : 'bg-[#31A24C] text-white'}`}
+                                        className={`h-11 px-3 rounded-xl text-xs font-bold flex-shrink-0 disabled:opacity-50 ${board.is_active ? 'bg-[#132A42] text-[#EF4444]' : 'bg-[#0C55C0] text-white'}`}
                                     >
                                         {board.is_active ? 'Deactivate' : 'Activate'}
                                     </button>
@@ -778,7 +778,7 @@ export default function TournamentLeaderboards() {
 
                 {toast && (
                     <div className="fixed bottom-6 left-4 right-4 z-50 flex justify-center">
-                        <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#31A24C]'}`}>
+                        <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'}`}>
                             {toast.text}
                         </div>
                     </div>
