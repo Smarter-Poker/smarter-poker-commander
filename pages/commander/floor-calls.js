@@ -1514,7 +1514,7 @@ export default function FloorCalls() {
 
 function StatCard({ label, value, color }) {
   return (
-    <div style={{
+    <div className="cmd-metric-card" style={{
       background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12,
       padding: '10px 16px', minWidth: 120, flexShrink: 0,
     }}>
