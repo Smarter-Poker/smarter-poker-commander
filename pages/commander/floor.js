@@ -25,6 +25,7 @@ import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
@@ -677,32 +678,31 @@ export default function FloorMap() {
             {loading ? 'Loading Floor Map…' : loadError ? 'Floor Map Unavailable' : <>{formatClientTime(now, { hour: 'numeric', minute: '2-digit' })} · {tables.length} Tables</>}
           </p>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button type="button" disabled={!tables.length} onClick={fitRoom} style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}>
+            <SatinButton disabled={!tables.length} onClick={fitRoom} style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}>
               Fit Room
-            </button>
+            </SatinButton>
             {/* Zoom controls (44px touch targets) */}
-            <button type="button" onClick={() => setZoom((z) => Math.min(z, Math.max(0.1, +(z - 0.1).toFixed(1))))} aria-label="Zoom Out" style={btnStyle}>
+            <SatinButton onClick={() => setZoom((z) => Math.min(z, Math.max(0.1, +(z - 0.1).toFixed(1))))} aria-label="Zoom Out" style={btnStyle}>
               <ZoomOut size={16} color="#BDD0E2" />
-            </button>
-            <button
-              type="button"
+            </SatinButton>
+            <SatinButton
               onClick={() => setZoom(1)}
               aria-label="Reset Zoom To 100 Percent"
               style={{ ...btnStyle, width: 'auto', padding: '0 10px', fontSize: 12, fontWeight: 700, color: '#BDD0E2' }}
             >
               {Math.round(zoom * 100)}%
-            </button>
-            <button type="button" onClick={() => setZoom((z) => Math.min(1.5, +(z + 0.1).toFixed(1)))} aria-label="Zoom In" style={btnStyle}>
+            </SatinButton>
+            <SatinButton onClick={() => setZoom((z) => Math.min(1.5, +(z + 0.1).toFixed(1)))} aria-label="Zoom In" style={btnStyle}>
               <ZoomIn size={16} color="#BDD0E2" />
-            </button>
+            </SatinButton>
 
             <div style={{ width: 1, height: 24, background: '#2A4560', margin: '0 2px' }} />
 
             {/* Snap-To-Grid & Auto-Arrange (Edit Mode) */}
             {editMode && (
               <>
-                <button
-                  type="button"
+                <SatinButton
+                  pressed={snapToGrid}
                   onClick={() => setSnapToGrid((v) => !v)}
                   aria-label="Toggle Snap-To-Grid"
                   style={{
@@ -710,46 +710,39 @@ export default function FloorMap() {
                     width: 'auto',
                     padding: '0 10px',
                     gap: 5,
-                    background: snapToGrid ? 'rgba(34,211,238,0.18)' : '#0A1829',
-                    border: `1px solid ${snapToGrid ? '#22D3EE' : '#2A4560'}`,
-                    color: snapToGrid ? '#22D3EE' : '#BDD0E2',
+                    color: snapToGrid ? '#FFFFFF' : '#BDD0E2',
                     fontSize: 12,
                     fontWeight: 700,
                   }}
                 >
                   <Grid size={14} /> Snap-To-Grid
-                </button>
-                <button
-                  type="button"
+                </SatinButton>
+                <SatinButton
                   disabled={saving}
                   onClick={handleAutoArrange}
                   aria-label="Auto-Arrange Grid"
                   style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: '#BDD0E2', fontSize: 12, fontWeight: 700 }}
                 >
                   <LayoutGrid size={14} /> Auto-Arrange
-                </button>
+                </SatinButton>
               </>
             )}
 
             {/* Edit/View toggle */}
-            {canEdit && <button
-              type="button"
+            {canEdit && <SatinButton
+              pressed={editMode}
               disabled={loading || Boolean(loadError) || saving || (editMode && hasChanges)}
               onClick={() => { setEditMode(!editMode); setSelectedTableId(null); }}
               title={editMode ? 'Lock Layout' : 'Unlock To Edit'}
               aria-label={editMode ? 'Lock Layout' : 'Unlock To Edit'}
-              style={{
-                ...btnStyle, width: 'auto', padding: '0 12px', gap: 6,
-                background: editMode ? 'rgba(34,211,238,0.16)' : '#0A1829',
-                border: `1px solid ${editMode ? '#22D3EE' : '#2A4560'}`,
-              }}
+              style={{ ...btnStyle, width: 'auto', padding: '0 12px', gap: 6 }}
             >
-              {editMode ? <Unlock size={18} color="#22D3EE" /> : <Lock size={18} color="#9FB3C8" />}
+              {editMode ? <Unlock size={18} color="#86DAFF" /> : <Lock size={18} color="#9FB3C8" />}
               {editMode ? 'Lock Layout' : 'Edit Layout'}
-            </button>}
+            </SatinButton>}
 
             {editMode && hasChanges && (
-              <button type="button" disabled={saving} style={{ ...btnStyle, width: 'auto', padding: '0 12px' }}
+              <SatinButton disabled={saving} style={{ ...btnStyle, width: 'auto', padding: '0 12px' }}
                 onClick={() => {
                   dirtyTables.current.clear();
                   setPositions(savedLayout.current.positions);
@@ -759,19 +752,19 @@ export default function FloorMap() {
                   fetchAll();
                 }}>
                 Discard Edits
-              </button>
+              </SatinButton>
             )}
             {/* Save button */}
             {editMode && hasChanges && (
-              <button
-                type="button"
+              <SatinButton
+                variant="primary"
                 onClick={savePositions}
                 disabled={saving || Boolean(loadError)}
-                style={{ ...btnStyle, width: 'auto', background: '#1981EC', border: '1px solid #1981EC', padding: '0 14px', gap: 5 }}
+                style={{ ...btnStyle, width: 'auto', padding: '0 14px', gap: 5 }}
               >
                 {saving ? <Loader2 size={14} color="#fff" style={{ animation: 'spin 1s linear infinite' }} /> : <Save size={14} color="#fff" />}
                 <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>{saving ? 'Saving...' : 'Save Layout'}</span>
-              </button>
+              </SatinButton>
             )}
             {saved && (
               <span style={{ fontSize: 12, color: '#5AA9FF', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -779,8 +772,8 @@ export default function FloorMap() {
               </span>
             )}
 
-            <button
-              type="button"
+            <SatinButton
+              pressed={showBalanceAdvisor}
               onClick={() => setShowBalanceAdvisor((v) => !v)}
               aria-expanded={showBalanceAdvisor}
               aria-label="Toggle Table Balance Advisor"
@@ -789,18 +782,16 @@ export default function FloorMap() {
                 width: 'auto',
                 padding: '0 10px',
                 gap: 5,
-                background: showBalanceAdvisor ? 'rgba(34,211,238,0.18)' : '#0A1829',
-                border: `1px solid ${showBalanceAdvisor ? '#22D3EE' : '#2A4560'}`,
-                color: showBalanceAdvisor ? '#22D3EE' : '#86DAFF',
+                color: showBalanceAdvisor ? '#FFFFFF' : '#86DAFF',
                 fontSize: 12,
                 fontWeight: 700,
               }}
             >
               Balance
-            </button>
+            </SatinButton>
 
-            <button
-              type="button"
+            <SatinButton
+              pressed={showDemandAdvisor}
               onClick={() => setShowDemandAdvisor((v) => !v)}
               aria-expanded={showDemandAdvisor}
               aria-label="Toggle Demand Advisor"
@@ -809,19 +800,17 @@ export default function FloorMap() {
                 width: 'auto',
                 padding: '0 10px',
                 gap: 5,
-                background: showDemandAdvisor ? 'rgba(34,211,238,0.18)' : '#0A1829',
-                border: `1px solid ${showDemandAdvisor ? '#22D3EE' : '#2A4560'}`,
-                color: showDemandAdvisor ? '#22D3EE' : '#86DAFF',
+                color: showDemandAdvisor ? '#FFFFFF' : '#86DAFF',
                 fontSize: 12,
                 fontWeight: 700,
               }}
             >
               <Activity size={14} aria-hidden="true" /> Demand Advisor
-            </button>
+            </SatinButton>
 
-            <button type="button" onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
+            <SatinButton onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
               <RefreshCw size={15} color="#BDD0E2" />
-            </button>
+            </SatinButton>
             <PageHelp
               title="Floor Map"
               summary="A Live Map Of The Room Laid Out Like The Real Floor. Each Table Oval Shows Live Seat Dots, Active Dealer, And Pulsing Floor Call Alerts. Tap Any Table For Quick Actions Or Unlock The Padlock To Drag, Snap-To-Grid, And Save Layout."
@@ -900,13 +889,13 @@ export default function FloorMap() {
             display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
           }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: '#EF4444' }}>{loadError}</span>
-            <button
-              type="button"
+            <SatinButton
+              variant="danger"
               onClick={() => fetchAll()}
-              style={{ minHeight: 36, padding: '0 14px', borderRadius: 8, background: '#EF4444', color: '#fff', border: 'none', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+              style={{ minHeight: 36, padding: '0 14px', fontWeight: 700, fontSize: 12 }}
             >
               Retry
-            </button>
+            </SatinButton>
           </div>
         )}
 
@@ -1171,8 +1160,8 @@ export default function FloorMap() {
                           background: '#22D3EE', border: '2px solid #040D18',
                           boxShadow: '0 1px 4px rgba(0,0,0,0.4)', zIndex: 14,
                         }} />
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="primary"
                           disabled={saving}
                           aria-label={`Rotate Table ${tNum}`}
                           onClick={(e) => {
@@ -1184,15 +1173,12 @@ export default function FloorMap() {
                           onTouchStart={(e) => e.stopPropagation()}
                           style={{
                             position: 'absolute', bottom: -12, right: -6,
-                            width: 28, height: 28, borderRadius: 14,
-                            background: '#1981EC', border: '2px solid #040D18',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            cursor: 'pointer', zIndex: 14, padding: 0,
-                            boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
+                            width: 28, height: 28, minHeight: 28, borderRadius: 14,
+                            zIndex: 14, padding: 0,
                           }}
                         >
                           <RotateCw size={12} color="#fff" />
-                        </button>
+                        </SatinButton>
                       </>
                     )}
                   </div>
@@ -1292,15 +1278,10 @@ function legendDot(color) {
   };
 }
 
+// Layout only: the face, rim and shadow come from SatinButton.
 const btnStyle = {
   minWidth: 44,
   minHeight: 44,
-  borderRadius: 8,
-  background: '#132A42',
-  border: '1px solid #2A4560',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  cursor: 'pointer',
+  padding: 0,
   flexShrink: 0,
 };

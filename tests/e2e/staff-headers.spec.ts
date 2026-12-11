@@ -36,7 +36,7 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { PAGE_HEADERS } from '../../src/components/commander/shared/pageHeaders.js';
+import { CENSUS_ROUTES, HEADLESS_STAFF_ROUTES } from '../../src/components/commander/shared/staffRouteRegistry.js';
 import nextConfig from '../../next.config.js';
 import { assertProbeSecrets } from './probeSession';
 
@@ -52,8 +52,10 @@ const SUPABASE_ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishab
 const SHOTS = join(ROOT, 'test-results', 'staff-headers');
 // Optional: only routes matching this regex (re-running one section by hand).
 const ONLY = process.env.STAFF_HEADERS_ROUTES ? new RegExp(process.env.STAFF_HEADERS_ROUTES) : null;
-// 66 unlocked staff routes + 19 PIN/admin-gated routes = 85 total routes on 2026-11-28.
-const MIN_VISITED = 85;
+// Every route the registry says the census covers (85 header routes + the
+// headless staff pages on 2026-12-11). staffRouteRegistry.law.test.js fails
+// when a page file exists that is not in the registry.
+const MIN_VISITED = CENSUS_ROUTES.length;
 
 /** SENSITIVE_ROUTES, read from the module that enforces it. */
 function sensitiveRoutes(): string[] {
@@ -71,6 +73,7 @@ const asSource = (route: string) => route.replace(/\[([^\]]+)\]/g, ':$1');
 type RoutePlan = {
   route: string;
   gate?: 'pin' | 'admin';
+  headless?: boolean;
   reason?: string;
 };
 
@@ -78,8 +81,9 @@ async function planRoutes(): Promise<RoutePlan[]> {
   const sensitive = sensitiveRoutes();
   const redirected = new Set((await nextConfig.redirects()).map((r: { source: string }) => r.source));
   const plan: RoutePlan[] = [];
-  for (const route of Object.keys(PAGE_HEADERS)) {
+  for (const route of CENSUS_ROUTES) {
     if (redirected.has(asSource(route))) plan.push({ route, reason: 'redirect (next.config.js)' });
+    else if (HEADLESS_STAFF_ROUTES[route]) plan.push({ route, headless: true });
     else if (sensitive.some((s) => route === s || route.startsWith(`${s}/`))) plan.push({ route, gate: 'pin' });
     else if (/^\/commander\/admin(\/|$)/.test(route)) plan.push({ route, gate: 'admin' });
     else plan.push({ route });
@@ -138,7 +142,7 @@ async function signIn(page: Page) {
 
 /** Real ids for the dynamic routes, from the probe venue's own data. */
 async function resolveIds(page: Page): Promise<Record<string, string | null>> {
-  if (FAKE) return { id: null, tournamentId: null };
+  if (FAKE) return { id: null, tournamentId: null, tableId: null };
   return page.evaluate(async () => {
     const staff = JSON.parse(localStorage.getItem('commander_staff') || '{}');
     const auth = JSON.parse(localStorage.getItem('smarter-poker-auth') || '{}');
@@ -150,17 +154,25 @@ async function resolveIds(page: Page): Promise<Record<string, string | null>> {
     const venue = encodeURIComponent(staff.venue_id ?? '');
     const t = await get(`/api/commander/tournaments?venue_id=${venue}&limit=5`);
     const m = await get(`/api/commander/members?venue_id=${venue}&limit=1`);
+    const tb = await get(`/api/commander/tables?venue_id=${venue}`);
     const tournament = t?.data?.tournaments?.[0]?.id;
     const member = m?.data?.members?.[0]?.id;
-    return { tournamentId: tournament != null ? String(tournament) : null, id: member != null ? String(member) : null };
+    const tables = Array.isArray(tb?.data) ? tb.data : (tb?.data?.tables || []);
+    const table = tables[0]?.id;
+    return {
+      tournamentId: tournament != null ? String(tournament) : null,
+      id: member != null ? String(member) : null,
+      tableId: table != null ? String(table) : null,
+    };
   });
 }
 
 function concretePath(route: string, ids: Record<string, string | null>): string | null {
   let missing = false;
   const path = route.replace(/\[([^\]]+)\]/g, (_, name) => {
-    // /tournaments/[id] is a tournament id; /members/[id] is a member id.
-    const value = name === 'id' && route.startsWith('/commander/tournaments/') ? ids.tournamentId : ids[name];
+    // /tournaments/[id] is a tournament id; /table/[id] a table id; /members/[id] a member id.
+    const value = name === 'id' && route.startsWith('/commander/tournaments/') ? ids.tournamentId
+      : name === 'id' && route.startsWith('/commander/table/') ? ids.tableId : ids[name];
     if (!value) missing = true;
     return encodeURIComponent(value || '');
   });
@@ -293,6 +305,7 @@ test.describe('signed-in staff pages', () => {
       expect(ids.id, 'member detail fixture in the selected probe club').toBeTruthy();
       expect(ids.tournamentId, 'tournament detail fixture in the selected probe club').toBeTruthy();
     }
+    if (!FAKE) expect(ids.tableId, 'table seating fixture in the selected probe club').toBeTruthy();
     const plan = await planRoutes();
     const totalTarget = plan.filter((p) => !p.reason).length;
 
@@ -306,7 +319,7 @@ test.describe('signed-in staff pages', () => {
     let adminPinGateCount = 0;
     let gatedUnlockedCount = 0;
 
-    for (const { route, gate, reason } of plan) {
+    for (const { route, gate, headless, reason } of plan) {
       if (ONLY && !ONLY.test(route)) continue;
       if (reason) { info.annotations.push({ type: 'excluded', description: `${route}: ${reason}` }); continue; }
       const path = concretePath(route, ids);
@@ -315,6 +328,22 @@ test.describe('signed-in staff pages', () => {
         ? page.locator('[data-cobalt-page-header]')
         : page.locator('[data-page-image-header]');
 
+      if (headless) {
+        // A staff page with no page image header (registry HEADLESS_STAFF_ROUTES).
+        await test.step(`${path} (headless staff page)`, async () => {
+          errors = [];
+          await page.goto(path, { waitUntil: 'domcontentloaded' });
+          await expect.soft(page.locator('[data-cobalt-global-header]'), `${path}: global header`).toHaveCount(1, { timeout: 15_000 });
+          await expect.soft(page.getByText(/Application error/i), `${path}: Next.js application error`).toHaveCount(0);
+          if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
+          await page.waitForTimeout(500);
+          expect.soft(errors, `${path}: uncaught page errors`).toEqual([]);
+          await page.screenshot({ path: shotFile(path), fullPage: true });
+          unlockedVisited += 1;
+          visited += 1;
+        });
+        continue;
+      }
       if (!gate) {
         await test.step(path, async () => {
           errors = [];
