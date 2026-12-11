@@ -1347,7 +1347,7 @@ export default function MembershipKiosk() {
         description="Self-Service Player Check-In, Waitlist Registration, And Time Purchase Kiosk."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col items-center justify-center p-0" style={{ overflow: 'hidden' }}>
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col items-center justify-center p-0" style={{ overflow: 'hidden' }}>
 
         {/* Top-Right Hardware Controls (NFC + Thermal Printer) & EN / ES Language Toggle */}
         <div

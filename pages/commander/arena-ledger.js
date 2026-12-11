@@ -337,7 +337,7 @@ export default function ArenaLedgerPage() {
         description="Authenticated Venue Financial And Table Audit Ledger"
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title={LEDGER_TITLE}
           summary={LEDGER_SUMMARY}

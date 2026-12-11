@@ -10,6 +10,7 @@ import { floorOperationKey, finishFloorOperation } from '../../../lib/commander/
  * - 1-Tap "Advance Entire String" action with confirmation, playSuccess(), broadcastChange('dealers'), and refresh callback
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import Link from 'next/link';
 import {
   ArrowRight,
   ArrowRightLeft,
@@ -26,6 +27,47 @@ import { playSeatCall, playSuccess } from '../../../lib/commander/soundEngine';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 
 const INTERVAL_OPTIONS = [20, 30, 40];
+export const PUSH_STRING_ENDPOINT = '/api/commander/dealers/push-string';
+
+/**
+ * Why the string cannot advance right now, and where the operator fixes it.
+ * Every reason other than loading carries at least one action: a route to the
+ * screen that resolves it, or 'refresh' to reload the server string.
+ */
+export function advanceBlock({ loading, errorMsg, slotCount, hasAnySeatedDealer, hasIncoming }) {
+  if (loading) return { code: 'loading', text: 'Loading Dealer Assignments.', actions: [] };
+  if (errorMsg) {
+    return { code: 'error', text: 'Refresh The Push String Before Advancing.',
+      actions: [{ label: 'Refresh Push String', action: 'refresh' }] };
+  }
+  if (!slotCount) {
+    return { code: 'no_tables', text: 'Open A Game To Add Its Table To The Rotation.',
+      actions: [{ label: 'Open A Game', href: '/commander/open-game' }, { label: 'View Tables', href: '/commander/tables' }] };
+  }
+  if (!hasAnySeatedDealer && !hasIncoming) {
+    return { code: 'no_dealer', text: 'Make A Dealer Available Or Assign A Dealer To A Table First.',
+      actions: [{ label: 'Open Dealer Roster', href: '/commander/dealers' }, { label: 'Assign Dealers', href: '/commander/table-assignments' }] };
+  }
+  return null;
+}
+
+/**
+ * The exact advance request, minted once from the server's own slot order.
+ * The operation key covers everything that is sent (endpoint, interval, slots,
+ * incoming dealer), so a retry replays only this request and any change to it
+ * gets a fresh key instead of the stored receipt of a different push.
+ */
+export function buildAdvanceRequest({ venueId, intervalMinutes, stringSlots, incomingDealerId }) {
+  const body = {
+    action: 'advance',
+    venue_id: venueId,
+    push_interval_minutes: intervalMinutes,
+    slots: stringSlots.map(({ table_id, rotation_id, dealer_id }) => ({ table_id, rotation_id, dealer_id })),
+    incoming_dealer_id: incomingDealerId || null,
+  };
+  body.request_id = floorOperationKey(venueId, 'push', { endpoint: PUSH_STRING_ENDPOINT, ...body });
+  return body;
+}
 
 function formatCountdown(remainingMs) {
   if (remainingMs === null || remainingMs === undefined || !Number.isFinite(remainingMs)) {
@@ -50,6 +92,9 @@ export default function PushStringPanel({
   requestConfirm,
   onRotated,
   refreshKey = 0,
+  focusTableId = null,
+  advanceRef = null,
+  onAdvanceStateChange = null,
 }) {
   const [stringSlots, setStringSlots] = useState([]);
   const [onDeck, setOnDeck] = useState([]);
@@ -184,27 +229,24 @@ export default function PushStringPanel({
   }, [onDeck, onBreak, lastSlot]);
 
   const hasAnySeatedDealer = stringSlots.some((s) => Boolean(s.dealer_id));
-  const advanceReason = loading ? 'Loading Dealer Assignments.' : errorMsg ? 'Refresh The Push String Before Advancing.' :
-    !stringSlots.length ? 'Open A Game To Add Its Table To The Rotation.' :
-    !hasAnySeatedDealer && !incomingOnDeck ? 'Make A Dealer Available Or Assign A Dealer To A Table First.' : null;
+  const blocked = advanceBlock({
+    loading, errorMsg, slotCount: stringSlots.length, hasAnySeatedDealer, hasIncoming: Boolean(incomingOnDeck),
+  });
+  const advanceReason = blocked?.text || null;
   const canAdvance = Boolean(venueId && !advancing && !advanceReason);
 
   const submitting = useRef(false);
-  const executeAdvance = async (plan) => {
+  const executeAdvance = async (request) => {
     if (!venueId || submitting.current) return;
     submitting.current = true;
     setAdvancing(true);
     setActionError(null);
     setStatusNote(null);
     try {
-      const res = await commanderFetch('/api/commander/dealers/push-string', {
+      const res = await commanderFetch(PUSH_STRING_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...plan, action: 'advance',
-          venue_id: venueId,
-          push_interval_minutes: intervalMinutes,
-        }),
+        body: JSON.stringify(request),
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
@@ -257,9 +299,9 @@ export default function PushStringPanel({
     stringSlots.slice(0, -1).forEach((slot, i) => {
       if (slot.dealer_name) summaryParts.push(`${slot.dealer_name} Goes To Table ${stringSlots[i + 1].table_number}`);
     });
-    const plan = { slots: stringSlots.map(({ table_id, rotation_id, dealer_id }) => ({ table_id, rotation_id, dealer_id })),
-      incoming_dealer_id: incomingOnDeck?.id || null };
-    plan.request_id = floorOperationKey(venueId, 'push', plan);
+    const request = buildAdvanceRequest({
+      venueId, intervalMinutes, stringSlots, incomingDealerId: incomingOnDeck?.id || null,
+    });
     if (outgoingToBreakName) {
       summaryParts.push(`${outgoingToBreakName} Goes To Break`);
     }
@@ -267,15 +309,39 @@ export default function PushStringPanel({
     const promptText = `Advance Entire Push String Across ${stringSlots.length} Active ${stringSlots.length === 1 ? 'Table' : 'Tables'}${detailText}?`;
 
     if (typeof requestConfirm === 'function') {
-      requestConfirm(promptText, () => executeAdvance(plan), {
+      requestConfirm(promptText, () => executeAdvance(request), {
         confirmLabel: 'Advance Entire String',
         cancelLabel: 'Cancel',
         variant: 'info',
       });
     } else {
-      executeAdvance(plan);
+      executeAdvance(request);
     }
   };
+
+  // The page-level Push String control calls this same handler, so there is
+  // one advance path, one request shape and one operation key.
+  if (advanceRef && typeof advanceRef === 'object') advanceRef.current = handleAdvanceClick;
+  const blockedCode = blocked?.code || null;
+  useEffect(() => {
+    if (typeof onAdvanceStateChange === 'function') {
+      onAdvanceStateChange({ block: blocked, canAdvance, advancing });
+    }
+    // blocked is rebuilt every render; its code identifies it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blockedCode, canAdvance, advancing, onAdvanceStateChange]);
+
+  // Arriving from Needs Attention with ?tableId=: bring that slot into view once.
+  const focusedScrollRef = useRef(null);
+  const focusKey = focusTableId == null ? null : String(focusTableId);
+  const hasFocusedSlot = Boolean(focusKey && stringSlots.some((s) => String(s.table_id) === focusKey));
+  useEffect(() => {
+    if (!hasFocusedSlot || focusedScrollRef.current === focusKey || typeof document === 'undefined') return;
+    const el = document.getElementById(`push-slot-${focusKey}`);
+    if (!el) return;
+    focusedScrollRef.current = focusKey;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+  }, [hasFocusedSlot, focusKey]);
 
   const countdownLabel = formatCountdown(remainingMs);
   const isSoon = remainingMs !== null && remainingMs > 0 && remainingMs <= 5 * 60 * 1000;
@@ -357,7 +423,7 @@ export default function PushStringPanel({
             onClick={() => fetchString()}
             disabled={loading}
             aria-label="Refresh Push String"
-            className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-lg border border-[#2A4560] bg-[#040D18] text-[#BDD0E2] hover:border-[#1981EC] hover:text-[#F2F7FF] disabled:opacity-50"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[#2A4560] bg-[#040D18] text-[#BDD0E2] hover:border-[#1981EC] hover:text-[#F2F7FF] disabled:opacity-50"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -367,7 +433,7 @@ export default function PushStringPanel({
             type="button"
             onClick={handleAdvanceClick}
             disabled={!canAdvance}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#1981EC] px-4 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#0C55C0] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1981EC] px-4 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#0C55C0] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Play className="w-4 h-4 shrink-0" />
             <span>{advancing ? 'Advancing String...' : 'Advance Entire String'}</span>
@@ -392,7 +458,7 @@ export default function PushStringPanel({
             type="button"
             onClick={handleAdvanceClick}
             disabled={!canAdvance}
-            className="min-h-[34px] rounded-lg bg-[#22D3EE] px-3 py-1 text-xs font-extrabold text-[#040D18] hover:bg-[#86DAFF] disabled:opacity-50"
+            className="min-h-[44px] rounded-lg bg-[#22D3EE] px-3 py-1 text-xs font-extrabold text-[#040D18] hover:bg-[#86DAFF] disabled:opacity-50"
           >
             Advance Now
           </button>
@@ -405,7 +471,29 @@ export default function PushStringPanel({
           {errorMsg || actionError}
         </div>
       )}
-      {advanceReason && <p className="text-sm text-[#BDD0E2]">{advanceReason}</p>}
+      {blocked && (
+        <div role="status" className="mt-3 flex flex-wrap items-center gap-2 text-sm text-[#BDD0E2]">
+          <p>{blocked.text}</p>
+          {blocked.actions.map((item) => (item.href ? (
+            <Link
+              key={item.label}
+              href={item.href}
+              className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1981EC] bg-[#040D18] px-3 text-xs font-bold text-[#86DAFF] hover:bg-[#132A42]"
+            >
+              {item.label}
+            </Link>
+          ) : (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => fetchString()}
+              className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1981EC] bg-[#040D18] px-3 text-xs font-bold text-[#86DAFF] hover:bg-[#132A42]"
+            >
+              {item.label}
+            </button>
+          )))}
+        </div>
+      )}
       {statusNote && !errorMsg && !actionError && (
         <div className="mt-3 rounded-xl border border-[#5AA9FF] bg-[#040D18] px-3.5 py-2 text-xs font-semibold text-[#5AA9FF]">
           {statusNote}
@@ -444,11 +532,16 @@ export default function PushStringPanel({
             {stringSlots.map((slot) => {
               const downMins = minutesElapsed(slot.started_at, nowMs);
               const isOverdueSlot = downMins !== null && downMins >= intervalMinutes;
+              const isFocusedSlot = focusKey !== null && String(slot.table_id) === focusKey;
               return (
                 <div key={slot.table_id} className="flex items-center gap-2 shrink-0">
                   <ArrowRight className="w-4 h-4 text-[#445E77] shrink-0" />
                   <div
+                    id={`push-slot-${slot.table_id}`}
+                    aria-current={isFocusedSlot ? 'location' : undefined}
                     className={`min-w-[164px] rounded-xl border bg-[#040D18] px-3 py-2.5 ${
+                      isFocusedSlot ? 'outline outline-2 -outline-offset-2 outline-[#1981EC] ' : ''
+                    }${
                       isOverdueSlot
                         ? 'border-[#22D3EE]'
                         : slot.dealer_id

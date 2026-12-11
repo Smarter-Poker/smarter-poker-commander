@@ -151,7 +151,7 @@ export default function DocumentationIndexPage() {
         noindex={true}
       />
 
-      <div className="cmd-page min-h-screen font-['Inter']">
+      <div className="cmd-page min-h-screen font-sans">
         <div className="max-w-5xl mx-auto px-4 py-8 space-y-10">
           {/* Hero + Cross-Guide Search */}
           <div className="text-center space-y-4">

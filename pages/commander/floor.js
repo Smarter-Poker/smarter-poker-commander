@@ -29,6 +29,7 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getTableHeatmapStyle } from '../../src/components/commander/floor/FloorHeatmapBar';
+import { SEAT_STATES, SEAT_STATE_ORDER, seatStateInfo, seatAriaLabel } from '../../src/lib/commander/floorLabels';
 
 const FloorTableActionSheet = dynamic(
   () => import('../../src/components/commander/tables/FloorTableActionSheet'),
@@ -629,24 +630,24 @@ export default function FloorMap() {
     for (let s = 1; s <= maxSeats; s++) {
       const sess = tableSessions.find((item) => Number(item.seat_number) === s);
       let seatState = seatsUnconfirmed ? 'Unconfirmed' : 'Open';
-      let color = seatsUnconfirmed ? '#9FB3C8' : '#5AA9FF';
       if (sess) {
         const st = sess.session_status || sess.status || 'active';
-        if (st === 'meal_break' || st === 'paused') { color = '#22D3EE'; seatState = 'Break'; }
-        else if (sess.is_expired || sess.is_critical) { color = '#EF4444'; seatState = 'Alert'; }
-        else { color = '#1981EC'; seatState = 'Seated'; }
+        if (st === 'meal_break' || st === 'paused') seatState = 'Break';
+        else if (sess.is_expired || sess.is_critical) seatState = 'Alert';
+        else seatState = 'Seated';
       } else if (occupiedSeatsFallback.has(s)) {
-        color = '#1981EC';
         seatState = 'Seated';
       } else if (heldMap[String(s)]) {
-        color = '#22D3EE';
         seatState = 'Held';
       }
+      const info = seatStateInfo(seatState);
       const angle = ((s - 1) / maxSeats) * 2 * Math.PI - Math.PI / 2;
       dots.push({
         seat: s,
         state: seatState,
-        color,
+        color: info.color,
+        shape: info.shape,
+        mark: info.mark,
         leftPct: 50 + 49 * Math.cos(angle),
         topPct: 50 + 49 * Math.sin(angle),
       });
@@ -856,11 +857,13 @@ export default function FloorMap() {
               </span>
             ))}
           </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 11, color: '#9FB3C8' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#1981EC')} /> Seated</span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#5AA9FF')} /> Open</span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#22D3EE')} /> Break / Held</span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#EF4444')} /> Expired / Alert</span>
+          <div aria-label="Seat Legend" role="group" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', fontSize: 11, color: '#9FB3C8' }}>
+            {SEAT_STATE_ORDER.map((state) => (
+              <span key={state} data-seat-legend={state} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <SeatMark dot={{ state, ...SEAT_STATES[state] }} legend />
+                {SEAT_STATES[state].label}
+              </span>
+            ))}
           </div>
         </div>
 
@@ -982,6 +985,7 @@ export default function FloorMap() {
                     role={editMode ? undefined : 'button'}
                     tabIndex={editMode ? undefined : 0}
                     aria-label={editMode ? undefined : `Table ${table.table_number ?? table.number} Details`}
+                    aria-describedby={`floor-table-seats-${table.id}`}
                     aria-expanded={editMode ? undefined : isSelected}
                     onKeyDown={event => {
                       if (!editMode && (event.key === 'Enter' || event.key === ' ')) {
@@ -1013,26 +1017,12 @@ export default function FloorMap() {
                       WebkitUserSelect: 'none',
                     }}
                   >
-                    {/* Live per-seat dots around oval perimeter */}
+                    {/* Live per-seat marks around oval perimeter: shape and letter, not colour alone */}
+                    <span id={`floor-table-seats-${table.id}`} className="sr-only">
+                      {seatDots.map((dot) => seatAriaLabel(dot.seat, dot.state)).join(', ')}
+                    </span>
                     {seatDots.map((dot) => (
-                      <div
-                        key={dot.seat}
-                        title={`Seat ${dot.seat}: ${dot.state}`}
-                        style={{
-                          position: 'absolute',
-                          left: `${dot.leftPct}%`,
-                          top: `${dot.topPct}%`,
-                          transform: 'translate(-50%, -50%)',
-                          width: Math.max(6, 9 * zoom),
-                          height: Math.max(6, 9 * zoom),
-                          borderRadius: dot.state === 'Held' || dot.state === 'Break' ? 0 : '50%',
-                          background: dot.color,
-                          border: '1.5px solid #040D18',
-                          boxShadow: dot.color === '#EF4444' ? '0 0 6px #EF4444' : 'none',
-                          zIndex: 6,
-                          pointerEvents: 'none',
-                        }}
-                      />
+                      <SeatMark key={dot.seat} dot={dot} zoom={zoom} />
                     ))}
 
                     {/* Table oval */}
@@ -1282,14 +1272,63 @@ function StatPill({ label, value, color }) {
   );
 }
 
-function legendDot(color) {
-  return {
-    width: 8,
-    height: 8,
-    borderRadius: '50%',
-    background: color,
-    display: 'inline-block',
-  };
+/**
+ * One seat state drawn so it reads without colour or hover: each state has
+ * its own shape (filled circle, ring, dashed ring, square, diamond, triangle)
+ * and a one-letter mark. Used on the ovals and in the legend.
+ */
+function SeatMark({ dot, zoom = 1, legend = false }) {
+  const size = legend ? 14 : Math.max(10, 14 * zoom);
+  const showMark = legend || size >= 12;
+  const filled = dot.shape !== 'ring' && dot.shape !== 'dashed';
+  const shapeStyle = {
+    circle: { borderRadius: '50%' },
+    ring: { borderRadius: '50%', background: '#040D18', border: `2px solid ${dot.color}` },
+    dashed: { borderRadius: '50%', background: '#040D18', border: `1.5px dashed ${dot.color}` },
+    square: { borderRadius: 2 },
+    diamond: { borderRadius: 2, width: size * 0.82, height: size * 0.82 },
+    triangle: { clipPath: 'polygon(50% 0, 100% 100%, 0 100%)', border: 'none', alignItems: 'flex-end', paddingBottom: size * 0.04 },
+  }[dot.shape] || { borderRadius: '50%' };
+  const turn = dot.shape === 'diamond' ? ' rotate(45deg)' : '';
+  return (
+    <span
+      role={legend ? undefined : 'img'}
+      aria-label={legend ? undefined : seatAriaLabel(dot.seat, dot.state)}
+      aria-hidden={legend ? 'true' : undefined}
+      data-seat-state={dot.state}
+      style={{
+        position: legend ? 'relative' : 'absolute',
+        left: legend ? undefined : `${dot.leftPct}%`,
+        top: legend ? undefined : `${dot.topPct}%`,
+        transform: legend ? (turn.trim() || undefined) : `translate(-50%, -50%)${turn}`,
+        width: size,
+        height: size,
+        flexShrink: 0,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: dot.color,
+        border: '1.5px solid #040D18',
+        boxShadow: dot.state === 'Alert' && !legend ? '0 0 6px #EF4444' : 'none',
+        zIndex: 6,
+        pointerEvents: 'none',
+        boxSizing: 'border-box',
+        ...shapeStyle,
+      }}
+    >
+      {showMark && (
+        <span aria-hidden="true" style={{
+          fontSize: Math.round(size * 0.6),
+          fontWeight: 800,
+          lineHeight: 1,
+          color: filled ? '#040D18' : dot.color,
+          transform: turn ? 'rotate(-45deg)' : undefined,
+        }}>
+          {dot.mark}
+        </span>
+      )}
+    </span>
+  );
 }
 
 const btnStyle = {

@@ -33,5 +33,52 @@ export function blankAnnouncementForm(template = null) {
   };
 }
 
-const announcementForm = { announcementScheduleError, blankAnnouncementForm };
+/**
+ * Run an expired announcement again: a NEW form with its words, priority and
+ * type, and no dates (its old expiry is in the past and would be refused).
+ */
+export function rerunAnnouncementForm(announcement = {}) {
+  const a = announcement || {};
+  return blankAnnouncementForm({
+    title: a.title || '',
+    message: a.message || a.content || '',
+    priority: a.priority || 'normal',
+    type: a.type || a.message_type || 'general',
+  });
+}
+
+/** 'expired', 'scheduled' or 'live' for one stored announcement. */
+export function announcementPhase(announcement, nowMs = Date.now()) {
+  const a = announcement || {};
+  const endMs = a.expires_at ? new Date(a.expires_at).getTime() : null;
+  if (endMs !== null && Number.isFinite(endMs) && endMs <= nowMs) return 'expired';
+  const startMs = a.starts_at ? new Date(a.starts_at).getTime() : null;
+  if (startMs !== null && Number.isFinite(startMs) && startMs > nowMs) return 'scheduled';
+  return 'live';
+}
+
+/**
+ * How many are on the screens now and how many are waiting. The managers
+ * load scheduled rows too, and their "Active" count included them.
+ */
+export function countAnnouncementPhases(list, nowMs = Date.now()) {
+  const counts = { live: 0, scheduled: 0, expired: 0 };
+  for (const a of Array.isArray(list) ? list : []) counts[announcementPhase(a, nowMs)] += 1;
+  return counts;
+}
+
+/** "3 Live Now | 1 Scheduled" (the scheduled part only when there are any). */
+export function announcementCountLabel(list, nowMs = Date.now(), liveLabel = 'Live Now') {
+  const c = countAnnouncementPhases(list, nowMs);
+  return c.scheduled > 0 ? `${c.live} ${liveLabel} | ${c.scheduled} Scheduled` : `${c.live} ${liveLabel}`;
+}
+
+const announcementForm = {
+  announcementScheduleError,
+  blankAnnouncementForm,
+  rerunAnnouncementForm,
+  announcementPhase,
+  countAnnouncementPhases,
+  announcementCountLabel,
+};
 export default announcementForm;
