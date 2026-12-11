@@ -1390,6 +1390,9 @@ test('floor staff review scoped cash, bulk, rotation and move requests before co
   await page.getByRole('button', { name: 'Advance Entire String', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Ash Goes To Table 2');
   await expect(page.getByRole('dialog')).toContainText('Sam Goes To Break');
+  const confirmation = page.getByRole('dialog');
+  await expect(confirmation.locator(':scope > div').first()).toHaveCSS('box-shadow', /inset.*0px 5px 9px/);
+  await expect(confirmation).toHaveCSS('box-shadow', 'none');
   expect(writes).toHaveLength(2);
   await page.getByRole('dialog').getByRole('button', { name: 'Advance Entire String' }).click();
   await expect.poll(() => writes[2]).toMatchObject({ incoming_dealer_id: 'incoming', slots: expect.any(Array), request_id: expect.any(String) });
@@ -2184,3 +2187,25 @@ for (const width of [390, 1440]) {
     await page.screenshot({ path: info.outputPath('dashboard-category-' + width + '.jpg') });
   });
 }
+
+test('record-only staff resolution and removal actions keep their semantic materials', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const created_at = new Date().toISOString();
+  const fixture = async (suffix: string, data: unknown) => page.route('**/api/commander/' + suffix + '?*', route =>
+    route.request().method() === 'GET' ? route.fulfill({ json: { success: true, data } }) : route.abort());
+  await fixture('announcements', [{ id: 'fixture-notice', title: 'Room notice', message: 'Fixture notice', is_active: true, created_at }]);
+  await fixture('floor-calls', [{ id: 'fixture-call', table_number: 1, status: 'pending', priority: 'normal', reason: 'ruling', created_at }]);
+  await fixture('incidents', { incidents: [{ id: 'fixture-ruling', description: 'Fixture ruling', resolved: false, created_at }] });
+  const buttons = [
+    { path: 'announcements', opener: 'Remove Announcement', action: 'Remove', expected: /linear-gradient.*rgb\(116, 55, 70\)/ },
+    { path: 'floor-calls', opener: 'Resolve', action: 'Resolve', expected: /linear-gradient.*rgb\(2, 103, 240\)/ },
+    { path: 'incidents', opener: /Fixture ruling/, action: 'Mark As Resolved', expected: /linear-gradient.*rgb\(2, 103, 240\)/ },
+  ];
+  for (const { path, opener, action, expected } of buttons) {
+    await page.goto('/commander/' + path);
+    await page.getByRole('button', { name: opener, exact: typeof opener === 'string' }).first().click();
+    const key = page.getByRole('dialog').getByRole('button', { name: action, exact: true });
+    await expect(key).toHaveCSS('background-image', expected);
+    await expect(key).toHaveCSS('box-shadow', /inset/);
+  }
+});

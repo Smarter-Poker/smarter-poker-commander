@@ -17,6 +17,9 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  .cmd-sd {
+    --sd-danger-key: var(--sd-grain), linear-gradient(175deg, #b47a82, #743746 8%, #542330 32%, #321520 75%, #52232f);
+  }
   .cmd-sd .cmd-device-key {
     background: var(--sd-control);
     border: 1px solid #546e85;
@@ -28,7 +31,7 @@
     border-color: #6aa9ee;
   }
   .cmd-sd .cmd-device-key[data-tone="danger"] {
-    background: var(--sd-grain), linear-gradient(175deg, #b47a82, #743746 8%, #542330 32%, #321520 75%, #52232f);
+    background: var(--sd-danger-key);
     border-color: #a26370;
     color: #fff4f5;
   }

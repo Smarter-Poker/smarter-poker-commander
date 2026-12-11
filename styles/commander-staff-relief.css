@@ -18,6 +18,26 @@
     border-style: solid;
     border-width: 1px;
   }
+  /* The shared confirmation and seat drawer put dialog semantics on their
+     backdrop. Their first child owns the face and an inline legacy shadow. */
+  body.cmd-sd:has([data-staff-workspace]) [role="dialog"][aria-modal="true"][style*="inset:"] > div[style*="max-width:"][style*="border-radius:"] {
+    background-image: var(--sd-navy) !important;
+    box-shadow: var(--sd-panel-depth), 0 12px 32px #0009 !important;
+  }
+  /* Shared ConfirmModal supplies the semantic variant as its inline fill.
+     Use only the confirm keys within that component's modal backdrop. */
+  body.cmd-sd:has([data-staff-workspace]) [role="dialog"][aria-modal="true"][style*="inset:"] button:is(
+    [style*="background:#ef4444" i], [style*="background: #ef4444" i], [style*="background: rgb(239, 68, 68)"]
+  ) {
+    background-image: var(--sd-danger-key) !important;
+    box-shadow: var(--sd-key-depth);
+  }
+  body.cmd-sd:has([data-staff-workspace]) [role="dialog"][aria-modal="true"][style*="inset:"] button:is(
+    [style*="background:#22d3ee" i], [style*="background: #22d3ee" i], [style*="background: rgb(34, 211, 238)"]
+  ) {
+    background-image: var(--sd-cobalt) !important;
+    box-shadow: var(--sd-key-depth);
+  }
   .cmd-sd[data-staff-workspace] [data-power-host] > button,
   body.cmd-sd:has([data-staff-workspace]) .cmd-tutorial-panel button[aria-label] {
     background-image: var(--sd-control);
