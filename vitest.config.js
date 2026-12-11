@@ -11,6 +11,10 @@ import { defineConfig } from 'vitest/config';
  *     separately via `npm run test:e2e`, so they are excluded here.
  */
 export default defineConfig({
+  // Components compile with the automatic JSX runtime, as Next.js builds them
+  // (tsconfig "jsx": "react-jsx"). Render tests opt into jsdom per file with
+  // `// @vitest-environment jsdom`; every other test stays on node.
+  esbuild: { jsx: 'automatic' },
   test: {
     environment: 'node',
     include: ['tests/unit/**/*.test.js'],

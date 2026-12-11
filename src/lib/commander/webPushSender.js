@@ -265,7 +265,7 @@ function normalizeTableSub(row) {
   };
 }
 
-async function pruneExpiredVenueSettingsSubs(supabase, venueId, expiredHashes) {
+export async function pruneExpiredVenueSettingsSubs(supabase, venueId, expiredHashes) {
   if (!supabase || !venueId || expiredHashes.size === 0) return;
   try {
     const { data: settingsRow, error: readErr } = await supabase

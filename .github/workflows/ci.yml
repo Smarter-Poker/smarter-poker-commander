@@ -290,6 +290,8 @@ jobs:
           node scripts/ci/test-room-opening-invariants.mjs
           node scripts/ci/test-waitlist-deadlines.mjs
           bash scripts/ci/test-floor-operations.sh
+          bash scripts/ci/test-floor-call-alerts.sh
+          bash scripts/ci/test-floor-sandbox.sh
           bash scripts/ci/test-venue-membership-rewards.sh
           bash scripts/ci/test-audit-chain-and-export-purge.sh
           bash scripts/ci/test-tax-event-tin-status.sh

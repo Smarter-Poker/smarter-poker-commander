@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { floorTransaction } from '../../src/lib/commander/floorOperationServer';
+import { floorTransaction, isFloorRequestId, invalidRequestId } from '../../src/lib/commander/floorOperationServer';
+import { floorErrorMessage } from '../../src/lib/commander/floorErrorMessage';
 /**
  * Table Assignment API
  * GET  /api/commander/table-assignments - List all tables with current assignments
@@ -308,7 +309,38 @@ async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId
 function transactionFailure(error) {
   const status = /^P04(00|03|04|09)$/.test(error.code) ? Number(error.code.slice(2)) : 500;
   return { status, body: { success: false, error: { code: error.details || 'ASSIGNMENT_FAILED',
-    message: status === 500 ? 'Could Not Change The Assignment.' : error.message } } };
+    message: status === 500 ? 'Could Not Change The Assignment.' : floorErrorMessage(error.message) } } };
+}
+
+const SNAPSHOT_FIELDS = { status: 'status', mode: 'mode', game: 'current_game_id', tournament: 'tournament_id', game_type: 'game_type', stakes: 'stakes' };
+
+/**
+ * Compare each table's reviewed snapshot (GET assignment_snapshot) with the
+ * table as it is now. Returns one conflict per changed or missing table.
+ */
+export async function changedTables(venueId, ids, expected) {
+  const reviewed = expected && typeof expected === 'object' ? expected : {};
+  const checked = ids.filter(id => reviewed[id] && typeof reviewed[id] === 'object');
+  if (!checked.length) return [];
+  const { data, error } = await getSupabase().from('commander_tables')
+    .select('id, table_number, status, mode, current_game_id, tournament_id, game_type, stakes')
+    .eq('venue_id', venueId).in('id', checked);
+  if (error) throw error;
+  const byId = new Map((data || []).map(row => [String(row.id), row]));
+  const conflicts = [];
+  for (const id of checked) {
+    const row = byId.get(String(id));
+    if (!row) {
+      conflicts.push({ table_id: id, table_number: null, status: 404, error: { code: 'TABLE_NOT_FOUND', message: 'Table Not Found In This Room.' } });
+      continue;
+    }
+    const differs = Object.entries(SNAPSHOT_FIELDS).some(([key, column]) => (reviewed[id][key] ?? null) !== (row[column] ?? null));
+    if (differs) {
+      conflicts.push({ table_id: id, table_number: row.table_number, status: 409,
+        error: { code: 'TABLE_CHANGED', message: `Table ${row.table_number} Changed. Review The Assignment Again.` } });
+    }
+  }
+  return conflicts.sort((a, b) => (Number(a.table_number) || 0) - (Number(b.table_number) || 0));
 }
 
 // PUT: Assign one table (table_id) or multiple tables (table_ids) to a mode
@@ -343,6 +375,17 @@ async function handlePut(req, res, venueId, staffUserId) {
   }
 
   if (isBulk && mode !== 'cash') {
+    if (req.body.request_id && !isFloorRequestId(req.body.request_id)) return invalidRequestId(res);
+    // The allocation transaction stops at the first table that changed. Name
+    // every changed table at once; the transaction stays the final authority.
+    const changed = await changedTables(venueId, [...new Set(table_ids)], req.body.expected);
+    if (changed.length) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TABLES_CHANGED', message: `${changed.length} Table${changed.length === 1 ? '' : 's'} Changed Since This Preview. Review The Assignment Again.` },
+        data: { updated: [], conflicts: changed },
+      });
+    }
     return await floorTransaction(res, req.body.request_id, p_key => getSupabase().rpc('commander_floor_allocate', { p_key,
       p_venue: venueId,
       p_allocation: {
