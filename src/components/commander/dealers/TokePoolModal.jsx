@@ -463,7 +463,7 @@ export default function TokePoolModal({
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 px-5 py-4 bg-[#0D192E] border-b border-[#1E3A5F]">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-[#132240] border border-[#1E3A5F] flex items-center justify-center flex-shrink-0">
-              <Calculator className="w-5 h-5 text-[#22D3EE]" />
+              <Calculator className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <div className="min-w-0">
               <h2 id="toke-pool-modal-title" className="text-lg font-bold text-white truncate">
@@ -493,7 +493,7 @@ export default function TokePoolModal({
                 Start Date
               </label>
               <div className="relative">
-                <Calendar className="w-4 h-4 text-[#86DAFF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Calendar className="w-4 h-4 text-[#F2F7FF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="toke-start-date"
                   type="date"
@@ -502,7 +502,7 @@ export default function TokePoolModal({
                     setStartDate(e.target.value);
                     setFinalizedCsvs(null);
                   }}
-                  className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#132240] border border-[#445E77] text-sm text-white focus:outline-none focus:border-[#22D3EE]"
+                  className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#132240] border border-[#445E77] text-sm text-white focus:outline-none focus:border-[#2D53D3]"
                 />
               </div>
             </div>
@@ -512,7 +512,7 @@ export default function TokePoolModal({
                 End Date
               </label>
               <div className="relative">
-                <Calendar className="w-4 h-4 text-[#86DAFF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Calendar className="w-4 h-4 text-[#F2F7FF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="toke-end-date"
                   type="date"
@@ -521,7 +521,7 @@ export default function TokePoolModal({
                     setEndDate(e.target.value);
                     setFinalizedCsvs(null);
                   }}
-                  className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#132240] border border-[#445E77] text-sm text-white focus:outline-none focus:border-[#22D3EE]"
+                  className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#132240] border border-[#445E77] text-sm text-white focus:outline-none focus:border-[#2D53D3]"
                 />
               </div>
             </div>
@@ -530,7 +530,7 @@ export default function TokePoolModal({
               type="button"
               onClick={() => loadTokeData(startDate, endDate)}
               disabled={loading}
-              className="h-10 px-4 rounded-lg bg-[#132240] border border-[#445E77] text-sm font-semibold text-[#86DAFF] hover:border-[#22D3EE] flex items-center gap-2 disabled:opacity-50"
+              className="h-10 px-4 rounded-lg bg-[#132240] border border-[#445E77] text-sm font-semibold text-[#F2F7FF] hover:border-[#2D53D3] flex items-center gap-2 disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               Reload Downs
@@ -544,7 +544,7 @@ export default function TokePoolModal({
                 Cash Toke Pool ($)
               </label>
               <div className="relative">
-                <DollarSign className="w-4 h-4 text-[#5AA9FF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <DollarSign className="w-4 h-4 text-[#F2F7FF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="cash-toke-pool-input"
                   type="number"
@@ -554,7 +554,7 @@ export default function TokePoolModal({
                   value={cashPoolInput}
                   onChange={handlePoolChange(setCashPoolInput)}
                   placeholder="0.00"
-                  className="w-full h-11 pl-9 pr-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-base font-bold text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#5AA9FF]"
+                  className="w-full h-11 pl-9 pr-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-base font-bold text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#2D53D3]"
                 />
               </div>
               <p className="text-xs text-[#9FB3C8] mt-1.5">
@@ -567,7 +567,7 @@ export default function TokePoolModal({
                 Tournament Staff Fee Pool ($)
               </label>
               <div className="relative">
-                <DollarSign className="w-4 h-4 text-[#22D3EE] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <DollarSign className="w-4 h-4 text-[#F2F7FF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="tournament-staff-pool-input"
                   type="number"
@@ -577,7 +577,7 @@ export default function TokePoolModal({
                   value={tournamentPoolInput}
                   onChange={handlePoolChange(setTournamentPoolInput)}
                   placeholder="0.00"
-                  className="w-full h-11 pl-9 pr-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-base font-bold text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#22D3EE]"
+                  className="w-full h-11 pl-9 pr-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-base font-bold text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#2D53D3]"
                 />
               </div>
               <p className="text-xs text-[#9FB3C8] mt-1.5">
@@ -596,7 +596,7 @@ export default function TokePoolModal({
                 value={runNotes}
                 onChange={(e) => setRunNotes(e.target.value)}
                 placeholder="Shift Note Or Pay Period Memo"
-                className="w-full h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#5AA9FF]"
+                className="w-full h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#2D53D3]"
               />
               <p className="text-xs text-[#9FB3C8] mt-1.5">
                 Saved To Venue Audit Log On Finalize
@@ -608,22 +608,22 @@ export default function TokePoolModal({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-xl bg-[#0A1829] border border-[#1E3A5F] p-3">
               <div className="text-xs font-medium text-[#9FB3C8]">Total Toke Pool</div>
-              <div className="text-xl font-bold text-[#22D3EE] mt-1">{formatMoney(summary.total_pool)}</div>
+              <div className="text-xl font-bold text-[#F2F7FF] mt-1">{formatMoney(summary.total_pool)}</div>
             </div>
             <div className="rounded-xl bg-[#0A1829] border border-[#1E3A5F] p-3">
               <div className="text-xs font-medium text-[#9FB3C8]">Cash Rate Per Down</div>
-              <div className="text-xl font-bold text-[#5AA9FF] mt-1">{formatMoney(summary.cash_rate_per_down)}</div>
+              <div className="text-xl font-bold text-[#F2F7FF] mt-1">{formatMoney(summary.cash_rate_per_down)}</div>
             </div>
             <div className="rounded-xl bg-[#0A1829] border border-[#1E3A5F] p-3">
               <div className="text-xs font-medium text-[#9FB3C8]">Tournament Rate Per Down</div>
-              <div className="text-xl font-bold text-[#86DAFF] mt-1">{formatMoney(summary.tournament_rate_per_down)}</div>
+              <div className="text-xl font-bold text-[#F2F7FF] mt-1">{formatMoney(summary.tournament_rate_per_down)}</div>
             </div>
             <div className="rounded-xl bg-[#0A1829] border border-[#1E3A5F] p-3">
               <div className="text-xs font-medium text-[#9FB3C8]">Distributed Total</div>
               <div className="flex items-center gap-2 mt-1">
                 <span className="text-xl font-bold text-white">{formatMoney(summary.distributed_total)}</span>
                 {summary.reconciled && summary.total_pool > 0 && (
-                  <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#0C55C0]/20 text-[#5AA9FF] border border-[#5AA9FF]/40">
+                  <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#0C55C0]/20 text-[#F2F7FF] border border-[#2D53D3]/40">
                     Exact
                   </span>
                 )}
@@ -645,9 +645,9 @@ export default function TokePoolModal({
           {successMsg && (
             <div
               role="status"
-              className="p-3 rounded-xl bg-[#0C55C0]/15 border border-[#5AA9FF]/40 flex items-center gap-2 text-sm text-white"
+              className="p-3 rounded-xl bg-[#0C55C0]/15 border border-[#2D53D3]/40 flex items-center gap-2 text-sm text-white"
             >
-              <CheckCircle className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
+              <CheckCircle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
               <span className="flex-1">{successMsg}</span>
             </div>
           )}
@@ -656,14 +656,14 @@ export default function TokePoolModal({
           <div className="rounded-xl bg-[#0A1829] border border-[#1E3A5F] overflow-hidden">
             <div className="px-4 py-3 bg-[#132240] border-b border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#86DAFF]" />
+                <Users className="w-4 h-4 text-[#F2F7FF]" />
                 <h3 className="text-sm font-bold text-white">
                   Per-Dealer Distribution ({rows.length})
                 </h3>
               </div>
               <div className="flex items-center gap-3 text-xs text-[#A9BDD1]">
                 <span className="inline-flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5 text-[#22D3EE]" />
+                  <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" />
                   {summary.total_hours.toFixed(2)} Total Hours
                 </span>
                 <span>{summary.total_downs} Total Downs</span>
@@ -672,7 +672,7 @@ export default function TokePoolModal({
 
             {loading ? (
               <div className="p-8 flex items-center justify-center gap-2 text-sm text-[#A9BDD1]">
-                <Loader2 className="w-5 h-5 animate-spin text-[#22D3EE]" />
+                <Loader2 className="w-5 h-5 animate-spin text-[#F2F7FF]" />
                 Loading Dealer Downs And Hours...
               </div>
             ) : rows.length === 0 ? (
@@ -708,13 +708,13 @@ export default function TokePoolModal({
                         <td className="py-2.5 px-3 text-right text-white tabular-nums">
                           {dealer.cash_downs}
                         </td>
-                        <td className="py-2.5 px-3 text-right text-[#86DAFF] tabular-nums">
+                        <td className="py-2.5 px-3 text-right text-[#F2F7FF] tabular-nums">
                           {dealer.tournament_downs}
                         </td>
-                        <td className="py-2.5 px-3 text-right text-[#5AA9FF] font-medium tabular-nums">
+                        <td className="py-2.5 px-3 text-right text-[#F2F7FF] font-medium tabular-nums">
                           {formatMoney(dealer.cash_share)}
                         </td>
-                        <td className="py-2.5 px-3 text-right text-[#22D3EE] font-medium tabular-nums">
+                        <td className="py-2.5 px-3 text-right text-[#F2F7FF] font-medium tabular-nums">
                           {formatMoney(dealer.tournament_share)}
                         </td>
                         <td className="py-2.5 px-4 text-right font-bold text-white tabular-nums">
@@ -728,10 +728,10 @@ export default function TokePoolModal({
                       <td className="py-3 px-4">Totals</td>
                       <td className="py-3 px-3 text-right tabular-nums">{summary.total_hours.toFixed(2)}</td>
                       <td className="py-3 px-3 text-right tabular-nums">{summary.total_cash_downs}</td>
-                      <td className="py-3 px-3 text-right text-[#86DAFF] tabular-nums">{summary.total_tournament_downs}</td>
-                      <td className="py-3 px-3 text-right text-[#5AA9FF] tabular-nums">{formatMoney(summary.distributed_cash_total)}</td>
-                      <td className="py-3 px-3 text-right text-[#22D3EE] tabular-nums">{formatMoney(summary.distributed_tournament_total)}</td>
-                      <td className="py-3 px-4 text-right text-[#5AA9FF] tabular-nums">{formatMoney(summary.distributed_total)}</td>
+                      <td className="py-3 px-3 text-right text-[#F2F7FF] tabular-nums">{summary.total_tournament_downs}</td>
+                      <td className="py-3 px-3 text-right text-[#F2F7FF] tabular-nums">{formatMoney(summary.distributed_cash_total)}</td>
+                      <td className="py-3 px-3 text-right text-[#F2F7FF] tabular-nums">{formatMoney(summary.distributed_tournament_total)}</td>
+                      <td className="py-3 px-4 text-right text-[#F2F7FF] tabular-nums">{formatMoney(summary.distributed_total)}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -746,18 +746,18 @@ export default function TokePoolModal({
                 type="button"
                 onClick={() => handleDownloadCsv('adp')}
                 disabled={rows.length === 0}
-                className="h-11 px-4 rounded-xl bg-[#132240] border border-[#445E77] hover:border-[#22D3EE] text-sm font-semibold text-[#86DAFF] flex items-center gap-2 disabled:opacity-50"
+                className="h-11 px-4 rounded-xl bg-[#132240] border border-[#445E77] hover:border-[#2D53D3] text-sm font-semibold text-[#F2F7FF] flex items-center gap-2 disabled:opacity-50"
               >
-                <FileSpreadsheet className="w-4 h-4 text-[#22D3EE]" />
+                <FileSpreadsheet className="w-4 h-4 text-[#F2F7FF]" />
                 ADP Payroll CSV
               </button>
               <button
                 type="button"
                 onClick={() => handleDownloadCsv('gusto')}
                 disabled={rows.length === 0}
-                className="h-11 px-4 rounded-xl bg-[#132240] border border-[#445E77] hover:border-[#5AA9FF] text-sm font-semibold text-[#5AA9FF] flex items-center gap-2 disabled:opacity-50"
+                className="h-11 px-4 rounded-xl bg-[#132240] border border-[#445E77] hover:border-[#2D53D3] text-sm font-semibold text-[#F2F7FF] flex items-center gap-2 disabled:opacity-50"
               >
-                <Download className="w-4 h-4 text-[#5AA9FF]" />
+                <Download className="w-4 h-4 text-[#F2F7FF]" />
                 Gusto Payroll CSV
               </button>
             </div>
@@ -777,7 +777,7 @@ export default function TokePoolModal({
               <button
                 type="submit"
                 disabled={saving || loading}
-                className="h-11 px-5 rounded-xl bg-[#1981EC] hover:bg-[#5AA9FF] text-sm font-bold text-white flex items-center gap-2 disabled:opacity-50 transition-colors"
+                className="h-11 px-5 rounded-xl bg-[#2D53D3] hover:bg-[#2D53D3] text-sm font-bold text-white flex items-center gap-2 disabled:opacity-50 transition-colors"
               >
                 {saving ? (
                   <>
@@ -799,7 +799,7 @@ export default function TokePoolModal({
           {savedRuns.length > 0 && (
             <div className="rounded-xl bg-[#0A1829] border border-[#1E3A5F] overflow-hidden">
               <div className="px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center gap-2">
-                <History className="w-4 h-4 text-[#86DAFF]" />
+                <History className="w-4 h-4 text-[#F2F7FF]" />
                 <h3 className="text-xs font-bold text-white">
                   Recent Finalized Toke Runs ({savedRuns.length})
                 </h3>
@@ -820,14 +820,14 @@ export default function TokePoolModal({
                         <button
                           type="button"
                           onClick={() => handleDownloadSavedRunCsv(run, 'adp')}
-                          className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#86DAFF] hover:border-[#22D3EE] font-semibold"
+                          className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3] font-semibold"
                         >
                           ADP CSV
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDownloadSavedRunCsv(run, 'gusto')}
-                          className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#5AA9FF] hover:border-[#5AA9FF] font-semibold"
+                          className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3] font-semibold"
                         >
                           Gusto CSV
                         </button>

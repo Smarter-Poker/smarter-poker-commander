@@ -9,6 +9,7 @@ import {
   LogIn, UserPlus, Play,
   DollarSign, Gift, Settings, Download, AlertCircle
 } from 'lucide-react';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 const ACTION_ICONS = {
   auth: LogIn,
@@ -26,17 +27,17 @@ const ACTION_ICONS = {
 };
 
 const ACTION_COLORS = {
-  auth: '#3B82F6',
-  waitlist: '#5AA9FF',
-  game: '#86DAFF',
+  auth: '#2D53D3',
+  waitlist: '#2D53D3',
+  game: '#2D53D3',
   table: '#6B7280',
-  tournament: '#22D3EE',
-  player: '#38BDF8',
+  tournament: '#2D53D3',
+  player: '#2D53D3',
   promotion: '#EF4444',
-  comp: '#86DAFF',
-  settings: '#3B82F6',
+  comp: '#2D53D3',
+  settings: '#2D53D3',
   staff: '#F97316',
-  export: '#06B6D4',
+  export: '#2D53D3',
   admin: '#DC2626'
 };
 
@@ -117,7 +118,7 @@ function LogEntry({ log }) {
           className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
           style={{ backgroundColor: `${color}20` }}
         >
-          <Icon size={16} style={{ color }} />
+          <Icon size={16} style={{ color: legibleText(color) }} />
         </div>
 
         {/* Content */}
@@ -129,7 +130,7 @@ function LogEntry({ log }) {
             {category && (
               <span
                 className="px-1.5 py-0.5 text-xs rounded capitalize"
-                style={{ backgroundColor: `${color}20`, color }}
+                style={{ backgroundColor: `${color}20`, color: legibleText(color) }}
               >
                 {category}
               </span>
@@ -172,7 +173,7 @@ function LogEntry({ log }) {
                     <>
                       <span className="text-red-400 line-through">{JSON.stringify(change.old)}</span>
                       <span className="text-[#8FA6BE]">-</span>
-                      <span className="text-[#86DAFF]">{JSON.stringify(change.new)}</span>
+                      <span className="text-[#F2F7FF]">{JSON.stringify(change.new)}</span>
                     </>
                   ) : (
                     <span className="text-[#BDD0E2]">{JSON.stringify(change)}</span>
@@ -442,7 +443,7 @@ export default function AuditLogViewer({
             type="button"
             onClick={onLoadMore}
             disabled={isLoading}
-            className="w-full py-2 text-center text-sm text-[#22D3EE] hover:bg-[#132240] rounded-lg transition-colors"
+            className="w-full py-2 text-center text-sm text-[#F2F7FF] hover:bg-[#132240] rounded-lg transition-colors"
           >
             {isLoading ? 'Loading...' : 'Load More Logs'}
           </button>

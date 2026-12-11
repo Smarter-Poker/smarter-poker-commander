@@ -4,6 +4,7 @@
  */
 import { ArrowRightLeft, X, Armchair, PhoneCall, Trash2, Plus, ArrowUp, ArrowDown, Clock } from 'lucide-react';
 import { titleCase } from '../../../lib/commander/formatters';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 function parseTransferOrigin(notes) {
   if (!notes || typeof notes !== 'string') return { origin: null, cleanNote: '' };
@@ -40,7 +41,7 @@ export default function TableChangeDrawer({
   onRemove,
   onReorder
 }) {
-  const accent = custom.accentColor || '#86DAFF';
+  const accent = custom.accentColor || '#2D53D3';
   const border = custom.borderColor || '#2A4560';
   const text = custom.textColor || '#F2F7FF';
 
@@ -69,9 +70,9 @@ export default function TableChangeDrawer({
           background: '#0F2236'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <ArrowRightLeft size={18} color="#22D3EE" />
+            <ArrowRightLeft size={18} color="#F2F7FF" />
             <div>
-              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: text }}>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: legibleText(text) }}>
                 Table Change Queue ({entries.length})
               </h3>
               <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#9FB3C8' }}>
@@ -135,7 +136,7 @@ export default function TableChangeDrawer({
                 key={entry.id}
                 style={{
                   background: '#0F2236',
-                  border: `1px solid ${isCalled ? '#22D3EE' : border}`,
+                  border: `1px solid ${isCalled ? '#2D53D3' : border}`,
                   borderRadius: '10px', padding: '12px'
                 }}
               >
@@ -143,18 +144,18 @@ export default function TableChangeDrawer({
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
                     <span style={{
                       width: '24px', height: '24px', borderRadius: '6px', flexShrink: 0,
-                      background: idx === 0 ? '#22D3EE' : '#132A42',
-                      color: idx === 0 ? '#040D18' : '#BDD0E2',
+                      background: idx === 0 ? '#2D53D3' : '#132A42',
+                      color: legibleText(idx === 0 ? '#040D18' : '#BDD0E2'),
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                       fontSize: '12px', fontWeight: 800
                     }}>
                       {idx + 1}
                     </span>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: '15px', fontWeight: 700, color: text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div style={{ fontSize: '15px', fontWeight: 700, color: legibleText(text), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {titleCase(entry.player_name || 'Player')}
                       </div>
-                      <div style={{ fontSize: '12px', color: '#86DAFF', fontWeight: 600 }}>
+                      <div style={{ fontSize: '12px', color: '#F2F7FF', fontWeight: 600 }}>
                         {origin ? `${origin} → ` : ''}{(entry.game_type || '').toUpperCase()} {entry.stakes || ''}
                       </div>
                     </div>
@@ -191,7 +192,7 @@ export default function TableChangeDrawer({
                     onClick={() => onCall(entry)}
                     style={{
                       padding: '8px 10px', borderRadius: '6px',
-                      background: '#132A42', border: `1px solid ${border}`, color: accent,
+                      background: '#132A42', border: `1px solid ${border}`, color: legibleText(accent),
                       fontSize: '12px', fontWeight: 700, cursor: 'pointer',
                       display: 'flex', alignItems: 'center', gap: '4px'
                     }}

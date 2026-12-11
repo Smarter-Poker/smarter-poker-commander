@@ -50,9 +50,9 @@ export const EXPORT_TYPES = [
 export const EXPORT_ROW_CAP = 10000;
 
 const STATUS_STYLES = {
-  pending: { color: '#22D3EE', label: 'Pending' },
-  processing: { color: '#86DAFF', label: 'Processing' },
-  completed: { color: '#5AA9FF', label: 'Ready' },
+  pending: { color: '#F2F7FF', label: 'Pending' },
+  processing: { color: '#F2F7FF', label: 'Processing' },
+  completed: { color: '#F2F7FF', label: 'Ready' },
   empty: { color: '#BDD0E2', label: 'No Rows' },
   expired: { color: '#BDD0E2', label: 'Expired' },
   failed: { color: '#F87171', label: 'Failed' },
@@ -649,7 +649,7 @@ export default function ExportsHub() {
               data-export-message={message.type}
               className={`pointer-events-auto max-w-xl px-4 py-3 rounded-xl text-sm font-semibold shadow-[0_10px_26px_#000c] border ${
                 message.type === 'success'
-                  ? 'bg-[#0B2A4A] text-[#BFE6FF] border-[#5AA9FF]'
+                  ? 'bg-[#0B2A4A] text-[#F2F7FF] border-[#2D53D3]'
                   : 'bg-[#3A1016] text-[#FECACA] border-[#EF4444]'
               }`}
             >
@@ -660,7 +660,7 @@ export default function ExportsHub() {
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : loadError ? (
           <div className="px-4 py-6">
@@ -732,7 +732,7 @@ export default function ExportsHub() {
                             <p className={`${styles.rowNote} text-[#FCA5A5]`}>{exp.error_message}</p>
                           )}
                           {state === 'completed' && capped && (
-                            <p className={`${styles.rowNote} text-[#67E8F9]`}>
+                            <p className={`${styles.rowNote} text-[#F2F7FF]`}>
                               Row Limit Reached ({EXPORT_ROW_CAP.toLocaleString()}). Export A Shorter Date Range To Get The Rest.
                             </p>
                           )}
@@ -858,7 +858,7 @@ export default function ExportsHub() {
                       onChange={e => setHendonSearch(e.target.value)}
                       placeholder="Filter Tournaments..."
                       aria-label="Filter Completed Tournaments"
-                      className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-[#132A42] border border-[#445E77] rounded-lg text-sm text-white placeholder-[#93A9C0] focus:border-[#1981EC] focus:outline-none"
+                      className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-[#132A42] border border-[#445E77] rounded-lg text-sm text-white placeholder-[#93A9C0] focus:border-[#2D53D3] focus:outline-none"
                     />
                   </div>
                 )}
@@ -981,7 +981,7 @@ export default function ExportsHub() {
                       value={dateFrom}
                       max={dateTo || todayKey || undefined}
                       onChange={e => { setDateFrom(e.target.value); setPreset('custom'); setModalError(''); }}
-                      className="w-full min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1981EC] focus:outline-none"
+                      className="w-full min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#2D53D3] focus:outline-none"
                     />
                   </label>
                   <label className={styles.field}>
@@ -992,7 +992,7 @@ export default function ExportsHub() {
                       min={dateFrom || undefined}
                       max={todayKey || undefined}
                       onChange={e => { setDateTo(e.target.value); setPreset('custom'); setModalError(''); }}
-                      className="w-full min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1981EC] focus:outline-none"
+                      className="w-full min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#2D53D3] focus:outline-none"
                     />
                   </label>
                 </div>

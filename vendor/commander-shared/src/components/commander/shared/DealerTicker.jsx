@@ -11,7 +11,7 @@
  *   - Custom ticker messages from venue settings
  * 
  * Props:
- *   accentColor: string (hex) - ticker text color (default: #86DAFF)
+ *   accentColor: string (hex) - ticker text color (default: #2D53D3)
  *   bgColor: string (hex) - background color (default: transparent)
  *   fontSize: number - font size in px (default: 18)
  *   borderColor: string - top border color (default: #333)
@@ -22,6 +22,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 const PUSH_THRESHOLD = 30; // minutes
 
@@ -53,7 +54,7 @@ function minutesSince(dateStr) {
 }
 
 export default function DealerTicker({
-    accentColor = '#86DAFF',
+    accentColor = '#2D53D3',
     bgColor = 'transparent',
     fontSize = 18,
     borderColor = '#333',
@@ -249,7 +250,7 @@ export default function DealerTicker({
                 }}>
                     <span style={{
                         fontSize: `${fontSize}px`,
-                        color: accentColor,
+                        color: legibleText(accentColor),
                         fontWeight: 700,
                         letterSpacing: '0.5px',
                         paddingBottom: '120px',
@@ -261,7 +262,7 @@ export default function DealerTicker({
                     }}>{message}</span>
                     <span style={{
                         fontSize: `${fontSize}px`,
-                        color: accentColor,
+                        color: legibleText(accentColor),
                         fontWeight: 700,
                         letterSpacing: '0.5px',
                         whiteSpace: 'normal',

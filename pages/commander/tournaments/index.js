@@ -30,6 +30,7 @@ import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import dynamic from 'next/dynamic';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
 import { nextVenueLocalStart, parseVenueLocalStart, tournamentStartLabel } from '../../../src/lib/commander/tournamentSchedule';
+import { legibleText } from '../../../src/lib/commander/sdBlue';
 const TournamentReadiness = dynamic(() => import('../../../src/components/commander/tournaments/TournamentReadiness'), { ssr: false });
 const TournamentScheduleDialog = dynamic(() => import('../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 
@@ -41,13 +42,13 @@ const CopyDayModal = dynamic(() => import('../../../src/components/commander/tou
 /* ─── Status Config ─────────────────────────────────────────── */
 const STATUS_CONFIG = {
   scheduled: { color: '#BDD0E2', bg: 'rgba(159,179,200,0.14)', label: 'Scheduled' },
-  registration: { color: '#1981EC', bg: 'rgba(25, 129, 236,0.12)', label: 'Registration' },
-  registering: { color: '#1981EC', bg: 'rgba(25, 129, 236,0.12)', label: 'Registration' },
-  running: { color: '#5AA9FF', bg: 'rgba(90, 169, 255,0.12)', label: 'Running' },
-  paused: { color: '#22D3EE', bg: 'rgba(34, 211, 238,0.12)', label: 'Paused' },
-  break: { color: '#22D3EE', bg: 'rgba(34, 211, 238,0.12)', label: 'On Break' },
+  registration: { color: '#F2F7FF', bg: 'rgba(45, 83, 211,0.12)', label: 'Registration' },
+  registering: { color: '#F2F7FF', bg: 'rgba(45, 83, 211,0.12)', label: 'Registration' },
+  running: { color: '#F2F7FF', bg: 'rgba(45, 83, 211,0.12)', label: 'Running' },
+  paused: { color: '#F2F7FF', bg: 'rgba(45, 83, 211,0.12)', label: 'Paused' },
+  break: { color: '#F2F7FF', bg: 'rgba(45, 83, 211,0.12)', label: 'On Break' },
   hand_for_hand: { color: '#EF4444', bg: 'rgba(239,68,68,0.14)', label: 'Hand-For-Hand' },
-  final_table: { color: '#1981EC', bg: 'rgba(25, 129, 236,0.12)', label: 'Final Table' },
+  final_table: { color: '#F2F7FF', bg: 'rgba(45, 83, 211,0.12)', label: 'Final Table' },
   completed: { color: '#BDD0E2', bg: 'rgba(159,179,200,0.10)', label: 'Completed' },
   cancelled: { color: '#EF4444', bg: 'rgba(239,68,68,0.10)', label: 'Cancelled' }
 };
@@ -412,7 +413,7 @@ export default function CommanderTournamentsPage() {
       <CommanderLayout title={`Tournaments | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=tournaments">
         <SEOHead title="Commander - Tournaments" description="Club Commander Tournament Management" noindex={true} />
         <div style={{ ...S.page, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Loader2 size={36} style={{ color: '#1981EC', animation: 'spin 1s linear infinite' }} />
+          <Loader2 size={36} style={{ color: '#F2F7FF', animation: 'spin 1s linear infinite' }} />
         </div>
         <InlineStyle css={`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`} />
       </CommanderLayout>
@@ -440,19 +441,19 @@ export default function CommanderTournamentsPage() {
             </button>
             <button
               onClick={() => router.push('/commander/tournament-settings')}
-              style={{ padding: '8px 14px', borderRadius: 10, background: '#132A42', border: '1px solid #2A4560', color: '#86DAFF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+              style={{ padding: '8px 14px', borderRadius: 10, background: '#132A42', border: '1px solid #2A4560', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
             >
               <Sparkles size={15} /> From Template
             </button>
             <button
               onClick={() => setCopyDayOpen(true)}
-              style={{ padding: '8px 14px', borderRadius: 10, background: '#132A42', border: '1px solid #2A4560', color: '#86DAFF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+              style={{ padding: '8px 14px', borderRadius: 10, background: '#132A42', border: '1px solid #2A4560', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
             >
               <Calendar size={15} /> Copy A Day
             </button>
             <button
               onClick={() => setShowCreate(true)}
-              style={{ padding: '8px 18px', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+              style={{ padding: '8px 18px', borderRadius: 10, background: '#2D53D3', border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
             >
               <Plus size={15} /> Create
             </button>
@@ -487,15 +488,15 @@ export default function CommanderTournamentsPage() {
           {/* ── Stats Row (Always reflects full venue counts) ── */}
           <div className={styles.metrics}>
             {[
-              { label: 'Active', count: activeTournaments.length, color: '#5AA9FF', icon: Play, filterKey: 'active' },
-              { label: 'Upcoming', count: upcomingTournaments.length, color: '#1981EC', icon: Calendar, filterKey: 'upcoming' },
-              { label: 'Completed', count: completedTournaments.length, color: '#22D3EE', icon: Trophy, filterKey: 'completed' },
+              { label: 'Active', count: activeTournaments.length, color: '#F2F7FF', icon: Play, filterKey: 'active' },
+              { label: 'Upcoming', count: upcomingTournaments.length, color: '#F2F7FF', icon: Calendar, filterKey: 'upcoming' },
+              { label: 'Completed', count: completedTournaments.length, color: '#F2F7FF', icon: Trophy, filterKey: 'completed' },
             ].map(({ label, count, color, icon: Icon, filterKey }) => (
               <CommanderMetricCard
                 as="button" type="button" key={filterKey}
                 className={styles.metric} label={label} value={count}
                 aria-pressed={filter === filterKey}
-                header={<Icon size={20} color={filter === filterKey ? '#F2F7FF' : color} aria-hidden="true" />}
+                header={<Icon size={20} color={legibleText(filter === filterKey ? '#F2F7FF' : color)} aria-hidden="true" />}
                 onClick={() => { setFilter(filter === filterKey ? 'current_future' : filterKey); setPage(1); }}
               />
             ))}
@@ -534,8 +535,8 @@ export default function CommanderTournamentsPage() {
                   style={{
                     padding: '6px 14px', borderRadius: 20, border: 'none', cursor: 'pointer',
                     fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0,
-                    background: filter === opt.value ? '#1981EC' : '#2A4560',
-                    color: filter === opt.value ? '#fff' : '#BDD0E2',
+                    background: filter === opt.value ? '#2D53D3' : '#2A4560',
+                    color: legibleText(filter === opt.value ? '#fff' : '#BDD0E2'),
                     transition: 'background 0.15s'
                   }}
                 >
@@ -552,10 +553,10 @@ export default function CommanderTournamentsPage() {
                   onClick={() => { setFormatFilter(opt.value); setPage(1); }}
                   style={{
                     padding: '5px 12px', borderRadius: 8,
-                    border: `1px solid ${formatFilter === opt.value ? '#22D3EE' : '#2A4560'}`,
+                    border: `1px solid ${formatFilter === opt.value ? '#2D53D3' : '#2A4560'}`,
                     cursor: 'pointer', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0,
-                    background: formatFilter === opt.value ? 'rgba(34,211,238,0.14)' : '#0A1829',
-                    color: formatFilter === opt.value ? '#22D3EE' : '#9FB3C8',
+                    background: formatFilter === opt.value ? 'rgba(45,83,211,0.14)' : '#0A1829',
+                    color: legibleText(formatFilter === opt.value ? '#F2F7FF' : '#9FB3C8'),
                   }}
                 >
                   {opt.label}
@@ -600,7 +601,7 @@ export default function CommanderTournamentsPage() {
                 )}
                 <button
                   onClick={() => setShowCreate(true)}
-                  style={{ padding: '10px 24px', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  style={{ padding: '10px 24px', borderRadius: 10, background: '#2D53D3', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 >
                   <Plus size={15} /> Create Tournament
                 </button>
@@ -624,10 +625,10 @@ export default function CommanderTournamentsPage() {
                     style={{
                       ...S.panel,
                       width: '100%', padding: '16px 18px', textAlign: 'left', cursor: 'pointer',
-                      borderLeft: isActive ? '3px solid #5AA9FF' : '1px solid #2A4560'
+                      borderLeft: isActive ? '3px solid #2D53D3' : '1px solid #2A4560'
                     }}
-                    onMouseEnter={e => { e.currentTarget.style.borderColor = '#1981EC'; }}
-                    onMouseLeave={e => { e.currentTarget.style.borderColor = isActive ? '#5AA9FF' : '#2A4560'; }}
+                    onMouseEnter={e => { e.currentTarget.style.borderColor = '#2D53D3'; }}
+                    onMouseLeave={e => { e.currentTarget.style.borderColor = isActive ? '#2D53D3' : '#2A4560'; }}
                   >
                     {/* Header row */}
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12, gap: 8 }}>
@@ -636,21 +637,21 @@ export default function CommanderTournamentsPage() {
                           <span style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {t.name || 'Tournament'}
                           </span>
-                          <span style={{ flexShrink: 0, padding: '2px 8px', borderRadius: 6, fontSize: 12, fontWeight: 700, letterSpacing: 0.4, background: st.bg, color: st.color }}>
+                          <span style={{ flexShrink: 0, padding: '2px 8px', borderRadius: 6, fontSize: 12, fontWeight: 700, letterSpacing: 0.4, background: st.bg, color: legibleText(st.color) }}>
                             {st.label}
                           </span>
                           {isBba && (
-                            <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 800, letterSpacing: 0.4, background: 'rgba(90, 169, 255,0.14)', border: '1px solid rgba(90, 169, 255,0.35)', color: '#5AA9FF' }}>
+                            <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 800, letterSpacing: 0.4, background: 'rgba(45, 83, 211,0.14)', border: '1px solid rgba(45, 83, 211,0.35)', color: '#F2F7FF' }}>
                               BBA
                             </span>
                           )}
                           {startingBB > 0 && (
-                            <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: 'rgba(34,211,238,0.12)', border: '1px solid rgba(34,211,238,0.3)', color: '#22D3EE' }}>
+                            <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: 'rgba(45,83,211,0.12)', border: '1px solid rgba(45,83,211,0.3)', color: '#F2F7FF' }}>
                               {startingBB} BB
                             </span>
                           )}
                           {(t.is_multi_day || t.flight_label) && (
-                            <span style={{ flexShrink: 0, padding: '2px 8px', borderRadius: 6, fontSize: 12, fontWeight: 700, background: 'rgba(34,211,238,0.12)', color: '#86DAFF', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <span style={{ flexShrink: 0, padding: '2px 8px', borderRadius: 6, fontSize: 12, fontWeight: 700, background: 'rgba(45,83,211,0.12)', color: '#F2F7FF', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                               <Layers size={12} /> {t.flight_label || `Day ${t.current_day || 1}/${t.total_days || 2}`}
                             </span>
                           )}
@@ -676,8 +677,8 @@ export default function CommanderTournamentsPage() {
                           }}
                         >
                           {savingTplId === t.id
-                            ? <Loader2 size={14} style={{ color: '#86DAFF', animation: 'spin 1s linear infinite' }} />
-                            : <Bookmark size={14} style={{ color: '#86DAFF' }} />}
+                            ? <Loader2 size={14} style={{ color: '#F2F7FF', animation: 'spin 1s linear infinite' }} />
+                            : <Bookmark size={14} style={{ color: '#F2F7FF' }} />}
                         </span>
                         <span
                           role="button"
@@ -687,12 +688,12 @@ export default function CommanderTournamentsPage() {
                           onClick={e => { e.stopPropagation(); router.push(`/commander/td/${t.id}`); }}
                           onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); router.push(`/commander/td/${t.id}`); } }}
                           style={{
-                            padding: '0 8px', minHeight: 36, gap: 4, borderRadius: 9, background: 'rgba(34, 211, 238,0.14)',
+                            padding: '0 8px', minHeight: 36, gap: 4, borderRadius: 9, background: 'rgba(45, 83, 211,0.14)',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                             cursor: 'pointer', flexShrink: 0
                           }}
                         >
-                          <Sliders size={15} style={{ color: '#22D3EE' }} /> Open In Director
+                          <Sliders size={15} style={{ color: '#F2F7FF' }} /> Open In Director
                         </span>
                         <span
                           role="button"
@@ -717,14 +718,14 @@ export default function CommanderTournamentsPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 8 }}>
                       {[
                         { icon: Calendar, label: isTodayEvt ? 'Today' : formatDate(t.scheduled_start, venueTz), sub: tournamentStartLabel(t.scheduled_start, venueTz), color: '#BDD0E2' },
-                        { icon: Users, label: `${t.current_entries || 0}${t.max_entries ? `/${t.max_entries}` : ''}`, sub: 'Entries', color: '#1981EC' },
-                        { icon: DollarSign, label: `$${(prize || 0).toLocaleString()}`, sub: 'Prize Pool', color: '#5AA9FF' },
+                        { icon: Users, label: `${t.current_entries || 0}${t.max_entries ? `/${t.max_entries}` : ''}`, sub: 'Entries', color: '#F2F7FF' },
+                        { icon: DollarSign, label: `$${(prize || 0).toLocaleString()}`, sub: 'Prize Pool', color: '#F2F7FF' },
                         { icon: Clock, label: t.starting_chips ? `${(t.starting_chips / 1000).toFixed(0)}K` : '--', sub: startingBB > 0 ? `${startingBB} BB Start` : 'Chips', color: '#BDD0E2' },
                       ].map(({ icon: Icon, label, sub, color }, idx) => (
                         <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <Icon size={14} style={{ color: '#93A9C0', flexShrink: 0 }} />
                           <div>
-                            <p style={{ fontSize: 12, fontWeight: 700, color, margin: 0 }}>{label}</p>
+                            <p style={{ fontSize: 12, fontWeight: 700, color: legibleText(color), margin: 0 }}>{label}</p>
                             <p style={{ fontSize: 12, color: '#93A9C0', margin: 0 }}>{sub}</p>
                           </div>
                         </div>
@@ -752,8 +753,8 @@ export default function CommanderTournamentsPage() {
                           <span style={{ fontSize: 12, color: '#9FB3C8' }}>{levelLabel(t)}</span>
                           <span style={{ fontSize: 12, color: '#9FB3C8' }}>{remainingCount} Remaining</span>
                         </div>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: '#5AA9FF', display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#5AA9FF', display: 'inline-block', boxShadow: '0 0 6px #5AA9FF', animation: 'pulse 1.5s infinite' }} />
+                        <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#2D53D3', display: 'inline-block', boxShadow: '0 0 6px #2D53D3', animation: 'pulse 1.5s infinite' }} />
                           LIVE
                         </span>
                       </div>
@@ -761,8 +762,8 @@ export default function CommanderTournamentsPage() {
 
                     {/* Guaranteed overlay */}
                     {(t.guaranteed_pool > 0 && prize < t.guaranteed_pool) && (
-                      <div style={{ marginTop: 8, padding: '4px 10px', background: 'rgba(34, 211, 238,0.1)', borderRadius: 6, display: 'inline-block' }}>
-                        <span style={{ fontSize: 12, color: '#22D3EE', fontWeight: 700 }}>${t.guaranteed_pool.toLocaleString()} GTD</span>
+                      <div style={{ marginTop: 8, padding: '4px 10px', background: 'rgba(45, 83, 211,0.1)', borderRadius: 6, display: 'inline-block' }}>
+                        <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 700 }}>${t.guaranteed_pool.toLocaleString()} GTD</span>
                       </div>
                     )}
                   </button>
@@ -832,8 +833,8 @@ export default function CommanderTournamentsPage() {
           <div style={{ ...S.panel, width: '100%', maxWidth: 420, padding: 20 }} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: 'rgba(25, 129, 236,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Copy size={17} style={{ color: '#1981EC' }} />
+                <div style={{ width: 36, height: 36, borderRadius: 10, background: 'rgba(45, 83, 211,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Copy size={17} style={{ color: '#F2F7FF' }} />
                 </div>
                 <h2 style={{ fontSize: 16, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>Clone Tournament</h2>
               </div>
@@ -915,7 +916,7 @@ export default function CommanderTournamentsPage() {
                 Cancel
               </button>
               <button onClick={submitClone} disabled={cloning || !cloneStart}
-                style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: cloning || !cloneStart ? 0.6 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#2D53D3', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: cloning || !cloneStart ? 0.6 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                 {cloning ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> : <Copy size={15} />}
                 {cloning ? 'Cloning...' : cloneCount > 1 ? `Create ${cloneCount} Events` : 'Clone'}
               </button>
@@ -929,7 +930,7 @@ export default function CommanderTournamentsPage() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

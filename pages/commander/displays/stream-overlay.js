@@ -421,22 +421,22 @@ export default function TournamentStreamOverlay() {
         {/* Top-Right Compact Broadcast Bug (or Bottom-Right when ticker is pinned Top) */}
         <aside
           aria-label="Broadcast Prize Pool And Chip Leader"
-          className={`fixed right-6 z-20 w-[300px] rounded-xl border border-[#1981EC]/70 bg-[#040D18]/92 shadow-2xl backdrop-blur-md overflow-hidden ${
+          className={`fixed right-6 z-20 w-[300px] rounded-xl border border-[#2D53D3]/70 bg-[#040D18]/92 shadow-2xl backdrop-blur-md overflow-hidden ${
             isTopBar ? 'bottom-6' : 'top-6'
           }`}
         >
-          <div className="px-3.5 py-2 bg-gradient-to-r from-[#0C55C0] via-[#1981EC] to-[#0A1829] flex items-center justify-between gap-2">
+          <div className="px-3.5 py-2 bg-gradient-to-r from-[#0C55C0] via-[#2D53D3] to-[#0A1829] flex items-center justify-between gap-2">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#FFFFFF] flex items-center gap-1.5">
-              <Radio className="w-3.5 h-3.5 text-[#86DAFF]" />
+              <Radio className="w-3.5 h-3.5 text-[#F2F7FF]" />
               Live Broadcast
             </span>
             <span
               className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide ${
                 onBreak
-                  ? 'bg-[#22D3EE]/20 text-[#86DAFF]'
+                  ? 'bg-[#2D53D3]/20 text-[#F2F7FF]'
                   : isPaused
                     ? 'bg-[#445E77]/60 text-[#F2F7FF]'
-                    : 'bg-[#5AA9FF]/25 text-[#F2F7FF]'
+                    : 'bg-[#2D53D3]/25 text-[#F2F7FF]'
               }`}
             >
               {statusLabel}
@@ -447,8 +447,8 @@ export default function TournamentStreamOverlay() {
             {/* Prize Pool & Guarantee */}
             <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#2A4560]">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-[#0C55C0]/25 border border-[#1981EC]/40 flex items-center justify-center shrink-0">
-                  <Trophy className="w-4 h-4 text-[#86DAFF]" />
+                <div className="w-8 h-8 rounded-lg bg-[#0C55C0]/25 border border-[#2D53D3]/40 flex items-center justify-center shrink-0">
+                  <Trophy className="w-4 h-4 text-[#F2F7FF]" />
                 </div>
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
@@ -464,7 +464,7 @@ export default function TournamentStreamOverlay() {
                   <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
                     Guarantee
                   </p>
-                  <p className="text-xs font-bold text-[#22D3EE] tabular-nums">
+                  <p className="text-xs font-bold text-[#F2F7FF] tabular-nums">
                     {formatCurrency(overlayData.guaranteedPool)} GTD
                   </p>
                 </div>
@@ -474,8 +474,8 @@ export default function TournamentStreamOverlay() {
             {/* Chip Leader (First Name + Last Initial Only — Zero PII) */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#38BDF8]/40 flex items-center justify-center shrink-0">
-                  <Crown className="w-4 h-4 text-[#38BDF8]" />
+                <div className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#2D53D3]/40 flex items-center justify-center shrink-0">
+                  <Crown className="w-4 h-4 text-[#F2F7FF]" />
                 </div>
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
@@ -487,7 +487,7 @@ export default function TournamentStreamOverlay() {
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <p className="text-sm font-extrabold text-[#86DAFF] tabular-nums">
+                <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums">
                   {overlayData?.chipLeader ? formatChips(overlayData.chipLeader.chips) : '--'}
                 </p>
                 {overlayData?.chipLeader && bigBlindVal > 0 && (
@@ -505,14 +505,14 @@ export default function TournamentStreamOverlay() {
           aria-label="Tournament Broadcast Lower Third"
           className={`fixed left-6 right-6 z-20 ${isTopBar ? 'top-6' : 'bottom-6'}`}
         >
-          <div className="rounded-xl border border-[#1981EC]/80 bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden">
+          <div className="rounded-xl border border-[#2D53D3]/80 bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden">
             {/* Top Accent Hairline */}
-            <div className="h-1 w-full bg-gradient-to-r from-[#0C55C0] via-[#22D3EE] to-[#1981EC]" />
+            <div className="h-1 w-full bg-gradient-to-r from-[#0C55C0] via-[#2D53D3] to-[#2D53D3]" />
 
             {!resolvedTournamentId && router.isReady ? (
               <div className="px-6 py-4 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                  <AlertTriangle className="w-5 h-5 text-[#22D3EE]" />
+                  <AlertTriangle className="w-5 h-5 text-[#F2F7FF]" />
                   <div>
                     <p className="text-sm font-bold text-[#FFFFFF]">
                       Tournament Stream Overlay Ready
@@ -522,7 +522,7 @@ export default function TournamentStreamOverlay() {
                     </p>
                   </div>
                 </div>
-                <span className="px-3 py-1 rounded-md bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF]">
+                <span className="px-3 py-1 rounded-md bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]">
                   16:9 Broadcast Source
                 </span>
               </div>
@@ -540,7 +540,7 @@ export default function TournamentStreamOverlay() {
                       </span>
                     )}
                     {isPaused && !onBreak && (
-                      <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#38BDF8]/50 text-[11px] font-bold uppercase tracking-wider text-[#86DAFF] inline-flex items-center gap-1">
+                      <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#2D53D3]/50 text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF] inline-flex items-center gap-1">
                         <PauseCircle className="w-3 h-3" />
                         Clock Paused
                       </span>
@@ -557,8 +557,8 @@ export default function TournamentStreamOverlay() {
                 </div>
 
                 {/* Live Countdown Clock */}
-                <div className="px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#1981EC]/70 flex items-center gap-2.5 shrink-0">
-                  <Clock className="w-5 h-5 text-[#22D3EE]" />
+                <div className="px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#2D53D3]/70 flex items-center gap-2.5 shrink-0">
+                  <Clock className="w-5 h-5 text-[#F2F7FF]" />
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none">
                       {onBreak ? 'Break Timer' : 'Level Clock'}
@@ -574,7 +574,7 @@ export default function TournamentStreamOverlay() {
                   <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none">
                     Blinds &amp; Ante
                   </p>
-                  <p className="text-base font-extrabold text-[#86DAFF] tabular-nums mt-1 leading-tight">
+                  <p className="text-base font-extrabold text-[#F2F7FF] tabular-nums mt-1 leading-tight">
                     {blindsLine}
                   </p>
                 </div>
@@ -582,7 +582,7 @@ export default function TournamentStreamOverlay() {
                 {/* Players Remaining / Entries */}
                 <div className="px-3.5 py-1.5 rounded-lg bg-[#0A1829]/80 border border-[#2A4560] shrink-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none flex items-center gap-1">
-                    <Users className="w-3 h-3 text-[#38BDF8]" />
+                    <Users className="w-3 h-3 text-[#F2F7FF]" />
                     Players
                   </p>
                   <p className="text-base font-extrabold text-[#FFFFFF] tabular-nums mt-1 leading-tight">
@@ -593,19 +593,19 @@ export default function TournamentStreamOverlay() {
                 {/* Average Stack (Chips + BB) */}
                 <div className="px-3.5 py-1.5 rounded-lg bg-[#0A1829]/80 border border-[#2A4560] shrink-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none flex items-center gap-1">
-                    <Layers className="w-3 h-3 text-[#38BDF8]" />
+                    <Layers className="w-3 h-3 text-[#F2F7FF]" />
                     Avg Stack
                   </p>
                   <p className="text-base font-extrabold text-[#F2F7FF] tabular-nums mt-1 leading-tight">
                     {avgDisplay.chipsLabel}{' '}
-                    <span className="text-xs font-bold text-[#22D3EE]">({avgDisplay.bbLabel})</span>
+                    <span className="text-xs font-bold text-[#F2F7FF]">({avgDisplay.bbLabel})</span>
                   </p>
                 </div>
 
                 {/* Next Break */}
                 <div className="px-3.5 py-1.5 rounded-lg bg-[#0A1829]/80 border border-[#2A4560] shrink-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none flex items-center gap-1">
-                    <Coffee className="w-3 h-3 text-[#38BDF8]" />
+                    <Coffee className="w-3 h-3 text-[#F2F7FF]" />
                     Next Break
                   </p>
                   <p className="text-base font-extrabold text-[#F2F7FF] tabular-nums mt-1 leading-tight">

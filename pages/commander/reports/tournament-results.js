@@ -366,7 +366,7 @@ export default function TournamentResultsReport() {
                   disabled={!canExport}
                   className="disabled:opacity-50 min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
+                  <Download className="w-4 h-4 text-[#F2F7FF]" /> CSV
                 </button>
                 <button
                   type="button"
@@ -413,7 +413,7 @@ export default function TournamentResultsReport() {
             <button
               type="button"
               onClick={() => { setFromDate(''); setToDate(''); setSearch(''); }}
-              className="px-3 py-2 rounded-lg bg-[#132A42] text-xs text-[#86DAFF]"
+              className="px-3 py-2 rounded-lg bg-[#132A42] text-xs text-[#F2F7FF]"
             >
               Clear
             </button>
@@ -431,7 +431,7 @@ export default function TournamentResultsReport() {
         )}
 
         {loading ? (
-          <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>
+          <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchTournaments()} />
         ) : (
@@ -455,7 +455,7 @@ export default function TournamentResultsReport() {
             </div>
 
             {tournaments.length >= PAGE_LIMIT && (
-              <p className="px-3 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#86DAFF]">
+              <p className="px-3 py-2 rounded-lg bg-[#2D53D3]/10 border border-[#2D53D3]/30 text-xs text-[#F2F7FF]">
                 Showing The Newest {PAGE_LIMIT} Completed Events. Set A Date Range To Reach Older Results And Exact Totals.
               </p>
             )}
@@ -488,14 +488,14 @@ export default function TournamentResultsReport() {
                         aria-expanded={isOpen}
                         className="w-full p-4 flex items-center gap-3 hover:bg-[#132A42]/40 transition-colors text-left"
                       >
-                        <Trophy className="w-6 h-6 text-[#22D3EE] shrink-0" />
+                        <Trophy className="w-6 h-6 text-[#F2F7FF] shrink-0" />
                         <div className="flex-1 min-w-0">
                           <p className="text-base font-semibold text-white truncate">{t.name}</p>
                           <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2] mt-0.5">
                             <span>{(eventDate(t, venueTimeZone) || '--')}</span>
                             <span>${asNumber(t.buyin_amount)} + ${asNumber(t.buyin_fee)} Fee</span>
                             <span>{asNumber(t.current_entries, 0)} Entries</span>
-                            <span className="text-[#5AA9FF] font-semibold">{fmtMoney(prizePool)} Pool</span>
+                            <span className="text-[#F2F7FF] font-semibold">{fmtMoney(prizePool)} Pool</span>
                             {overlay > 0 && <span className="text-[#FCA5A5] font-semibold">{fmtMoney(overlay)} Overlay</span>}
                           </div>
                         </div>
@@ -509,7 +509,7 @@ export default function TournamentResultsReport() {
                             <button
                               type="button"
                               onClick={() => handleDownloadHendonMob(t)}
-                              className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753] flex items-center gap-1.5"
+                              className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] flex items-center gap-1.5"
                             >
                               <Download className="w-3.5 h-3.5" /> Hendon Mob CSV
                             </button>
@@ -534,14 +534,14 @@ export default function TournamentResultsReport() {
                           </div>
 
                           {st.loading ? (
-                            <div className="py-6 text-center"><Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin mx-auto" /></div>
+                            <div className="py-6 text-center"><Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin mx-auto" /></div>
                           ) : st.error ? (
                             <div role="alert" className="flex flex-wrap items-center gap-3 py-2">
                               <p className="text-xs text-[#FCA5A5]">{st.error}</p>
                               <button
                                 type="button"
                                 onClick={() => loadEntries(t.id)}
-                                className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753]"
+                                className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753]"
                               >
                                 Try Again
                               </button>
@@ -558,16 +558,16 @@ export default function TournamentResultsReport() {
                                   <div key={e.id} className="flex items-center gap-3 py-2">
                                     <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
                                       e.finish_position === 1
-                                        ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                                        ? 'bg-[#2D53D3]/20 text-[#F2F7FF]'
                                         : e.finish_position && e.finish_position <= 3
-                                          ? 'bg-[#0C55C0]/25 text-[#86DAFF]'
+                                          ? 'bg-[#0C55C0]/25 text-[#F2F7FF]'
                                           : 'bg-[#132A42] text-[#BDD0E2]'
                                     }`}>
                                       {e.finish_position || '--'}
                                     </span>
                                     <span className="flex-1 text-sm text-[#F2F7FF] truncate">{e.player_name || 'Unknown Player'}</span>
                                     {asNumber(e.payout_amount) > 0 && (
-                                      <span className="text-sm font-semibold text-[#5AA9FF] shrink-0">
+                                      <span className="text-sm font-semibold text-[#F2F7FF] shrink-0">
                                         {fmtMoney(e.payout_amount)}
                                       </span>
                                     )}
@@ -581,7 +581,7 @@ export default function TournamentResultsReport() {
                                     ...prev,
                                     [t.id]: { ...prev[t.id], showAll: !prev[t.id]?.showAll },
                                   }))}
-                                  className="w-full py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753]"
+                                  className="w-full py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753]"
                                 >
                                   {st.showAll
                                     ? 'Show Top 20 Only'

@@ -9,7 +9,7 @@ export default function WaitlistCard({ entry, onLeave, confirmingLeave = false }
   const isCalled = waitlist_entry?.status === 'called';
 
   return (
-    <div className={`cmd-panel cmd-corner-lights p-6 ${isCalled ? 'shadow-[0_0_30px_rgba(134, 218, 255,0.4)]' : ''}`}>
+    <div className={`cmd-panel cmd-corner-lights p-6 ${isCalled ? 'shadow-[0_0_30px_rgba(45, 83, 211,0.4)]' : ''}`}>
       {/* Corner glow lights */}
       <span className="cmd-light cmd-light-tl" />
       <span className="cmd-light cmd-light-tr" />
@@ -25,13 +25,13 @@ export default function WaitlistCard({ entry, onLeave, confirmingLeave = false }
       {/* Seat Ready Alert */}
       {isCalled && (
         <div className="mb-5 cmd-inset p-5 text-center" style={{
-          borderColor: '#86DAFF',
-          boxShadow: '0 0 25px rgba(134, 218, 255, 0.3), inset 0 4px 12px rgba(0,0,0,0.5)'
+          borderColor: '#2D53D3',
+          boxShadow: '0 0 25px rgba(45, 83, 211, 0.3), inset 0 4px 12px rgba(0,0,0,0.5)'
         }}>
           <div className="flex items-center justify-center gap-3">
-            <AlertTriangle className="w-6 h-6 text-[#86DAFF]" />
+            <AlertTriangle className="w-6 h-6 text-[#F2F7FF]" />
             <div>
-              <p className="font-extrabold text-[#86DAFF] text-lg uppercase tracking-wider cmd-text-glow">
+              <p className="font-extrabold text-[#F2F7FF] text-lg uppercase tracking-wider cmd-text-glow">
                 YOUR SEAT IS READY!
               </p>
               <p className="text-sm text-[#CBD5E1] font-medium mt-1">Please Check In At The Desk</p>
@@ -47,7 +47,7 @@ export default function WaitlistCard({ entry, onLeave, confirmingLeave = false }
           </div>
           <div>
             <h3 className="font-extrabold text-xl tracking-wide">
-              <span className="text-[#22D3EE] cmd-text-glow">{waitlist_entry?.game_type?.toUpperCase()}</span>
+              <span className="text-[#F2F7FF] cmd-text-glow">{waitlist_entry?.game_type?.toUpperCase()}</span>
               <span className="text-white ml-2">{waitlist_entry?.stakes}</span>
             </h3>
             {venue && (
@@ -79,8 +79,8 @@ export default function WaitlistCard({ entry, onLeave, confirmingLeave = false }
         </div>
 
         <div className="h-16 w-px" style={{
-          background: 'linear-gradient(180deg, transparent 0%, #22D3EE 50%, transparent 100%)',
-          boxShadow: '0 0 10px rgba(34, 211, 238, 0.5)'
+          background: 'linear-gradient(180deg, transparent 0%, #2D53D3 50%, transparent 100%)',
+          boxShadow: '0 0 10px rgba(45, 83, 211, 0.5)'
         }} />
 
         <div className="text-center">

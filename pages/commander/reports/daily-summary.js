@@ -391,7 +391,7 @@ export default function DailySummaryReport() {
               disabled={!canExport}
               className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5 disabled:opacity-50"
             >
-              <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
+              <Download className="w-4 h-4 text-[#F2F7FF]" /> CSV
             </button>
             <button
               type="button"
@@ -430,7 +430,7 @@ export default function DailySummaryReport() {
         </div>
 
         {partialWarning && (
-          <div className="mx-4 mb-3 px-3 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#86DAFF] flex items-center gap-2">
+          <div className="mx-4 mb-3 px-3 py-2 rounded-lg bg-[#2D53D3]/10 border border-[#2D53D3]/30 text-xs text-[#F2F7FF] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{partialWarning}</span>
           </div>
@@ -438,7 +438,7 @@ export default function DailySummaryReport() {
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchAll()} />
@@ -460,13 +460,13 @@ export default function DailySummaryReport() {
                   className="p-3.5 text-xl"
                   label="Cash Collected"
                   value={money(cashier.cashTotal)}
-                  color="#5AA9FF"
+                  color="#F2F7FF"
                 />
                 <CommanderMetricCard
                   className="p-3.5 text-xl"
                   label="Card / Credit Collected"
                   value={money(cashier.cardTotal)}
-                  color="#86DAFF"
+                  color="#F2F7FF"
                 />
                 <CommanderMetricCard
                   className="p-3.5 text-xl"
@@ -481,10 +481,10 @@ export default function DailySummaryReport() {
               <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
                 <h2 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-3">Cashier Category Breakdown</h2>
                 <div className="space-y-2">
-                  <CategoryRow icon={Clock} label="Time Sales" amount={cashier.time.total} count={cashier.time.count} cash={cashier.time.cash} card={cashier.time.card} color="#22D3EE" />
-                  <CategoryRow icon={CreditCard} label="Memberships" amount={cashier.membership.total} count={cashier.membership.count} cash={cashier.membership.cash} card={cashier.membership.card} color="#5AA9FF" />
-                  <CategoryRow icon={DollarSign} label="Buy-Ins & Add-Ons" amount={cashier.buyIn.total} count={cashier.buyIn.count} cash={cashier.buyIn.cash} card={cashier.buyIn.card} color="#5AA9FF" />
-                  <CategoryRow icon={Banknote} label="Cash-Outs Paid" amount={cashier.cashOut.total} count={cashier.cashOut.count} cash={cashier.cashOut.cash} card={cashier.cashOut.card} color="#86DAFF" isNegative />
+                  <CategoryRow icon={Clock} label="Time Sales" amount={cashier.time.total} count={cashier.time.count} cash={cashier.time.cash} card={cashier.time.card} color="#F2F7FF" />
+                  <CategoryRow icon={CreditCard} label="Memberships" amount={cashier.membership.total} count={cashier.membership.count} cash={cashier.membership.cash} card={cashier.membership.card} color="#F2F7FF" />
+                  <CategoryRow icon={DollarSign} label="Buy-Ins & Add-Ons" amount={cashier.buyIn.total} count={cashier.buyIn.count} cash={cashier.buyIn.cash} card={cashier.buyIn.card} color="#F2F7FF" />
+                  <CategoryRow icon={Banknote} label="Cash-Outs Paid" amount={cashier.cashOut.total} count={cashier.cashOut.count} cash={cashier.cashOut.cash} card={cashier.cashOut.card} color="#F2F7FF" isNegative />
                   <CategoryRow icon={AlertTriangle} label="Voids & Refunds (Excluded)" amount={cashier.voids.total} count={cashier.voids.count} cash={0} card={0} color="#EF4444" isNegative />
                 </div>
               </div>
@@ -496,13 +496,13 @@ export default function DailySummaryReport() {
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
                     <div className="flex items-center gap-1.5 text-xs text-[#BDD0E2] mb-1">
-                      <LayoutGrid className="w-3.5 h-3.5 text-[#86DAFF]" /> Peak Tables
+                      <LayoutGrid className="w-3.5 h-3.5 text-[#F2F7FF]" /> Peak Tables
                     </div>
                     <p className="text-lg font-bold text-white">{asNumber(floorSummary.peak_tables)}</p>
                   </div>
                   <div className="bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
                     <div className="flex items-center gap-1.5 text-xs text-[#BDD0E2] mb-1">
-                      <TrendingUp className="w-3.5 h-3.5 text-[#22D3EE]" /> Waitlist Seated
+                      <TrendingUp className="w-3.5 h-3.5 text-[#F2F7FF]" /> Waitlist Seated
                     </div>
                     <p className="text-lg font-bold text-white">
                       {asNumber(floorSummary.waitlist_seated)} / {asNumber(floorSummary.waitlist_joins)}
@@ -510,7 +510,7 @@ export default function DailySummaryReport() {
                   </div>
                   <div className="bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
                     <div className="flex items-center gap-1.5 text-xs text-[#BDD0E2] mb-1">
-                      <Trophy className="w-3.5 h-3.5 text-[#5AA9FF]" /> Tournaments
+                      <Trophy className="w-3.5 h-3.5 text-[#F2F7FF]" /> Tournaments
                     </div>
                     <p className="text-lg font-bold text-white">
                       {tournamentCount}
@@ -545,7 +545,7 @@ export default function DailySummaryReport() {
                       {dailyTournaments.map((t) => (
                         <div key={t.id} className="flex items-center justify-between bg-[#040D18] rounded-lg px-3 py-2 text-xs">
                           <span className="font-semibold text-white truncate pr-2">{t.name}</span>
-                          <span className="text-[#5AA9FF] shrink-0">{t.entries} Entries / {fmtMoney(t.prizepool)}</span>
+                          <span className="text-[#F2F7FF] shrink-0">{t.entries} Entries / {fmtMoney(t.prizepool)}</span>
                         </div>
                       ))}
                     </div>
@@ -589,7 +589,7 @@ export default function DailySummaryReport() {
                             {tx.void_reason ? ` - Void Reason: ${tx.void_reason}` : (displayTxNotes(tx.notes) ? ` - ${displayTxNotes(tx.notes)}` : '')}
                           </p>
                         </div>
-                        <span className={`text-sm font-bold shrink-0 ${voided ? 'text-[#EF4444] line-through' : isOut ? 'text-[#86DAFF]' : 'text-[#5AA9FF]'}`}>
+                        <span className={`text-sm font-bold shrink-0 ${voided ? 'text-[#EF4444] line-through' : isOut ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                           {voided || isOut ? '-' : ''}{fmtMoney(tx.amount)}
                         </span>
                       </div>

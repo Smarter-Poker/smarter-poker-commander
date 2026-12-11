@@ -2,7 +2,7 @@
    Chroma backgrounds, broadcast overlays and printed artifacts stay outside these classes. */
 @media screen {
   .cmd-sd .cmd-device-band {
-    background-image: var(--sd-grain), linear-gradient(168deg, #a0ceef24, #4161810b 32%, #020c192e 72%);
+    background-image: var(--sd-grain), linear-gradient(168deg, #2d53d324, #4161810b 32%, #020c192e 72%);
     box-shadow: var(--sd-row-depth);
   }
   .cmd-sd .cmd-device-sheet {
@@ -28,7 +28,7 @@
   }
   .cmd-sd .cmd-device-key:is([data-tone="primary"], [aria-pressed="true"]) {
     background: var(--sd-cobalt);
-    border-color: #6aa9ee;
+    border-color: var(--sd-blue, #2d53d3);
   }
   .cmd-sd .cmd-device-key[data-tone="danger"] {
     background: var(--sd-danger-key);
@@ -67,7 +67,7 @@
     .ca-seat, [class*="ca-seat__"], [aria-label^="Seat "][class*="rounded-full"],
     [style*="background-image"], [class*="h-2.5"], [class*="h-3 rounded-full"]
   )) {
-    background-image: linear-gradient(168deg, #a4c9ec30, #3858750a 38%, #02091245 85%, #7595af1a);
+    background-image: linear-gradient(168deg, #2d53d330, #3858750a 38%, #02091245 85%, #7595af1a);
     box-shadow: var(--sd-key-depth);
   }
   :where([data-standalone-material]) :where(div, article, section, fieldset):is(
@@ -149,8 +149,8 @@
     box-shadow: var(--sd-panel-depth), 0 16px 36px #0109168c;
   }
   .commander-public-screen .cmd-tv-panel--hero {
-    border-color: #5fb6e8;
-    box-shadow: var(--sd-panel-depth), 0 0 0 1px #22d3ee33, 0 22px 60px #0b3f7880;
+    border-color: var(--sd-blue, #2d53d3);
+    box-shadow: var(--sd-panel-depth), 0 0 0 1px #2d53d333, 0 22px 60px #0b3f7880;
   }
   .commander-public-screen .cmd-tv-grid { gap: 12px; padding: 12px; background: transparent; }
   .commander-public-screen .cmd-tv-row {
@@ -159,13 +159,13 @@
     box-shadow: var(--sd-row-depth);
   }
   .commander-public-screen .cmd-tv-row[data-rank="1"] {
-    background-image: linear-gradient(178deg, #8bd5ff3d, #168eff2e 40%, #012063a6);
-    border-color: #5fb6e8;
+    background-image: linear-gradient(178deg, #2d53d33d, #2d53d32e 40%, #012063a6);
+    border-color: var(--sd-blue, #2d53d3);
   }
   .commander-public-screen .cmd-tv-rail {
     border-top: 1px solid #4b6983;
     background-image: var(--sd-grain), linear-gradient(180deg, #132a42, #06121f);
-    box-shadow: inset 0 1px 0 #a0c4e14d;
+    box-shadow: inset 0 1px 0 #ffffff4d;
   }
 }
 
@@ -181,7 +181,7 @@
   list-style-position: inside;
 }
 .cmd-sd .cmd-hub-group > summary:focus-visible {
-  outline: 2px solid #5AA9FF;
+  outline: 2px solid var(--sd-blue, #2d53d3);
   outline-offset: 4px;
   border-radius: 4px;
 }

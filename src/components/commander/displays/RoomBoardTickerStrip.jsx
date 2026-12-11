@@ -60,9 +60,9 @@ export default function RoomBoardTickerStrip({ venueId, displayedHighHand = fals
           {jackpots.slice(0, 2).map((jp, idx) => (
             <span
               key={jp?.id || idx}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#22D3EE]/20 border border-[#22D3EE]/60 text-[#86DAFF] font-extrabold tracking-wide"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#2D53D3]/20 border border-[#2D53D3]/60 text-[#F2F7FF] font-extrabold tracking-wide"
             >
-              <Flame className="w-3.5 h-3.5 text-[#22D3EE]" />
+              <Flame className="w-3.5 h-3.5 text-[#F2F7FF]" />
               {jp?.name || 'Jackpot'}: ${Number(jp?.current_amount || 0).toLocaleString()}
             </span>
           ))}
@@ -70,8 +70,8 @@ export default function RoomBoardTickerStrip({ venueId, displayedHighHand = fals
       )}
 
       {hasHighHand && (
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0C55C0]/15 border border-[#5AA9FF]/50 text-[#86DAFF] font-bold">
-          <Trophy className="w-3.5 h-3.5 text-[#5AA9FF]" />
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0C55C0]/15 border border-[#2D53D3]/50 text-[#F2F7FF] font-bold">
+          <Trophy className="w-3.5 h-3.5 text-[#F2F7FF]" />
           High Hand: {board.high_hand_leader.hand_label || board.high_hand_leader.hand_rank || 'Active'}
           {board.high_hand_leader.prize_amount ? ` ($${Number(board.high_hand_leader.prize_amount).toLocaleString()})` : ''}
           {board.high_hand_leader.player_display ? ` - ${board.high_hand_leader.player_display}` : ''}
@@ -83,9 +83,9 @@ export default function RoomBoardTickerStrip({ venueId, displayedHighHand = fals
           {mustMoveChains.slice(0, 3).map((mm, idx) => (
             <span
               key={mm?.feeder_game_id || idx}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#38BDF8]/15 border border-[#38BDF8]/50 text-[#BAE6FD] font-semibold"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2D53D3]/15 border border-[#2D53D3]/50 text-[#F2F7FF] font-semibold"
             >
-              <ArrowRightLeft className="w-3 h-3 text-[#38BDF8]" />
+              <ArrowRightLeft className="w-3 h-3 text-[#F2F7FF]" />
               MUST-MOVE: T{mm?.feeder_table_number ?? '?'} → T{mm?.main_table_number ?? '?'} ({mm?.stakes || ''} {mm?.game_type || ''})
             </span>
           ))}
@@ -97,9 +97,9 @@ export default function RoomBoardTickerStrip({ venueId, displayedHighHand = fals
           {tableTags.slice(0, 4).map((tb, idx) => (
             <span
               key={tb?.table_id || idx}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/50 text-[#BDD0E2] font-semibold"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2D53D3]/15 border border-[#2D53D3]/50 text-[#BDD0E2] font-semibold"
             >
-              <Tag className="w-3 h-3 text-[#93C5FD]" />
+              <Tag className="w-3 h-3 text-[#F2F7FF]" />
               T{tb?.table_number ?? '?'}: {asArray(tb?.tags).slice(0, 3).map((t) => t?.shortLabel || t?.label || '').filter(Boolean).join(' • ')}
             </span>
           ))}

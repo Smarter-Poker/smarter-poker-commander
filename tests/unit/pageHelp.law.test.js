@@ -120,7 +120,7 @@ describe('PageHelp contract', () => {
     expect(help).toMatch(/prefers-reduced-motion: reduce/);
     expect(help).toMatch(/block: 'center'/);
     expect(help).toMatch(/useEffect\(\(\) => clearTutorialFocus, \[\]\)/);
-    expect(css).toMatch(/\[data-tutorial-focus\]\s*\{\s*outline: 2px solid #1981EC !important;/);
+    expect(css).toMatch(/\[data-tutorial-focus\]\s*\{\s*outline: 2px solid var\(--sd-blue, #2d53d3\) !important;/);
   });
 
   it('builds a tour from the page when no steps are passed, skipping row and dialog headings', () => {

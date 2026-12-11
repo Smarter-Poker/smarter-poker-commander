@@ -113,8 +113,8 @@ export default function ChipPreorderQueuePanel() {
     <section className="rounded-2xl bg-[#0A1829] border border-[#445E77] p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-[#22D3EE]/15 flex items-center justify-center">
-            <Coins className="w-4 h-4 text-[#22D3EE]" />
+          <div className="w-9 h-9 rounded-xl bg-[#2D53D3]/15 flex items-center justify-center">
+            <Coins className="w-4 h-4 text-[#F2F7FF]" />
           </div>
           <div>
             <h2 className="text-sm font-bold text-white">Pre-Order Chips &amp; Digital Rebuy Queue</h2>
@@ -128,7 +128,7 @@ export default function ChipPreorderQueuePanel() {
             type="button"
             onClick={loadOrders}
             disabled={loading}
-            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1"
+            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
@@ -136,7 +136,7 @@ export default function ChipPreorderQueuePanel() {
           <button
             type="button"
             onClick={() => setShowForm((v) => !v)}
-            className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-xs font-bold text-white flex items-center gap-1"
+            className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-xs font-bold text-white flex items-center gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
             New Chip Pre-Order
@@ -148,7 +148,7 @@ export default function ChipPreorderQueuePanel() {
         <div
           className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
             notice.type === 'success'
-              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#0C55C0]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
               : 'bg-[#2A0A0A] border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -227,7 +227,7 @@ export default function ChipPreorderQueuePanel() {
             </div>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#86DAFF]">
+            <span className="text-xs font-bold text-[#F2F7FF]">
               Rack Total: ${previewTotal.toLocaleString()}
             </span>
             <button
@@ -254,10 +254,10 @@ export default function ChipPreorderQueuePanel() {
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-bold text-white">{order.player_name}</span>
-                  <span className="text-xs font-bold text-[#86DAFF]">
+                  <span className="text-xs font-bold text-[#F2F7FF]">
                     ${Number(order.total_amount || 0).toLocaleString()}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#132A42] text-[#22D3EE] border border-[#22D3EE]/30">
+                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#132A42] text-[#F2F7FF] border border-[#2D53D3]/30">
                     {order.stage === 'racked' ? 'Racked' : 'Requested'}
                   </span>
                 </div>
@@ -273,7 +273,7 @@ export default function ChipPreorderQueuePanel() {
                     type="button"
                     disabled={busyId === order.id}
                     onClick={() => handleTransition(order.id, 'racked')}
-                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
                   >
                     <PackageCheck className="w-3.5 h-3.5" />
                     Mark Racked

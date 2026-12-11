@@ -25,7 +25,7 @@
   border: 1px solid #46627d;
   border-radius: 12px;
   background: var(--sd-control, linear-gradient(178deg, #6188ac, #294866 7%, #0a192c 55%, #050e1b 80%, #284967));
-  color: var(--sd-ice, #86daff);
+  color: var(--sd-ice, #f2f7ff);
   box-shadow: var(--sd-key-depth, inset 0 1px 0 #cae7ffe0, inset 0 -2px 2px #020914d4, 0 2px 0 #01050d, 0 4px 6px #000c);
 }
 .title { margin: 0; font-family: var(--sd-type, 'Arial Narrow', sans-serif); font-size: 24px; font-weight: 700; line-height: 1.15; }
@@ -45,6 +45,6 @@
   cursor: pointer;
   touch-action: manipulation;
 }
-.action:global(.sd-primary) { background: var(--sd-cobalt, linear-gradient(178deg, #8bd5ff, #168eff 7%, #0267f0 27%, #003cae 53%, #012063 82%, #297bfa)); }
-.action:focus-visible { outline: 2px solid #86daff; outline-offset: 2px; }
+.action:global(.sd-primary) { background: var(--sd-cobalt, linear-gradient(178deg, #2d53d3, #2d53d3 7%, #2d53d3 27%, #003cae 53%, #012063 82%, #2d53d3)); }
+.action:focus-visible { outline: 2px solid #2d53d3; outline-offset: 2px; }
 .action:active { filter: brightness(.89); }

@@ -9,7 +9,7 @@ html:root[data-sp-single-field-focus] body :where(input:not([type='hidden']):not
 }
 /* Later than the field reset; inset drawing never changes layout. */
 html:root[data-sp-single-field-focus] body [data-sp-field-focus-owner] {
-    outline: 2px solid var(--sp-field-focus-color, #45adff) !important;
+    outline: 2px solid var(--sp-field-focus-color, var(--sd-blue, #2d53d3)) !important;
     outline-offset: -2px !important;
     box-shadow: none !important;
 }

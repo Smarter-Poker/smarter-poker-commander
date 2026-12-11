@@ -74,9 +74,9 @@ const COALITION_CATEGORY_LABELS = {
 };
 
 const COALITION_SEVERITY_OPTIONS = [
-  { value: 'low', label: 'Low', color: '#86DAFF', bg: 'rgba(134, 218, 255, 0.14)', border: 'rgba(134, 218, 255, 0.4)' },
-  { value: 'medium', label: 'Medium', color: '#22D3EE', bg: 'rgba(34, 211, 238, 0.14)', border: 'rgba(34, 211, 238, 0.4)' },
-  { value: 'high', label: 'High', color: '#5AA9FF', bg: 'rgba(90, 169, 255, 0.16)', border: 'rgba(90, 169, 255, 0.45)' },
+  { value: 'low', label: 'Low', color: '#F2F7FF', bg: 'rgba(45, 83, 211, 0.14)', border: 'rgba(45, 83, 211, 0.4)' },
+  { value: 'medium', label: 'Medium', color: '#F2F7FF', bg: 'rgba(45, 83, 211, 0.14)', border: 'rgba(45, 83, 211, 0.4)' },
+  { value: 'high', label: 'High', color: '#F2F7FF', bg: 'rgba(45, 83, 211, 0.16)', border: 'rgba(45, 83, 211, 0.45)' },
   { value: 'critical', label: 'Critical', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.16)', border: 'rgba(239, 68, 68, 0.45)' }
 ];
 
@@ -762,8 +762,8 @@ export default function ResponsibleGaming() {
           ) : (
             <>
               {/* Compliance Banner */}
-              <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-2xl p-4 flex items-start gap-3">
-                <Shield className="w-5 h-5 text-[#86DAFF] mt-0.5 shrink-0" />
+              <div className="bg-[#0C55C0]/10 border border-[#2D53D3]/30 rounded-2xl p-4 flex items-start gap-3">
+                <Shield className="w-5 h-5 text-[#F2F7FF] mt-0.5 shrink-0" />
                 <div>
                   <p className="text-sm text-white font-semibold">Fail-Closed Player Safety Enforcement</p>
                   <p className="text-xs text-[#BDD0E2] mt-1">
@@ -777,7 +777,7 @@ export default function ResponsibleGaming() {
                 {[
                   { label: 'Total Members', value: summary.total_members },
                   { label: 'Active Exclusions', value: summary.active_exclusions, color: summary.active_exclusions > 0 ? '#EF4444' : undefined },
-                  { label: 'Venue Bans', value: summary.active_venue_bans, color: summary.active_venue_bans > 0 ? '#22D3EE' : undefined },
+                  { label: 'Venue Bans', value: summary.active_venue_bans, color: summary.active_venue_bans > 0 ? '#F2F7FF' : undefined },
                   { label: 'Expired Or Lifted', value: summary.expired_count + summary.lifted_count },
                 ].map((kpi) => (
                   <CommanderMetricCard
@@ -785,7 +785,7 @@ export default function ResponsibleGaming() {
                     className="p-4 text-2xl"
                     label={kpi.label}
                     color={kpi.color}
-                    value={loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#86DAFF]" /> : kpi.value}
+                    value={loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#F2F7FF]" /> : kpi.value}
                   />
                 ))}
               </section>
@@ -808,7 +808,7 @@ export default function ResponsibleGaming() {
                       onClick={() => setActiveTab(tab.id)}
                       className={`min-h-[44px] px-4 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-colors ${
                         active
-                          ? 'bg-[#0C55C0] text-white border border-[#1981EC]'
+                          ? 'bg-[#0C55C0] text-white border border-[#2D53D3]'
                           : 'bg-[#0A1829] text-[#BDD0E2] border border-[#445E77] hover:bg-[#132A42]'
                       }`}
                     >
@@ -831,7 +831,7 @@ export default function ResponsibleGaming() {
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
                           onKeyDown={(e) => e.key === 'Enter' && executeSearch(searchQuery)}
-                          className="w-full px-4 py-3 pr-10 bg-[#132A42] border border-[#5A7590] rounded-xl text-white placeholder-[#9FB3C8] text-sm focus:border-[#1981EC] focus:outline-none"
+                          className="w-full px-4 py-3 pr-10 bg-[#132A42] border border-[#5A7590] rounded-xl text-white placeholder-[#9FB3C8] text-sm focus:border-[#2D53D3] focus:outline-none"
                           placeholder="Search By Name, Phone, Or Member #"
                           aria-label="Search Player For Exclusion Check"
                         />
@@ -900,14 +900,14 @@ export default function ResponsibleGaming() {
                             const cardTone = isFailed || isExcluded
                               ? 'bg-[#EF4444]/12 border-[#EF4444]/50'
                               : isLimited
-                                ? 'bg-[#22D3EE]/12 border-[#22D3EE]/50'
-                                : 'bg-[#5AA9FF]/12 border-[#5AA9FF]/40';
+                                ? 'bg-[#2D53D3]/12 border-[#2D53D3]/50'
+                                : 'bg-[#2D53D3]/12 border-[#2D53D3]/40';
 
                             const iconBg = isFailed || isExcluded
                               ? 'bg-[#EF4444]/20'
                               : isLimited
-                                ? 'bg-[#22D3EE]/20'
-                                : 'bg-[#5AA9FF]/20';
+                                ? 'bg-[#2D53D3]/20'
+                                : 'bg-[#2D53D3]/20';
 
                             const expiryIso = p.has_exclusion_record ? p.exclusion?.expires_at : null;
                             const exTypeLabel = EXCLUSION_TYPE_LABELS[p.exclusion?.exclusion_type] || 'Self-Exclusion';
@@ -925,9 +925,9 @@ export default function ResponsibleGaming() {
                                     ) : isExcluded ? (
                                       <UserX className="w-5 h-5 text-[#EF4444]" />
                                     ) : isLimited ? (
-                                      <AlertTriangle className="w-5 h-5 text-[#22D3EE]" />
+                                      <AlertTriangle className="w-5 h-5 text-[#F2F7FF]" />
                                     ) : (
-                                      <CheckCircle2 className="w-5 h-5 text-[#5AA9FF]" />
+                                      <CheckCircle2 className="w-5 h-5 text-[#F2F7FF]" />
                                     )}
                                   </div>
                                   <div className="flex-1 min-w-0">
@@ -963,7 +963,7 @@ export default function ResponsibleGaming() {
                                       </div>
                                     ) : isLimited ? (
                                       <div className="mt-0.5 space-y-0.5">
-                                        <p className="text-xs text-[#22D3EE] font-semibold">
+                                        <p className="text-xs text-[#F2F7FF] font-semibold">
                                           {limitLabel} Reached - Do Not Seat
                                         </p>
                                         <p className="text-xs text-[#BDD0E2]">
@@ -972,7 +972,7 @@ export default function ResponsibleGaming() {
                                         </p>
                                       </div>
                                     ) : isClear ? (
-                                      <p className="text-xs text-[#5AA9FF] font-medium mt-0.5">
+                                      <p className="text-xs text-[#F2F7FF] font-medium mt-0.5">
                                         Clear, OK To Seat
                                       </p>
                                     ) : (
@@ -997,7 +997,7 @@ export default function ResponsibleGaming() {
                                   <button
                                     type="button"
                                     onClick={() => openEnrollForPlayer(p)}
-                                    className="min-h-[38px] px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-xs font-semibold hover:bg-[#1B3753]"
+                                    className="min-h-[38px] px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-xs font-semibold hover:bg-[#1B3753]"
                                   >
                                     Manage RG
                                   </button>
@@ -1025,10 +1025,10 @@ export default function ResponsibleGaming() {
                       <h3 className="text-sm font-bold text-white mb-3">Staff Guidelines</h3>
                       <div className="space-y-3">
                         {[
-                          { icon: Search, text: 'Always Check New Players Before Seating', color: '#1981EC' },
+                          { icon: Search, text: 'Always Check New Players Before Seating', color: '#F2F7FF' },
                           { icon: Ban, text: 'Self-Excluded Players Must Be Denied Entry To Gaming Areas', color: '#EF4444' },
-                          { icon: Clock, text: 'Monitor For Signs Of Problem Gambling (Chasing Losses, Extended Sessions)', color: '#22D3EE' },
-                          { icon: Shield, text: 'Offer Responsible Gaming Resources When Asked', color: '#5AA9FF' }
+                          { icon: Clock, text: 'Monitor For Signs Of Problem Gambling (Chasing Losses, Extended Sessions)', color: '#F2F7FF' },
+                          { icon: Shield, text: 'Offer Responsible Gaming Resources When Asked', color: '#F2F7FF' }
                         ].map((g, i) => (
                           <div key={i} className="flex items-start gap-3">
                             <g.icon className="w-4 h-4 mt-0.5 shrink-0" style={{ color: g.color }} />
@@ -1042,7 +1042,7 @@ export default function ResponsibleGaming() {
                       <h3 className="text-sm font-bold text-white mb-2">Support Resources</h3>
                       <p className="text-sm text-[#BDD0E2]">
                         National Problem Gambling Helpline:{' '}
-                        <span className="text-[#86DAFF] font-mono font-bold">1-800-522-4700</span>
+                        <span className="text-[#F2F7FF] font-mono font-bold">1-800-522-4700</span>
                       </p>
                       <p className="text-xs text-[#9FB3C8] mt-1">Available 24/7 • Free &amp; Confidential</p>
                       <p className="text-xs text-[#BDD0E2] mt-3">
@@ -1070,7 +1070,7 @@ export default function ResponsibleGaming() {
                           onClick={() => setRegistryFilter(f.id)}
                           className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold border transition-colors ${
                             registryFilter === f.id
-                              ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                              ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                               : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:bg-[#1B3753]'
                           }`}
                         >
@@ -1087,7 +1087,7 @@ export default function ResponsibleGaming() {
                         onChange={(e) => setRegistrySearch(e.target.value)}
                         placeholder="Filter Registry..."
                         aria-label="Filter Exclusions Registry"
-                        className="w-full pl-9 pr-8 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                        className="w-full pl-9 pr-8 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#2D53D3] focus:outline-none"
                       />
                       {registrySearch && (
                         <button
@@ -1104,7 +1104,7 @@ export default function ResponsibleGaming() {
 
                   {loading ? (
                     <div className="py-12 flex items-center justify-center gap-2 text-[#9FB3C8]">
-                      <Loader2 className="w-5 h-5 animate-spin text-[#86DAFF]" />
+                      <Loader2 className="w-5 h-5 animate-spin text-[#F2F7FF]" />
                       <span className="text-sm">Loading Exclusions Registry...</span>
                     </div>
                   ) : filteredRegistry.length === 0 ? (
@@ -1123,7 +1123,7 @@ export default function ResponsibleGaming() {
                           ? 'bg-[#EF4444]/20 text-[#EF4444] border-[#EF4444]/40'
                           : status === 'expired'
                             ? 'bg-[#132A42] text-[#9FB3C8] border-[#445E77]'
-                            : 'bg-[#5AA9FF]/20 text-[#5AA9FF] border-[#5AA9FF]/40';
+                            : 'bg-[#2D53D3]/20 text-[#F2F7FF] border-[#2D53D3]/40';
                         const typeLabel = EXCLUSION_TYPE_LABELS[item.exclusion_type] || 'Self-Exclusion';
 
                         return (
@@ -1142,7 +1142,7 @@ export default function ResponsibleGaming() {
                                 <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${statusBadge}`}>
                                   {status === 'active' ? 'Active' : status === 'expired' ? 'Expired' : 'Lifted'}
                                 </span>
-                                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#0C55C0]/20 text-[#86DAFF] border border-[#1981EC]/40">
+                                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#0C55C0]/20 text-[#F2F7FF] border border-[#2D53D3]/40">
                                   {typeLabel}
                                 </span>
                                 <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#BDD0E2] border border-[#445E77]">
@@ -1152,7 +1152,7 @@ export default function ResponsibleGaming() {
                               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#BDD0E2]">
                                 <span>Started: {formatDateLabel(item.created_at)}</span>
                                 <span>Expires: {formatDateLabel(item.expires_at)}</span>
-                                <span className="text-[#86DAFF] font-semibold">
+                                <span className="text-[#F2F7FF] font-semibold">
                                   {formatCountdown(item.expires_at, status)}
                                 </span>
                               </div>
@@ -1172,7 +1172,7 @@ export default function ResponsibleGaming() {
                                         type="button"
                                         disabled={mutatingId === item.id}
                                         onClick={() => { setExtendTarget(item); setExtendDays(30); }}
-                                        className="min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#1B3753] disabled:opacity-50"
+                                        className="min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#1B3753] disabled:opacity-50"
                                       >
                                         <CalendarClock className="w-3.5 h-3.5" />
                                         Extend
@@ -1214,7 +1214,7 @@ export default function ResponsibleGaming() {
                         onChange={(e) => setEnrollQuery(e.target.value)}
                         placeholder="Search Member By Name, Phone, Or Member #..."
                         aria-label="Search Member To Enroll"
-                        className="w-full pl-10 pr-10 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                        className="w-full pl-10 pr-10 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#2D53D3] focus:outline-none"
                       />
                       {enrollQuery && (
                         <button
@@ -1229,7 +1229,7 @@ export default function ResponsibleGaming() {
                     </div>
 
                     {selectedMember ? (
-                      <div className="p-3 rounded-xl bg-[#0C55C0]/15 border border-[#1981EC]/50 flex items-center justify-between gap-3">
+                      <div className="p-3 rounded-xl bg-[#0C55C0]/15 border border-[#2D53D3]/50 flex items-center justify-between gap-3">
                         <div>
                           <p className="text-sm font-bold text-white">{memberDisplayName(selectedMember)}</p>
                           <p className="text-xs text-[#BDD0E2]">
@@ -1249,7 +1249,7 @@ export default function ResponsibleGaming() {
                       <div className="space-y-1.5 max-h-56 overflow-y-auto">
                         {enrollSearching ? (
                           <div className="py-4 flex items-center justify-center gap-2 text-xs text-[#9FB3C8]">
-                            <Loader2 className="w-4 h-4 animate-spin text-[#86DAFF]" />
+                            <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" />
                             Searching Members...
                           </div>
                         ) : enrollMatches.length === 0 ? (
@@ -1271,7 +1271,7 @@ export default function ResponsibleGaming() {
                                   {m.phone ? ` • ${m.phone}` : ''}
                                 </p>
                               </div>
-                              <span className="text-xs font-semibold text-[#86DAFF]">Select</span>
+                              <span className="text-xs font-semibold text-[#F2F7FF]">Select</span>
                             </button>
                           ))
                         )}
@@ -1297,7 +1297,7 @@ export default function ResponsibleGaming() {
                             <select
                               value={exclusionForm.exclusion_type}
                               onChange={(e) => setExclusionForm((f) => ({ ...f, exclusion_type: e.target.value }))}
-                              className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
+                              className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#2D53D3] focus:outline-none"
                             >
                               <option value="self">Self-Exclusion</option>
                               <option value="cooling_off">Cooling-Off Period</option>
@@ -1311,7 +1311,7 @@ export default function ResponsibleGaming() {
                               value={isSuperAdmin ? exclusionForm.scope : 'venue'}
                               onChange={(e) => setExclusionForm((f) => ({ ...f, scope: isSuperAdmin ? e.target.value : 'venue' }))}
                               disabled={!isSuperAdmin}
-                              className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none disabled:opacity-75"
+                              className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#2D53D3] focus:outline-none disabled:opacity-75"
                             >
                               <option value="venue">This Venue Only</option>
                               {isSuperAdmin && <option value="network">All Network Venues</option>}
@@ -1346,7 +1346,7 @@ export default function ResponsibleGaming() {
                             value={exclusionForm.reason}
                             onChange={(e) => setExclusionForm((f) => ({ ...f, reason: e.target.value }))}
                             placeholder="Optional Notes (e.g. Player-Requested Self-Exclusion Form Signed)"
-                            className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                            className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#2D53D3] focus:outline-none"
                           />
                         </div>
 
@@ -1367,10 +1367,10 @@ export default function ResponsibleGaming() {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <Sliders className="w-5 h-5 text-[#22D3EE]" />
+                            <Sliders className="w-5 h-5 text-[#F2F7FF]" />
                             <h3 className="text-sm font-bold text-white">2B. Spending &amp; Time Limits</h3>
                           </div>
-                          {limitsLoading && <Loader2 className="w-4 h-4 animate-spin text-[#86DAFF]" />}
+                          {limitsLoading && <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" />}
                         </div>
                         {limitsLoadError && (
                           <LoadError message={`${limitsLoadError}. Limits Cannot Be Saved Until They Load.`} onRetry={() => loadMemberLimits(selectedMember)} />
@@ -1394,7 +1394,7 @@ export default function ResponsibleGaming() {
                                 value={limitsForm[field.key]}
                                 onChange={(e) => setLimitsForm((f) => ({ ...f, [field.key]: e.target.value }))}
                                 placeholder="No Limit"
-                                className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                                className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#2D53D3] focus:outline-none"
                               />
                             </div>
                           ))}
@@ -1405,7 +1405,7 @@ export default function ResponsibleGaming() {
                             type="checkbox"
                             checked={limitsForm.enabled}
                             onChange={(e) => setLimitsForm((f) => ({ ...f, enabled: e.target.checked }))}
-                            className="w-4 h-4 accent-[#1981EC]"
+                            className="w-4 h-4 accent-[#2D53D3]"
                           />
                           Enforce Active Spending &amp; Time Limits For This Player
                         </label>
@@ -1432,7 +1432,7 @@ export default function ResponsibleGaming() {
                 <div className="px-4 py-3.5 bg-[#0D192E] border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-xl bg-[#132240] border border-[#1E3A5F] flex items-center justify-center shrink-0">
-                      <Radio className={`w-5 h-5 ${coalitionOptedIn ? 'text-[#22D3EE]' : 'text-[#9FB3C8]'}`} />
+                      <Radio className={`w-5 h-5 ${coalitionOptedIn ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`} />
                     </div>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1440,7 +1440,7 @@ export default function ResponsibleGaming() {
                         <span
                           className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
                             coalitionOptedIn
-                              ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/40'
+                              ? 'bg-[#2D53D3]/15 text-[#F2F7FF] border-[#2D53D3]/40'
                               : 'bg-[#132240] text-[#9FB3C8] border-[#445E77]'
                           }`}
                         >
@@ -1462,8 +1462,8 @@ export default function ResponsibleGaming() {
                     onClick={handleToggleCoalitionOptIn}
                     className={`min-h-[40px] px-4 rounded-xl text-xs font-bold border inline-flex items-center gap-2 transition-colors disabled:opacity-50 ${
                       coalitionOptedIn
-                        ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/50 text-[#5AA9FF] hover:bg-[#5AA9FF]/25'
-                        : 'bg-[#1981EC] border-[#5AA9FF] text-white hover:bg-[#1981EC]/90'
+                        ? 'bg-[#2D53D3]/15 border-[#2D53D3]/50 text-[#F2F7FF] hover:bg-[#2D53D3]/25'
+                        : 'bg-[#2D53D3] border-[#2D53D3] text-white hover:bg-[#2D53D3]/90'
                     }`}
                   >
                     {coalitionToggling && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -1474,14 +1474,14 @@ export default function ResponsibleGaming() {
                 <div className="p-4 space-y-4">
                   {coalitionLoading ? (
                     <div className="py-8 flex items-center justify-center gap-2 text-xs text-[#9FB3C8]">
-                      <Loader2 className="w-5 h-5 animate-spin text-[#86DAFF]" />
+                      <Loader2 className="w-5 h-5 animate-spin text-[#F2F7FF]" />
                       <span>Loading Coalition Alerts...</span>
                     </div>
                   ) : coalitionError ? (
                     <LoadError message={coalitionError} onRetry={() => fetchCoalitionAlerts()} />
                   ) : !coalitionOptedIn ? (
                     <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-5 text-center space-y-2">
-                      <ShieldAlert className="w-8 h-8 text-[#86DAFF] mx-auto" />
+                      <ShieldAlert className="w-8 h-8 text-[#F2F7FF] mx-auto" />
                       <p className="text-sm font-semibold text-white">Coalition Sharing Is Currently Disabled</p>
                       <p className="text-xs text-[#A9BDD1] max-w-xl mx-auto">
                         Enable Opt-In To Share Non-PII Trespass, Angle Shooting, Counterfeit Chips, And Collusion Warnings Exclusively Across Sister Venues In Your Operator Group.
@@ -1495,7 +1495,7 @@ export default function ResponsibleGaming() {
                         className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-4 space-y-3"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-xs font-bold text-[#86DAFF]">Broadcast Security Alert</h3>
+                          <h3 className="text-xs font-bold text-[#F2F7FF]">Broadcast Security Alert</h3>
                           <span className="text-xs text-[#9FB3C8]">Zero Raw PII Stored</span>
                         </div>
 
@@ -1509,7 +1509,7 @@ export default function ResponsibleGaming() {
                                 onClick={() => setCoalitionForm((f) => ({ ...f, category: cat.value }))}
                                 className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold border transition-colors ${
                                   coalitionForm.category === cat.value
-                                    ? 'bg-[#1981EC] border-[#5AA9FF] text-white'
+                                    ? 'bg-[#2D53D3] border-[#2D53D3] text-white'
                                     : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] hover:text-white'
                                 }`}
                               >
@@ -1549,14 +1549,14 @@ export default function ResponsibleGaming() {
                             value={coalitionForm.summary}
                             onChange={(e) => setCoalitionForm((f) => ({ ...f, summary: e.target.value }))}
                             placeholder="Describe Incident Behavior Without Emails Or Phone Numbers..."
-                            className="w-full px-3 py-2 bg-[#132240] border border-[#445E77] rounded-xl text-xs text-white placeholder-[#9FB3C8] focus:border-[#22D3EE] focus:outline-none"
+                            className="w-full px-3 py-2 bg-[#132240] border border-[#445E77] rounded-xl text-xs text-white placeholder-[#9FB3C8] focus:border-[#2D53D3] focus:outline-none"
                           />
                         </div>
 
                         <button
                           type="submit"
                           disabled={coalitionBroadcasting || coalitionForm.summary.trim().length < 5}
-                          className="w-full min-h-[42px] rounded-xl bg-[#1981EC] hover:bg-[#5AA9FF] text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                          className="w-full min-h-[42px] rounded-xl bg-[#2D53D3] hover:bg-[#2D53D3] text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
                         >
                           {coalitionBroadcasting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                           Broadcast Coalition Alert
@@ -1567,12 +1567,12 @@ export default function ResponsibleGaming() {
                       <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-4 flex flex-col">
                         <div className="flex items-center justify-between gap-2 mb-3">
                           <h3 className="text-xs font-bold text-white">Active Coalition Alerts ({coalitionAlerts.length})</h3>
-                          <span className="text-xs text-[#22D3EE] font-semibold">Live Group Feed</span>
+                          <span className="text-xs text-[#F2F7FF] font-semibold">Live Group Feed</span>
                         </div>
 
                         {coalitionAlerts.length === 0 ? (
                           <div className="flex-1 flex flex-col items-center justify-center py-6 text-center">
-                            <CheckCircle2 className="w-7 h-7 text-[#5AA9FF] mb-2" />
+                            <CheckCircle2 className="w-7 h-7 text-[#F2F7FF] mb-2" />
                             <p className="text-xs font-semibold text-[#A9BDD1]">No Active Coalition Alerts</p>
                             <p className="text-xs text-[#9FB3C8] mt-0.5">
                               Security Advisories From Opted-In Sister Venues Appear Here Instantly.
@@ -1591,7 +1591,7 @@ export default function ResponsibleGaming() {
                                 >
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                      <span className="text-xs font-bold text-[#86DAFF]">{catLabel}</span>
+                                      <span className="text-xs font-bold text-[#F2F7FF]">{catLabel}</span>
                                       <span
                                         className="px-2 py-0.5 rounded-full text-xs font-bold"
                                         style={{
@@ -1656,7 +1656,7 @@ export default function ResponsibleGaming() {
                     onClick={() => setExtendDays(p.days)}
                     className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold border ${
                       extendDays === p.days
-                        ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                        ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                         : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                     }`}
                   >
@@ -1737,12 +1737,12 @@ export default function ResponsibleGaming() {
             role="status"
             className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl border text-sm font-semibold flex items-center gap-2 max-w-sm ${
               toast.type === 'success'
-                ? 'bg-[#0A1829] border-[#5AA9FF] text-[#F2F7FF]'
+                ? 'bg-[#0A1829] border-[#2D53D3] text-[#F2F7FF]'
                 : 'bg-[#0A1829] border-[#EF4444] text-[#F2F7FF]'
             }`}
           >
             {toast.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] shrink-0" />
             ) : (
               <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
             )}

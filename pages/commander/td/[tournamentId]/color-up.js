@@ -765,7 +765,7 @@ ${raceOrder.map(r => `<tr>
     return (
       <CommanderLayout title="Commander - Color-Up" backHref={`/commander/td/${tournamentId}`}>
         <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -807,9 +807,9 @@ ${raceOrder.map(r => `<tr>
             <button
               type="button"
               onClick={() => setShowMathDrawer(true)}
-              className="min-h-[44px] px-3 rounded-xl bg-[#0C55C0]/25 border border-[#1981EC]/50 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 active:bg-[#0C55C0]/40"
+              className="min-h-[44px] px-3 rounded-xl bg-[#0C55C0]/25 border border-[#2D53D3]/50 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#0C55C0]/40"
             >
-              <Vault className="w-4 h-4 text-[#22D3EE]" />
+              <Vault className="w-4 h-4 text-[#F2F7FF]" />
               Vault Chip Planner
             </button>
             <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" title="Refresh" aria-label="Refresh">
@@ -823,11 +823,11 @@ ${raceOrder.map(r => `<tr>
           {/* ===== VAULT CHIP INVENTORY SUMMARY STRIP ===== */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 border border-[#1981EC]/40 flex items-center justify-center flex-shrink-0">
-                <Vault className="w-4 h-4 text-[#86DAFF]" />
+              <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 border border-[#2D53D3]/40 flex items-center justify-center flex-shrink-0">
+                <Vault className="w-4 h-4 text-[#F2F7FF]" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                   Vault Chip Inventory Summary
                 </p>
                 <p className="text-xs text-[#BDD0E2] mt-0.5">
@@ -838,7 +838,7 @@ ${raceOrder.map(r => `<tr>
             <button
               type="button"
               onClick={() => setShowMathDrawer(true)}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[#0C55C0] border border-[#1981EC] text-white text-xs font-bold flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[#0C55C0] border border-[#2D53D3] text-white text-xs font-bold flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
             >
               <Vault className="w-4 h-4" />
               Vault Chip Planner
@@ -848,12 +848,12 @@ ${raceOrder.map(r => `<tr>
           <div className="bg-[#0A1829] rounded-xl border border-[#1E3A5F] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Calculator className="w-4 h-4 text-[#22D3EE]" />
-                <h2 className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                <Calculator className="w-4 h-4 text-[#F2F7FF]" />
+                <h2 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                   TDA Rule 27 Odd-Chip Race Calculator
                 </h2>
               </div>
-              <span className="px-2 py-0.5 rounded-md bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold">
+              <span className="px-2 py-0.5 rounded-md bg-[#2D53D3]/15 border border-[#2D53D3]/40 text-[#F2F7FF] text-xs font-semibold">
                 Round Up Rule
               </span>
             </div>
@@ -867,7 +867,7 @@ ${raceOrder.map(r => `<tr>
                     type="button"
                     onClick={() => handleSelectRemoveDenom(d)}
                     className={`min-h-[44px] rounded-lg text-xs font-bold border transition-colors ${calcRemoveDenom === d
-                      ? 'bg-[#1981EC] border-[#5AA9FF] text-white'
+                      ? 'bg-[#2D53D3] border-[#2D53D3] text-white'
                       : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
                   >
                     {d.toLocaleString()}
@@ -888,7 +888,7 @@ ${raceOrder.map(r => `<tr>
                       disabled={invalid}
                       onClick={() => setCalcReplaceDenom(d)}
                       className={`min-h-[44px] rounded-lg text-xs font-bold border transition-colors disabled:opacity-30 ${calcReplaceDenom === d
-                        ? 'bg-[#0C55C0] border-[#5AA9FF] text-[#040D18]'
+                        ? 'bg-[#0C55C0] border-[#2D53D3] text-[#040D18]'
                         : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
                     >
                       {d.toLocaleString()}
@@ -907,14 +907,14 @@ ${raceOrder.map(r => `<tr>
                   <button
                     type="button"
                     onClick={() => setCalcInputMode('count')}
-                    className={`px-2.5 py-1 text-xs font-semibold ${calcInputMode === 'count' ? 'bg-[#1981EC] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
+                    className={`px-2.5 py-1 text-xs font-semibold ${calcInputMode === 'count' ? 'bg-[#2D53D3] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
                   >
                     By Count
                   </button>
                   <button
                     type="button"
                     onClick={() => setCalcInputMode('value')}
-                    className={`px-2.5 py-1 text-xs font-semibold ${calcInputMode === 'value' ? 'bg-[#1981EC] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
+                    className={`px-2.5 py-1 text-xs font-semibold ${calcInputMode === 'value' ? 'bg-[#2D53D3] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
                   >
                     By Value
                   </button>
@@ -929,10 +929,10 @@ ${raceOrder.map(r => `<tr>
                 onFocus={e => e.target.select()}
                 placeholder={calcInputMode === 'count' ? 'Enter Odd Chip Count (Example: 7)' : 'Enter Odd Total Value (Example: 175)'}
                 aria-label="Table Odd-Chip Count Or Value"
-                className="w-full h-12 rounded-xl bg-[#132240] border border-[#445E77] px-4 text-lg font-bold text-white placeholder-[#9FB3C8]/50 focus:outline-none focus:border-[#22D3EE]"
+                className="w-full h-12 rounded-xl bg-[#132240] border border-[#445E77] px-4 text-lg font-bold text-white placeholder-[#9FB3C8]/50 focus:outline-none focus:border-[#2D53D3]"
               />
               {tdaCalc.hasRemainderWarning && (
-                <p className="mt-1 text-xs text-[#22D3EE]">
+                <p className="mt-1 text-xs text-[#F2F7FF]">
                   Value Is Not An Exact Multiple Of {calcRemoveDenom.toLocaleString()}. Race Award Still Rounds Up Per TDA Rule 27.
                 </p>
               )}
@@ -944,11 +944,11 @@ ${raceOrder.map(r => `<tr>
                 <p className="text-xs text-[#9FB3C8]">Odd Chips</p>
               </div>
               <div>
-                <p className="text-base font-bold text-[#86DAFF]">{tdaCalc.oddTotalValue.toLocaleString()}</p>
+                <p className="text-base font-bold text-[#F2F7FF]">{tdaCalc.oddTotalValue.toLocaleString()}</p>
                 <p className="text-xs text-[#9FB3C8]">Odd Value</p>
               </div>
               <div>
-                <p className="text-base font-bold text-[#5AA9FF]">
+                <p className="text-base font-bold text-[#F2F7FF]">
                   {tdaCalc.raceChipsAwarded.toLocaleString()} × {calcReplaceDenom.toLocaleString()}
                 </p>
                 <p className="text-xs text-[#9FB3C8]">Race-Up Awarded</p>
@@ -962,20 +962,20 @@ ${raceOrder.map(r => `<tr>
             <button
               type="button"
               onClick={handleCopyRaceInstructions}
-              className="w-full min-h-[44px] rounded-xl bg-[#132240] border border-[#22D3EE]/50 text-[#22D3EE] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
+              className="w-full min-h-[44px] rounded-xl bg-[#132240] border border-[#2D53D3]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
             >
-              {calcCopied ? <Check className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4" />}
+              {calcCopied ? <Check className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4" />}
               {calcCopied ? 'Race Instructions Copied' : 'Copy Race Instructions'}
             </button>
           </div>
 
           {/* P1-20: Auto-Suggest Next Color-Up from Blind Structure */}
           {suggestedColorUp && (
-            <div className="bg-[#0C55C0]/15 border border-[#1981EC]/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+            <div className="bg-[#0C55C0]/15 border border-[#2D53D3]/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 min-w-0">
-                <Sparkles className="w-4 h-4 text-[#86DAFF] flex-shrink-0 mt-0.5" />
+                <Sparkles className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">Suggested Next Color-Up</p>
+                  <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Suggested Next Color-Up</p>
                   <p className="text-xs text-[#F2F7FF] mt-0.5">
                     Level {suggestedColorUp.nextLevel} Small Blind Is {suggestedColorUp.nextSmallBlind.toLocaleString()}. Race Off {suggestedColorUp.raceDenom.toLocaleString()} Into {suggestedColorUp.nextDenom.toLocaleString()}.
                   </p>
@@ -994,7 +994,7 @@ ${raceOrder.map(r => `<tr>
 
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-3">
-              <Layers className="w-4 h-4 text-[#22D3EE]" />
+              <Layers className="w-4 h-4 text-[#F2F7FF]" />
               <span className="text-xs text-[#BDD0E2] uppercase tracking-wider font-semibold">
                 Denomination Being Raced Off
               </span>
@@ -1007,11 +1007,11 @@ ${raceOrder.map(r => `<tr>
               onChange={e => setRaceDenomRaw(digitsOnly(e.target.value))}
               onFocus={e => e.target.select()}
               aria-label="Denomination Being Raced Off"
-              className="w-full h-14 rounded-xl bg-[#132A42] border border-[#5A7590] px-4 text-2xl font-bold text-white focus:outline-none focus:border-[#1981EC]"
+              className="w-full h-14 rounded-xl bg-[#132A42] border border-[#5A7590] px-4 text-2xl font-bold text-white focus:outline-none focus:border-[#2D53D3]"
             />
             <div className="mt-3 flex items-center justify-between">
               <span className="text-xs text-[#BDD0E2]">Next Denomination Up</span>
-              <span className={`text-sm font-bold ${nextDenom > 0 ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+              <span className={`text-sm font-bold ${nextDenom > 0 ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
                 {nextDenom > 0 ? nextDenom.toLocaleString() : 'None Available'}
               </span>
             </div>
@@ -1029,7 +1029,7 @@ ${raceOrder.map(r => `<tr>
                 Denominations In Play
               </span>
               <button onClick={handleResetDenoms}
-                className="text-xs text-[#86DAFF] font-semibold px-2 py-1 rounded-lg active:bg-[#132A42]">
+                className="text-xs text-[#F2F7FF] font-semibold px-2 py-1 rounded-lg active:bg-[#132A42]">
                 Reset
               </button>
             </div>
@@ -1044,7 +1044,7 @@ ${raceOrder.map(r => `<tr>
                     onChange={e => handleDenom(i, e.target.value)}
                     onFocus={e => e.target.select()}
                     aria-label={`Denomination ${i + 1}`}
-                    className="flex-1 h-12 rounded-xl bg-[#132A42] border border-[#5A7590] px-4 text-base font-semibold text-white focus:outline-none focus:border-[#1981EC]"
+                    className="flex-1 h-12 rounded-xl bg-[#132A42] border border-[#5A7590] px-4 text-base font-semibold text-white focus:outline-none focus:border-[#2D53D3]"
                   />
                   <button onClick={() => handleRemoveDenom(i)}
                     className="w-12 h-12 rounded-xl bg-[#132A42] flex items-center justify-center active:bg-[#1B3753] flex-shrink-0"
@@ -1063,7 +1063,7 @@ ${raceOrder.map(r => `<tr>
           {/* ===== RACE TOTALS ===== */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-3">
-              <Coins className="w-4 h-4 text-[#22D3EE]" />
+              <Coins className="w-4 h-4 text-[#F2F7FF]" />
               <span className="text-xs text-[#BDD0E2] uppercase tracking-wider font-semibold">
                 Race Totals
               </span>
@@ -1078,11 +1078,11 @@ ${raceOrder.map(r => `<tr>
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Total Value Raced</p>
               </div>
               <div>
-                <p className="text-lg font-bold text-[#5AA9FF]">{totals.totalReceived.toLocaleString()}</p>
+                <p className="text-lg font-bold text-[#F2F7FF]">{totals.totalReceived.toLocaleString()}</p>
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Chips Handed Out</p>
               </div>
               <div>
-                <p className="text-lg font-bold text-[#22D3EE]">{totals.chipsToAward.toLocaleString()}</p>
+                <p className="text-lg font-bold text-[#F2F7FF]">{totals.chipsToAward.toLocaleString()}</p>
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Chips To Award By Race</p>
               </div>
             </div>
@@ -1100,7 +1100,7 @@ ${raceOrder.map(r => `<tr>
               Chips Held Per Player
             </h2>
             <button onClick={handleClearCounts}
-              className="text-xs text-[#86DAFF] font-semibold px-2 py-1 rounded-lg active:bg-[#132A42]">
+              className="text-xs text-[#F2F7FF] font-semibold px-2 py-1 rounded-lg active:bg-[#132A42]">
               Clear All
             </button>
           </div>
@@ -1116,13 +1116,13 @@ ${raceOrder.map(r => `<tr>
                     Value {r.value.toLocaleString()}, Receives {r.received.toLocaleString()}, Odd {r.remainderChips.toLocaleString()}
                   </p>
                   {r.count > 0 && appliedSignature[r.entry_id] !== raceSignature(r) && (
-                    <p className={`text-xs font-semibold ${r.postRaceChips < 0 ? 'text-[#EF4444]' : 'text-[#5AA9FF]'}`}>
+                    <p className={`text-xs font-semibold ${r.postRaceChips < 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
                       New Stack {r.postRaceChips.toLocaleString()}
                       {r.wonRaceChip ? ', Wins Race Chip' : ''}
                     </p>
                   )}
                   {applyResults[r.entry_id] && (
-                    <p className={`text-xs font-semibold flex items-center gap-1 ${applyResults[r.entry_id].ok ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+                    <p className={`text-xs font-semibold flex items-center gap-1 ${applyResults[r.entry_id].ok ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
                       {applyResults[r.entry_id].ok
                         ? <CheckCircle2 className="w-3.5 h-3.5" />
                         : <XCircle className="w-3.5 h-3.5" />}
@@ -1139,7 +1139,7 @@ ${raceOrder.map(r => `<tr>
                   onChange={e => handleHeld(r.entry_id, e.target.value)}
                   onFocus={e => e.target.select()}
                   aria-label={`Raced Chips Held By ${r.player_name}`}
-                  className="w-24 h-14 rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-right text-xl font-bold text-white placeholder-[#BDD0E2]/40 focus:outline-none focus:border-[#1981EC] flex-shrink-0"
+                  className="w-24 h-14 rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-right text-xl font-bold text-white placeholder-[#BDD0E2]/40 focus:outline-none focus:border-[#2D53D3] flex-shrink-0"
                 />
               </div>
             ))}
@@ -1152,7 +1152,7 @@ ${raceOrder.map(r => `<tr>
         {/* ===== TDA RULE 27 CARD-DRAW RACE WINNER PICKER (P0-19) ===== */}
         <div className="px-4 pt-4">
           <div className="flex items-center gap-2 mb-2">
-            <Award className="w-4 h-4 text-[#22D3EE]" />
+            <Award className="w-4 h-4 text-[#F2F7FF]" />
             <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
               TDA Rule 27 Odd-Chip Race Winners
             </h2>
@@ -1174,13 +1174,13 @@ ${raceOrder.map(r => `<tr>
                       </p>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className={`px-2 py-1 rounded-lg text-xs font-bold ${complete ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]' : 'bg-[#EF4444]/15 text-[#EF4444]'}`}>
+                      <span className={`px-2 py-1 rounded-lg text-xs font-bold ${complete ? 'bg-[#2D53D3]/20 text-[#F2F7FF]' : 'bg-[#EF4444]/15 text-[#EF4444]'}`}>
                         {tr.selectedWinners.length} / {tr.chipsToAward}
                       </span>
                       {tr.isCustomized && (
                         <button
                           onClick={() => resetTableWinners(tr.table_number)}
-                          className="text-xs text-[#86DAFF] font-semibold px-2 py-1 rounded-lg bg-[#132A42] active:bg-[#1B3753]"
+                          className="text-xs text-[#F2F7FF] font-semibold px-2 py-1 rounded-lg bg-[#132A42] active:bg-[#1B3753]"
                         >
                           Reset
                         </button>
@@ -1196,7 +1196,7 @@ ${raceOrder.map(r => `<tr>
                           type="button"
                           onClick={() => toggleTableWinner(tr, r.entry_id)}
                           disabled={tr.chipsToAward === 0}
-                          className={`w-full min-h-[52px] py-2.5 px-2 flex items-center gap-3 text-left rounded-lg transition-colors ${isWinner ? 'bg-[#5AA9FF]/15' : 'active:bg-[#132A42]'} disabled:opacity-50`}
+                          className={`w-full min-h-[52px] py-2.5 px-2 flex items-center gap-3 text-left rounded-lg transition-colors ${isWinner ? 'bg-[#2D53D3]/15' : 'active:bg-[#132A42]'} disabled:opacity-50`}
                         >
                           <span className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${isWinner
                             ? 'bg-[#0C55C0] text-white'
@@ -1211,7 +1211,7 @@ ${raceOrder.map(r => `<tr>
                             </p>
                           </div>
                           <span className={`px-2.5 py-1 rounded-lg text-xs font-bold flex-shrink-0 ${isWinner
-                            ? 'bg-[#5AA9FF]/25 text-[#5AA9FF] border border-[#5AA9FF]/40'
+                            ? 'bg-[#2D53D3]/25 text-[#F2F7FF] border border-[#2D53D3]/40'
                             : 'bg-[#132A42] text-[#BDD0E2]'}`}>
                             {isWinner ? 'Race Winner' : 'Select'}
                           </span>
@@ -1282,7 +1282,7 @@ ${raceOrder.map(r => `<tr>
               <button
                 onClick={handleSendToPrintStation}
                 disabled={summaryRows.length === 0 || queueingPrint}
-                className="px-3 min-h-[40px] rounded-lg bg-[#132A42] border border-[#1981EC]/40 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40"
+                className="px-3 min-h-[40px] rounded-lg bg-[#132A42] border border-[#2D53D3]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40"
               >
                 {queueingPrint ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
                 Send To Print Station
@@ -1310,7 +1310,7 @@ ${raceOrder.map(r => `<tr>
                   <span className="text-[#F2F7FF] truncate">
                     {r.player_name}{r.wonRaceChip ? ' (+1 Race)' : ''}
                   </span>
-                  <span className="text-[#5AA9FF] font-bold text-right">
+                  <span className="text-[#F2F7FF] font-bold text-right">
                     {(r.received + (r.wonRaceChip ? 1 : 0)).toLocaleString()}
                   </span>
                 </div>
@@ -1329,8 +1329,8 @@ ${raceOrder.map(r => `<tr>
             <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 border border-[#445E77]"
               onClick={e => e.stopPropagation()}>
               <div className="text-center mb-4">
-                <div className="w-14 h-14 rounded-full mx-auto mb-3 flex items-center justify-center bg-[#5AA9FF]/20">
-                  <Zap className="w-7 h-7 text-[#5AA9FF]" />
+                <div className="w-14 h-14 rounded-full mx-auto mb-3 flex items-center justify-center bg-[#2D53D3]/20">
+                  <Zap className="w-7 h-7 text-[#F2F7FF]" />
                 </div>
                 <h3 className="text-lg font-bold text-white">Apply Chip Race?</h3>
                 <p className="text-sm text-[#BDD0E2] mt-1">
@@ -1358,7 +1358,7 @@ ${raceOrder.map(r => `<tr>
           <div style={{
             position: 'fixed', bottom: 88, left: 16, right: 16, zIndex: 70,
             padding: '12px 16px', borderRadius: 12,
-            background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+            background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
             color: '#fff', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,

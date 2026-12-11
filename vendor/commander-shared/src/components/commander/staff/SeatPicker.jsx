@@ -33,10 +33,10 @@ export default function SeatPicker({
   };
 
   return (
-    <div className="relative w-full h-64 bg-[#0C55C0]/20 rounded-[100px] border-4 border-[#86DAFF]">
+    <div className="relative w-full h-64 bg-[#0C55C0]/20 rounded-[100px] border-4 border-[#2D53D3]">
       {/* Table label */}
       <div className="absolute inset-0 flex items-center justify-center">
-        <span className="text-[#86DAFF] font-semibold">Select Seat</span>
+        <span className="text-[#F2F7FF] font-semibold">Select Seat</span>
       </div>
 
       {/* Seats */}
@@ -52,9 +52,9 @@ export default function SeatPicker({
             disabled={!isAvailable || disabled}
             className={`absolute w-12 h-12 rounded-full flex flex-col items-center justify-center transition-all ${
               isSelected
-                ? 'bg-[#22D3EE] text-white ring-4 ring-[#22D3EE]/30'
+                ? 'bg-[#2D53D3] text-white ring-4 ring-[#2D53D3]/30'
                 : isAvailable
-                  ? 'bg-[#132240] border-2 border-[#445E77] hover:border-[#22D3EE] text-white'
+                  ? 'bg-[#132240] border-2 border-[#445E77] hover:border-[#2D53D3] text-white'
                   : 'bg-[#6B7280] text-white cursor-not-allowed'
             }`}
             style={position}
@@ -103,9 +103,9 @@ export function SeatPickerList({
             disabled={!isAvailable || disabled}
             className={`p-3 rounded-lg flex flex-col items-center justify-center min-h-[60px] transition-all ${
               isSelected
-                ? 'bg-[#22D3EE] text-white'
+                ? 'bg-[#2D53D3] text-white'
                 : isAvailable
-                  ? 'bg-[#132240] border border-[#445E77] hover:border-[#22D3EE] text-white'
+                  ? 'bg-[#132240] border border-[#445E77] hover:border-[#2D53D3] text-white'
                   : 'bg-[#0D192E] text-[#8FA6BE] cursor-not-allowed'
             }`}
           >

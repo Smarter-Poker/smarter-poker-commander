@@ -16,7 +16,7 @@
   align-items: center;
   gap: .4rem;
   padding: .55rem .8rem;
-  border: 1px solid #4c91df;
+  border: 1px solid var(--sd-blue, #2d53d3);
   border-radius: .5rem;
   background: var(--sd-cobalt);
   box-shadow: var(--sd-key-depth);

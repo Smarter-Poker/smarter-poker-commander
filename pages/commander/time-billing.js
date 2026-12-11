@@ -826,7 +826,7 @@ export default function TimeBilling() {
     return (
       <CommanderLayout title="Time Billing" backHref="/commander/dashboard">
         <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -858,7 +858,7 @@ export default function TimeBilling() {
           {isPinCached() && (
             <button
               onClick={lockPin}
-              className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs text-[#86DAFF] flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs text-[#F2F7FF] flex items-center gap-1"
               title="Lock Cached Staff PIN"
             >
               <Lock className="w-3.5 h-3.5" />
@@ -896,10 +896,10 @@ export default function TimeBilling() {
           {/* Start a new session with Live Table/Seat Picker + Searchable Member Picker */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-3">
-              <Play className="w-5 h-5 text-[#5AA9FF]" />
+              <Play className="w-5 h-5 text-[#F2F7FF]" />
               <h3 className="text-sm font-bold text-white">Start Session</h3>
               <div className="flex-1" />
-              <span className="text-xs text-[#86DAFF] font-mono">{formatMoney(pricing.time_billing_rate)}/hr</span>
+              <span className="text-xs text-[#F2F7FF] font-mono">{formatMoney(pricing.time_billing_rate)}/hr</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -918,10 +918,10 @@ export default function TimeBilling() {
                     member_time_balance: 0,
                   }))}
                   onKeyDown={e => { if (e.key === 'Enter') handleStartSession(); }}
-                  className="w-full pl-9 pr-8 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm placeholder:text-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                  className="w-full pl-9 pr-8 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm placeholder:text-[#93A9C0] focus:outline-none focus:border-[#2D53D3]"
                 />
                 {memberSearching && (
-                  <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
+                  <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
                 )}
                 {startForm.member_id && (
                   <button
@@ -962,7 +962,7 @@ export default function TimeBilling() {
                             {m.member_number || m.phone || 'Registered Member'}
                           </p>
                         </div>
-                        <span className="text-[11px] font-mono text-[#86DAFF] shrink-0">
+                        <span className="text-[11px] font-mono text-[#F2F7FF] shrink-0">
                           {formatMinutesLabel(m.time_balance_minutes || 0)} Prepaid
                         </span>
                       </button>
@@ -977,7 +977,7 @@ export default function TimeBilling() {
                   aria-label="Select Table"
                   value={startForm.table_number}
                   onChange={e => setStartForm(f => ({ ...f, table_number: e.target.value, seat_number: '' }))}
-                  className="sm:col-span-3 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC]"
+                  className="sm:col-span-3 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#2D53D3]"
                 >
                   <option value="">Select Table</option>
                   {tables.map(t => (
@@ -993,7 +993,7 @@ export default function TimeBilling() {
                   placeholder="Table"
                   min={1}
                   onChange={e => setStartForm(f => ({ ...f, table_number: e.target.value }))}
-                  className="sm:col-span-3 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1981EC]"
+                  className="sm:col-span-3 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#2D53D3]"
                 />
               )}
 
@@ -1003,7 +1003,7 @@ export default function TimeBilling() {
                   aria-label="Select Seat"
                   value={startForm.seat_number}
                   onChange={e => setStartForm(f => ({ ...f, seat_number: e.target.value }))}
-                  className="sm:col-span-2 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC]"
+                  className="sm:col-span-2 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#2D53D3]"
                 >
                   <option value="">Seat</option>
                   {seatChoices.map(seatNum => {
@@ -1023,7 +1023,7 @@ export default function TimeBilling() {
                   min={1}
                   max={10}
                   onChange={e => setStartForm(f => ({ ...f, seat_number: e.target.value }))}
-                  className="sm:col-span-2 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1981EC]"
+                  className="sm:col-span-2 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#2D53D3]"
                 />
               )}
 
@@ -1039,11 +1039,11 @@ export default function TimeBilling() {
             {/* Selected Member Prepaid Indicator & Optional Time Allocation */}
             {startForm.member_id && (
               <div className="mt-2.5 flex flex-wrap items-center gap-2 pt-2 border-t border-[#445E77]/50">
-                <span className="inline-flex items-center gap-1 text-xs text-[#5AA9FF] font-semibold">
+                <span className="inline-flex items-center gap-1 text-xs text-[#F2F7FF] font-semibold">
                   <UserCheck className="w-3.5 h-3.5" />
                   Linked Member
                 </span>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF] font-mono">
+                <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF] font-mono">
                   Prepaid Balance: {formatMinutesLabel(startForm.member_time_balance)}
                 </span>
                 <div className="flex items-center gap-1.5 ml-auto">
@@ -1103,17 +1103,17 @@ export default function TimeBilling() {
                 const isBusy = actionBusyId === s.id || stopping === s.id;
 
                 const statusBadge = isMealBreak
-                  ? { label: 'Meal Break', cls: 'bg-[#0C55C0]/20 text-[#86DAFF] border-[#1981EC]/40' }
+                  ? { label: 'Meal Break', cls: 'bg-[#0C55C0]/20 text-[#F2F7FF] border-[#2D53D3]/40' }
                   : isPaused
-                    ? { label: 'Paused', cls: 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40' }
+                    ? { label: 'Paused', cls: 'bg-[#2D53D3]/15 text-[#F2F7FF] border-[#2D53D3]/40' }
                     : isActiveGroup
-                      ? { label: 'Active', cls: 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/40' }
+                      ? { label: 'Active', cls: 'bg-[#2D53D3]/15 text-[#F2F7FF] border-[#2D53D3]/40' }
                       : { label: 'Completed', cls: 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]' };
 
                 const cardBorder = isExpiredPrepaid
                   ? 'border-[#EF4444]'
                   : isLowPrepaid
-                    ? 'border-[#22D3EE]'
+                    ? 'border-[#2D53D3]'
                     : 'border-[#445E77]';
 
                 return (
@@ -1131,7 +1131,7 @@ export default function TimeBilling() {
                             </span>
                           )}
                           {isLowPrepaid && (
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#22D3EE]/20 text-[#22D3EE] font-bold flex items-center gap-1">
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#2D53D3]/20 text-[#F2F7FF] font-bold flex items-center gap-1">
                               <Clock className="w-3 h-3" /> {prepaidRemaining}m Left
                             </span>
                           )}
@@ -1146,12 +1146,12 @@ export default function TimeBilling() {
                         {(prepaidRemaining !== null || Number(s.member_time_balance_minutes) > 0) && (
                           <div className="flex items-center gap-2 mt-1 flex-wrap">
                             {prepaidRemaining !== null && (
-                              <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#86DAFF] font-mono">
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#F2F7FF] font-mono">
                                 Clock Remaining: {formatMinutesLabel(prepaidRemaining)}
                               </span>
                             )}
                             {Number(s.member_time_balance_minutes) > 0 && (
-                              <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#5AA9FF] font-mono">
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#F2F7FF] font-mono">
                                 Prepaid Bank: {formatMinutesLabel(s.member_time_balance_minutes)}
                               </span>
                             )}
@@ -1161,10 +1161,10 @@ export default function TimeBilling() {
                       <div className="text-right shrink-0">
                         <p className="text-sm font-mono font-bold text-white">{formatMoney(charge)}</p>
                         {paid > 0 && (
-                          <p className="text-[10px] text-[#5AA9FF] font-medium">Paid {formatMoney(paid)}</p>
+                          <p className="text-[10px] text-[#F2F7FF] font-medium">Paid {formatMoney(paid)}</p>
                         )}
                         {balanceDue > 0 && paid > 0 && (
-                          <p className="text-[10px] text-[#22D3EE] font-mono">Due {formatMoney(balanceDue)}</p>
+                          <p className="text-[10px] text-[#F2F7FF] font-mono">Due {formatMoney(balanceDue)}</p>
                         )}
                       </div>
                     </div>
@@ -1177,7 +1177,7 @@ export default function TimeBilling() {
                               <button
                                 onClick={() => handleSessionAction(s, 'pause')}
                                 disabled={isBusy}
-                                className="flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-xs font-medium disabled:opacity-50"
+                                className="flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-xs font-medium disabled:opacity-50"
                               >
                                 <Pause className="w-3.5 h-3.5" />
                                 Pause
@@ -1208,7 +1208,7 @@ export default function TimeBilling() {
                               deduct_prepaid: Boolean(s.member_id && (Number(s.time_allocated_minutes) > 0 || Number(s.member_time_balance_minutes) > 0)),
                             })}
                             disabled={isBusy}
-                            className="flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#22D3EE] text-xs font-medium disabled:opacity-50"
+                            className="flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-xs font-medium disabled:opacity-50"
                           >
                             <PlusCircle className="w-3.5 h-3.5" />
                             +1 Hr
@@ -1266,7 +1266,7 @@ export default function TimeBilling() {
           {/* Hourly Rate + Auto-Comp */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-4">
-              <DollarSign className="w-5 h-5 text-[#86DAFF]" />
+              <DollarSign className="w-5 h-5 text-[#F2F7FF]" />
               <h3 className="text-sm font-bold text-white">Pricing</h3>
               <div className="flex-1" />
               {pricingDirty && (
@@ -1298,7 +1298,7 @@ export default function TimeBilling() {
                     }
                     setPricingDirty(true);
                   }}
-                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-lg font-mono text-center focus:outline-none focus:border-[#1981EC]"
+                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-lg font-mono text-center focus:outline-none focus:border-[#2D53D3]"
                 />
               </div>
               <div>
@@ -1318,7 +1318,7 @@ export default function TimeBilling() {
                     }
                     setPricingDirty(true);
                   }}
-                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-lg font-mono text-center focus:outline-none focus:border-[#1981EC]"
+                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-lg font-mono text-center focus:outline-none focus:border-[#2D53D3]"
                 />
               </div>
             </div>
@@ -1327,7 +1327,7 @@ export default function TimeBilling() {
           {/* Bulk Time Packages */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-3">
-              <Package className="w-5 h-5 text-[#22D3EE]" />
+              <Package className="w-5 h-5 text-[#F2F7FF]" />
               <h3 className="text-sm font-bold text-white">Bulk Time Packages</h3>
               <p className="text-[10px] text-[#BDD0E2]">(Deals For Bulk Purchases)</p>
               <div className="flex-1" />
@@ -1349,7 +1349,7 @@ export default function TimeBilling() {
                   }));
                   setPricingDirty(true);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-medium"
+                className="px-2.5 py-1 rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-medium"
               >
                 + Add
               </button>
@@ -1375,7 +1375,7 @@ export default function TimeBilling() {
                             setPricing(p => ({ ...p, bulk_time_packages: pkgs }));
                             setPricingDirty(true);
                           }}
-                          className="flex-1 px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm focus:outline-none focus:border-[#1981EC]"
+                          className="flex-1 px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm focus:outline-none focus:border-[#2D53D3]"
                         />
                         <button
                           onClick={() => {
@@ -1405,7 +1405,7 @@ export default function TimeBilling() {
                               setPricing(p => ({ ...p, bulk_time_packages: pkgs }));
                               setPricingDirty(true);
                             }}
-                            className="w-full px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm text-center focus:outline-none focus:border-[#1981EC]"
+                            className="w-full px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm text-center focus:outline-none focus:border-[#2D53D3]"
                           />
                         </div>
                         <div>
@@ -1421,18 +1421,18 @@ export default function TimeBilling() {
                               setPricing(p => ({ ...p, bulk_time_packages: pkgs }));
                               setPricingDirty(true);
                             }}
-                            className="w-full px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm text-center focus:outline-none focus:border-[#1981EC]"
+                            className="w-full px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm text-center focus:outline-none focus:border-[#2D53D3]"
                           />
                         </div>
                         <div>
                           <label className="text-[9px] text-[#9FB3C8] block mb-0.5">Eff. Rate</label>
-                          <div className={`px-2 py-1.5 rounded text-sm text-center font-mono ${isDiscount ? 'bg-[#5AA9FF]/10 text-[#5AA9FF] font-bold' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                          <div className={`px-2 py-1.5 rounded text-sm text-center font-mono ${isDiscount ? 'bg-[#2D53D3]/10 text-[#F2F7FF] font-bold' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
                             ${perHr.toFixed(2)}/hr
                           </div>
                         </div>
                       </div>
                       {isDiscount && (
-                        <p className="text-[10px] text-[#5AA9FF] mt-1.5">
+                        <p className="text-[10px] text-[#F2F7FF] mt-1.5">
                           Save ${((pricing.time_billing_rate - perHr) * pkg.hours).toFixed(2)} Vs Standard Rate
                         </p>
                       )}
@@ -1448,7 +1448,7 @@ export default function TimeBilling() {
         <div className="px-4 py-3 max-w-4xl mx-auto">
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-4">
-              <Clock className="w-5 h-5 text-[#5AA9FF]" />
+              <Clock className="w-5 h-5 text-[#F2F7FF]" />
               <h3 className="text-sm font-bold text-white">Membership Pricing</h3>
               <p className="text-[10px] text-[#BDD0E2]">(Saved To Venue Settings)</p>
             </div>
@@ -1458,7 +1458,7 @@ export default function TimeBilling() {
               <div className="space-y-3">
                 {sortedMemberPlans.map(plan => {
                   const tierLabels = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
-                  const tierColors = { daily: '#22D3EE', weekly: '#5AA9FF', monthly: '#22D3EE', yearly: '#5AA9FF' };
+                  const tierColors = { daily: '#2D53D3', weekly: '#2D53D3', monthly: '#2D53D3', yearly: '#2D53D3' };
                   const priceField = plan.tier === 'daily'
                     ? 'price_daily'
                     : plan.tier === 'weekly'
@@ -1481,7 +1481,7 @@ export default function TimeBilling() {
                   return (
                     <div key={plan.id} className="bg-[#040D18] rounded-lg p-3">
                       <div className="flex items-center gap-3">
-                        <div className="w-3 h-3 rounded-full" style={{ background: tierColors[plan.tier] || '#1981EC' }} />
+                        <div className="w-3 h-3 rounded-full" style={{ background: tierColors[plan.tier] || '#2D53D3' }} />
                         <span className="text-sm font-bold text-white flex-1">{tierLabels[plan.tier] || plan.name}</span>
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-[#BDD0E2]">$</span>
@@ -1495,7 +1495,7 @@ export default function TimeBilling() {
                               setMemberPlans(prev => prev.map(p => p.id === plan.id ? { ...p, [priceField]: v === '' ? null : parseFloat(v) } : p));
                               setMemberDirty(prev => ({ ...prev, [plan.id]: true }));
                             }}
-                            className="w-24 px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-lg font-mono text-center focus:outline-none focus:border-[#1981EC]"
+                            className="w-24 px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-lg font-mono text-center focus:outline-none focus:border-[#2D53D3]"
                           />
                           {isDirty && (
                             <button
@@ -1528,7 +1528,7 @@ export default function TimeBilling() {
         >
           <div role="dialog" aria-modal="true" aria-labelledby="time-payment-title" className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-5 w-full max-w-sm" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-2 mb-4">
-              <CreditCard className="w-5 h-5 text-[#5AA9FF]" />
+              <CreditCard className="w-5 h-5 text-[#F2F7FF]" />
               <h3 id="time-payment-title" className="text-base font-bold text-white flex-1">Record Payment</h3>
               <button
                 onClick={() => { if (!paying) { setPayModal(null); setPayAmount(''); } }}
@@ -1555,7 +1555,7 @@ export default function TimeBilling() {
                     onClick={() => setPayMethod(m.key)}
                     className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-40 ${
                       payMethod === m.key
-                        ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                        ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                         : 'bg-[#132A42] border-[#5A7590] text-[#BDD0E2]'
                     }`}
                   >
@@ -1573,7 +1573,7 @@ export default function TimeBilling() {
               value={payAmount}
               autoFocus
               onChange={e => setPayAmount(e.target.value)}
-              className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-2xl font-mono text-center focus:outline-none focus:border-[#1981EC] mb-4"
+              className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-2xl font-mono text-center focus:outline-none focus:border-[#2D53D3] mb-4"
             />
             <button
               onClick={() => requestPinFor('payment')}
@@ -1643,7 +1643,7 @@ export default function TimeBilling() {
                 Del
               </button>
             </div>
-            {pinVerifying && <div className="flex justify-center mt-4"><Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin" /></div>}
+            {pinVerifying && <div className="flex justify-center mt-4"><Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" /></div>}
           </div>
         </div>
       )}
@@ -1653,7 +1653,7 @@ export default function TimeBilling() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

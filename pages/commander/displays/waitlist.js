@@ -77,8 +77,8 @@ function gameLabel(type, stakes) {
 
 
 const DEFAULT_CUSTOM = {
-  headerColor: '#3A8FC0',
-  accentColor: '#86DAFF',
+  headerColor: '#2D53D3',
+  accentColor: '#2D53D3',
   bgColor: '#000000',
   cardBgColor: '#040D18',
   textColor: '#F2F7FF',

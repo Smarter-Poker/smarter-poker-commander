@@ -327,7 +327,7 @@ export default function PromotionEditor({
                     type="button"
                     onClick={() => handleDayToggle(day.value)}
                     className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${formData.days_of_week.includes(day.value)
-                      ? 'bg-[#22D3EE] text-white'
+                      ? 'bg-[#2D53D3] text-white'
                       : 'bg-[#0D192E] text-[#9FB3C8]'
                       }`}
                   >
@@ -342,7 +342,7 @@ export default function PromotionEditor({
                 type="checkbox"
                 checked={formData.is_recurring}
                 onChange={(e) => handleChange('is_recurring', e.target.checked)}
-                className="w-4 h-4 rounded text-[#22D3EE] focus:ring-[#22D3EE] border-[#445E77]"
+                className="w-4 h-4 rounded text-[#F2F7FF] focus:ring-[#2D53D3] border-[#445E77]"
               />
               <span className="text-sm text-gray-300">Recurring Promotion</span>
             </label>
@@ -397,7 +397,7 @@ export default function PromotionEditor({
                     type="button"
                     onClick={() => handleGameTypeToggle(game.value)}
                     className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${formData.game_types.includes(game.value)
-                      ? 'bg-[#22D3EE] text-white'
+                      ? 'bg-[#2D53D3] text-white'
                       : 'bg-[#0D192E] text-[#9FB3C8]'
                       }`}
                   >
@@ -428,7 +428,7 @@ export default function PromotionEditor({
                 type="checkbox"
                 checked={formData.is_featured}
                 onChange={(e) => handleChange('is_featured', e.target.checked)}
-                className="w-4 h-4 rounded text-[#22D3EE] focus:ring-[#22D3EE] border-[#445E77]"
+                className="w-4 h-4 rounded text-[#F2F7FF] focus:ring-[#2D53D3] border-[#445E77]"
               />
               <span className="text-sm text-gray-300">Featured Promotion (Highlighted)</span>
             </label>

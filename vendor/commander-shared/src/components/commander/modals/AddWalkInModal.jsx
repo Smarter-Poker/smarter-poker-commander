@@ -164,7 +164,7 @@ export default function AddWalkInModal({ isOpen, onClose, onSubmit, venueId, act
                       setStakes(game.stakes);
                     }}
                     className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors ${gameType === game.gameType && stakes === game.stakes
-                        ? 'bg-[#22D3EE] text-white'
+                        ? 'bg-[#2D53D3] text-white'
                         : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                       }`}
                   >
@@ -205,7 +205,7 @@ export default function AddWalkInModal({ isOpen, onClose, onSubmit, venueId, act
                   type="button"
                   onClick={() => setStakes(s)}
                   className={`h-10 rounded-lg text-sm font-medium transition-colors ${stakes === s
-                      ? 'bg-[#22D3EE] text-white'
+                      ? 'bg-[#2D53D3] text-white'
                       : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                     }`}
                 >

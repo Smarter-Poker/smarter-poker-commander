@@ -28,6 +28,7 @@ import {
 } from '../../../src/lib/commander/tableConcierge';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
+import { legibleText } from '../../../src/lib/commander/sdBlue';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -65,12 +66,12 @@ function getSeatPositions(count) {
 }
 
 function getTimeColor(seconds, status) {
-  if (status === 'paused' || status === 'meal_break') return '#22D3EE';
+  if (status === 'paused' || status === 'meal_break') return '#2D53D3';
   if (seconds === null || seconds === undefined) return '#2A4560';
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
-  if (seconds <= 900) return '#22D3EE';
-  return '#5AA9FF';
+  if (seconds <= 900) return '#2D53D3';
+  return '#2D53D3';
 }
 
 function formatDealerTime(startedAt, nowMs) {
@@ -517,7 +518,7 @@ export default function PlayerTableDisplay() {
     return (
       <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
         <div className="text-center">
-          <Loader2 className="w-10 h-10 text-[#86DAFF] animate-spin mx-auto mb-3" />
+          <Loader2 className="w-10 h-10 text-[#F2F7FF] animate-spin mx-auto mb-3" />
           <p className="text-sm text-[#BDD0E2]">Loading Table {tableNumber || ''}...</p>
         </div>
       </div>
@@ -555,7 +556,7 @@ export default function PlayerTableDisplay() {
               </span>
             )}
             {waitlistCount > 0 && (
-              <span className="inline-flex items-center gap-1 text-xs bg-[#040D18]/40 border border-[#86DAFF]/40 text-[#86DAFF] px-2.5 py-0.5 rounded-full font-bold">
+              <span className="inline-flex items-center gap-1 text-xs bg-[#040D18]/40 border border-[#2D53D3]/40 text-[#F2F7FF] px-2.5 py-0.5 rounded-full font-bold">
                 <Users className="w-3.5 h-3.5" /> {waitlistCount} Waiting
               </span>
             )}
@@ -580,7 +581,7 @@ export default function PlayerTableDisplay() {
         <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-5 py-2.5 flex items-center justify-between gap-4 flex-shrink-0">
           <div className="flex items-center gap-4 min-w-0">
             <div className="flex items-center gap-2.5">
-              <div className={`w-9 h-9 rounded-full flex items-center justify-center border-2 ${dealer ? 'bg-[#5AA9FF]/20 border-[#5AA9FF]/60 text-[#5AA9FF]' : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'} font-bold text-sm`}>
+              <div className={`w-9 h-9 rounded-full flex items-center justify-center border-2 ${dealer ? 'bg-[#2D53D3]/20 border-[#2D53D3]/60 text-[#F2F7FF]' : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'} font-bold text-sm`}>
                 D
               </div>
               <div>
@@ -592,9 +593,9 @@ export default function PlayerTableDisplay() {
             </div>
 
             {highHand && (
-              <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#040D18] border border-[#22D3EE]/40">
-                <Trophy className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
-                <span className="text-xs font-bold text-[#22D3EE] uppercase">High Hand:</span>
+              <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#040D18] border border-[#2D53D3]/40">
+                <Trophy className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                <span className="text-xs font-bold text-[#F2F7FF] uppercase">High Hand:</span>
                 <span className="text-xs font-semibold text-white truncate max-w-[200px]">
                   {highHand.notes || highHand.cards || 'Active'}
                   {highHand.prize_amount ? ` ($${Number(highHand.prize_amount).toLocaleString()})` : ''}
@@ -609,7 +610,7 @@ export default function PlayerTableDisplay() {
               onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
-              <UtensilsCrossed className="w-4 h-4 text-[#86DAFF]" /> Food &amp; Drink
+              <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> Food &amp; Drink
             </button>
             <button
               type="button"
@@ -621,7 +622,7 @@ export default function PlayerTableDisplay() {
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); setServiceType('floor'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
-              className="px-3.5 py-2 rounded-lg bg-[#132A42] border border-[#22D3EE]/50 text-xs font-semibold text-[#22D3EE] flex items-center gap-1.5 active:bg-[#1B3753]"
+              className="px-3.5 py-2 rounded-lg bg-[#132A42] border border-[#2D53D3]/50 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
               <Gavel className="w-4 h-4" /> Table Service
             </button>
@@ -640,10 +641,10 @@ export default function PlayerTableDisplay() {
           <div className="fixed top-28 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl border-2 text-sm font-semibold text-white shadow-xl flex items-center gap-2"
             style={{
               background: statusToast.type === 'success' ? '#0A1829' : '#2A1015',
-              borderColor: statusToast.type === 'success' ? '#5AA9FF' : '#EF4444'
+              borderColor: statusToast.type === 'success' ? '#2D53D3' : '#EF4444'
             }}>
             {statusToast.type === 'success'
-              ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
+              ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />
               : <AlertTriangle className="w-4 h-4 text-[#EF4444]" />}
             <span>{statusToast.text}</span>
           </div>
@@ -654,12 +655,12 @@ export default function PlayerTableDisplay() {
           <div className="flex-1 w-full flex items-center justify-center min-w-0">
           <div className="relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
             {/* Table felt */}
-            <div className="absolute inset-[10%] rounded-[50%] bg-[#122B46]/30 border-2 border-[#5AA9FF]/40" />
+            <div className="absolute inset-[10%] rounded-[50%] bg-[#122B46]/30 border-2 border-[#2D53D3]/40" />
 
             {/* Center label */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
               <p className="text-base font-bold text-white/75 uppercase tracking-[0.25em]">Table {tableNumber}</p>
-              <p className="text-xs text-[#86DAFF]/70 font-semibold mt-1">
+              <p className="text-xs text-[#F2F7FF]/70 font-semibold mt-1">
                 {String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || ''}
               </p>
             </div>
@@ -671,7 +672,7 @@ export default function PlayerTableDisplay() {
               const pStatus = player?.status || player?.session_status || 'active';
               const isPaused = pStatus === 'paused';
               const isMealBreak = pStatus === 'meal_break';
-              const color = isTexas ? getTimeColor(t, pStatus) : '#22D3EE';
+              const color = isTexas ? getTimeColor(t, pStatus) : '#F2F7FF';
               const isExpired = isTexas && !isPaused && !isMealBreak && t !== null && t <= 0;
               const isCritical = isTexas && !isPaused && !isMealBreak && t !== null && t <= 300 && t > 0;
               const missedBlinds = Number(player?.missed_blinds) || 0;
@@ -695,7 +696,7 @@ export default function PlayerTableDisplay() {
                         aria-label={`Seat ${pos.seat} - ${player.player_name || 'Player'}`}
                         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedPlayer(player); } }}
                       >
-                        <span className="text-sm font-mono font-bold tabular-nums" style={{ color }}>
+                        <span className="text-sm font-mono font-bold tabular-nums" style={{ color: legibleText(color) }}>
                           {isTexas
                             ? (isExpired ? 'OUT' : formatCountdown(t))
                             : formatElapsed(player.started_at, nowMs || Date.now())}
@@ -719,10 +720,10 @@ export default function PlayerTableDisplay() {
                       <div className="flex items-center gap-1 mt-0.5">
                         <span className="text-[10px] text-[#BDD0E2]/70">S{pos.seat}</span>
                         {isPaused && (
-                          <span className="px-1.5 py-0.2 rounded bg-[#22D3EE]/20 text-[#22D3EE] text-[10px] font-bold">Paused</span>
+                          <span className="px-1.5 py-0.2 rounded bg-[#2D53D3]/20 text-[#F2F7FF] text-[10px] font-bold">Paused</span>
                         )}
                         {isMealBreak && (
-                          <span className="px-1.5 py-0.2 rounded bg-[#5AA9FF]/20 text-[#5AA9FF] text-[10px] font-bold">Meal</span>
+                          <span className="px-1.5 py-0.2 rounded bg-[#2D53D3]/20 text-[#F2F7FF] text-[10px] font-bold">Meal</span>
                         )}
                       </div>
                     </>
@@ -741,8 +742,8 @@ export default function PlayerTableDisplay() {
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-[#0C55C0]/25 border border-[#22D3EE]/50 flex items-center justify-center flex-shrink-0">
-                  <QrCode className="w-4 h-4 text-[#22D3EE]" />
+                <div className="w-8 h-8 rounded-lg bg-[#0C55C0]/25 border border-[#2D53D3]/50 flex items-center justify-center flex-shrink-0">
+                  <QrCode className="w-4 h-4 text-[#F2F7FF]" />
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-sm font-bold text-white leading-tight truncate">Table-Side QR Concierge</h2>
@@ -751,7 +752,7 @@ export default function PlayerTableDisplay() {
                   </p>
                 </div>
               </div>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#132A42] border border-[#22D3EE]/40 text-[#22D3EE] flex-shrink-0">
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#132A42] border border-[#2D53D3]/40 text-[#F2F7FF] flex-shrink-0">
                 {conciergeRequests.length > 0 ? `${conciergeRequests.length} Active` : 'Ready'}
               </span>
             </div>
@@ -775,11 +776,11 @@ export default function PlayerTableDisplay() {
                     onClick={() => setConciergeType(item.key)}
                     className={`px-2.5 py-2 rounded-xl border text-left flex items-center gap-2 transition-colors ${
                       selected
-                        ? 'bg-[#0C55C0]/35 border-[#86DAFF] text-white'
+                        ? 'bg-[#0C55C0]/35 border-[#2D53D3] text-white'
                         : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
                     }`}
                   >
-                    <TypeIcon className={`w-4 h-4 flex-shrink-0 ${selected ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`} />
+                    <TypeIcon className={`w-4 h-4 flex-shrink-0 ${selected ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`} />
                     <span className="text-[11px] font-bold leading-tight">{item.label}</span>
                   </button>
                 );
@@ -795,7 +796,7 @@ export default function PlayerTableDisplay() {
                   onClick={() => setConciergeSeat('')}
                   className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                     conciergeSeat === ''
-                      ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                      ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                       : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
@@ -808,7 +809,7 @@ export default function PlayerTableDisplay() {
                     onClick={() => setConciergeSeat(conciergeSeat === s ? '' : s)}
                     className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                       conciergeSeat === s
-                        ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                        ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                         : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
                     }`}
                   >
@@ -828,7 +829,7 @@ export default function PlayerTableDisplay() {
                 onChange={(e) => setConciergeAmount(e.target.value)}
                 placeholder="Chip Amount USD (Optional)"
                 aria-label="Chip Amount USD"
-                className="w-full px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-xs placeholder-[#BDD0E2]/55 focus:outline-none focus:border-[#86DAFF]"
+                className="w-full px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-xs placeholder-[#BDD0E2]/55 focus:outline-none focus:border-[#2D53D3]"
               />
             )}
 
@@ -839,23 +840,23 @@ export default function PlayerTableDisplay() {
               onChange={(e) => setConciergeNote(e.target.value)}
               placeholder="Quick Note (Drink, Chips, Or Seat Request)..."
               aria-label="Concierge Quick Note"
-              className="w-full px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-xs placeholder-[#BDD0E2]/55 focus:outline-none focus:border-[#86DAFF]"
+              className="w-full px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-xs placeholder-[#BDD0E2]/55 focus:outline-none focus:border-[#2D53D3]"
             />
 
             <button
               type="button"
               onClick={submitConciergeRequest}
               disabled={conciergeSending}
-              className="w-full py-2.5 rounded-xl bg-[#0C55C0] border border-[#86DAFF]/60 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+              className="w-full py-2.5 rounded-xl bg-[#0C55C0] border border-[#2D53D3]/60 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
-              {conciergeSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 text-[#22D3EE]" />}
+              {conciergeSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />}
               {conciergeSending ? 'Sending Request...' : 'Send Concierge Request'}
             </button>
 
             {/* Live Request Status + Est. Arrival Badge */}
             {conciergeRequests.length > 0 && (
               <div className="border-t border-[#445E77]/60 pt-2.5 space-y-1.5">
-                <p className="text-[11px] font-bold text-[#86DAFF] uppercase tracking-wider">Live Table Requests</p>
+                <p className="text-[11px] font-bold text-[#F2F7FF] uppercase tracking-wider">Live Table Requests</p>
                 {conciergeRequests.slice(0, 4).map((req) => (
                   <div
                     key={req.id}
@@ -870,7 +871,7 @@ export default function PlayerTableDisplay() {
                         {req.note ? ` · ${req.note}` : ''}
                       </p>
                     </div>
-                    <span className="px-2 py-0.5 rounded-full bg-[#132A42] border border-[#22D3EE]/50 text-[#22D3EE] text-[10px] font-bold whitespace-nowrap flex-shrink-0">
+                    <span className="px-2 py-0.5 rounded-full bg-[#132A42] border border-[#2D53D3]/50 text-[#F2F7FF] text-[10px] font-bold whitespace-nowrap flex-shrink-0">
                       Est. Arrival: {req.eta_minutes} Min
                     </span>
                   </div>
@@ -888,7 +889,7 @@ export default function PlayerTableDisplay() {
                 const t = getLiveRemaining(p);
                 const pStatus = p.status || p.session_status || 'active';
                 const isPaused = pStatus === 'paused' || pStatus === 'meal_break';
-                const color = isTexas ? getTimeColor(t, pStatus) : '#22D3EE';
+                const color = isTexas ? getTimeColor(t, pStatus) : '#F2F7FF';
                 const isExpired = isTexas && !isPaused && t !== null && t <= 0;
                 return (
                   <button
@@ -900,9 +901,9 @@ export default function PlayerTableDisplay() {
                   >
                     <span className="text-xs text-[#BDD0E2]">S{p.seat_number}</span>
                     <span className="text-sm font-semibold text-white">{p.player_name?.split(' ')[0]}</span>
-                    {pStatus === 'paused' && <Pause className="w-3.5 h-3.5 text-[#22D3EE]" />}
-                    {pStatus === 'meal_break' && <UtensilsCrossed className="w-3.5 h-3.5 text-[#5AA9FF]" />}
-                    <span className="text-base font-mono font-bold tabular-nums" style={{ color }}>
+                    {pStatus === 'paused' && <Pause className="w-3.5 h-3.5 text-[#F2F7FF]" />}
+                    {pStatus === 'meal_break' && <UtensilsCrossed className="w-3.5 h-3.5 text-[#F2F7FF]" />}
+                    <span className="text-base font-mono font-bold tabular-nums" style={{ color: legibleText(color) }}>
                       {isTexas
                         ? (isExpired ? 'EXPIRED' : formatCountdown(t))
                         : formatElapsed(p.started_at, nowMs || Date.now())}
@@ -919,7 +920,7 @@ export default function PlayerTableDisplay() {
       {selectedPlayer && (() => {
         const t = getLiveRemaining(selectedPlayer);
         const pStatus = selectedPlayer.status || selectedPlayer.session_status || 'active';
-        const color = isTexas ? getTimeColor(t, pStatus) : '#22D3EE';
+        const color = isTexas ? getTimeColor(t, pStatus) : '#F2F7FF';
         return (
           <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5"
             onClick={() => setSelectedPlayer(null)}>
@@ -927,12 +928,12 @@ export default function PlayerTableDisplay() {
               onClick={e => e.stopPropagation()}>
               <div className="text-center">
                 <div className="w-14 h-14 rounded-full mx-auto mb-2 flex items-center justify-center text-xl font-bold border-2"
-                  style={{ background: `${color}20`, borderColor: color, color }}>
+                  style={{ background: `${color}20`, borderColor: color, color: legibleText(color) }}>
                   S{selectedPlayer.seat_number}
                 </div>
                 <h3 className="text-lg font-bold text-white">{selectedPlayer.player_name}</h3>
                 {pStatus !== 'active' && (
-                  <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] text-xs font-bold">
+                  <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#2D53D3]/15 text-[#F2F7FF] text-xs font-bold">
                     {pStatus === 'meal_break' ? 'On Meal Break' : 'Timer Paused'}
                   </span>
                 )}
@@ -940,7 +941,7 @@ export default function PlayerTableDisplay() {
 
               <div className="rounded-xl p-4 text-center border" style={{ background: `${color}10`, borderColor: `${color}40` }}>
                 <p className="text-xs text-[#BDD0E2] mb-1">{isTexas ? 'Time Remaining' : 'Playing For'}</p>
-                <p className="text-3xl font-mono font-bold tabular-nums" style={{ color }}>
+                <p className="text-3xl font-mono font-bold tabular-nums" style={{ color: legibleText(color) }}>
                   {isTexas ? formatCountdown(t) : formatElapsed(selectedPlayer.started_at, nowMs || Date.now())}
                 </p>
               </div>
@@ -1002,11 +1003,11 @@ export default function PlayerTableDisplay() {
                   type="button"
                   onClick={() => setServiceType(key)}
                   className={`py-3.5 px-3 rounded-xl border-2 flex flex-col items-center gap-1.5 text-xs font-bold text-center ${serviceType === key
-                    ? 'bg-[#0C55C0]/25 border-[#86DAFF] text-white'
+                    ? 'bg-[#0C55C0]/25 border-[#2D53D3] text-white'
                     : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
                     }`}
                 >
-                  <Icon className="w-5 h-5 text-[#86DAFF]" />
+                  <Icon className="w-5 h-5 text-[#F2F7FF]" />
                   <span>{label}</span>
                 </button>
               ))}
@@ -1021,7 +1022,7 @@ export default function PlayerTableDisplay() {
                     type="button"
                     onClick={() => setServiceSeat(serviceSeat === s ? '' : s)}
                     className={`py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
-                      ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                      ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                       : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
                       }`}
                   >
@@ -1039,12 +1040,12 @@ export default function PlayerTableDisplay() {
               onClick={() => setPayWithComps(prev => !prev)}
               className={`w-full px-4 py-3 rounded-xl border flex items-center justify-between text-left ${
                 payWithComps
-                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF] text-white'
+                  ? 'bg-[#2D53D3]/15 border-[#2D53D3] text-white'
                   : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
               }`}
             >
               <div className="flex items-center gap-2.5">
-                <Sparkles className={`w-4 h-4 ${payWithComps ? 'text-[#5AA9FF]' : 'text-[#86DAFF]'}`} />
+                <Sparkles className={`w-4 h-4 ${payWithComps ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`} />
                 <div>
                   <p className="text-sm font-bold text-white">Pay With Comps</p>
                   <p className="text-xs text-[#9FB3C8]">Deduct Eligible Order From Comp Balance</p>
@@ -1064,7 +1065,7 @@ export default function PlayerTableDisplay() {
                 value={serviceNotes}
                 onChange={e => setServiceNotes(e.target.value)}
                 placeholder="Water, Coffee, Chip Amount, Or Seat Preference..."
-                className="w-full px-4 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#86DAFF]"
+                className="w-full px-4 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
               />
             </div>
 
@@ -1088,14 +1089,14 @@ export default function PlayerTableDisplay() {
           <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4"
             onClick={e => e.stopPropagation()}>
             <div className="text-center">
-              <Lock className="w-8 h-8 text-[#86DAFF] mx-auto mb-2" />
+              <Lock className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
               <h3 className="text-lg font-bold text-white">Switch To Dealer Mode</h3>
               <p className="text-xs text-[#BDD0E2] mt-1">Enter Staff 4-Digit PIN</p>
             </div>
 
             <div className="flex justify-center gap-2.5">
               {[0, 1, 2, 3].map(i => (
-                <div key={i} className={`w-10 h-12 rounded-xl border-2 flex items-center justify-center ${pinValue.length > i ? 'bg-[#0C55C0] border-[#86DAFF]' : 'bg-[#040D18] border-[#445E77]'}`}>
+                <div key={i} className={`w-10 h-12 rounded-xl border-2 flex items-center justify-center ${pinValue.length > i ? 'bg-[#0C55C0] border-[#2D53D3]' : 'bg-[#040D18] border-[#445E77]'}`}>
                   {pinValue.length > i && <div className="w-3 h-3 rounded-full bg-white" />}
                 </div>
               ))}
@@ -1134,7 +1135,7 @@ export default function PlayerTableDisplay() {
                 type="button"
                 aria-label="Backspace"
                 onClick={() => { setPinValue(v => v.slice(0, -1)); setPinError(''); }}
-                className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#86DAFF] flex items-center justify-center"
+                className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
               >
                 <Delete className="w-5 h-5" />
               </button>

@@ -10,6 +10,7 @@
  */
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { eventBus, EventType } from '../../../engine/EventBus';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 // ─── Confetti Particle Component ───────────────────────────────
 function ConfettiParticle({ x, delay, color, size, shape, duration }) {
@@ -41,7 +42,7 @@ export default function CommanderEffectsProvider({ children }) {
 
     // ── Confetti Effect ──
     const triggerConfetti = useCallback(() => {
-        const colors = ['#1981EC', '#86DAFF', '#22D3EE', '#EF4444', '#22D3EE', '#5AA9FF', '#fff'];
+        const colors = ['#2D53D3', '#2D53D3', '#2D53D3', '#EF4444', '#2D53D3', '#2D53D3', '#fff'];
         const particles = [];
         for (let i = 0; i < 40; i++) {
             particles.push({
@@ -74,7 +75,7 @@ export default function CommanderEffectsProvider({ children }) {
     }, []);
 
     // ── Screen Flash Effect ──
-    const triggerFlash = useCallback((color = '#1981EC', duration = 200) => {
+    const triggerFlash = useCallback((color = '#F2F7FF', duration = 200) => {
         setFlashColor(color);
         if (flashRef.current) clearTimeout(flashRef.current);
         flashRef.current = setTimeout(() => setFlashColor(null), duration);
@@ -86,7 +87,7 @@ export default function CommanderEffectsProvider({ children }) {
             eventBus.on(EventType.CELEBRATION, (e) => {
                 const type = e.payload?.type;
                 if (type === 'confetti' || !type) triggerConfetti();
-                if (type === 'flash') triggerFlash('#86DAFF', 300);
+                if (type === 'flash') triggerFlash('#2D53D3', 300);
             }),
             eventBus.on(EventType.SCREEN_SHAKE, (e) => {
                 triggerShake(e.payload?.intensity);

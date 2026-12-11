@@ -22,7 +22,7 @@ function TierPlate({ tier, detail }) {
       className="min-w-0 rounded-md border border-[#445E77] px-3 py-2 text-center"
       style={{ background: plate.background, boxShadow: 'var(--sd-key-depth)', color: plate.color }}
     >
-      <span className="block text-lg font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--sd-type)', textShadow: '0 1px 0 #01050D, 0 0 9px #86DAFF66' }}>{tier}</span>
+      <span className="block text-lg font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--sd-type)', textShadow: '0 1px 0 #01050D, 0 0 9px #2D53D366' }}>{tier}</span>
       {detail && <span className="block text-xs font-semibold">{detail}</span>}
     </li>
   );
@@ -165,7 +165,7 @@ export function MemberPlayRewards({ venueId, memberId }) {
                 <ol aria-label="Earned Tier" className="w-44"><TierPlate tier={data.tier} detail={`${Number(data.points).toLocaleString()} Points`} /></ol>
                 <div className="space-y-1">
                   <p>{Number(data.hours).toLocaleString()} Tracked Play Hours</p>
-                  {data.next_tier && <p className="font-semibold text-[#86DAFF]">{Number(data.points_to_next).toLocaleString()} Points To {data.next_tier}</p>}
+                  {data.next_tier && <p className="font-semibold text-[#F2F7FF]">{Number(data.points_to_next).toLocaleString()} Points To {data.next_tier}</p>}
                 </div>
               </div>
               {data.next_tier && <TierProgress points={Number(data.points)} remaining={Number(data.points_to_next)} nextTier={data.next_tier} />}

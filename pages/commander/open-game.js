@@ -33,13 +33,13 @@ const InterestTriggerBanner = dynamic(
 );
 
 const FALLBACK_GAME_TYPES = [
-  { type: 'NLH', name: "No Limit Hold'em", color: '#1981EC', stakesList: ['$1/$2', '$1/$3', '$2/$5', '$5/$10', '$10/$25'] },
-  { type: 'PLO', name: 'Pot Limit Omaha', color: '#5AA9FF', stakesList: ['$1/$2', '$2/$5', '$5/$10', '$5/$25'] },
+  { type: 'NLH', name: "No Limit Hold'em", color: '#F2F7FF', stakesList: ['$1/$2', '$1/$3', '$2/$5', '$5/$10', '$10/$25'] },
+  { type: 'PLO', name: 'Pot Limit Omaha', color: '#F2F7FF', stakesList: ['$1/$2', '$2/$5', '$5/$10', '$5/$25'] },
   { type: 'PLO8', name: 'Omaha Hi-Lo', color: '#EF4444', stakesList: ['$2/$4', '$4/$8', '$5/$10'] },
-  { type: 'PLO5', name: '5-Card PLO', color: '#5AA9FF', stakesList: ['$1/$2', '$2/$5', '$5/$10'] },
-  { type: 'LHE', name: "Limit Hold'em", color: '#38BDF8', stakesList: ['$3/$6', '$4/$8', '$8/$16', '$20/$40'] },
-  { type: 'MIXED', name: 'Mixed Game', color: '#22D3EE', stakesList: ['$2/$4', '$4/$8', '$10/$20'] },
-  { type: 'STUD', name: '7-Card Stud', color: '#86DAFF', stakesList: ['$1/$3', '$2/$4', '$3/$6'] },
+  { type: 'PLO5', name: '5-Card PLO', color: '#F2F7FF', stakesList: ['$1/$2', '$2/$5', '$5/$10'] },
+  { type: 'LHE', name: "Limit Hold'em", color: '#F2F7FF', stakesList: ['$3/$6', '$4/$8', '$8/$16', '$20/$40'] },
+  { type: 'MIXED', name: 'Mixed Game', color: '#F2F7FF', stakesList: ['$2/$4', '$4/$8', '$10/$20'] },
+  { type: 'STUD', name: '7-Card Stud', color: '#F2F7FF', stakesList: ['$1/$3', '$2/$4', '$3/$6'] },
 ];
 
 const OPEN_GAME_STEPS = [
@@ -139,7 +139,7 @@ export default function OpenGame() {
         return;
       }
       const [cat, tab, wl, games] = bodies.map(body => body.data);
-      setCatalog(asArray(cat).map(gt => ({ ...gt, color: normalizeSdColor(gt.color, '#1981EC') })));
+      setCatalog(asArray(cat).map(gt => ({ ...gt, color: normalizeSdColor(gt.color, '#2D53D3') })));
       setAllTables(Array.isArray(tab) ? tab : asArray(tab.tables));
       setAllWaitlist((Array.isArray(wl) ? wl : asArray(wl.entries || wl.waitlist)).filter(w => w?.status === 'waiting'));
       setActiveGames((Array.isArray(games) ? games : asArray(games.games)).filter(g => ['waiting', 'running', 'active', 'breaking'].includes(g?.status)));
@@ -199,7 +199,7 @@ export default function OpenGame() {
           type: code,
           name: catMatch?.name || fbMatch?.name || code,
           stakes: catMatch?.stakes || rawStakes,
-          color: normalizeSdColor(catMatch?.color || fbMatch?.color, '#1981EC'),
+          color: normalizeSdColor(catMatch?.color || fbMatch?.color, '#2D53D3'),
           min_buyin: catMatch?.min_buyin || null,
           max_buyin: catMatch?.max_buyin || null,
           max_players: catMatch?.max_players || 9,
@@ -221,7 +221,7 @@ export default function OpenGame() {
           byCode.set(code, {
             type: code,
             name: gt.name || code,
-            color: normalizeSdColor(gt.color, '#1981EC'),
+            color: normalizeSdColor(gt.color, '#2D53D3'),
             entries: [],
             stakesList: [],
           });
@@ -517,7 +517,7 @@ export default function OpenGame() {
               <button
                 type="button"
                 onClick={() => setStep(s => Math.max(1, s - 1))}
-                className="px-3 py-1.5 min-h-[36px] rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-semibold flex items-center gap-1 hover:bg-[#1B3753]"
+                className="px-3 py-1.5 min-h-[36px] rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1 hover:bg-[#1B3753]"
               >
                 <ChevronLeft className="w-4 h-4" /> Back
               </button>
@@ -530,7 +530,7 @@ export default function OpenGame() {
             {[1, 2, 3].map(s => (
               <div
                 key={s}
-                className={`w-2.5 h-2.5 rounded-full ${s <= step ? 'bg-[#1981EC]' : 'bg-[#132A42]'}`}
+                className={`w-2.5 h-2.5 rounded-full ${s <= step ? 'bg-[#2D53D3]' : 'bg-[#132A42]'}`}
               />
             ))}
           </div>
@@ -546,13 +546,13 @@ export default function OpenGame() {
               <InterestTriggerBanner onGameLaunched={() => fetchRoomState()} />
               {/* Live Interest Lists Quick-Pick Strip */}
               {interestLists.length > 0 && (
-                <div className="bg-[#0A1829] border border-[#5AA9FF]/40 rounded-2xl p-4 space-y-2.5">
+                <div className="bg-[#0A1829] border border-[#2D53D3]/40 rounded-2xl p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <Users className="w-4 h-4 text-[#5AA9FF]" />
+                      <Users className="w-4 h-4 text-[#F2F7FF]" />
                       <h2 className="text-sm font-bold text-white">Live Interest Lists & Waitlists</h2>
                     </div>
-                    <span className="text-xs text-[#5AA9FF] font-semibold">Tap To Open</span>
+                    <span className="text-xs text-[#F2F7FF] font-semibold">Tap To Open</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {interestLists.map(item => (
@@ -560,11 +560,11 @@ export default function OpenGame() {
                         key={item.key}
                         type="button"
                         onClick={() => quickPickInterestList(item)}
-                        className="px-3.5 py-2.5 rounded-xl bg-[#132A42] border border-[#5AA9FF]/40 hover:border-[#5AA9FF] text-left flex items-center gap-2.5 transition-colors"
+                        className="px-3.5 py-2.5 rounded-xl bg-[#132A42] border border-[#2D53D3]/40 hover:border-[#2D53D3] text-left flex items-center gap-2.5 transition-colors"
                       >
                         <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
                         <span className="text-sm font-bold text-white">{item.type} {item.stakes}</span>
-                        <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#5AA9FF]/20 text-[#5AA9FF]">
+                        <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#2D53D3]/20 text-[#F2F7FF]">
                           {item.count} Waiting
                         </span>
                       </button>
@@ -576,13 +576,13 @@ export default function OpenGame() {
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-bold text-white">Select Game Type</h2>
                 {catalog.length > 0 && (
-                  <span className="text-xs text-[#86DAFF] font-medium">From Room Catalog</span>
+                  <span className="text-xs text-[#F2F7FF] font-medium">From Room Catalog</span>
                 )}
               </div>
 
               {loading ? (
                 <div className="py-10 flex justify-center">
-                  <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+                  <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -608,7 +608,7 @@ export default function OpenGame() {
                           </div>
                         </div>
                         {waitingTotal > 0 && (
-                          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30 flex-shrink-0">
+                          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/30 flex-shrink-0">
                             {waitingTotal} Waiting
                           </span>
                         )}
@@ -633,13 +633,13 @@ export default function OpenGame() {
                           onClick={() => { setSelectedStakes(s); setCustomStakes(''); }}
                           className={`py-3 px-3 rounded-xl text-sm font-semibold border transition-colors flex flex-col items-center gap-0.5 ${
                             picked
-                              ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
-                              : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:border-[#86DAFF]'
+                              ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
+                              : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3]'
                           }`}
                         >
                           <span>{s}</span>
                           {count > 0 && (
-                            <span className={`text-xs ${picked ? 'text-[#86DAFF]' : 'text-[#5AA9FF]'}`}>
+                            <span className={`text-xs ${picked ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                               {count} Waiting
                             </span>
                           )}
@@ -652,7 +652,7 @@ export default function OpenGame() {
                     value={customStakes}
                     onChange={e => { setCustomStakes(e.target.value); setSelectedStakes(null); }}
                     placeholder="Custom Stakes (E.g. $5/$10/$25)"
-                    className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                    className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] focus:outline-none focus:border-[#2D53D3]"
                   />
                 </div>
               )}
@@ -679,16 +679,16 @@ export default function OpenGame() {
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="text-xs font-semibold text-[#86DAFF]"
+                  className="text-xs font-semibold text-[#F2F7FF]"
                 >
                   Change Game
                 </button>
               </div>
 
               {availableTables.length === 0 ? (
-                <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-5 text-center space-y-2">
-                  <AlertTriangle className="w-8 h-8 text-[#22D3EE] mx-auto" />
-                  <p className="text-[#22D3EE] font-semibold">No Available Cash Tables</p>
+                <div className="bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl p-5 text-center space-y-2">
+                  <AlertTriangle className="w-8 h-8 text-[#F2F7FF] mx-auto" />
+                  <p className="text-[#F2F7FF] font-semibold">No Available Cash Tables</p>
                   <p className="text-xs text-[#BDD0E2]">
                     {allTables.length ? 'Check The Table Statuses Below.' : 'Add A Table In Tables To Open A Game.'}
                   </p>
@@ -705,8 +705,8 @@ export default function OpenGame() {
                         onClick={() => setSelectedTable(t)}
                         className={`w-full px-4 py-4 rounded-xl text-left flex items-center justify-between border-2 transition-colors ${
                           isSelected
-                            ? 'border-[#1981EC] bg-[#0C55C0]/15'
-                            : 'border-[#445E77] bg-[#0A1829] hover:border-[#86DAFF]'
+                            ? 'border-[#2D53D3] bg-[#0C55C0]/15'
+                            : 'border-[#445E77] bg-[#0A1829] hover:border-[#2D53D3]'
                         }`}
                       >
                         <div>
@@ -716,7 +716,7 @@ export default function OpenGame() {
                             {t.max_seats || t.seats || 9} Seats
                           </p>
                         </div>
-                        {isSelected && <Check className="w-6 h-6 text-[#86DAFF]" />}
+                        {isSelected && <Check className="w-6 h-6 text-[#F2F7FF]" />}
                       </button>
                     );
                   })}
@@ -766,7 +766,7 @@ export default function OpenGame() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-[#BDD0E2]">Stakes</span>
-                  <span className="text-base font-bold text-[#5AA9FF]">{stakes}</span>
+                  <span className="text-base font-bold text-[#F2F7FF]">{stakes}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-[#BDD0E2]">Table</span>
@@ -780,10 +780,10 @@ export default function OpenGame() {
 
               {/* Must-Move Auto-Link Toggle when opening 2nd+ table of same game */}
               {matchingActiveGames.length > 0 && (
-                <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-2xl p-4 space-y-3">
+                <div className="bg-[#0A1829] border border-[#2D53D3]/40 rounded-2xl p-4 space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <Link2 className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+                      <Link2 className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                       <div>
                         <p className="text-sm font-bold text-white">Must-Move Auto-Link</p>
                         <p className="text-xs text-[#BDD0E2]">
@@ -796,7 +796,7 @@ export default function OpenGame() {
                       onClick={() => setLinkMustMove(v => !v)}
                       className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
                         linkMustMove
-                          ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                          ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
                           : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                       }`}
                     >
@@ -824,10 +824,10 @@ export default function OpenGame() {
               )}
 
               {/* Waitlist / Interest List Players with One-Tap Call Selection */}
-              <div className="bg-[#0A1829] border border-[#5AA9FF]/40 rounded-2xl p-4 space-y-3">
+              <div className="bg-[#0A1829] border border-[#2D53D3]/40 rounded-2xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-sm font-bold text-[#5AA9FF]">
+                    <p className="text-sm font-bold text-[#F2F7FF]">
                       {matchingWaitlist.length} Player{matchingWaitlist.length !== 1 ? 's' : ''} Waiting For {selectedGame?.type} {showAnyStakes ? '(All Stakes)' : stakes}
                     </p>
                     <p className="text-xs text-[#BDD0E2]">
@@ -838,7 +838,7 @@ export default function OpenGame() {
                     <button
                       type="button"
                       onClick={() => setShowAnyStakes(v => !v)}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-xs font-semibold text-[#86DAFF]"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-xs font-semibold text-[#F2F7FF]"
                     >
                       {showAnyStakes ? 'Exact Stakes Only' : 'Show All Stakes'}
                     </button>
@@ -872,13 +872,13 @@ export default function OpenGame() {
                           onClick={() => p.id && toggleWaitlistPlayer(p.id)}
                           className={`w-full px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
                             checked
-                              ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/50'
+                              ? 'bg-[#2D53D3]/15 border-[#2D53D3]/50'
                               : 'bg-[#132A42]/40 border-[#445E77]/40'
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             {checked
-                              ? <CheckSquare className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
+                              ? <CheckSquare className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                               : <Square className="w-4 h-4 text-[#93A9C0] flex-shrink-0" />}
                             <span className="text-xs text-[#93A9C0] w-5">{i + 1}.</span>
                             <span className="text-sm font-medium text-white truncate">
@@ -942,7 +942,7 @@ export default function OpenGame() {
           role="status"
           className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 max-w-sm border ${
             toast.type === 'success'
-              ? 'bg-[#0A1829] border-[#5AA9FF] text-[#5AA9FF]'
+              ? 'bg-[#0A1829] border-[#2D53D3] text-[#F2F7FF]'
               : 'bg-[#0A1829] border-[#EF4444] text-[#EF4444]'
           }`}
         >

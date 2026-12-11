@@ -33,28 +33,28 @@ export default function PlayerHistoryModal({
         </div>
 
         <div className="bg-[#132A42]/30 rounded-xl p-3 mb-4 flex items-center gap-2">
-          <Users className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+          <Users className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
           <span className="text-sm text-[#F2F7FF] font-medium">{player?.player_name || 'Player'}</span>
         </div>
 
         {loading ? (
           <div className="flex items-center justify-center py-10">
-            <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+            <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" />
           </div>
         ) : list.length > 0 ? (
           <>
             <div className="grid grid-cols-3 gap-2 mb-4">
-              <div className="bg-[#0C55C0]/10 border border-[#5AA9FF]/25 rounded-lg px-3 py-2 text-center">
-                <p className="text-[10px] text-[#5AA9FF] font-semibold uppercase">Total In</p>
-                <p className="text-base font-black text-[#5AA9FF]">{formatCurrency(totalIn)}</p>
+              <div className="bg-[#0C55C0]/10 border border-[#2D53D3]/25 rounded-lg px-3 py-2 text-center">
+                <p className="text-[10px] text-[#F2F7FF] font-semibold uppercase">Total In</p>
+                <p className="text-base font-black text-[#F2F7FF]">{formatCurrency(totalIn)}</p>
               </div>
               <div className="bg-[#EF4444]/10 border border-[#EF4444]/25 rounded-lg px-3 py-2 text-center">
                 <p className="text-[10px] text-[#EF4444] font-semibold uppercase">Cash-Outs</p>
                 <p className="text-base font-black text-[#EF4444]">{formatCurrency(totalOut)}</p>
               </div>
-              <div className="bg-[#0C55C0]/10 border border-[#1981EC]/25 rounded-lg px-3 py-2 text-center">
-                <p className="text-[10px] text-[#86DAFF] font-semibold uppercase">Transactions</p>
-                <p className="text-base font-black text-[#86DAFF]">{list.length}</p>
+              <div className="bg-[#0C55C0]/10 border border-[#2D53D3]/25 rounded-lg px-3 py-2 text-center">
+                <p className="text-[10px] text-[#F2F7FF] font-semibold uppercase">Transactions</p>
+                <p className="text-base font-black text-[#F2F7FF]">{list.length}</p>
               </div>
             </div>
 
@@ -75,7 +75,7 @@ export default function PlayerHistoryModal({
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className={`text-sm font-bold ${isVoidOrOut ? 'text-[#EF4444]' : 'text-[#5AA9FF]'}`}>
+                      <span className={`text-sm font-bold ${isVoidOrOut ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
                         {isVoidOrOut ? '-' : ''}{formatCurrency(parseFloat(tx.amount) || 0)}
                       </span>
                       {onPreviewReceipt && (
@@ -85,7 +85,7 @@ export default function PlayerHistoryModal({
                           aria-label="View Thermal Receipt"
                           className="w-7 h-7 rounded-lg bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]"
                         >
-                          <Receipt className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                          <Receipt className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                         </button>
                       )}
                     </div>

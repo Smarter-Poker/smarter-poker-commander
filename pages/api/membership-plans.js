@@ -178,7 +178,7 @@ export default async function handler(req, res) {
 
       const attachCounts = (list) => (list || []).filter((plan) => !isEarnedRewardPlan(plan)).map((plan) => ({
         ...plan,
-        color: normalizeSdColor(plan.color, '#1981EC'),
+        color: normalizeSdColor(plan.color, '#2D53D3'),
         active_member_count: memberCounts[String(plan.tier || '').toLowerCase()] || 0,
       }));
 
@@ -215,7 +215,7 @@ export default async function handler(req, res) {
         const DEFAULT_PLANS = [
           {
             tier: 'daily', name: 'Daily Membership', description: 'One-Day Access Pass',
-            color: '#22D3EE', sort_order: 0,
+            color: '#2D53D3', sort_order: 0,
             price_daily: 5, price_weekly: null, price_monthly: null, price_yearly: null,
             comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
             priority_waitlist: false, reserved_seating: false,
@@ -224,7 +224,7 @@ export default async function handler(req, res) {
           },
           {
             tier: 'weekly', name: 'Weekly Membership', description: 'Seven-Day Access Pass',
-            color: '#5AA9FF', sort_order: 1,
+            color: '#2D53D3', sort_order: 1,
             price_daily: null, price_weekly: 10, price_monthly: null, price_yearly: null,
             comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
             priority_waitlist: false, reserved_seating: false,
@@ -233,7 +233,7 @@ export default async function handler(req, res) {
           },
           {
             tier: 'monthly', name: 'Monthly Membership', description: '30-Day Access Pass',
-            color: '#22D3EE', sort_order: 2,
+            color: '#2D53D3', sort_order: 2,
             price_daily: null, price_weekly: null, price_monthly: 25, price_yearly: null,
             comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
             priority_waitlist: false, reserved_seating: false,
@@ -242,7 +242,7 @@ export default async function handler(req, res) {
           },
           {
             tier: 'yearly', name: 'Yearly Membership', description: 'Full-Year Access Pass',
-            color: '#5AA9FF', sort_order: 3,
+            color: '#2D53D3', sort_order: 3,
             price_daily: null, price_weekly: null, price_monthly: null, price_yearly: 199,
             comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
             priority_waitlist: false, reserved_seating: false,
@@ -322,7 +322,7 @@ export default async function handler(req, res) {
         tier: rawTier,
         name,
         description: body.description ? String(body.description).trim() : '',
-        color: normalizeSdColor(color, '#1981EC'),
+        color: normalizeSdColor(color, '#2D53D3'),
         sort_order: sortOrder.value ?? 10,
         price_daily: pDaily.value ?? null,
         price_weekly: pWeekly.value ?? null,
@@ -443,7 +443,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'No Valid Fields To Update' });
       }
 
-      if (updates.color !== undefined) updates.color = normalizeSdColor(updates.color, '#1981EC');
+      if (updates.color !== undefined) updates.color = normalizeSdColor(updates.color, '#2D53D3');
       if (isEarnedRewardPlan(updates)) {
         return res.status(400).json({ success: false, error: 'Rewards Tiers Are Earned Through Play' });
       }

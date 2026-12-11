@@ -49,7 +49,7 @@ export default function TableBalanceAdvisorDrawer({ venueId, onClose } = {}) {
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Scale size={18} color="#86DAFF" />
+          <Scale size={18} color="#F2F7FF" />
           <div>
             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>
               Table Balance &amp; Must-Move Advisor
@@ -68,7 +68,7 @@ export default function TableBalanceAdvisorDrawer({ venueId, onClose } = {}) {
               background: '#132A42',
               border: '1px solid #2A4560',
               borderRadius: 8,
-              color: '#86DAFF',
+              color: '#F2F7FF',
               padding: '6px 10px',
               fontSize: 12,
               fontWeight: 600,
@@ -112,7 +112,7 @@ export default function TableBalanceAdvisorDrawer({ venueId, onClose } = {}) {
         <div style={{ fontSize: 12, color: '#9FB3C8', padding: '8px 0' }}>Evaluating Floor Table Balance...</div>
       ) : recommendations.length === 0 ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 10, background: '#040D18', border: '1px solid #2A4560' }}>
-          <CheckCircle2 size={16} color="#5AA9FF" />
+          <CheckCircle2 size={16} color="#F2F7FF" />
           <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
             All Active Tables Are Balanced ({summaries.length} Running)
           </span>
@@ -124,7 +124,7 @@ export default function TableBalanceAdvisorDrawer({ venueId, onClose } = {}) {
               key={`${rec.step}-${rec.from_table}-${rec.to_table}-${rec.to_seat}`}
               style={{
                 background: '#040D18',
-                border: '1px solid #1981EC',
+                border: '1px solid #2D53D3',
                 borderRadius: 10,
                 padding: '10px 12px',
                 display: 'flex',
@@ -137,14 +137,14 @@ export default function TableBalanceAdvisorDrawer({ venueId, onClose } = {}) {
               <div>
                 <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span>Table {rec.from_table}{rec.from_seat ? ` Seat ${rec.from_seat}` : ''}</span>
-                  <ArrowRight size={14} color="#22D3EE" />
-                  <span style={{ color: '#86DAFF' }}>Table {rec.to_table} Seat {rec.to_seat}</span>
+                  <ArrowRight size={14} color="#F2F7FF" />
+                  <span style={{ color: '#F2F7FF' }}>Table {rec.to_table} Seat {rec.to_seat}</span>
                 </div>
                 <div style={{ fontSize: 11, color: '#BDD0E2', marginTop: 2 }}>
                   {rec.player_name} · {rec.reason}
                 </div>
               </div>
-              <span style={{ fontSize: 11, fontWeight: 700, color: '#22D3EE', background: '#132A42', padding: '4px 8px', borderRadius: 999 }}>
+              <span style={{ fontSize: 11, fontWeight: 700, color: '#F2F7FF', background: '#132A42', padding: '4px 8px', borderRadius: 999 }}>
                 {rec.type === 'cash_must_move' ? 'Must-Move' : 'Balance'}
               </span>
             </div>

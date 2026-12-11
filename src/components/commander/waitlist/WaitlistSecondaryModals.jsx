@@ -37,9 +37,9 @@ function makeActionBtn(c) {
 function makeActionBtnGreen() {
   return {
     display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 11px',
-    borderRadius: '6px', border: '1px solid #5AA9FF', fontSize: '13px',
+    borderRadius: '6px', border: '1px solid #2D53D3', fontSize: '13px',
     fontWeight: 700, cursor: 'pointer',
-    background: 'rgba(90,169,255,0.2)', color: '#86DAFF',
+    background: 'rgba(45,83,211,0.2)', color: '#F2F7FF',
   };
 }
 
@@ -158,7 +158,7 @@ export function WaitlistPlayerActionBar({
           e.stopPropagation();
           onAnnouncePa(entry, titleCase(entry.player_name));
         }}
-        style={{ ...makeActionBtn(c), borderColor: '#22D3EE', color: '#22D3EE' }}
+        style={{ ...makeActionBtn(c), borderColor: '#2D53D3', color: '#F2F7FF' }}
       >
         <Volume2 size={14} /> Announce PA
       </button>
@@ -397,7 +397,7 @@ export function WaitlistDeskSettingsModal({
         {/* Header */}
         <div style={{ padding: '16px 20px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Settings size={20} color="#86DAFF" />
+            <Settings size={20} color="#F2F7FF" />
             <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#F2F7FF' }}>Desk Customization</h3>
           </div>
           <button type="button" onClick={handleCancel} aria-label="Close Settings" style={{ width: '32px', height: '32px', borderRadius: '6px', background: '#132A42', border: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#BDD0E2' }}>
@@ -411,8 +411,8 @@ export function WaitlistDeskSettingsModal({
             <button key={t.id} type="button" onClick={() => setActiveTab(t.id)}
               style={{
                 flex: 1, padding: '10px 8px', background: 'transparent', border: 'none',
-                borderBottom: activeTab === t.id ? '2px solid #86DAFF' : '2px solid transparent',
-                color: activeTab === t.id ? '#86DAFF' : '#9FB3C8', fontSize: '13px',
+                borderBottom: activeTab === t.id ? '2px solid #2D53D3' : '2px solid transparent',
+                color: activeTab === t.id ? '#F2F7FF' : '#9FB3C8', fontSize: '13px',
                 fontWeight: 600, cursor: 'pointer',
               }}>
               {t.label}
@@ -461,8 +461,8 @@ export function WaitlistDeskSettingsModal({
                     disabled={uploading}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 20px',
-                      background: '#0F2236', border: '2px solid #86DAFF',
-                      borderRadius: '8px', color: '#86DAFF', fontSize: '14px', fontWeight: 700,
+                      background: '#0F2236', border: '2px solid #2D53D3',
+                      borderRadius: '8px', color: '#F2F7FF', fontSize: '14px', fontWeight: 700,
                       cursor: uploading ? 'wait' : 'pointer', opacity: uploading ? 0.6 : 1,
                     }}
                   >
@@ -530,7 +530,7 @@ export function WaitlistDeskSettingsModal({
                     update('gameTypes', [...(draft.gameTypes || []), newGame.trim()]);
                     setNewGame('');
                   }
-                }} style={{ padding: '8px 14px', background: '#86DAFF', color: '#040D18', borderRadius: '6px', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                }} style={{ padding: '8px 14px', background: '#2D53D3', color: '#FFFFFF', borderRadius: '6px', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <Plus size={14} /> Add
                 </button>
               </div>
@@ -543,7 +543,7 @@ export function WaitlistDeskSettingsModal({
           <button type="button" onClick={handleCancel} style={{ padding: '10px 20px', background: '#132A42', border: '1px solid #2A4560', borderRadius: '6px', color: '#BDD0E2', fontSize: '14px', fontWeight: 600, cursor: 'pointer' }}>
             Cancel
           </button>
-          <button type="button" disabled={busy || uploading} onClick={() => onSave(draft)} style={{ padding: '10px 24px', background: '#86DAFF', border: 'none', borderRadius: '6px', color: '#040D18', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}>
+          <button type="button" disabled={busy || uploading} onClick={() => onSave(draft)} style={{ padding: '10px 24px', background: '#2D53D3', border: 'none', borderRadius: '6px', color: '#FFFFFF', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}>
             Save Settings
           </button>
         </div>

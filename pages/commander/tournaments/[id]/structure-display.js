@@ -221,7 +221,7 @@ export default function StructureDisplay() {
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament Structure'}</h1>
               {isBbaStructure && (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#5AA9FF]/25 border border-[#5AA9FF]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#2D53D3]/25 border border-[#2D53D3]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
                   BBA
                 </span>
               )}
@@ -317,21 +317,21 @@ export default function StructureDisplay() {
                         key={i}
                         ref={isCurrent ? currentRef : null}
                         className={`grid grid-cols-[36px_1fr_52px] sm:grid-cols-[72px_1fr_100px] gap-2 sm:gap-4 items-center px-4 py-3 rounded-lg ${
-                          isCurrent ? 'bg-[#22D3EE]/20 border-2 border-[#22D3EE] current-level' :
-                          isPast ? 'opacity-35 bg-[#22D3EE]/5' : 'bg-[#22D3EE]/10 border border-[#22D3EE]/30'
+                          isCurrent ? 'bg-[#2D53D3]/20 border-2 border-[#2D53D3] current-level' :
+                          isPast ? 'opacity-35 bg-[#2D53D3]/5' : 'bg-[#2D53D3]/10 border border-[#2D53D3]/30'
                         }`}
                       >
-                        <span className="text-[#22D3EE] font-extrabold">BRK</span>
+                        <span className="text-[#F2F7FF] font-extrabold">BRK</span>
                         <div className="flex items-center gap-3 flex-wrap">
-                          <span className="text-[#22D3EE] font-bold text-lg">{level.label || 'Break'}</span>
+                          <span className="text-[#F2F7FF] font-bold text-lg">{level.label || 'Break'}</span>
                           {colorUpTag && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#0C55C0]/40 border border-[#22D3EE]/60 text-[#86DAFF] text-xs font-extrabold tracking-wide">
-                              <span className="w-2 h-2 rounded-full bg-[#22D3EE]" aria-hidden="true" />
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#0C55C0]/40 border border-[#2D53D3]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
+                              <span className="w-2 h-2 rounded-full bg-[#2D53D3]" aria-hidden="true" />
                               {colorUpTag}
                             </span>
                           )}
                         </div>
-                        <span className="text-right text-[#22D3EE] font-bold text-lg">{level.duration ?? level.duration_minutes ?? 0}m</span>
+                        <span className="text-right text-[#F2F7FF] font-bold text-lg">{level.duration ?? level.duration_minutes ?? 0}m</span>
                       </div>
                     );
                   }
@@ -341,25 +341,25 @@ export default function StructureDisplay() {
                       <div
                         ref={isCurrent ? currentRef : null}
                         className={`grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] gap-2 sm:gap-4 items-center px-4 py-3 rounded-lg ${
-                          isCurrent ? 'bg-[#0C55C0]/25 border-2 border-[#1981EC] current-level text-white' :
+                          isCurrent ? 'bg-[#0C55C0]/25 border-2 border-[#2D53D3] current-level text-white' :
                           isPast ? 'opacity-35 bg-[#0A1829]/50' :
-                          isLateRegEnd ? 'bg-[#0A1829] border border-[#5AA9FF]/60' : 'bg-[#0A1829] border border-[#445E77]/40'
+                          isLateRegEnd ? 'bg-[#0A1829] border border-[#2D53D3]/60' : 'bg-[#0A1829] border border-[#445E77]/40'
                         }`}
                       >
                         <div className="flex items-center gap-1.5">
-                          <span className={`text-lg font-extrabold ${isCurrent ? 'text-[#86DAFF]' : 'text-[#BDD0E2]'}`}>{levelNum}</span>
+                          <span className={`text-lg font-extrabold ${isCurrent ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>{levelNum}</span>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className={`text-xl font-semibold ${isCurrent ? 'text-white font-extrabold' : ''}`}>
                             {level.small_blind?.toLocaleString()}
                           </span>
                           {isLateRegEnd && (
-                            <span className="px-2 py-0.5 rounded-full bg-[#5AA9FF]/20 border border-[#5AA9FF]/50 text-[#5AA9FF] text-xs font-bold">
+                            <span className="px-2 py-0.5 rounded-full bg-[#2D53D3]/20 border border-[#2D53D3]/50 text-[#F2F7FF] text-xs font-bold">
                               Late Reg Ends
                             </span>
                           )}
                           {isRebuyEnd && (
-                            <span className="px-2 py-0.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-bold">
+                            <span className="px-2 py-0.5 rounded-full bg-[#2D53D3]/15 border border-[#2D53D3]/40 text-[#F2F7FF] text-xs font-bold">
                               Rebuys End
                             </span>
                           )}
@@ -368,11 +368,11 @@ export default function StructureDisplay() {
                           {level.big_blind?.toLocaleString()}
                         </span>
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className={`text-xl ${level.ante > 0 ? 'text-[#86DAFF]' : 'text-white/25'} ${isCurrent ? 'font-extrabold' : ''}`}>
+                          <span className={`text-xl ${level.ante > 0 ? 'text-[#F2F7FF]' : 'text-white/25'} ${isCurrent ? 'font-extrabold' : ''}`}>
                             {level.ante > 0 ? level.ante.toLocaleString() : '-'}
                           </span>
                           {isRowBba && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#5AA9FF]/20 border border-[#5AA9FF]/50 text-[#5AA9FF] text-[11px] font-extrabold tracking-wide">
+                            <span className="px-1.5 py-0.5 rounded bg-[#2D53D3]/20 border border-[#2D53D3]/50 text-[#F2F7FF] text-[11px] font-extrabold tracking-wide">
                               BBA
                             </span>
                           )}
@@ -383,11 +383,11 @@ export default function StructureDisplay() {
                       </div>
                       {isLateRegEnd && (
                         <div className="flex items-center gap-3 px-3 py-1">
-                          <div className="flex-1 border-t border-dashed border-[#5AA9FF]/60" />
-                          <span className="text-xs font-bold text-[#5AA9FF] tracking-wide">
+                          <div className="flex-1 border-t border-dashed border-[#2D53D3]/60" />
+                          <span className="text-xs font-bold text-[#F2F7FF] tracking-wide">
                             Late Registration Closes After Level {levelNum}
                           </span>
-                          <div className="flex-1 border-t border-dashed border-[#5AA9FF]/60" />
+                          <div className="flex-1 border-t border-dashed border-[#2D53D3]/60" />
                         </div>
                       )}
                     </div>
@@ -401,7 +401,7 @@ export default function StructureDisplay() {
         {/* Dealer Push/Break + Promo Ticker */}
         <div className="no-print">
           <DealerTicker
-            accentColor="#1981EC"
+            accentColor="#2D53D3"
             bgColor="#040D18"
             fontSize={16}
             borderColor="rgba(255,255,255,0.12)"

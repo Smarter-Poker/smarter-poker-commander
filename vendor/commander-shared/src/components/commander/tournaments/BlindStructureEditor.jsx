@@ -131,14 +131,14 @@ export default function BlindStructureEditor({
                 </div>
                 <div>
                     <p className="text-[11px] text-[#9FB3C8] uppercase tracking-wider">Est. Runtime</p>
-                    <p className="text-sm font-semibold text-[#22D3EE]">
+                    <p className="text-sm font-semibold text-[#F2F7FF]">
                         {formatMinutesShort(stats.totalMinutes)} ({formatMinutesShort(stats.playMinutes)} Play)
                     </p>
                 </div>
                 <div>
                     <p className="text-[11px] text-[#9FB3C8] uppercase tracking-wider">Ante Format</p>
-                    <p className="text-sm font-semibold flex items-center gap-1 text-[#86DAFF]">
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#86DAFF]" />
+                    <p className="text-sm font-semibold flex items-center gap-1 text-[#F2F7FF]">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#F2F7FF]" />
                         {stats.isBba ? 'Big Blind Ante' : 'Custom Ante'}
                     </p>
                 </div>
@@ -165,7 +165,7 @@ export default function BlindStructureEditor({
                         Late Registration Closes After <strong className="text-white">Level {lateRegLevels}</strong> ({formatMinutesShort(stats.lateRegMinutes)} Elapsed)
                     </span>
                     {stats.colorUpCount > 0 && (
-                        <span className="text-[#22D3EE] font-medium">
+                        <span className="text-[#F2F7FF] font-medium">
                             {stats.colorUpCount} Color-Up Break{stats.colorUpCount === 1 ? '' : 's'} Scheduled
                         </span>
                     )}
@@ -179,7 +179,7 @@ export default function BlindStructureEditor({
                         <button
                             type="button"
                             onClick={handleApplyBba}
-                            className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40 hover:bg-[#22D3EE]/25 transition-colors flex items-center gap-1.5"
+                            className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/40 hover:bg-[#2D53D3]/25 transition-colors flex items-center gap-1.5"
                             title="Set Ante Equal To Big Blind On All Levels"
                         >
                             <ShieldCheck className="w-3.5 h-3.5" />
@@ -188,7 +188,7 @@ export default function BlindStructureEditor({
                         <button
                             type="button"
                             onClick={handleAutoExtendFive}
-                            className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[#1981EC]/20 text-[#86DAFF] border border-[#1981EC]/50 hover:bg-[#1981EC]/30 transition-colors flex items-center gap-1.5"
+                            className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[#2D53D3]/20 text-[#F2F7FF] border border-[#2D53D3]/50 hover:bg-[#2D53D3]/30 transition-colors flex items-center gap-1.5"
                             title="Append 5 Standard TDA Blind Levels"
                         >
                             <Sparkles className="w-3.5 h-3.5" />
@@ -205,7 +205,7 @@ export default function BlindStructureEditor({
                                 key={m}
                                 type="button"
                                 onClick={() => handleScaleDuration(m)}
-                                className="px-2 py-1 rounded text-xs font-medium bg-[#0A1829] text-[#A9BDD1] border border-[#1E3A5F] hover:border-[#22D3EE] hover:text-[#22D3EE] transition-colors"
+                                className="px-2 py-1 rounded text-xs font-medium bg-[#0A1829] text-[#A9BDD1] border border-[#1E3A5F] hover:border-[#2D53D3] hover:text-[#F2F7FF] transition-colors"
                             >
                                 {m}m
                             </button>
@@ -234,9 +234,9 @@ export default function BlindStructureEditor({
                                     <tr key={`break-${idx}`} className="bg-[#1E3A5F]/30 border-b border-[#1E3A5F]/60">
                                         <td colSpan={readOnly ? 4 : 4} className="px-2 py-2">
                                             <div className="flex flex-wrap items-center gap-2">
-                                                <Coffee className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                                                <Coffee className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                                                 {readOnly ? (
-                                                    <span className="text-[#22D3EE] font-medium">
+                                                    <span className="text-[#F2F7FF] font-medium">
                                                         {item.label || 'Break'}
                                                     </span>
                                                 ) : (
@@ -246,13 +246,13 @@ export default function BlindStructureEditor({
                                                             value={item.label || 'Break'}
                                                             onChange={(e) => updateLevel(idx, 'label', e.target.value)}
                                                             aria-label="Break Label"
-                                                            className="flex-1 min-w-[130px] h-7 bg-[#0D192E] border border-[#1E3A5F] rounded px-2 text-[#22D3EE] text-xs font-medium"
+                                                            className="flex-1 min-w-[130px] h-7 bg-[#0D192E] border border-[#1E3A5F] rounded px-2 text-[#F2F7FF] text-xs font-medium"
                                                         />
                                                         <select
                                                             value={item.color_up || ''}
                                                             onChange={(e) => updateBreakColorUp(idx, e.target.value)}
                                                             aria-label="Color Up Denomination"
-                                                            className="h-7 bg-[#0D192E] border border-[#1E3A5F] rounded px-1.5 text-[#86DAFF] text-xs"
+                                                            className="h-7 bg-[#0D192E] border border-[#1E3A5F] rounded px-1.5 text-[#F2F7FF] text-xs"
                                                         >
                                                             {COLOR_UP_DENOMS.map((opt) => (
                                                                 <option key={opt.label} value={opt.value}>
@@ -263,13 +263,13 @@ export default function BlindStructureEditor({
                                                     </>
                                                 )}
                                                 {readOnly && item.color_up && (
-                                                    <span className="px-1.5 py-0.5 rounded bg-[#22D3EE]/15 text-[#86DAFF] text-[11px] font-medium">
+                                                    <span className="px-1.5 py-0.5 rounded bg-[#2D53D3]/15 text-[#F2F7FF] text-[11px] font-medium">
                                                         Color Up {item.color_up >= 1000 ? `${item.color_up / 1000}K` : item.color_up}
                                                     </span>
                                                 )}
                                             </div>
                                         </td>
-                                        <td className="px-2 py-2 text-right text-[#22D3EE]">
+                                        <td className="px-2 py-2 text-right text-[#F2F7FF]">
                                             {readOnly ? (
                                                 `${item.duration}m`
                                             ) : (
@@ -278,7 +278,7 @@ export default function BlindStructureEditor({
                                                     value={item.duration}
                                                     onChange={(e) => updateLevel(idx, 'duration', parseInt(e.target.value, 10) || 5)}
                                                     aria-label="Break Minutes"
-                                                    className="w-14 h-7 bg-[#0D192E] border border-[#1E3A5F] rounded text-center text-[#22D3EE] text-sm"
+                                                    className="w-14 h-7 bg-[#0D192E] border border-[#1E3A5F] rounded text-center text-[#F2F7FF] text-sm"
                                                 />
                                             )}
                                         </td>
@@ -332,7 +332,7 @@ export default function BlindStructureEditor({
                                             <span>{item.level}</span>
                                             {isLateRegBoundary && (
                                                 <span
-                                                    className="px-1 py-0.5 rounded bg-[#22D3EE]/15 text-[#22D3EE] text-[10px] font-sans font-semibold"
+                                                    className="px-1 py-0.5 rounded bg-[#2D53D3]/15 text-[#F2F7FF] text-[10px] font-sans font-semibold"
                                                     title="Last Level Of Late Registration"
                                                 >
                                                     LR
@@ -379,14 +379,14 @@ export default function BlindStructureEditor({
                                             Number(item.ante || 0) > 0 ? Number(item.ante).toLocaleString() : '-'
                                         )}
                                     </td>
-                                    <td className="px-2 py-2 text-right text-[#22D3EE]">
+                                    <td className="px-2 py-2 text-right text-[#F2F7FF]">
                                         {!readOnly && isEditing ? (
                                             <input
                                                 type="number"
                                                 value={item.duration}
                                                 onChange={(e) => updateLevel(idx, 'duration', parseInt(e.target.value, 10) || 1)}
                                                 onClick={(e) => e.stopPropagation()}
-                                                className="w-14 h-7 bg-[#0D192E] border border-[#1E3A5F] rounded text-center text-[#22D3EE] text-sm"
+                                                className="w-14 h-7 bg-[#0D192E] border border-[#1E3A5F] rounded text-center text-[#F2F7FF] text-sm"
                                             />
                                         ) : (
                                             `${item.duration}m`
@@ -416,10 +416,10 @@ export default function BlindStructureEditor({
                                                 <button
                                                     type="button"
                                                     onClick={() => addBreak(idx)}
-                                                    className="p-1 hover:bg-[#22D3EE]/20 rounded transition-colors"
+                                                    className="p-1 hover:bg-[#2D53D3]/20 rounded transition-colors"
                                                     title="Insert Break After"
                                                 >
-                                                    <Coffee className="w-3.5 h-3.5 text-[#22D3EE]" />
+                                                    <Coffee className="w-3.5 h-3.5 text-[#F2F7FF]" />
                                                 </button>
                                                 <button
                                                     type="button"
@@ -445,7 +445,7 @@ export default function BlindStructureEditor({
                     <button
                         type="button"
                         onClick={addLevel}
-                        className="py-2 border border-dashed border-[#1E3A5F] rounded-lg text-sm text-[#9FB3C8] hover:text-[#22D3EE] hover:border-[#22D3EE] transition-colors flex items-center justify-center gap-2"
+                        className="py-2 border border-dashed border-[#1E3A5F] rounded-lg text-sm text-[#9FB3C8] hover:text-[#F2F7FF] hover:border-[#2D53D3] transition-colors flex items-center justify-center gap-2"
                     >
                         <Plus className="w-4 h-4" />
                         Add Next Level
@@ -453,7 +453,7 @@ export default function BlindStructureEditor({
                     <button
                         type="button"
                         onClick={handleAutoExtendFive}
-                        className="py-2 border border-dashed border-[#1E3A5F] rounded-lg text-sm text-[#86DAFF] hover:text-[#22D3EE] hover:border-[#22D3EE] transition-colors flex items-center justify-center gap-2"
+                        className="py-2 border border-dashed border-[#1E3A5F] rounded-lg text-sm text-[#F2F7FF] hover:text-[#F2F7FF] hover:border-[#2D53D3] transition-colors flex items-center justify-center gap-2"
                     >
                         <Layers className="w-4 h-4" />
                         Extend +5 Levels

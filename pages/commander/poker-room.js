@@ -405,14 +405,14 @@ export default function PokerRoomFunctions() {
               canManageRoom ? 'active:scale-[0.99] cursor-pointer' : 'cursor-default'
             } ${
               roomOpen
-                ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/40'
+                ? 'bg-[#2D53D3]/10 border-[#2D53D3]/40'
                 : 'bg-[#EF4444]/10 border-[#EF4444]/40'
             }`}
           >
             <div className="flex items-center gap-4">
               {roomOpen ? (
-                <div className="w-14 h-14 rounded-2xl bg-[#5AA9FF]/20 flex items-center justify-center">
-                  <Wifi className="w-7 h-7 text-[#5AA9FF]" />
+                <div className="w-14 h-14 rounded-2xl bg-[#2D53D3]/20 flex items-center justify-center">
+                  <Wifi className="w-7 h-7 text-[#F2F7FF]" />
                 </div>
               ) : (
                 <div className="w-14 h-14 rounded-2xl bg-[#EF4444]/20 flex items-center justify-center">
@@ -447,9 +447,9 @@ export default function PokerRoomFunctions() {
         {/* Dismissible Advisory Banner when Room Is Closed while Tables Are Active (Replaces Destructive Auto-Open) */}
         {!roomOpen && activeTables.length > 0 && !dismissedMismatchBanner && (
           <div className="px-4 py-1.5">
-            <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/40 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="bg-[#2D53D3]/10 border border-[#2D53D3]/40 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <AlertTriangle className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+                <AlertTriangle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                 <p className="text-xs text-[#F2F7FF] font-medium">
                   Room Is Marked Closed While {activeTables.length} Table{activeTables.length !== 1 ? 's Are' : ' Is'} Active.
                 </p>
@@ -507,14 +507,14 @@ export default function PokerRoomFunctions() {
         {/* Live Stats Bar */}
         <div className="px-4 py-2">
           <div className="grid grid-cols-4 gap-2">
-            <StatCard value={cashTables.length} label="Cash" icon={LayoutGrid} color="#5AA9FF" />
-            <StatCard value={tournamentTables.length} label="Tourney" icon={Trophy} color="#22D3EE" />
-            <StatCard value={totalSeated} label="Seated" icon={Users} color="#1981EC" />
+            <StatCard value={cashTables.length} label="Cash" icon={LayoutGrid} color="#F2F7FF" />
+            <StatCard value={tournamentTables.length} label="Tourney" icon={Trophy} color="#F2F7FF" />
+            <StatCard value={totalSeated} label="Seated" icon={Users} color="#F2F7FF" />
             <StatCard
               value={`${occupancyPct}%`}
               label="Full"
               icon={Zap}
-              color={occupancyPct > 80 ? '#EF4444' : occupancyPct > 50 ? '#22D3EE' : '#5AA9FF'}
+              color={occupancyPct > 80 ? '#EF4444' : occupancyPct > 50 ? '#F2F7FF' : '#F2F7FF'}
             />
           </div>
         </div>
@@ -522,7 +522,7 @@ export default function PokerRoomFunctions() {
         {/* Active Cash Games Breakdown with Live Waitlist Counts */}
         {Object.keys(cashGameGroups).length > 0 && (
           <div className="px-4 py-2">
-            <h3 className="text-xs font-semibold text-[#5AA9FF] uppercase tracking-wider mb-2">
+            <h3 className="text-xs font-semibold text-[#F2F7FF] uppercase tracking-wider mb-2">
               Cash Games ({cashTables.length})
             </h3>
             <div className="space-y-1.5">
@@ -534,11 +534,11 @@ export default function PokerRoomFunctions() {
                   </div>
                   <div className="flex items-center gap-3 flex-shrink-0">
                     <span className="text-xs text-[#BDD0E2]">{data.tables} Table{data.tables !== 1 ? 's' : ''}</span>
-                    <span className="text-sm font-bold text-[#86DAFF]">
+                    <span className="text-sm font-bold text-[#F2F7FF]">
                       {data.players} <span className="text-[#BDD0E2] font-normal text-xs">Players</span>
                     </span>
                     {data.waiting > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/30">
                         {data.waiting} Waiting
                       </span>
                     )}
@@ -552,19 +552,19 @@ export default function PokerRoomFunctions() {
         {/* Tournament Tables Breakdown */}
         {Object.keys(tournamentGameGroups).length > 0 && (
           <div className="px-4 py-2">
-            <h3 className="text-xs font-semibold text-[#22D3EE] uppercase tracking-wider mb-2">
+            <h3 className="text-xs font-semibold text-[#F2F7FF] uppercase tracking-wider mb-2">
               Tournament Tables ({tournamentTables.length})
             </h3>
             <div className="space-y-1.5">
               {Object.entries(tournamentGameGroups).map(([game, data]) => (
-                <div key={game} className="bg-[#0A1829] rounded-xl border border-[#22D3EE]/20 px-4 py-3 flex items-center justify-between">
+                <div key={game} className="bg-[#0A1829] rounded-xl border border-[#2D53D3]/20 px-4 py-3 flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-2 h-2 rounded-full bg-[#22D3EE] animate-pulse" />
+                    <div className="w-2 h-2 rounded-full bg-[#2D53D3] animate-pulse" />
                     <span className="text-sm font-medium text-white">{game}</span>
                   </div>
                   <div className="flex items-center gap-4">
                     <span className="text-xs text-[#BDD0E2]">{data.tables} Table{data.tables !== 1 ? 's' : ''}</span>
-                    <span className="text-sm font-bold text-[#22D3EE]">
+                    <span className="text-sm font-bold text-[#F2F7FF]">
                       {data.players} <span className="text-[#BDD0E2] font-normal text-xs">Players</span>
                     </span>
                   </div>
@@ -581,7 +581,7 @@ export default function PokerRoomFunctions() {
             <button
               type="button"
               onClick={() => fetchData()}
-              className="flex items-center gap-1 text-xs text-[#86DAFF] active:text-[#0A4AA8]"
+              className="flex items-center gap-1 text-xs text-[#F2F7FF] active:text-[#0A4AA8]"
             >
               <RefreshCw className="w-3 h-3" /> Refresh
             </button>
@@ -607,16 +607,16 @@ export default function PokerRoomFunctions() {
                     className={`rounded-xl border p-3 text-center active:scale-[0.97] transition-transform relative ${
                       isActive
                         ? isTournament
-                          ? 'bg-[#0A1829] border-[#22D3EE]/40'
-                          : 'bg-[#0A1829] border-[#5AA9FF]/40'
+                          ? 'bg-[#0A1829] border-[#2D53D3]/40'
+                          : 'bg-[#0A1829] border-[#2D53D3]/40'
                         : 'bg-[#0A1829]/60 border-[#445E77]/50 opacity-70'
                     }`}
                   >
                     <div
                       className={`absolute top-1 right-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
                         isTournament
-                          ? 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/30'
-                          : 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
+                          ? 'bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/30'
+                          : 'bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/30'
                       }`}
                     >
                       {isTournament ? 'T' : 'C'}
@@ -626,21 +626,21 @@ export default function PokerRoomFunctions() {
                       <>
                         <div
                           className={`text-xl font-black ${
-                            fillPct >= 90 ? 'text-[#EF4444]' : fillPct >= 60 ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'
+                            fillPct >= 90 ? 'text-[#EF4444]' : fillPct >= 60 ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'
                           }`}
                         >
                           {players}/{maxSeats}
                         </div>
                         {game && <div className="text-[11px] text-[#BDD0E2] truncate mt-0.5">{game}</div>}
                         {stakes && (
-                          <div className={`text-xs font-medium ${isTournament ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
+                          <div className={`text-xs font-medium ${isTournament ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                             {stakes}
                           </div>
                         )}
                         <div className="mt-1.5 h-1 bg-[#132A42] rounded-full overflow-hidden">
                           <div
                             className={`h-full rounded-full ${
-                              fillPct >= 90 ? 'bg-[#EF4444]' : fillPct >= 60 ? 'bg-[#22D3EE]' : 'bg-[#0C55C0]'
+                              fillPct >= 90 ? 'bg-[#EF4444]' : fillPct >= 60 ? 'bg-[#2D53D3]' : 'bg-[#0C55C0]'
                             }`}
                             style={{ width: `${fillPct}%` }}
                           />
@@ -690,10 +690,10 @@ export default function PokerRoomFunctions() {
         {/* Capacity Alert */}
         {occupancyPct >= 80 && roomOpen && (
           <div className="px-4 pb-6">
-            <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl px-4 py-3 flex items-center gap-3">
-              <AlertTriangle className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+            <div className="bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl px-4 py-3 flex items-center gap-3">
+              <AlertTriangle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
               <div>
-                <p className="text-sm font-medium text-[#22D3EE]">High Occupancy</p>
+                <p className="text-sm font-medium text-[#F2F7FF]">High Occupancy</p>
                 <p className="text-xs text-[#BDD0E2]">{occupancyPct}% Of Seats Filled - Consider Opening More Tables</p>
               </div>
             </div>
@@ -732,7 +732,7 @@ export default function PokerRoomFunctions() {
               </div>
               <div className="flex justify-between">
                 <span className="text-[#BDD0E2]">Active Tournament Tables</span>
-                <span className="font-bold text-[#22D3EE]">{tournamentTables.length}</span>
+                <span className="font-bold text-[#F2F7FF]">{tournamentTables.length}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#BDD0E2]">Seated Players</span>
@@ -740,7 +740,7 @@ export default function PokerRoomFunctions() {
               </div>
               <div className="flex justify-between">
                 <span className="text-[#BDD0E2]">Waiting Players</span>
-                <span className="font-bold text-[#5AA9FF]">{waitlist.length}</span>
+                <span className="font-bold text-[#F2F7FF]">{waitlist.length}</span>
               </div>
             </div>
 
@@ -785,7 +785,7 @@ export default function PokerRoomFunctions() {
           role="status"
           className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 max-w-sm border ${
             toast.type === 'success'
-              ? 'bg-[#0A1829] border-[#5AA9FF] text-[#5AA9FF]'
+              ? 'bg-[#0A1829] border-[#2D53D3] text-[#F2F7FF]'
               : 'bg-[#0A1829] border-[#EF4444] text-[#EF4444]'
           }`}
         >
@@ -835,7 +835,7 @@ function QuickAction({ icon: Icon, label, desc, path, router }) {
       className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3.5 flex items-start gap-3 active:bg-[#132A42] text-left"
     >
       <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/15 flex items-center justify-center flex-shrink-0 mt-0.5">
-        <Icon className="w-4 h-4 text-[#86DAFF]" />
+        <Icon className="w-4 h-4 text-[#F2F7FF]" />
       </div>
       <div className="min-w-0">
         <p className="text-sm font-semibold text-white">{label}</p>

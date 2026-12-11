@@ -368,8 +368,8 @@ export default function CombinedDisplay() {
               {clubName || 'Club Commander'}
             </span>
             {fetchError && (
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-black/30 px-2.5 py-0.5 rounded-full text-[#86DAFF]">
-                <AlertTriangle className="w-3.5 h-3.5 text-[#22D3EE]" /> {fetchError}
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-black/30 px-2.5 py-0.5 rounded-full text-[#F2F7FF]">
+                <AlertTriangle className="w-3.5 h-3.5 text-[#F2F7FF]" /> {fetchError}
               </span>
             )}
           </div>
@@ -384,7 +384,7 @@ export default function CombinedDisplay() {
         <div className={`flex-1 grid ${gridClass} cmd-tv-grid gap-px bg-[#445E77] overflow-auto min-h-0`}>
           {loading ? (
             <div className="col-span-full bg-black flex items-center justify-center">
-              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" />
+              <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
             </div>
           ) : (
             panels.map(panel => {
@@ -413,7 +413,7 @@ export default function CombinedDisplay() {
         {/* Dealer Push/Break + Promo Ticker */}
         <div className="flex-shrink-0">
           <DealerTicker
-            accentColor="#1981EC"
+            accentColor="#2D53D3"
             bgColor="#000"
             fontSize={16}
             borderColor="rgba(255,255,255,0.1)"
@@ -446,12 +446,12 @@ function ClockPanel({ data, seconds }) {
 
   const { tournament, clock, currentBlind, nextBlind, currentMessage, isBreak } = data;
   const displaySeconds = seconds ?? clock.timeRemaining ?? 0;
-  const timeColor = clock.isPaused ? '#22D3EE' : displaySeconds < 60 ? '#EF4444' : displaySeconds < 120 ? '#22D3EE' : '#FFFFFF';
+  const timeColor = clock.isPaused ? '#F2F7FF' : displaySeconds < 60 ? '#EF4444' : displaySeconds < 120 ? '#F2F7FF' : '#FFFFFF';
   const levelNum = currentBlind?.level ?? ((tournament?.current_level ?? 0) + 1);
 
   return (
     <div className="cmd-tv-panel flex flex-col items-center justify-center p-6 text-center overflow-hidden">
-      <p className="text-sm font-bold text-[#86DAFF] uppercase tracking-[0.2em] mb-1 truncate max-w-full">
+      <p className="text-sm font-bold text-[#F2F7FF] uppercase tracking-[0.2em] mb-1 truncate max-w-full">
         {tournament?.name || 'Tournament Clock'}
       </p>
       <p className="text-base text-white/60 uppercase tracking-wider mb-1 font-bold">
@@ -462,7 +462,7 @@ function ClockPanel({ data, seconds }) {
         <p className="text-2xl font-extrabold text-white mb-2">
           {Number(currentBlind.smallBlind || 0).toLocaleString()} / {Number(currentBlind.bigBlind || 0).toLocaleString()}
           {Number(currentBlind.ante || 0) > 0 && (
-            <span className="text-[#86DAFF] text-lg"> (Ante {Number(currentBlind.ante).toLocaleString()})</span>
+            <span className="text-[#F2F7FF] text-lg"> (Ante {Number(currentBlind.ante).toLocaleString()})</span>
           )}
         </p>
       )}
@@ -473,12 +473,12 @@ function ClockPanel({ data, seconds }) {
 
       <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
         {clock.isPaused && (
-          <span className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#22D3EE]/20 border border-[#22D3EE] text-[#22D3EE] rounded-full text-sm font-extrabold">
+          <span className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#2D53D3]/20 border border-[#2D53D3] text-[#F2F7FF] rounded-full text-sm font-extrabold">
             <Pause className="w-4 h-4" /> PAUSED
           </span>
         )}
         {isBreak && (
-          <span className="px-4 py-1 bg-[#22D3EE] rounded-full text-sm font-extrabold text-[#040D18] animate-pulse">
+          <span className="px-4 py-1 bg-[#2D53D3] rounded-full text-sm font-extrabold text-white animate-pulse">
             BREAK
           </span>
         )}
@@ -534,8 +534,8 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
     <div className="cmd-tv-panel p-5 overflow-hidden flex flex-col relative">
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <div className="flex items-center gap-2">
-          <Users className="w-5 h-5 text-[#86DAFF]" />
-          <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em]">Waitlist</h2>
+          <Users className="w-5 h-5 text-[#F2F7FF]" />
+          <h2 className="text-base font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em]">Waitlist</h2>
         </div>
         {totalPages > 1 && (
           <span className="text-xs font-bold text-[#BDD0E2]">Page {page + 1}/{totalPages}</span>
@@ -554,7 +554,7 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
               <div key={game}>
                 <div className="flex items-center justify-between mb-1.5 border-b border-[#445E77]/40 pb-1">
                   <span className="text-base font-extrabold text-white">{game}</span>
-                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF]">
+                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF]">
                     {players.length} Waiting
                   </span>
                 </div>
@@ -562,19 +562,19 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
                   {players.slice(0, 8).map((p, i) => (
                     <div
                       key={p.id || i}
-                      className={`flex items-center gap-2 px-2.5 py-1 rounded-lg ${p.status === 'called' ? 'bg-[#5AA9FF]/25 called' : 'bg-white/[0.03]'}`}
+                      className={`flex items-center gap-2 px-2.5 py-1 rounded-lg ${p.status === 'called' ? 'bg-[#2D53D3]/25 called' : 'bg-white/[0.03]'}`}
                     >
                       <span className="text-sm font-mono text-white/50 w-5">{i + 1}</span>
-                      <span className={`text-base font-semibold truncate ${p.status === 'called' ? 'text-[#5AA9FF]' : 'text-white/90'}`}>
+                      <span className={`text-base font-semibold truncate ${p.status === 'called' ? 'text-[#F2F7FF]' : 'text-white/90'}`}>
                         {displayPlayerName(p.player_name, showNames)}
                       </span>
                       {p.status === 'called' && (
-                        <span className="ml-auto text-xs text-[#5AA9FF] font-extrabold">SEAT OPEN</span>
+                        <span className="ml-auto text-xs text-[#F2F7FF] font-extrabold">SEAT OPEN</span>
                       )}
                     </div>
                   ))}
                   {overflow > 0 && (
-                    <p className="text-xs font-bold text-[#86DAFF] pl-2 pt-0.5">+{overflow} More Waiting</p>
+                    <p className="text-xs font-bold text-[#F2F7FF] pl-2 pt-0.5">+{overflow} More Waiting</p>
                   )}
                 </div>
               </div>
@@ -589,7 +589,7 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
             <img src={qrSrc} alt="Scan To Join Waitlist" className="w-11 h-11 block" loading="lazy" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-extrabold text-[#22D3EE] uppercase flex items-center gap-1">
+            <p className="text-xs font-extrabold text-[#F2F7FF] uppercase flex items-center gap-1">
               <QrCode className="w-3.5 h-3.5" /> Scan To Join
             </p>
             <p className="text-xs text-[#BDD0E2] truncate">Check In &amp; Join Mobile Waitlist</p>
@@ -620,7 +620,7 @@ function TablesPanel({ tables }) {
   return (
     <div className="cmd-tv-panel p-5 overflow-hidden flex flex-col">
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
-        <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em]">Tables</h2>
+        <h2 className="text-base font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em]">Tables</h2>
         {totalPages > 1 && (
           <span className="text-xs font-bold text-[#BDD0E2]">Page {page + 1}/{totalPages}</span>
         )}
@@ -645,16 +645,16 @@ function TablesPanel({ tables }) {
                 key={t.id || t.table_number}
                 className={`rounded-xl p-2.5 text-center border ${
                   open > 0 && t.status === 'in_use'
-                    ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40'
+                    ? 'bg-[#2D53D3]/15 border-[#2D53D3]/40'
                     : seated > 0
-                      ? 'bg-[#0C55C0]/15 border-[#1981EC]/40'
+                      ? 'bg-[#0C55C0]/15 border-[#2D53D3]/40'
                       : 'bg-white/5 border-white/10'
                 }`}
               >
                 <p className="text-lg font-extrabold text-white">T{t.table_number}</p>
                 <p className="text-xs text-[#BDD0E2] truncate">{gType}{gStakes ? ` ${gStakes}` : ''}</p>
                 <p className="text-sm font-bold text-white/80 mt-0.5">{seated}/{max}</p>
-                {t.status === 'in_use' && open > 0 && <p className="text-xs text-[#5AA9FF] font-extrabold">{open} OPEN</p>}
+                {t.status === 'in_use' && open > 0 && <p className="text-xs text-[#F2F7FF] font-extrabold">{open} OPEN</p>}
               </div>
             );
           })}
@@ -688,17 +688,17 @@ function PromotionsPanel({ promotions }) {
 
   return (
     <div className="cmd-tv-panel p-6 flex flex-col items-center justify-center overflow-hidden text-center">
-      <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em] mb-4">Promotions</h2>
+      <h2 className="text-base font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em] mb-4">Promotions</h2>
       {!promo ? (
         <p className="text-2xl text-[#9FB3C8] font-bold">No Active Promotions</p>
       ) : (
         <div className="max-w-md">
-          <p className="text-sm text-[#22D3EE] font-extrabold uppercase tracking-widest mb-2">
+          <p className="text-sm text-[#F2F7FF] font-extrabold uppercase tracking-widest mb-2">
             {typeLabel}
           </p>
           <p className="text-3xl font-black text-white mb-3 leading-tight">{promo.name}</p>
           {prizeDisplay && (
-            <p className="text-5xl font-black text-[#22D3EE] my-2">
+            <p className="text-5xl font-black text-[#F2F7FF] my-2">
               {prizeDisplay}
             </p>
           )}
@@ -719,9 +719,9 @@ function HighHandPanel({ highHand, recent }) {
 
   return (
     <div className="cmd-tv-panel p-6 flex flex-col items-center justify-center overflow-hidden text-center">
-      <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/50 mb-4">
-        <Trophy className="w-5 h-5 text-[#22D3EE]" />
-        <h2 className="text-sm font-extrabold text-[#22D3EE] uppercase tracking-[0.2em]">Live High Hand</h2>
+      <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#2D53D3]/15 border border-[#2D53D3]/50 mb-4">
+        <Trophy className="w-5 h-5 text-[#F2F7FF]" />
+        <h2 className="text-sm font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em]">Live High Hand</h2>
       </div>
 
       {!highHand ? (
@@ -730,20 +730,20 @@ function HighHandPanel({ highHand, recent }) {
         <div className="w-full max-w-md">
           <p className="text-4xl font-black text-white leading-tight mb-2">{handTitle || 'Qualifying Hand'}</p>
           {Number(highHand.prize_amount) > 0 && (
-            <p className="text-5xl font-black text-[#22D3EE] mb-3">
+            <p className="text-5xl font-black text-[#F2F7FF] mb-3">
               ${Number(highHand.prize_amount).toLocaleString()}
             </p>
           )}
           <div className="flex flex-wrap items-center justify-center gap-2 text-lg font-bold text-[#F2F7FF]">
             <span>{highHand.player_name || 'Player'}</span>
             {highHand.table_number && (
-              <span className="px-3 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF] text-sm">
+              <span className="px-3 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF] text-sm">
                 Table {highHand.table_number}
               </span>
             )}
           </div>
           {cards && (
-            <div className="mt-3 inline-block px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] font-mono text-lg font-bold text-[#22D3EE]">
+            <div className="mt-3 inline-block px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] font-mono text-lg font-bold text-[#F2F7FF]">
               {cards}
             </div>
           )}
@@ -754,7 +754,7 @@ function HighHandPanel({ highHand, recent }) {
               {recent.slice(0, 3).map((h, i) => (
                 <div key={h.id || i} className="flex items-center justify-between text-xs text-[#BDD0E2]">
                   <span className="truncate pr-2">{stripPaidTag(h.hand_description || h.notes || '') || h.hand_rank} · {h.player_name || 'Player'}</span>
-                  <span className="font-bold text-[#86DAFF] shrink-0">
+                  <span className="font-bold text-[#F2F7FF] shrink-0">
                     {Number(h.prize_amount) > 0 ? `$${Number(h.prize_amount).toLocaleString()}` : (h.table_number ? `T${h.table_number}` : '')}
                   </span>
                 </div>

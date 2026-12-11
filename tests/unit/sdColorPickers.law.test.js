@@ -53,7 +53,7 @@ describe('sdPalette: the approved set and the normaliser', () => {
       expect(isBannedColor(s.hex), s.hex).toBe(false);
     }
     // the semantic pair and the core tokens are offered
-    for (const hex of ['#FFFFFF', '#BDD0E2', '#86DAFF', '#22D3EE', '#1981EC', '#0C55C0', '#040D18', '#122B46', '#EF4444']) {
+    for (const hex of ['#FFFFFF', '#BDD0E2', '#3B71E5', '#2D53D3', '#101D51', '#0C55C0', '#040D18', '#122B46', '#EF4444']) {
       expect(APPROVED.has(hex), hex).toBe(true);
     }
   });
@@ -71,7 +71,7 @@ describe('sdPalette: the approved set and the normaliser', () => {
     expect(normalizeSdColor('#D4AF3780')).toMatch(/^#[0-9A-F]{6}80$/);
     expect(normalizeSdColor('rgba(212, 175, 55, 0.3)')).toMatch(/^rgba\(\d+, \d+, \d+, 0\.3\)$/);
     // pale gold stays pale, dark purple stays dark
-    expect(normalizeSdColor('#FFD700')).toBe('#86DAFF');
+    expect(normalizeSdColor('#FFD700')).toBe('#3B71E5');
     expect(['#0A1829', '#040D18', '#0D192E']).toContain(normalizeSdColor('#1A0A2E'));
   });
 
@@ -164,14 +164,14 @@ describe('every read and write of a saved colour goes through the normaliser', (
   it('game types and membership plans read their colour through normalizeSdColor', () => {
     expect(read('pages/commander/game-types.js')).toMatch(/setGameTypes\(\(json\.data \|\| \[\]\)\.map\(gt => \(\{ \.\.\.gt, color: normalizeSdColor\(gt\.color/);
     const cashier = read('src/components/commander/cashier/cashierUtils.js');
-    expect(cashier).toMatch(/color: normalizeSdColor\(plan\.color, '#1981EC'\)/);
+    expect(cashier).toMatch(/color: normalizeSdColor\(plan\.color, '#2D53D3'\)/);
     expect(cashier).not.toMatch(/plan\.color \|\|/);
   });
 
   it('every API that stores a colour normalises it on write', () => {
-    expect(read('pages/api/game-types.js')).toMatch(/color: normalizeSdColor\(color, '#1981EC'\)/);
+    expect(read('pages/api/game-types.js')).toMatch(/color: normalizeSdColor\(color, '#2D53D3'\)/);
     expect(read('pages/api/game-types.js')).toMatch(/key === 'color' \? normalizeSdColor\(req\.body\[key\]/);
-    expect(read('pages/api/membership-plans.js')).toMatch(/color: normalizeSdColor\(color, '#1981EC'\)/);
+    expect(read('pages/api/membership-plans.js')).toMatch(/color: normalizeSdColor\(color, '#2D53D3'\)/);
     expect(read('pages/api/membership-plans.js')).toMatch(/updates\.color = normalizeSdColor\(updates\.color/);
     expect(read('pages/api/settings.js')).toMatch(/normalizeSdColors\(filtered\.desk_customization, DESK_COLOR_KEYS\)/);
     const cp = read('pages/api/clock-presets.js');

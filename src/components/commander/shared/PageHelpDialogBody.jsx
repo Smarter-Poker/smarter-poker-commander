@@ -3,7 +3,7 @@ export default function PageHelpDialogBody({ titleId, step, index, tour, last, c
   return (
     <>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#86DAFF]">
+        <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#F2F7FF]">
           {caption}
         </span>
         <button

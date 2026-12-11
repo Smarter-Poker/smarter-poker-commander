@@ -119,7 +119,7 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
       <div className="w-full max-w-md h-full bg-[#1C1D1F] border-l border-[#445E77] p-5 flex flex-col overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-[#445E77]">
           <div className="flex items-center gap-2">
-            <Tag className="w-5 h-5 text-[#22D3EE]" />
+            <Tag className="w-5 h-5 text-[#F2F7FF]" />
             <h2 className="text-base font-bold text-[#F2F7FF]">Table Rule Tags</h2>
           </div>
           <button
@@ -171,7 +171,7 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
                     onClick={() => toggleLabel(tag.label)}
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                       active
-                        ? 'bg-[#22D3EE] text-[#111827] border-[#22D3EE]'
+                        ? 'bg-[#2D53D3] text-white border-[#2D53D3]'
                         : 'bg-[#0A1829] text-[#F2F7FF] border-[#445E77] hover:border-[#BDD0E2]'
                     }`}
                   >
@@ -219,7 +219,7 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
                   {selectedLabels.map((lbl) => (
                     <span
                       key={lbl}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-[#0C55C0]/20 text-[#93C5FD] border border-[#1981EC]/40"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-[#0C55C0]/20 text-[#F2F7FF] border border-[#2D53D3]/40"
                     >
                       {lbl}
                       <button
@@ -237,7 +237,7 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
             )}
 
             {statusMsg && (
-              <div className="mb-3 px-3 py-2 rounded-lg bg-[#0C55C0]/20 border border-[#5AA9FF]/40 text-xs text-[#86DAFF]">
+              <div className="mb-3 px-3 py-2 rounded-lg bg-[#0C55C0]/20 border border-[#2D53D3]/40 text-xs text-[#F2F7FF]">
                 {statusMsg}
               </div>
             )}
@@ -254,7 +254,7 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
                 type="button"
                 disabled={saving || !selectedTableId}
                 onClick={handleSave}
-                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#0C55C0] hover:bg-[#166FE5] text-sm font-bold text-white disabled:opacity-50"
+                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-sm font-bold text-white disabled:opacity-50"
               >
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                 Save Rule Tags

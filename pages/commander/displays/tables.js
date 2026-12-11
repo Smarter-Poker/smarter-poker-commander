@@ -22,6 +22,7 @@ import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/c
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { legibleText } from '../../../src/lib/commander/sdBlue';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -63,15 +64,15 @@ function extractError(json, fallback) {
 function getGameBadgeStyle(gameType) {
   const g = String(gameType || 'NLH').toUpperCase();
   if (g.includes('PLO') || g.includes('OMAHA')) {
-    return { bg: 'rgba(34, 211, 238, 0.18)', border: 'rgba(34, 211, 238, 0.5)', text: '#22D3EE' };
+    return { bg: 'rgba(45, 83, 211, 0.18)', border: 'rgba(45, 83, 211, 0.5)', text: '#F2F7FF' };
   }
   if (g.includes('MIX') || g.includes('HORSE') || g.includes('8-GAME') || g.includes('STUD')) {
-    return { bg: 'rgba(90, 169, 255, 0.18)', border: 'rgba(90, 169, 255, 0.5)', text: '#5AA9FF' };
+    return { bg: 'rgba(45, 83, 211, 0.18)', border: 'rgba(45, 83, 211, 0.5)', text: '#F2F7FF' };
   }
   if (g.includes('LIMIT') && !g.includes('NO') && !g.includes('NL')) {
-    return { bg: 'rgba(90, 169, 255, 0.18)', border: 'rgba(90, 169, 255, 0.5)', text: '#86DAFF' };
+    return { bg: 'rgba(45, 83, 211, 0.18)', border: 'rgba(45, 83, 211, 0.5)', text: '#F2F7FF' };
   }
-  return { bg: 'rgba(25, 129, 236, 0.18)', border: 'rgba(25, 129, 236, 0.5)', text: '#5AA9FF' };
+  return { bg: 'rgba(45, 83, 211, 0.18)', border: 'rgba(45, 83, 211, 0.5)', text: '#F2F7FF' };
 }
 
 function computeSeatPositions(maxSeats) {
@@ -114,8 +115,8 @@ function formatTime(seconds) {
 function getTimerColor(seconds) {
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
-  if (seconds <= 900) return '#22D3EE';
-  return '#5AA9FF';
+  if (seconds <= 900) return '#2D53D3';
+  return '#2D53D3';
 }
 
 export default function TablesDisplay() {
@@ -841,7 +842,7 @@ export default function TablesDisplay() {
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: 10,
                   padding: '8px 16px', borderRadius: 12,
-                  background: 'rgba(4, 13, 24, 0.88)', border: '1.5px solid rgba(34, 211, 238, 0.55)',
+                  background: 'rgba(4, 13, 24, 0.88)', border: '1.5px solid rgba(45, 83, 211, 0.55)',
                   backdropFilter: 'blur(8px)',
                 }}>
                   {clubLogoUrl && (
@@ -857,10 +858,10 @@ export default function TablesDisplay() {
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: 10,
                   padding: '8px 16px', borderRadius: 12,
-                  background: 'rgba(10, 24, 41, 0.88)', border: '1.5px solid rgba(25, 129, 236, 0.55)',
+                  background: 'rgba(10, 24, 41, 0.88)', border: '1.5px solid rgba(45, 83, 211, 0.55)',
                   backdropFilter: 'blur(8px)',
                 }}>
-                  <span style={{ fontSize: 14, fontWeight: 800, color: '#86DAFF' }}>Table {tNum}</span>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF' }}>Table {tNum}</span>
                   <span style={{ fontSize: 14, fontWeight: 900, color: '#FFFFFF' }}>
                     {gType}{gStakes ? ` ${gStakes}` : ''}
                   </span>
@@ -874,8 +875,8 @@ export default function TablesDisplay() {
                           key={ruleLabel}
                           style={{
                             padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800,
-                            background: 'rgba(34, 211, 238, 0.18)', border: '1px solid rgba(34, 211, 238, 0.55)',
-                            color: '#22D3EE',
+                            background: 'rgba(45, 83, 211, 0.18)', border: '1px solid rgba(45, 83, 211, 0.55)',
+                            color: '#F2F7FF',
                           }}
                         >
                           {ruleLabel}
@@ -891,8 +892,8 @@ export default function TablesDisplay() {
               {overlayConfig.showPot && (
                 <div style={{
                   padding: '8px 16px', borderRadius: 12,
-                  background: 'rgba(4, 13, 24, 0.88)', border: '1.5px solid rgba(90, 169, 255, 0.5)',
-                  fontSize: 14, fontWeight: 800, color: '#5AA9FF',
+                  background: 'rgba(4, 13, 24, 0.88)', border: '1.5px solid rgba(45, 83, 211, 0.5)',
+                  fontSize: 14, fontWeight: 800, color: '#F2F7FF',
                 }}>
                   {seatedPlayers.length}/{maxSeats} Seated
                 </div>
@@ -900,8 +901,8 @@ export default function TablesDisplay() {
               {overlayConfig.rfidEnabled && (
                 <div style={{
                   padding: '8px 14px', borderRadius: 12,
-                  background: 'rgba(90, 169, 255, 0.18)', border: '1.5px solid rgba(90, 169, 255, 0.6)',
-                  fontSize: 12, fontWeight: 800, color: '#5AA9FF', textTransform: 'uppercase', letterSpacing: '0.06em',
+                  background: 'rgba(45, 83, 211, 0.18)', border: '1.5px solid rgba(45, 83, 211, 0.6)',
+                  fontSize: 12, fontWeight: 800, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: '0.06em',
                 }}>
                   RFID Delay {overlayConfig.delayMinutes}m
                 </div>
@@ -936,7 +937,7 @@ export default function TablesDisplay() {
                         {seat.player_name || `Seat ${seat.seat_number}`}
                       </div>
                       {overlayConfig.showChips && seat.membership_tier && (
-                        <div style={{ fontSize: 11, fontWeight: 700, color: '#86DAFF' }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: '#F2F7FF' }}>
                           {seat.membership_tier}
                         </div>
                       )}
@@ -949,10 +950,10 @@ export default function TablesDisplay() {
             {overlayConfig.showTicker && (
               <div style={{ borderRadius: 10, overflow: 'hidden' }}>
                 <DealerTicker
-                  accentColor="#22D3EE"
+                  accentColor="#2D53D3"
                   bgColor="rgba(4, 13, 24, 0.88)"
                   fontSize={16}
-                  borderColor="rgba(34, 211, 238, 0.35)"
+                  borderColor="rgba(45, 83, 211, 0.35)"
                   speed={48}
                   showBorder={true}
                 />
@@ -1046,7 +1047,7 @@ export default function TablesDisplay() {
             <div style={{
               position: 'absolute', top: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 80,
               padding: '12px 24px', borderRadius: 14,
-              background: toast.type === 'success' ? 'rgba(90, 169, 255,0.95)' : 'rgba(239,68,68,0.95)',
+              background: toast.type === 'success' ? 'rgba(45, 83, 211,0.95)' : 'rgba(239,68,68,0.95)',
               color: '#fff', fontSize: 15, fontWeight: 700, boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
             }}>
               {toast.text}
@@ -1058,7 +1059,7 @@ export default function TablesDisplay() {
             <div style={{
               position: 'absolute', top: 60, left: '50%', transform: 'translateX(-50%)', zIndex: 80,
               padding: '10px 20px', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 12,
-              background: 'rgba(25, 129, 236,0.95)', color: '#fff', fontSize: 14, fontWeight: 700,
+              background: 'rgba(45, 83, 211,0.95)', color: '#fff', fontSize: 14, fontWeight: 700,
               boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
             }}>
               <Armchair size={16} aria-hidden="true" /> Moving {movingPlayer.player_name} - Tap An Empty Seat
@@ -1089,9 +1090,9 @@ export default function TablesDisplay() {
 
                     <div className="ca-seat-center" style={{ position: 'absolute', top: '48%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center' }}>
                       <div style={{
-                        fontSize: sp(28, 13), fontWeight: 900, color: 'rgba(34, 211, 238,0.85)',
+                        fontSize: sp(28, 13), fontWeight: 900, color: 'rgba(242, 247, 255,0.85)',
                         textTransform: 'uppercase', letterSpacing: 3, marginBottom: 8,
-                        textShadow: '0 2px 12px rgba(34, 211, 238,0.3)',
+                        textShadow: '0 2px 12px rgba(45, 83, 211,0.3)',
                       }}>
                         {venueName || 'Poker Room'}
                       </div>
@@ -1115,9 +1116,9 @@ export default function TablesDisplay() {
                               style={{
                                 padding: '3px 10px', borderRadius: 999,
                                 fontSize: sp(12, 9), fontWeight: 800,
-                                background: 'rgba(34, 211, 238, 0.18)',
-                                border: '1px solid rgba(34, 211, 238, 0.55)',
-                                color: '#22D3EE',
+                                background: 'rgba(45, 83, 211, 0.18)',
+                                border: '1px solid rgba(45, 83, 211, 0.55)',
+                                color: '#F2F7FF',
                               }}
                             >
                               {ruleLabel}
@@ -1126,7 +1127,7 @@ export default function TablesDisplay() {
                         </div>
                       )}
                       {!isActive && (
-                        <div style={{ fontSize: sp(14, 9), color: '#1981EC', fontWeight: 700, marginTop: 8, textTransform: 'uppercase', letterSpacing: 1 }}>
+                        <div style={{ fontSize: sp(14, 9), color: '#F2F7FF', fontWeight: 700, marginTop: 8, textTransform: 'uppercase', letterSpacing: 1 }}>
                           Table Open
                         </div>
                       )}
@@ -1140,9 +1141,9 @@ export default function TablesDisplay() {
                         position: 'absolute', top: dealerPos.top, left: dealerPos.left,
                         transform: 'translate(-50%, -50%)', zIndex: 3, cursor: 'pointer',
                         display: 'flex', flexDirection: 'row', alignItems: 'center', gap: sp(10, 3),
-                        background: 'rgba(25, 129, 236,0.15)', borderRadius: sp(14, 6), padding: `${sp(6, 2)} ${sp(12, 4)} ${sp(6, 2)} ${sp(6, 2)}`,
-                        border: '2px solid rgba(25, 129, 236,0.6)', backdropFilter: 'blur(8px)', minWidth: sp(90, 30),
-                        boxShadow: '0 2px 16px rgba(0,0,0,0.4), 0 0 12px rgba(25, 129, 236,0.15)',
+                        background: 'rgba(45, 83, 211,0.15)', borderRadius: sp(14, 6), padding: `${sp(6, 2)} ${sp(12, 4)} ${sp(6, 2)} ${sp(6, 2)}`,
+                        border: '2px solid rgba(45, 83, 211,0.6)', backdropFilter: 'blur(8px)', minWidth: sp(90, 30),
+                        boxShadow: '0 2px 16px rgba(0,0,0,0.4), 0 0 12px rgba(45, 83, 211,0.15)',
                       }}
                     >
                       <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(56, 22))}>D</div>
@@ -1150,7 +1151,7 @@ export default function TablesDisplay() {
                         <div className="ca-seat__name" style={{ fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: sp(140, 40) }}>
                           {dealerName}
                         </div>
-                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: 'rgba(134, 218, 255,0.8)' }}>Tap To Scan</div>
+                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: 'rgba(242, 247, 255,0.8)' }}>Tap To Scan</div>
                       </div>
                     </div>
 
@@ -1176,7 +1177,7 @@ export default function TablesDisplay() {
                       }
                       const isExpired = seat.player?.is_expired;
                       const borderColor = isOccupied
-                        ? (isExpired ? '#EF4444' : 'rgba(25, 129, 236,0.5)')
+                        ? (isExpired ? '#EF4444' : 'rgba(45, 83, 211,0.5)')
                         : 'rgba(68,94,119,0.5)';
 
                       return (
@@ -1201,7 +1202,7 @@ export default function TablesDisplay() {
                           <div className="ca-seat__avatar" style={{
                             width: sp(60, 20), height: sp(60, 20), borderRadius: '50%', flexShrink: 0,
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            background: isOccupied ? 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)' : 'rgba(255,255,255,0.06)',
+                            background: isOccupied ? 'linear-gradient(135deg, #2D53D3 0%, #0C55C0 100%)' : 'rgba(255,255,255,0.06)',
                             border: `2px solid ${borderColor}`,
                             position: 'relative',
                           }}>
@@ -1214,10 +1215,10 @@ export default function TablesDisplay() {
                               <div style={{
                                 position: 'absolute', top: -4, right: -4,
                                 width: sp(22, 10), height: sp(22, 10), borderRadius: '50%',
-                                background: (seat.player.missed_blinds >= 2) ? '#EF4444' : '#22D3EE',
+                                background: (seat.player.missed_blinds >= 2) ? '#EF4444' : '#2D53D3',
                                 border: '2px solid #040D18',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                fontSize: sp(10, 6), fontWeight: 900, color: seat.player.missed_blinds >= 2 ? '#fff' : '#040D18',
+                                fontSize: sp(10, 6), fontWeight: 900, color: legibleText(seat.player.missed_blinds >= 2 ? '#fff' : '#040D18'),
                                 zIndex: 3,
                               }}>
                                 {seat.player.missed_blinds}
@@ -1225,26 +1226,26 @@ export default function TablesDisplay() {
                             )}
                           </div>
                           <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
-                            <div className="ca-seat__name" style={{ fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2, color: isOccupied ? '#F2F7FF' : (movingPlayer ? '#5AA9FF' : '#7F97B0'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: sp(140, 40) }}>
+                            <div className="ca-seat__name" style={{ fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2, color: legibleText(isOccupied ? '#F2F7FF' : (movingPlayer ? '#F2F7FF' : '#7F97B0')), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: sp(140, 40) }}>
                               {isOccupied ? fullName : (movingPlayer ? 'Move Here' : 'Open')}
                             </div>
                             {isOccupied && seat.player?.session_status && seat.player.session_status !== 'active' && (
-                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), fontWeight: 700, color: seat.player.session_status === 'meal_break' ? '#5AA9FF' : '#22D3EE', lineHeight: 1.2 }}>
+                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), fontWeight: 700, color: legibleText(seat.player.session_status === 'meal_break' ? '#F2F7FF' : '#F2F7FF'), lineHeight: 1.2 }}>
                                 {seat.player.session_status === 'paused' ? 'Paused' : 'Meal Break'}
                               </div>
                             )}
                             {!isOccupied && (
-                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(90, 169, 255,0.8)' : 'rgba(255,255,255,0.35)' }}>
+                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: legibleText(movingPlayer ? 'rgba(242, 247, 255,0.8)' : 'rgba(255,255,255,0.35)') }}>
                                 {movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}
                               </div>
                             )}
                             {timerText && (
-                              <div className="ca-seat__meta" style={{ fontSize: sp(14, 8), fontWeight: 700, color: timerColor, fontFamily: 'monospace', lineHeight: 1.3 }}>
+                              <div className="ca-seat__meta" style={{ fontSize: sp(14, 8), fontWeight: 700, color: legibleText(timerColor), fontFamily: 'monospace', lineHeight: 1.3 }}>
                                 {timerText}
                               </div>
                             )}
                             {isOccupied && seat.player?.membership_tier && (
-                              <div className="ca-seat__meta" style={{ fontSize: sp(11, 8), color: '#5AA9FF', fontWeight: 600 }}>
+                              <div className="ca-seat__meta" style={{ fontSize: sp(11, 8), color: '#F2F7FF', fontWeight: 600 }}>
                                 {seat.player.membership_tier}
                               </div>
                             )}
@@ -1258,7 +1259,7 @@ export default function TablesDisplay() {
             )}
           </div>
 
-          <DealerTicker accentColor="#1981EC" bgColor="#000" fontSize={18} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
+          <DealerTicker accentColor="#2D53D3" bgColor="#000" fontSize={18} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
 
           <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '6px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
             <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)', margin: 0 }}>Locked To Table {lockedTableNum} - Manager PIN Required To Unlock</p>
@@ -1270,7 +1271,7 @@ export default function TablesDisplay() {
             <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 90, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setShowPlayerMenu(null)}>
               <div className="cmd-device-sheet cmd-device-form-sheet" onClick={e => e.stopPropagation()} style={{ borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, border: '2px solid #2A4560' }}>
                 <div style={{ textAlign: 'center', marginBottom: 20 }}>
-                  <div style={{ width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px', background: 'linear-gradient(135deg, #1981EC, #0C55C0)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 900, color: '#fff' }}>
+                  <div style={{ width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px', background: 'linear-gradient(135deg, #2D53D3, #0C55C0)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 900, color: '#fff' }}>
                     {(showPlayerMenu.player?.player_name || 'P').charAt(0).toUpperCase()}
                   </div>
                   <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#fff' }}>
@@ -1283,13 +1284,13 @@ export default function TablesDisplay() {
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {[
-                    { label: 'Move Player', color: '#1981EC', action: () => startMovePlayer(showPlayerMenu) },
+                    { label: 'Move Player', color: '#F2F7FF', action: () => startMovePlayer(showPlayerMenu) },
                     { label: 'Remove Player', color: '#EF4444', action: () => removePlayer(showPlayerMenu) },
                     ...(showPlayerMenu.player?.session_status === 'paused' || showPlayerMenu.player?.session_status === 'meal_break'
-                      ? [{ label: 'Resume Timer', color: '#5AA9FF', action: async () => { const json = await callSessionAction(showPlayerMenu, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name || 'Player'} Resumed` }); } else { setToast({ type: 'error', text: extractError(json, 'Resume Failed') }); } setShowPlayerMenu(null); fetchData(); } }]
-                      : [{ label: 'Pause Timer', color: '#22D3EE', action: () => pausePlayer(showPlayerMenu) }]),
+                      ? [{ label: 'Resume Timer', color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name || 'Player'} Resumed` }); } else { setToast({ type: 'error', text: extractError(json, 'Resume Failed') }); } setShowPlayerMenu(null); fetchData(); } }]
+                      : [{ label: 'Pause Timer', color: '#F2F7FF', action: () => pausePlayer(showPlayerMenu) }]),
                     { label: 'Missed Blinds', color: '#EF4444', action: () => markMissedBlinds(showPlayerMenu) },
-                    { label: '30-Min Meal Break', color: '#5AA9FF', action: () => addMealBreak(showPlayerMenu) },
+                    { label: '30-Min Meal Break', color: '#F2F7FF', action: () => addMealBreak(showPlayerMenu) },
                   ].map((btn, i) => (
                     <button
                       key={i}
@@ -1297,7 +1298,7 @@ export default function TablesDisplay() {
                       disabled={playerActionLoading}
                       style={{
                         padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer',
-                        background: `${btn.color}18`, color: btn.color, fontSize: 15, fontWeight: 700,
+                        background: `${btn.color}18`, color: legibleText(btn.color), fontSize: 15, fontWeight: 700,
                         textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10,
                       }}
                     >
@@ -1332,14 +1333,14 @@ export default function TablesDisplay() {
               </div>
 
               {scannerUnsupported ? (
-                <div style={{ width: '90%', maxWidth: 400, padding: 16, borderRadius: 14, background: 'rgba(34, 211, 238, 0.12)', border: '1px solid rgba(34, 211, 238, 0.45)', color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 600 }}>
-                  <AlertTriangle size={20} color="#22D3EE" style={{ flexShrink: 0 }} />
+                <div style={{ width: '90%', maxWidth: 400, padding: 16, borderRadius: 14, background: 'rgba(45, 83, 211, 0.12)', border: '1px solid rgba(45, 83, 211, 0.45)', color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 600 }}>
+                  <AlertTriangle size={20} color="#F2F7FF" style={{ flexShrink: 0 }} />
                   <span>Auto Camera QR Scan Is Unavailable On This Browser. Enter The Code Manually Below.</span>
                 </div>
               ) : (
-                <div style={{ width: '90%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #1981EC', position: 'relative' }}>
+                <div style={{ width: '90%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #2D53D3', position: 'relative' }}>
                   <video ref={scannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline muted />
-                  <div style={{ position: 'absolute', inset: 0, border: '3px solid rgba(25, 129, 236,0.5)', borderRadius: 14, pointerEvents: 'none' }} />
+                  <div style={{ position: 'absolute', inset: 0, border: '3px solid rgba(45, 83, 211,0.5)', borderRadius: 14, pointerEvents: 'none' }} />
                 </div>
               )}
 
@@ -1356,7 +1357,7 @@ export default function TablesDisplay() {
                 />
                 <button
                   type="submit"
-                  style={{ padding: '12px 20px', borderRadius: 12, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                  style={{ padding: '12px 20px', borderRadius: 12, background: '#2D53D3', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
                 >
                   Submit
                 </button>
@@ -1417,7 +1418,7 @@ export default function TablesDisplay() {
                   disabled={pinLoading || pinValue.length !== 4}
                   style={{
                     width: '100%', padding: '14px', borderRadius: 12,
-                    background: pinValue.length === 4 ? '#1981EC' : '#2A4560',
+                    background: pinValue.length === 4 ? '#2D53D3' : '#2A4560',
                     color: '#fff', border: 'none', fontSize: 16, fontWeight: 700,
                     cursor: pinValue.length === 4 ? 'pointer' : 'default',
                     opacity: pinLoading ? 0.6 : 1,
@@ -1459,11 +1460,11 @@ export default function TablesDisplay() {
                 <strong>{totalSeated}</strong> Playing
               </span>
               <span className="text-lg opacity-90">
-                <strong className={totalOpen > 0 ? 'text-[#5AA9FF]' : ''}>{totalOpen}</strong> Open
+                <strong className={totalOpen > 0 ? 'text-[#F2F7FF]' : ''}>{totalOpen}</strong> Open
               </span>
               {waitlists.length > 0 && (
                 <span className="text-lg opacity-90">
-                  <strong className="text-[#86DAFF]">{waitlists.length}</strong> Waiting
+                  <strong className="text-[#F2F7FF]">{waitlists.length}</strong> Waiting
                 </span>
               )}
               {totalTablePages > 1 && (
@@ -1485,7 +1486,7 @@ export default function TablesDisplay() {
         <div className="flex-1 p-6 overflow-hidden">
           {loading ? (
             <div className="flex items-center justify-center h-full">
-              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" />
+              <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
             </div>
           ) : visibleTables.length === 0 ? (
             <div className="flex items-center justify-center h-full">
@@ -1529,15 +1530,15 @@ export default function TablesDisplay() {
                     key={table.id || tNum}
                     onClick={(e) => { e.stopPropagation(); lockToTable(tNum); }}
                     className={`relative rounded-2xl p-3 flex flex-col items-center justify-center border-2 cursor-pointer transition-all duration-200 hover:scale-[1.02] hover:brightness-110 ${
-                      isPulsingOpen ? 'animate-pulse bg-[#5AA9FF]/20 border-[#5AA9FF]'
+                      isPulsingOpen ? 'animate-pulse bg-[#2D53D3]/20 border-[#2D53D3]'
                         : !isActive ? 'bg-white/[0.03] border-white/10'
-                          : isFull ? 'bg-[#0C55C0]/10 border-[#1981EC]/30'
-                            : 'bg-[#5AA9FF]/10 border-[#5AA9FF]/30'
+                          : isFull ? 'bg-[#0C55C0]/10 border-[#2D53D3]/30'
+                            : 'bg-[#2D53D3]/10 border-[#2D53D3]/30'
                     }`}
                   >
                     {/* Mini seat ring */}
                     <div className="relative w-20 h-16 mb-1">
-                      <div className={`absolute inset-[15%] rounded-[50%] border ${!isActive ? 'border-white/10' : isFull ? 'border-[#1981EC]/25' : 'border-[#5AA9FF]/25'}`} />
+                      <div className={`absolute inset-[15%] rounded-[50%] border ${!isActive ? 'border-white/10' : isFull ? 'border-[#2D53D3]/25' : 'border-[#2D53D3]/25'}`} />
                       {seatPositions.map((pos, i) => {
                         const seatData = seats.find(s => s.seat_number === i + 1);
                         const isOccupied = seatData?.status === 'occupied' || (isActive && i < seated);
@@ -1557,21 +1558,21 @@ export default function TablesDisplay() {
                     {/* Color-coded Game + Stakes badge */}
                     <div
                       className="mt-0.5 px-2.5 py-0.5 rounded-full text-xs font-bold truncate max-w-full"
-                      style={{ background: badgeStyle.bg, border: `1px solid ${badgeStyle.border}`, color: badgeStyle.text }}
+                      style={{ background: badgeStyle.bg, border: `1px solid ${badgeStyle.border}`, color: legibleText(badgeStyle.text) }}
                     >
                       {gType}{gStakes ? ` ${gStakes}` : ''}
                     </div>
 
                     {/* Dealer */}
                     {dealer && (
-                      <p className="text-xs text-[#86DAFF] font-semibold truncate max-w-full mt-0.5">
+                      <p className="text-xs text-[#F2F7FF] font-semibold truncate max-w-full mt-0.5">
                         Dealer: {dealer}
                       </p>
                     )}
 
                     {/* Optional Table Vibe Badge */}
                     {vibeLabel && (
-                      <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
+                      <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/40">
                         <Sparkles className="w-3 h-3" /> {vibeLabel}
                       </span>
                     )}
@@ -1582,7 +1583,7 @@ export default function TablesDisplay() {
                         {tableRuleLabels.map((ruleLabel) => (
                           <span
                             key={ruleLabel}
-                            className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/45 truncate max-w-full"
+                            className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/45 truncate max-w-full"
                           >
                             {ruleLabel}
                           </span>
@@ -1594,17 +1595,17 @@ export default function TablesDisplay() {
                     <div className="mt-1 flex items-center gap-1.5 flex-wrap justify-center">
                       <span className="text-sm font-medium text-white/80">{seated}/{maxSeats}</span>
                       {isActive && open > 0 && (
-                        <span className="text-xs font-bold text-[#5AA9FF] bg-[#5AA9FF]/20 px-2 py-0.5 rounded-full">
+                        <span className="text-xs font-bold text-[#F2F7FF] bg-[#2D53D3]/20 px-2 py-0.5 rounded-full">
                           {open} OPEN
                         </span>
                       )}
                       {isActive && isFull && (
-                        <span className="text-xs font-bold text-[#86DAFF] bg-[#0C55C0]/25 px-2 py-0.5 rounded-full">
+                        <span className="text-xs font-bold text-[#F2F7FF] bg-[#0C55C0]/25 px-2 py-0.5 rounded-full">
                           FULL
                         </span>
                       )}
                       {isActive && waitingForGame > 0 && (
-                        <span className="text-xs font-bold text-[#22D3EE] bg-[#22D3EE]/15 px-2 py-0.5 rounded-full">
+                        <span className="text-xs font-bold text-[#F2F7FF] bg-[#2D53D3]/15 px-2 py-0.5 rounded-full">
                           {waitingForGame} WAIT
                         </span>
                       )}
@@ -1628,7 +1629,7 @@ export default function TablesDisplay() {
 
         {/* Dealer Push/Break + Promo Ticker */}
         <DealerTicker
-          accentColor="#1981EC"
+          accentColor="#2D53D3"
           bgColor="#000"
           fontSize={18}
           borderColor="rgba(255,255,255,0.1)"

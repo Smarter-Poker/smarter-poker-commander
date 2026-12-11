@@ -4,16 +4,16 @@ import { supabase } from '../../../lib/supabase';
 
 // Map actions to visual branding
 const ACTION_MAP = {
-  chat_message: { icon: MessageSquare, color: '#3B82F6', label: 'Chat Message' },
-  sit_down: { icon: User, color: '#86DAFF', label: 'Seated' },
+  chat_message: { icon: MessageSquare, color: '#F2F7FF', label: 'Chat Message' },
+  sit_down: { icon: User, color: '#F2F7FF', label: 'Seated' },
   stand_up: { icon: User, color: '#EF4444', label: 'Stood Up' },
-  buy_in: { icon: PlusCircle, color: '#22D3EE', label: 'Buy In' },
-  cash_out: { icon: ArrowUpCircle, color: '#3B82F6', label: 'Cash Out' },
+  buy_in: { icon: PlusCircle, color: '#F2F7FF', label: 'Buy In' },
+  cash_out: { icon: ArrowUpCircle, color: '#F2F7FF', label: 'Cash Out' },
   fold: { icon: ArrowDownCircle, color: '#6B7280', label: 'Fold' },
-  bet: { icon: PlusCircle, color: '#5AA9FF', label: 'Bet/Raise' },
+  bet: { icon: PlusCircle, color: '#F2F7FF', label: 'Bet/Raise' },
   check: { icon: Pause, color: '#9CA3AF', label: 'Check' },
-  call: { icon: Play, color: '#86DAFF', label: 'Call' },
-  hand_complete: { icon: Shield, color: '#22D3EE', label: 'Hand Complete' }
+  call: { icon: Play, color: '#F2F7FF', label: 'Call' },
+  hand_complete: { icon: Shield, color: '#F2F7FF', label: 'Hand Complete' }
 };
 
 /**
@@ -175,13 +175,13 @@ export default function ArenaLedger({ clubId, help = null }) {
               placeholder="Search Table Or User..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="bg-[#0f172a] border border-[#1e293b] text-white text-sm rounded-lg pl-9 pr-4 py-2 focus:ring-1 focus:ring-[#22D3EE] focus:border-[#22D3EE] outline-none w-full md:w-64 transition-all"
+              className="bg-[#0f172a] border border-[#1e293b] text-white text-sm rounded-lg pl-9 pr-4 py-2 focus:ring-1 focus:ring-[#2D53D3] focus:border-[#2D53D3] outline-none w-full md:w-64 transition-all"
             />
           </div>
           <select
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}
-            className="bg-[#0f172a] border border-[#1e293b] text-white text-sm rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-[#22D3EE]"
+            className="bg-[#0f172a] border border-[#1e293b] text-white text-sm rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-[#2D53D3]"
           >
             <option value="ALL">All Events</option>
             <option value="TRANSACTIONS">Transactions Only</option>
@@ -204,7 +204,7 @@ export default function ArenaLedger({ clubId, help = null }) {
 
         <div className="max-h-[70vh] overflow-y-auto thin-scrollbar">
           {loading ? (
-            <div className="flex justify-center items-center py-20 text-[#22D3EE] animate-pulse">
+            <div className="flex justify-center items-center py-20 text-[#F2F7FF] animate-pulse">
               SYNCING LEDGER...
             </div>
           ) : filteredLogs.length === 0 ? (
@@ -246,7 +246,7 @@ export default function ArenaLedger({ clubId, help = null }) {
                     {/* Payload / Amount */}
                     <div className="col-span-4 text-sm text-[#A9BDD1]">
                       {log.amount != null && (
-                        <span className="text-[#86DAFF] font-mono font-bold mr-3">
+                        <span className="text-[#F2F7FF] font-mono font-bold mr-3">
                           {Number(log.amount) > 0 ? '+' : ''}{Number(log.amount)} Chips
                         </span>
                       )}

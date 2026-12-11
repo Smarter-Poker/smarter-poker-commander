@@ -32,14 +32,15 @@ export const SD_SWATCHES = Object.freeze([
   { hex: '#BDD0E2', label: 'Silver', role: 'neutral' },
   { hex: '#7F97B0', label: 'Steel', role: 'neutral' },
   { hex: '#445E77', label: 'Slate', role: 'neutral' },
-  { hex: '#86DAFF', label: 'Ice' },
-  { hex: '#22D3EE', label: 'Cyan' },
-  { hex: '#38BDF8', label: 'Sky' },
-  { hex: '#5AA9FF', label: 'Light Blue' },
-  { hex: '#3A8FC0', label: 'Azure' },
-  { hex: '#1981EC', label: 'Cobalt' },
+  // No baby blue (owner direction 2026-12-11): the blues are the Add Table
+  // key's own (highlight, face, deep face). Ice, Cyan, Sky, Light Blue and the
+  // light Cobalt and Azure are no longer offered. A value saved before keeps rendering
+  // as saved (venue settings are the venue's), and shows no swatch selected.
+  { hex: '#3B71E5', label: 'Key Blue' },
+  { hex: '#2D53D3', label: 'Commander Blue' },
   { hex: '#0C55C0', label: 'Royal Blue' },
   { hex: '#07377E', label: 'Deep Cobalt' },
+  { hex: '#101D51', label: 'Deep Key' },
   { hex: '#122B46', label: 'Navy' },
   { hex: '#132A42', label: 'Deep Blue' },
   { hex: '#0D192E', label: 'Midnight' },

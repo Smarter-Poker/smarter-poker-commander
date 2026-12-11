@@ -48,8 +48,8 @@ export default function WaitlistManager({
             onClick={() => setSelectedWaitlist(index)}
             className={`px-4 py-2 rounded-lg font-medium whitespace-nowrap min-h-[44px] transition-colors ${
               selectedWaitlist === index || (selectedWaitlist === null && index === 0)
-                ? 'bg-[#22D3EE] text-white'
-                : 'bg-[#132240] border border-[#445E77] text-white hover:border-[#22D3EE]'
+                ? 'bg-[#2D53D3] text-white'
+                : 'bg-[#132240] border border-[#445E77] text-white hover:border-[#2D53D3]'
             }`}
           >
             {wl.game_type?.toUpperCase()} {wl.stakes}
@@ -61,7 +61,7 @@ export default function WaitlistManager({
         {onAddWalkIn && (
           <button
             onClick={onAddWalkIn}
-            className="px-4 py-2 rounded-lg font-medium whitespace-nowrap min-h-[44px] border border-dashed border-[#9FB3C8] text-[#9FB3C8] hover:border-[#22D3EE] hover:text-[#22D3EE] transition-colors inline-flex items-center gap-2"
+            className="px-4 py-2 rounded-lg font-medium whitespace-nowrap min-h-[44px] border border-dashed border-[#9FB3C8] text-[#9FB3C8] hover:border-[#2D53D3] hover:text-[#F2F7FF] transition-colors inline-flex items-center gap-2"
           >
             <Plus className="w-4 h-4" />
             Walk-In
@@ -94,17 +94,17 @@ function WaitlistRow({ player, position, onCall, onSeat, onRemove }) {
 
   return (
     <div className={`flex items-center justify-between p-4 border-b border-[#445E77] last:border-b-0 ${
-      isCalled ? 'bg-[#22D3EE]/10' : ''
+      isCalled ? 'bg-[#2D53D3]/10' : ''
     }`}>
       <div className="flex items-center gap-4">
-        <div className="w-8 h-8 rounded-full bg-[#22D3EE] text-white flex items-center justify-center font-semibold text-sm">
+        <div className="w-8 h-8 rounded-full bg-[#2D53D3] text-white flex items-center justify-center font-semibold text-sm">
           {position}
         </div>
         <div>
           <p className="font-medium text-white">
             {player.player_name || 'Player'}
             {isCalled && (
-              <span className="ml-2 text-xs bg-[#22D3EE] text-white px-2 py-0.5 rounded">
+              <span className="ml-2 text-xs bg-[#2D53D3] text-white px-2 py-0.5 rounded">
                 CALLED
               </span>
             )}

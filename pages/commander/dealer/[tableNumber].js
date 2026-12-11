@@ -31,8 +31,9 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import RoomAnnouncementBanner from '../../../src/components/commander/shared/RoomAnnouncementBanner';
+import { legibleText } from '../../../src/lib/commander/sdBlue';
 
-const TIER_COLORS = { standard: '#BDD0E2', gold: '#22D3EE', platinum: '#A9BDD1', vip: '#5AA9FF' };
+const TIER_COLORS = { standard: '#BDD0E2', gold: '#2D53D3', platinum: '#A9BDD1', vip: '#2D53D3' };
 
 const SEAT_TIMER_PRESETS = [
   { kind: 'tmw', label: 'Away / TMW (15m)', shortLabel: 'TMW', durationSec: 900 },
@@ -1346,7 +1347,7 @@ export default function DealerTablet() {
     }
   };
 
-  if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>;
+  if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>;
 
   const maxSeats = table?.max_seats || 9;
   const seatPositions = getSeatPositions(maxSeats);
@@ -1377,10 +1378,10 @@ export default function DealerTablet() {
           <div className="min-w-0" role="status">
             <h1 className="sr-only">Table {tableNumber}</h1>
             <p className="text-xs text-[#BDD0E2] truncate">
-              {clubName && clubName !== 'Poker Room' ? <><span className="text-[#86DAFF] font-semibold">{clubName}</span>{' · '}</> : null}
+              {clubName && clubName !== 'Poker Room' ? <><span className="text-[#F2F7FF] font-semibold">{clubName}</span>{' · '}</> : null}
               <span className="font-bold text-white">T{tableNumber}</span>{' · '}
               {tournamentMode
-                ? <><span className="text-[#22D3EE] font-semibold">{tournamentMode.name}</span> - {seatedPlayers.length}/{maxSeats}</>
+                ? <><span className="text-[#F2F7FF] font-semibold">{tournamentMode.name}</span> - {seatedPlayers.length}/{maxSeats}</>
                 : table?.mode === 'cash'
                   ? <>{String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || '$1/$2'} - {seatedPlayers.length}/{maxSeats}</>
                   : table?.mode === 'inactive' || !table?.mode
@@ -1391,13 +1392,13 @@ export default function DealerTablet() {
           </div>
           <div className="flex items-center gap-2">
             {table?.game?.is_must_move && (
-              <div className="bg-[#22D3EE]/15 border border-[#22D3EE]/30 rounded-lg px-2.5 py-1.5">
-                <span className="text-xs font-bold text-[#22D3EE]">MUST-MOVE</span>
+              <div className="bg-[#2D53D3]/15 border border-[#2D53D3]/30 rounded-lg px-2.5 py-1.5">
+                <span className="text-xs font-bold text-[#F2F7FF]">MUST-MOVE</span>
               </div>
             )}
             {tournamentMode && (
-              <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-lg px-2.5 py-1.5">
-                <span className="text-xs font-bold text-[#22D3EE]">{tournamentMode.players_remaining} Left</span>
+              <div className="bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-lg px-2.5 py-1.5">
+                <span className="text-xs font-bold text-[#F2F7FF]">{tournamentMode.players_remaining} Left</span>
               </div>
             )}
             <div className="bg-[#132A42] rounded-lg px-3 py-1.5 flex items-center gap-1.5">
@@ -1435,9 +1436,9 @@ export default function DealerTablet() {
 
         {/* Low Time Alert Banner */}
         {lowTimePlayers.length > 0 && (
-          <div className="bg-[#22D3EE]/10 border-b border-[#22D3EE]/30 px-4 py-2 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-[#22D3EE]" />
-            <p className="text-sm text-[#22D3EE]">
+          <div className="bg-[#2D53D3]/10 border-b border-[#2D53D3]/30 px-4 py-2 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-[#F2F7FF]" />
+            <p className="text-sm text-[#F2F7FF]">
               {lowTimePlayers.map(p => `S${p.seat_number} ${p.player_name?.split(' ')[0]} (${formatCountdown(p.time_remaining)})`).join(' - ')}
             </p>
           </div>
@@ -1495,10 +1496,10 @@ export default function DealerTablet() {
           return (
             <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-4 py-2.5 flex-shrink-0">
               <div className="flex items-center gap-2 mb-2">
-                <Trophy className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
-                <p className="text-sm font-bold text-[#22D3EE] truncate flex-1">{tournamentMode.name}</p>
+                <Trophy className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                <p className="text-sm font-bold text-[#F2F7FF] truncate flex-1">{tournamentMode.name}</p>
                 {isBreak && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/30 text-[#22D3EE]">On Break</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#2D53D3]/15 border border-[#2D53D3]/30 text-[#F2F7FF]">On Break</span>
                 )}
               </div>
               <div className="grid grid-cols-4 gap-2">
@@ -1513,7 +1514,7 @@ export default function DealerTablet() {
                 </div>
                 <div className="bg-[#040D18] rounded-lg px-2 py-1.5 text-center">
                   <p className="text-[9px] uppercase tracking-wider text-[#BDD0E2]">Time Left</p>
-                  <p className="text-sm font-mono font-bold text-[#5AA9FF]">
+                  <p className="text-sm font-mono font-bold text-[#F2F7FF]">
                     {levelRemaining === null || levelRemaining === undefined ? '--:--' : formatCountdown(levelRemaining)}
                   </p>
                 </div>
@@ -1541,18 +1542,18 @@ export default function DealerTablet() {
           const allTablesComplete = Boolean(h4hState?.all_tables_complete);
           const roundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
           return (
-            <div className="cmd-device-band bg-[#0A1829] border-b-2 border-[#22D3EE]/50 px-4 py-3 flex-shrink-0 space-y-2">
+            <div className="cmd-device-band bg-[#0A1829] border-b-2 border-[#2D53D3]/50 px-4 py-3 flex-shrink-0 space-y-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
-                  <Hand className="w-5 h-5 text-[#22D3EE]" />
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#22D3EE]">
+                  <Hand className="w-5 h-5 text-[#F2F7FF]" />
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#F2F7FF]">
                     Hand-For-Hand · Round #{roundNumber}
                   </span>
                 </div>
                 <span className={`px-2.5 py-1 rounded-full text-xs font-extrabold border ${
                   allTablesComplete
-                    ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
-                    : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
+                    ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
+                    : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
                 }`}>
                   {completedCount} Of {totalTables} Tables Complete
                 </span>
@@ -1564,7 +1565,7 @@ export default function DealerTablet() {
                 className={`w-full min-h-[72px] px-5 py-4 rounded-2xl border-2 text-lg font-extrabold flex items-center justify-center gap-3 active:scale-[0.98] transition-all disabled:opacity-60 ${
                   isThisTableComplete
                     ? 'bg-[#0C55C0] border-[#F2F7FF] text-white'
-                    : 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                    : 'bg-[#0C55C0] border-[#2D53D3] text-white'
                 }`}
               >
                 {h4hBusy ? (
@@ -1592,11 +1593,11 @@ export default function DealerTablet() {
         {/* SEAT MAP */}
         <div className="flex-1 relative p-4 overflow-hidden">
           <div className="relative w-full max-w-lg mx-auto" style={{ aspectRatio: '4/3' }}>
-            <div className="absolute inset-[12%] rounded-[50%] bg-[#5AA9FF]/8 border-2 border-[#5AA9FF]/20" />
+            <div className="absolute inset-[12%] rounded-[50%] bg-[#2D53D3]/8 border-2 border-[#2D53D3]/20" />
             {/* Dealer Position - center of table */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center flex flex-col items-center gap-2">
               <p className="text-[9px] text-[#BDD0E2] uppercase tracking-wider">T{tableNumber}</p>
-              {breakTimer && <p className="text-sm font-mono font-bold text-[#22D3EE]">Break {Math.floor(breakSeconds / 60)}:{(breakSeconds % 60).toString().padStart(2, '0')}</p>}
+              {breakTimer && <p className="text-sm font-mono font-bold text-[#F2F7FF]">Break {Math.floor(breakSeconds / 60)}:{(breakSeconds % 60).toString().padStart(2, '0')}</p>}
               {/* Dealer Scan Button - unified Pointer Events (zero touch+mouse double-fire) */}
               <button
                 onPointerDown={() => {
@@ -1627,8 +1628,8 @@ export default function DealerTablet() {
                 }}
                 onContextMenu={e => e.preventDefault()}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 select-none ${currentDealer
-                  ? 'bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF]'
-                  : 'bg-[#0C55C0]/20 border border-[#1981EC]/40 text-[#86DAFF] animate-pulse'
+                  ? 'bg-[#2D53D3]/20 border border-[#2D53D3]/40 text-[#F2F7FF]'
+                  : 'bg-[#0C55C0]/20 border border-[#2D53D3]/40 text-[#F2F7FF] animate-pulse'
                   }`}>
                 <ScanLine className="w-3.5 h-3.5" />
                 {currentDealer ? currentDealer.name?.split(' ')[0] : 'Scan Dealer'}
@@ -1660,7 +1661,7 @@ export default function DealerTablet() {
                 {currentDealer && (
                   <>
                     <button onClick={() => handleDealerRotationAction('break')} disabled={quickCallBusy !== ''}
-                      className="w-full py-2.5 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#22D3EE]/25 disabled:opacity-50">
+                      className="w-full py-2.5 rounded-lg bg-[#2D53D3]/15 border border-[#2D53D3]/40 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#2D53D3]/25 disabled:opacity-50">
                       <Coffee className="w-4 h-4" /> Send To Break
                     </button>
                     <button onClick={() => handleDealerRotationAction('push')} disabled={quickCallBusy !== ''}
@@ -1732,12 +1733,12 @@ export default function DealerTablet() {
                       }}
                       onContextMenu={e => e.preventDefault()}
                       className={`relative w-14 h-14 rounded-full flex items-center justify-center border-2 select-none ${tournamentMode
-                        ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 active:bg-[#EF4444]/30'
-                        : isPaused || isMealBreak ? 'bg-[#22D3EE]/15 border-[#22D3EE]/60'
+                        ? 'bg-[#2D53D3]/15 border-[#2D53D3]/40 active:bg-[#EF4444]/30'
+                        : isPaused || isMealBreak ? 'bg-[#2D53D3]/15 border-[#2D53D3]/60'
                           : isExpired ? 'bg-[#EF4444]/20 border-[#EF4444]/60 time-warn'
                             : isCritical ? 'bg-[#EF4444]/15 border-[#EF4444]/40 time-warn'
-                              : isLow ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40'
-                                : 'bg-[#0C55C0]/20 border-[#1981EC]/40'
+                              : isLow ? 'bg-[#2D53D3]/15 border-[#2D53D3]/40'
+                                : 'bg-[#0C55C0]/20 border-[#2D53D3]/40'
                         }`}>
                       <span className="text-sm font-bold text-white">{pos.seat}</span>
                       {!tournamentMode && missedBlinds > 0 && (
@@ -1749,7 +1750,7 @@ export default function DealerTablet() {
                   )}
                   {player && <span className="text-xs text-[#BDD0E2] mt-0.5 max-w-[74px] truncate text-center font-medium">{player.player_name?.split(' ')[0]}</span>}
                   {!tournamentMode && player && (isPaused || isMealBreak) && (
-                    <span className="text-[10px] font-bold text-[#22D3EE] uppercase">
+                    <span className="text-[10px] font-bold text-[#F2F7FF] uppercase">
                       {isMealBreak ? 'Meal' : 'Paused'}
                     </span>
                   )}
@@ -1757,20 +1758,20 @@ export default function DealerTablet() {
                     <span className={`text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-full mt-0.5 ${
                       seatTimerExpired
                         ? 'bg-[#EF4444] text-white time-warn'
-                        : 'bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40'
+                        : 'bg-[#2D53D3]/20 text-[#F2F7FF] border border-[#2D53D3]/40'
                     }`}>
                       {seatTimerExpired ? 'PICK UP 0:00' : `${activeSeatTimer.shortLabel} ${formatCountdown(seatTimerRem)}`}
                     </span>
                   )}
                   {/* Cash mode: time remaining */}
                   {!tournamentMode && player && t !== null && t !== undefined && (
-                    <span className={`text-xs font-mono font-bold ${isPaused || isMealBreak ? 'text-[#22D3EE]' : isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
+                    <span className={`text-xs font-mono font-bold ${isPaused || isMealBreak ? 'text-[#F2F7FF]' : isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                       {isExpired ? 'EXPIRED' : formatCountdown(t)}
                     </span>
                   )}
                   {/* Tournament mode: chip count */}
                   {tournamentMode && player && (
-                    <span className="text-xs font-mono text-[#22D3EE]">
+                    <span className="text-xs font-mono text-[#F2F7FF]">
                       {player.current_chips ? (player.current_chips >= 1000 ? `${(player.current_chips / 1000).toFixed(0)}K` : player.current_chips) : ''}
                     </span>
                   )}
@@ -1800,7 +1801,7 @@ export default function DealerTablet() {
                 return (
                   <div key={player.session_id || player.seat_number}
                     className={`flex items-center gap-2 px-3 py-1.5 rounded-lg ${isBusting ? 'bg-[#EF4444]/20' :
-                      isExpired ? 'bg-[#EF4444]/10' : isCritical ? 'bg-[#EF4444]/5' : isLow ? 'bg-[#22D3EE]/5' : 'bg-[#132A42]/30'
+                      isExpired ? 'bg-[#EF4444]/10' : isCritical ? 'bg-[#EF4444]/5' : isLow ? 'bg-[#2D53D3]/5' : 'bg-[#132A42]/30'
                       }`}>
                     <span className="text-xs text-[#BDD0E2] w-6">S{player.seat_number}</span>
                     <span className="text-sm text-white flex-1 truncate">{player.player_name}</span>
@@ -1821,23 +1822,23 @@ export default function DealerTablet() {
                       <>
                         {/* Cash mode: status badge + time countdown + 44px touch targets */}
                         {(player.session_status === 'paused' || player.session_status === 'meal_break') && (
-                          <span className="text-xs px-2 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] font-bold">
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-[#2D53D3]/15 text-[#F2F7FF] font-bold">
                             {player.session_status === 'meal_break' ? 'Meal' : 'Paused'}
                           </span>
                         )}
                         {player.membership_tier && (
                           <span className="text-xs px-1.5 py-0.5 rounded-full"
-                            style={{ backgroundColor: (TIER_COLORS[player.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[player.membership_tier] }}>
+                            style={{ backgroundColor: (TIER_COLORS[player.membership_tier] || '#BDD0E2') + '20', color: legibleText(TIER_COLORS[player.membership_tier]) }}>
                             {player.membership_tier?.toUpperCase()}
                           </span>
                         )}
-                        <span className={`text-sm font-mono font-bold w-16 text-right ${isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
+                        <span className={`text-sm font-mono font-bold w-16 text-right ${isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                           {t === null || t === undefined ? '--:--' : isExpired ? 'OUT' : formatCountdown(t)}
                         </span>
                         <button onClick={(e) => { e.stopPropagation(); setAddTimePlayer(player); }}
                           aria-label={`Manage ${player.player_name}`}
-                          className="w-11 h-11 rounded-full bg-[#5AA9FF]/15 flex items-center justify-center active:bg-[#5AA9FF]/30">
-                          <Plus className="w-4 h-4 text-[#5AA9FF]" />
+                          className="w-11 h-11 rounded-full bg-[#2D53D3]/15 flex items-center justify-center active:bg-[#2D53D3]/30">
+                          <Plus className="w-4 h-4 text-[#F2F7FF]" />
                         </button>
                         <button onClick={(e) => { e.stopPropagation(); removePlayer(player.session_id); }}
                           disabled={removingPlayer}
@@ -1881,7 +1882,7 @@ export default function DealerTablet() {
                   aria-pressed={active}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${
                     active
-                      ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                      ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
                       : 'bg-[#040D18] border-[#2A4560] text-[#9FB3C8]'
                   }`}
                 >
@@ -1920,18 +1921,18 @@ export default function DealerTablet() {
           <div className="grid grid-cols-4 gap-2">
             <button onClick={() => sendQuickFloorCall('chip_fill', 'Chip Runner')} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
-              <Coins className="w-4 h-4 text-[#22D3EE]" /> Chip Runner
+              <Coins className="w-4 h-4 text-[#F2F7FF]" /> Chip Runner
             </button>
             <button onClick={() => sendQuickFloorCall('table_change', 'Brush')} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
-              <Users className="w-4 h-4 text-[#86DAFF]" /> Brush
+              <Users className="w-4 h-4 text-[#F2F7FF]" /> Brush
             </button>
             <button onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
-              <UtensilsCrossed className="w-4 h-4 text-[#5AA9FF]" /> Food / Drink
+              <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> Food / Drink
             </button>
             <button onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
-              className="py-3 rounded-xl bg-[#132A42] border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
+              className="py-3 rounded-xl bg-[#132A42] border border-[#2D53D3]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
               <Sparkles className="w-4 h-4" /> High Hand
             </button>
           </div>
@@ -1983,7 +1984,7 @@ export default function DealerTablet() {
               } catch (err) { console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
             }} className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</button>
             <button onClick={() => sendQuickFloorCall('time_collection', 'Time Collection')} disabled={quickCallBusy !== ''}
-              className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50"><Clock className="w-3.5 h-3.5" /> Time Collect</button>
+              className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50"><Clock className="w-3.5 h-3.5" /> Time Collect</button>
             <button onClick={() => router.push('/commander/poker-room')} className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</button>
           </div>
         </div>
@@ -2022,7 +2023,7 @@ export default function DealerTablet() {
               </div>
               <div className="p-4 space-y-4">
                 {scanError && <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl flex items-center gap-2"><AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" /><p className="text-sm text-[#EF4444]">{scanError}</p></div>}
-                {scanLoading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Checking Membership...</p></div>}
+                {scanLoading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Checking Membership...</p></div>}
                 {scannedMember && !scanLoading && (
                   <div className="space-y-3">
                     <div className="bg-[#040D18] rounded-xl p-4">
@@ -2031,10 +2032,10 @@ export default function DealerTablet() {
                         <div className="flex-1">
                           <h4 className="text-lg font-bold text-white">{scannedMember.member?.first_name} {scannedMember.member?.last_name}</h4>
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-mono text-[#86DAFF]">{scannedMember.member?.member_number}</span>
+                            <span className="text-xs font-mono text-[#F2F7FF]">{scannedMember.member?.member_number}</span>
                             {scannedMember.member?.membership_tier && (
                               <span className="text-xs px-2 py-0.5 rounded-full font-medium"
-                                style={{ backgroundColor: (TIER_COLORS[scannedMember.member.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[scannedMember.member.membership_tier] }}>
+                                style={{ backgroundColor: (TIER_COLORS[scannedMember.member.membership_tier] || '#BDD0E2') + '20', color: legibleText(TIER_COLORS[scannedMember.member.membership_tier]) }}>
                                 {scannedMember.member.membership_tier?.toUpperCase()}
                               </span>
                             )}
@@ -2042,13 +2043,13 @@ export default function DealerTablet() {
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
-                        <div className={`p-3 rounded-xl flex items-center gap-2 ${scannedMember.membership_active ? 'bg-[#5AA9FF]/10' : 'bg-[#EF4444]/10'}`}>
-                          <Shield className={`w-5 h-5 ${scannedMember.membership_active ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`} />
-                          <div><p className={`text-sm font-bold ${scannedMember.membership_active ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>{scannedMember.membership_active ? 'ACTIVE' : 'INACTIVE'}</p><p className="text-[10px] text-[#BDD0E2]">Membership</p></div>
+                        <div className={`p-3 rounded-xl flex items-center gap-2 ${scannedMember.membership_active ? 'bg-[#2D53D3]/10' : 'bg-[#EF4444]/10'}`}>
+                          <Shield className={`w-5 h-5 ${scannedMember.membership_active ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`} />
+                          <div><p className={`text-sm font-bold ${scannedMember.membership_active ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>{scannedMember.membership_active ? 'ACTIVE' : 'INACTIVE'}</p><p className="text-[10px] text-[#BDD0E2]">Membership</p></div>
                         </div>
-                        <div className={`p-3 rounded-xl flex items-center gap-2 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'bg-[#5AA9FF]/10' : 'bg-[#EF4444]/10'}`}>
-                          <Timer className={`w-5 h-5 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`} />
-                          <div><p className={`text-sm font-bold ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>{scannedMember.time_balance_minutes || 0} MIN</p><p className="text-[10px] text-[#BDD0E2]">Time Balance</p></div>
+                        <div className={`p-3 rounded-xl flex items-center gap-2 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'bg-[#2D53D3]/10' : 'bg-[#EF4444]/10'}`}>
+                          <Timer className={`w-5 h-5 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`} />
+                          <div><p className={`text-sm font-bold ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>{scannedMember.time_balance_minutes || 0} MIN</p><p className="text-[10px] text-[#BDD0E2]">Time Balance</p></div>
                         </div>
                       </div>
                     </div>
@@ -2058,17 +2059,17 @@ export default function DealerTablet() {
                         <p className="text-xs text-[#BDD0E2] mt-1">Player Needs To Renew At The Front Desk</p>
                       </div>
                     ) : (scannedMember.time_balance_minutes || 0) <= 0 ? (
-                      <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-4 text-center">
-                        <p className="text-[#22D3EE] font-medium">No Time On Card</p>
+                      <div className="bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl p-4 text-center">
+                        <p className="text-[#F2F7FF] font-medium">No Time On Card</p>
                         <p className="text-xs text-[#BDD0E2] mt-1">Player Needs To Add Time At The Front Desk</p>
                       </div>
                     ) : (
                       <>
                         {scannedMember.already_seated && (
-                          <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-3 flex items-center gap-2">
-                            <AlertTriangle className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+                          <div className="bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl p-3 flex items-center gap-2">
+                            <AlertTriangle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                             <div>
-                              <p className="text-sm text-[#22D3EE] font-medium">Already Seated</p>
+                              <p className="text-sm text-[#F2F7FF] font-medium">Already Seated</p>
                               <p className="text-xs text-[#BDD0E2]">Currently At Table {scannedMember.already_seated.table_number} Seat {scannedMember.already_seated.seat_number}</p>
                             </div>
                           </div>
@@ -2078,7 +2079,7 @@ export default function DealerTablet() {
                         </button>
                       </>
                     )}
-                    <button onClick={() => { setScannedMember(null); startCamera(); }} className="w-full py-2 text-[#86DAFF] text-sm font-medium">Scan Different Player</button>
+                    <button onClick={() => { setScannedMember(null); startCamera(); }} className="w-full py-2 text-[#F2F7FF] text-sm font-medium">Scan Different Player</button>
                   </div>
                 )}
                 {!scannedMember && !scanLoading && (
@@ -2087,13 +2088,13 @@ export default function DealerTablet() {
                       <div className="space-y-3">
                         <div className="relative rounded-xl overflow-hidden bg-black">
                           <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-[4/3]" />
-                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1981EC] rounded-xl animate-pulse" /></div>
+                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#2D53D3] rounded-xl animate-pulse" /></div>
                         </div>
                         <p className="text-center text-sm text-[#BDD0E2]">Hold QR Code In View</p>
                         <button onClick={stopCamera} className="w-full py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium active:bg-[#1B3753]">Stop Camera</button>
                       </div>
                     ) : (
-                      <button onClick={startCamera} className="w-full py-10 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 active:border-[#1981EC]">
+                      <button onClick={startCamera} className="w-full py-10 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 active:border-[#2D53D3]">
                         <Camera className="w-10 h-10 text-[#BDD0E2]" />
                         <span className="text-sm font-medium text-[#F2F7FF]">Open Camera To Scan</span>
                       </button>
@@ -2103,7 +2104,7 @@ export default function DealerTablet() {
                         <button
                           type="button"
                           onClick={stopNfc}
-                          className="w-full py-3.5 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/50 text-[#22D3EE] text-sm font-semibold flex items-center justify-center gap-2 animate-pulse"
+                          className="w-full py-3.5 rounded-xl bg-[#2D53D3]/15 border border-[#2D53D3]/50 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 animate-pulse"
                         >
                           <Nfc className="w-5 h-5" /> Hold NFC Card Near Reader (Tap To Cancel)
                         </button>
@@ -2111,9 +2112,9 @@ export default function DealerTablet() {
                         <button
                           type="button"
                           onClick={startNfcTap}
-                          className="w-full py-3.5 rounded-xl bg-[#132A42] border border-[#22D3EE]/40 text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753]"
+                          className="w-full py-3.5 rounded-xl bg-[#132A42] border border-[#2D53D3]/40 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753]"
                         >
-                          <Nfc className="w-5 h-5 text-[#22D3EE]" /> Tap NFC Card
+                          <Nfc className="w-5 h-5 text-[#F2F7FF]" /> Tap NFC Card
                         </button>
                       )
                     )}
@@ -2121,7 +2122,7 @@ export default function DealerTablet() {
                       <p className="text-xs text-[#BDD0E2] mb-2">Or Enter Code / RFID Card:</p>
                       <div className="flex gap-2">
                         <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder={dealerScanMode ? "Employee QR Or RFID Card" : "CMD-1996-abc12345 Or RFID"}
-                          className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none"
+                          className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#2D53D3] focus:outline-none"
                           onKeyDown={e => e.key === 'Enter' && submitScannedPayload(manualCode)} />
                         <button onClick={() => submitScannedPayload(manualCode)} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium active:bg-[#0A4AA8]">{dealerScanMode ? 'Scan In' : 'Look Up'}</button>
                       </div>
@@ -2148,7 +2149,7 @@ export default function DealerTablet() {
                       {addTimePlayer.is_untimed_seat
                         ? <span className="font-semibold text-white">Seated · No Time Clock</span>
                         : <>Time: <span className="font-mono font-bold text-white">{formatCountdown(addTimePlayer.time_remaining)}</span></>}
-                      {isPaused ? <span className="ml-2 text-xs font-bold text-[#22D3EE] uppercase">{pStatus === 'meal_break' ? 'Meal Break' : 'Paused'}</span> : null}
+                      {isPaused ? <span className="ml-2 text-xs font-bold text-[#F2F7FF] uppercase">{pStatus === 'meal_break' ? 'Meal Break' : 'Paused'}</span> : null}
                       {(addTimePlayer.missed_blinds || 0) > 0 ? <span className="ml-2 text-xs font-bold text-[#EF4444]">MB {addTimePlayer.missed_blinds}</span> : null}
                     </p>
                   </div>
@@ -2173,7 +2174,7 @@ export default function DealerTablet() {
                     </button>
                   )}
                   <button onClick={() => handleCashSessionAction(addTimePlayer, 'meal_break')} disabled={busy}
-                    className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
+                    className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
                     <UtensilsCrossed className="w-4 h-4" /> 30-Min Meal
                   </button>
                   <button onClick={() => handleCashSessionAction(addTimePlayer, 'missed_blinds')} disabled={busy}
@@ -2204,7 +2205,7 @@ export default function DealerTablet() {
                           <span className={`text-xs font-mono font-extrabold px-2 py-0.5 rounded-full ${
                             modalExpired
                               ? 'bg-[#EF4444]/20 text-[#EF4444] border border-[#EF4444]/50'
-                              : 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40'
+                              : 'bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/40'
                           }`}>
                             {modalTimer.shortLabel} · {formatCountdown(modalRem)}
                           </span>
@@ -2306,10 +2307,10 @@ export default function DealerTablet() {
         {/* HIGH HAND ALERT MODAL */}
         {highHandModal && (
           <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setHighHandModal(false)}>
-            <div className="bg-[#0A1829] border-2 border-[#22D3EE]/40 rounded-2xl w-full max-w-sm p-5 space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="bg-[#0A1829] border-2 border-[#2D53D3]/40 rounded-2xl w-full max-w-sm p-5 space-y-4" onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                  <Trophy className="w-5 h-5 text-[#22D3EE]" /> High Hand Alert
+                  <Trophy className="w-5 h-5 text-[#F2F7FF]" /> High Hand Alert
                 </h3>
                 <button onClick={() => setHighHandModal(false)} aria-label="Close" className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
                   <X className="w-4 h-4" />
@@ -2319,13 +2320,13 @@ export default function DealerTablet() {
                 <label className="text-xs font-semibold text-[#BDD0E2] block mb-1">Player Name *</label>
                 <input type="text" value={hhPlayerName} onChange={e => setHhPlayerName(e.target.value)}
                   placeholder="Seated Player Name"
-                  className="w-full px-3 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm focus:outline-none focus:border-[#22D3EE]" />
+                  className="w-full px-3 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm focus:outline-none focus:border-[#2D53D3]" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-[#BDD0E2] block mb-1">Hand Description *</label>
                 <input type="text" value={hhDescription} onChange={e => setHhDescription(e.target.value)}
                   placeholder="Aces Full Of Kings, Quad Jacks..."
-                  className="w-full px-3 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm focus:outline-none focus:border-[#22D3EE]" />
+                  className="w-full px-3 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm focus:outline-none focus:border-[#2D53D3]" />
               </div>
               <div className="flex gap-2.5">
                 <button onClick={() => setHighHandModal(false)} className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold">Cancel</button>
@@ -2348,8 +2349,8 @@ export default function DealerTablet() {
             <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setTournamentActionPlayer(null)}>
               <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[88vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-full bg-[#22D3EE]/15 flex items-center justify-center flex-shrink-0">
-                    <span className="text-lg font-bold text-[#22D3EE]">S{p.seat_number}</span>
+                  <div className="w-12 h-12 rounded-full bg-[#2D53D3]/15 flex items-center justify-center flex-shrink-0">
+                    <span className="text-lg font-bold text-[#F2F7FF]">S{p.seat_number}</span>
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-lg font-bold text-white truncate">{p.player_name}</h3>
@@ -2378,7 +2379,7 @@ export default function DealerTablet() {
                     {tdBusy === 'rebuy' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Coins className="w-5 h-5" />} Rebuy
                   </button>
                   <button onClick={() => addonPlayer(p)} disabled={busy}
-                    className="cmd-device-key py-4 rounded-xl text-base font-semibold flex items-center justify-center gap-2 active:bg-[#5AA9FF]/25 disabled:opacity-50">
+                    className="cmd-device-key py-4 rounded-xl text-base font-semibold flex items-center justify-center gap-2 active:bg-[#2D53D3]/25 disabled:opacity-50">
                     {tdBusy === 'addon' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />} Add-On
                   </button>
                 </div>
@@ -2463,7 +2464,7 @@ export default function DealerTablet() {
                 ) : candidates.map(c => (
                   <button key={c.entry_id} onClick={() => movePlayerToSeat(c, parseInt(tableNumber), seatMovePicker)} disabled={tdBusy !== ''}
                     className="w-full py-3 px-3 rounded-xl bg-[#040D18] border border-[#445E77] text-left flex items-center gap-3 active:bg-[#132A42] disabled:opacity-50">
-                    <span className="text-xs font-bold text-[#22D3EE] w-16 flex-shrink-0">T{c.from_table} S{c.seat_number}</span>
+                    <span className="text-xs font-bold text-[#F2F7FF] w-16 flex-shrink-0">T{c.from_table} S{c.seat_number}</span>
                     <span className="text-sm text-white flex-1 truncate">{c.player_name}</span>
                     <span className="text-xs font-mono text-[#BDD0E2]">{Number(c.current_chips || 0).toLocaleString()}</span>
                   </button>
@@ -2551,8 +2552,8 @@ export default function DealerTablet() {
         {restoreConfirm && (
           <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setRestoreConfirm(null)}>
             <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 text-center" onClick={e => e.stopPropagation()}>
-              <div className="w-14 h-14 rounded-full bg-[#22D3EE]/10 flex items-center justify-center mx-auto mb-3">
-                <AlertTriangle className="w-7 h-7 text-[#22D3EE]" />
+              <div className="w-14 h-14 rounded-full bg-[#2D53D3]/10 flex items-center justify-center mx-auto mb-3">
+                <AlertTriangle className="w-7 h-7 text-[#F2F7FF]" />
               </div>
               <h3 className="text-lg font-bold text-white mb-2">Payout Already Recorded</h3>
               <p className="text-sm text-[#BDD0E2] mb-5">{restoreConfirm.message}</p>
@@ -2588,7 +2589,7 @@ export default function DealerTablet() {
                 onKeyDown={e => { if (e.key === 'Enter' && chipEntryValue) updatePlayerChips(); }}
                 placeholder="Enter Chip Count"
                 autoFocus
-                className="w-full px-4 py-4 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-2xl font-mono font-bold text-white text-center focus:border-[#1981EC] focus:outline-none"
+                className="w-full px-4 py-4 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-2xl font-mono font-bold text-white text-center focus:border-[#2D53D3] focus:outline-none"
               />
               <div className="flex gap-3">
                 <button onClick={() => { setChipEntryPlayer(null); setChipEntryValue(''); }}
@@ -2609,7 +2610,7 @@ export default function DealerTablet() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

@@ -69,7 +69,7 @@ export default function AddTableModal({ defaultStartNumber, onClose, onSubmit })
                   style={{
                     flex: 1, minHeight: 40, padding: '8px', fontSize: '14px', fontWeight: 600,
                     borderRadius: '6px', border: 'none', cursor: 'pointer',
-                    background: bulkCount === n ? '#1981EC' : '#132A42',
+                    background: bulkCount === n ? '#2D53D3' : '#132A42',
                     color: bulkCount === n ? '#fff' : '#BDD0E2',
                   }}
                 >
@@ -128,7 +128,7 @@ export default function AddTableModal({ defaultStartNumber, onClose, onSubmit })
                   style={{
                     flex: 1, minHeight: 40, padding: '8px', fontSize: '14px', fontWeight: 600,
                     borderRadius: '6px', border: 'none', cursor: 'pointer',
-                    background: maxSeats === n ? '#1981EC' : '#132A42',
+                    background: maxSeats === n ? '#2D53D3' : '#132A42',
                     color: maxSeats === n ? '#fff' : '#BDD0E2',
                   }}
                 >
@@ -152,7 +152,7 @@ export default function AddTableModal({ defaultStartNumber, onClose, onSubmit })
               type="submit"
               disabled={submitting}
               style={{
-                flex: 2, minHeight: 44, padding: '12px', background: '#1981EC', color: '#fff',
+                flex: 2, minHeight: 44, padding: '12px', background: '#2D53D3', color: '#fff',
                 fontWeight: 700, borderRadius: '8px', border: 'none', cursor: 'pointer', fontSize: '14px',
                 opacity: submitting ? 0.5 : 1,
               }}

@@ -220,7 +220,7 @@ function NumericKeypad({ value, onChange, maxDigits = 10 }) {
         type="button"
         onClick={backspace}
         aria-label="Backspace"
-        className="py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#86DAFF] flex items-center justify-center active:bg-[#132A42]"
+        className="py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] flex items-center justify-center active:bg-[#132A42]"
       >
         <Delete className="w-5 h-5" />
       </button>
@@ -1291,7 +1291,7 @@ export default function MembershipKiosk() {
   if (staffMissing) return (
     <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>
       <SEOHead title="Commander - Kiosk" description="Club Commander Poker Room Kiosk." noindex={true} />
-      <AlertTriangle style={{ width: 44, height: 44, color: '#22D3EE' }} />
+      <AlertTriangle style={{ width: 44, height: 44, color: '#F2F7FF' }} />
       <span style={{ fontSize: 20, fontWeight: 700 }}>Staff Sign-In Required</span>
       <span style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 360 }}>This Kiosk Must Be Started From A Signed-In Staff Session Before Players Can Check In.</span>
       <button onClick={() => router.push('/commander/login')} style={{ padding: '10px 24px', background: '#0C55C0', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</button>
@@ -1360,8 +1360,8 @@ export default function MembershipKiosk() {
             <span
               className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 ${
                 nfcListening
-                  ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                  : 'bg-[#0A1829] border-[#5AA9FF]/60 text-[#5AA9FF]'
+                  ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
+                  : 'bg-[#0A1829] border-[#2D53D3]/60 text-[#F2F7FF]'
               }`}
             >
               <Nfc className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1376,8 +1376,8 @@ export default function MembershipKiosk() {
               disabled={thermalBusy}
               className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 disabled:opacity-50 ${
                 thermalConnected
-                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/60 text-[#5AA9FF]'
-                  : 'bg-[#0A1829] border-[#445E77] text-[#86DAFF]'
+                  ? 'bg-[#2D53D3]/15 border-[#2D53D3]/60 text-[#F2F7FF]'
+                  : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF]'
               }`}
             >
               {thermalBusy
@@ -1404,7 +1404,7 @@ export default function MembershipKiosk() {
                 aria-pressed={lang === code}
                 style={{
                   padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: 700,
-                  cursor: 'pointer', border: lang === code ? '1px solid #86DAFF' : '1px solid transparent',
+                  cursor: 'pointer', border: lang === code ? '1px solid #2D53D3' : '1px solid transparent',
                   background: lang === code ? '#0C55C0' : 'transparent',
                   color: lang === code ? '#F2F7FF' : '#9FB3C8',
                 }}
@@ -1429,7 +1429,7 @@ export default function MembershipKiosk() {
                 />
               )}
               {displayVenueName && (
-                <p className="text-sm font-bold uppercase tracking-widest text-[#86DAFF] mb-1 text-center">
+                <p className="text-sm font-bold uppercase tracking-widest text-[#F2F7FF] mb-1 text-center">
                   {displayVenueName}
                 </p>
               )}
@@ -1456,7 +1456,7 @@ export default function MembershipKiosk() {
                     haptic();
                     setMode('tournaments');
                   }}
-                  className="w-full py-3.5 px-4 rounded-xl text-sm font-bold border bg-[#0A1829] border-[#22D3EE]/60 text-[#86DAFF] hover:bg-[#132A42] inline-flex items-center justify-center gap-2 transition-colors"
+                  className="w-full py-3.5 px-4 rounded-xl text-sm font-bold border bg-[#0A1829] border-[#2D53D3]/60 text-[#F2F7FF] hover:bg-[#132A42] inline-flex items-center justify-center gap-2 transition-colors"
                 >
                   Tournament Self-Registration
                 </button>
@@ -1475,8 +1475,8 @@ export default function MembershipKiosk() {
                     }}
                     className={`w-full py-3.5 px-4 rounded-xl text-sm font-bold border inline-flex items-center justify-center gap-2 transition-colors ${
                       nfcListening
-                        ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                        : 'bg-[#0A1829] border-[#5AA9FF]/60 text-[#5AA9FF]'
+                        ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
+                        : 'bg-[#0A1829] border-[#2D53D3]/60 text-[#F2F7FF]'
                     }`}
                   >
                     <Nfc className="w-5 h-5" aria-hidden="true" />
@@ -1537,7 +1537,7 @@ export default function MembershipKiosk() {
 
               <div style={{
                 width: '56px', height: '56px', borderRadius: '50%',
-                background: 'linear-gradient(135deg, #1981EC, #0C55C0)',
+                background: 'linear-gradient(135deg, #2D53D3, #0C55C0)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 margin: '0 auto 12px'
               }}>
@@ -1579,7 +1579,7 @@ export default function MembershipKiosk() {
               <div className="w-full max-w-md space-y-5">
                 <div className="text-center mb-2">
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-4">
-                    <UserCheck className="w-10 h-10 text-[#86DAFF]" />
+                    <UserCheck className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
                   <h2 className="text-3xl font-bold text-white mb-2">{t(lang, 'checkIn', 'Check In')}</h2>
                   <p className="text-[#BDD0E2] text-base">{t(lang, 'chooseCheckIn', 'Choose How You Would Like To Check In')}</p>
@@ -1588,27 +1588,27 @@ export default function MembershipKiosk() {
                 <button
                   type="button"
                   onClick={() => { haptic(); setScanQR(''); setScanError(''); setMode('checkin_scan'); }}
-                  className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1981EC] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
+                  className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#2D53D3] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
-                  <QrCode className="w-7 h-7 text-[#86DAFF]" />
+                  <QrCode className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'scanPlayerCard', 'Scan Player Card')}
                 </button>
 
                 <button
                   type="button"
                   onClick={() => { haptic(); setCheckinName(''); setScanError(''); setNoMatchPrompt(null); setIdQuickFillOpen(false); setMode('checkin_name'); }}
-                  className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1981EC] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
+                  className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#2D53D3] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
-                  <Search className="w-7 h-7 text-[#86DAFF]" />
+                  <Search className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'searchByName', 'Search By Name')}
                 </button>
 
                 <button
                   type="button"
                   onClick={() => { haptic(); setCheckinPhone(''); setScanError(''); setNoMatchPrompt(null); setMode('checkin_phone'); }}
-                  className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1981EC] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
+                  className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#2D53D3] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
-                  <Phone className="w-7 h-7 text-[#86DAFF]" />
+                  <Phone className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'searchByPhone', 'Search By Phone')}
                 </button>
               </div>
@@ -1619,7 +1619,7 @@ export default function MembershipKiosk() {
               <div className="w-full max-w-md space-y-4">
                 <div className="text-center mb-2">
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-3">
-                    <QrCode className="w-10 h-10 text-[#86DAFF]" />
+                    <QrCode className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
                   <h2 className="text-2xl font-bold text-white mb-1">Scan Your Player Card</h2>
                   <p className="text-[#BDD0E2] text-sm">Hold Your Card QR Code Up To The Scanner Or Enter Card Number</p>
@@ -1627,7 +1627,7 @@ export default function MembershipKiosk() {
 
                 {cameraActive ? (
                   <div className="space-y-2">
-                    <div className="rounded-xl overflow-hidden border-2 border-[#22D3EE] bg-black">
+                    <div className="rounded-xl overflow-hidden border-2 border-[#2D53D3] bg-black">
                       <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
                     </div>
                     <button
@@ -1643,7 +1643,7 @@ export default function MembershipKiosk() {
                     <button
                       type="button"
                       onClick={() => startCameraScan((val) => handleScanCheckIn(val))}
-                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
                     >
                       <Camera className="w-4 h-4" /> Use Front Camera Scanner
                     </button>
@@ -1657,8 +1657,8 @@ export default function MembershipKiosk() {
                         }}
                         className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
                           nfcListening
-                            ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                            : 'bg-[#0A1829] border-[#5AA9FF]/60 text-[#5AA9FF]'
+                            ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
+                            : 'bg-[#0A1829] border-[#2D53D3]/60 text-[#F2F7FF]'
                         }`}
                       >
                         <Nfc className="w-4 h-4" />
@@ -1675,7 +1675,7 @@ export default function MembershipKiosk() {
                   onKeyDown={e => { if (e.key === 'Enter') handleScanCheckIn(); }}
                   placeholder="Scan QR Or Enter Member Number..."
                   autoFocus
-                  className="w-full bg-[#132A42] border-2 border-[#1981EC]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
+                  className="w-full bg-[#132A42] border-2 border-[#2D53D3]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
                 />
 
                 <button
@@ -1709,7 +1709,7 @@ export default function MembershipKiosk() {
               <div className="w-full max-w-md space-y-4">
                 <div className="text-center mb-2">
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-3">
-                    <Search className="w-10 h-10 text-[#86DAFF]" />
+                    <Search className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
                   <h2 className="text-2xl font-bold text-white mb-1">{t(lang, 'checkInByName', 'Check In By Name')}</h2>
                   <p className="text-[#BDD0E2] text-sm">Enter Your First And Last Name</p>
@@ -1720,15 +1720,15 @@ export default function MembershipKiosk() {
                   <button
                     type="button"
                     onClick={() => { haptic(); setIdRawInput(''); setIdQuickFillOpen(true); }}
-                    className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#22D3EE]/60 text-[#22D3EE] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                    className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#2D53D3]/60 text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
                     <CreditCard className="w-4 h-4" />
                     {t(lang, 'scanDriversLicense', "Scan Driver's License / ID")}
                   </button>
                 ) : (
-                  <div className="rounded-xl bg-[#0A1829] border border-[#22D3EE]/60 p-3.5 space-y-2.5">
+                  <div className="rounded-xl bg-[#0A1829] border border-[#2D53D3]/60 p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">
+                      <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                         {t(lang, 'idQuickFillTitle', 'ID Barcode Quick-Fill')}
                       </span>
                       <button
@@ -1753,7 +1753,7 @@ export default function MembershipKiosk() {
                       }}
                       placeholder="Scan Or Paste PDF417 ID Barcode..."
                       autoFocus
-                      className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-3 py-2 text-white text-xs font-mono placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#22D3EE]"
+                      className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-3 py-2 text-white text-xs font-mono placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
                     />
                     <div className="flex gap-2">
                       <button
@@ -1782,11 +1782,11 @@ export default function MembershipKiosk() {
                   onKeyDown={e => { if (e.key === 'Enter') handleNameCheckIn(); }}
                   placeholder="First And Last Name"
                   autoFocus={!idQuickFillOpen}
-                  className="w-full bg-[#132A42] border-2 border-[#1981EC]/50 rounded-xl px-5 py-5 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
+                  className="w-full bg-[#132A42] border-2 border-[#2D53D3]/50 rounded-xl px-5 py-5 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
                 />
 
                 {idDob && (
-                  <p className="text-xs text-[#22D3EE] text-center font-semibold">
+                  <p className="text-xs text-[#F2F7FF] text-center font-semibold">
                     {t(lang, 'dobLabel', 'DOB')}: {idDob}
                   </p>
                 )}
@@ -1846,7 +1846,7 @@ export default function MembershipKiosk() {
               <div className="w-full max-w-md space-y-3">
                 <div className="text-center mb-1">
                   <div className="w-16 h-16 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-2">
-                    <Phone className="w-8 h-8 text-[#86DAFF]" />
+                    <Phone className="w-8 h-8 text-[#F2F7FF]" />
                   </div>
                   <h2 className="text-2xl font-bold text-white mb-1">Check In By Phone</h2>
                   <p className="text-[#BDD0E2] text-sm">Enter The Phone Number On Your Account</p>
@@ -1859,7 +1859,7 @@ export default function MembershipKiosk() {
                   onChange={e => setCheckinPhone(liveFormatPhone(e.target.value))}
                   onKeyDown={e => { if (e.key === 'Enter') handlePhoneCheckIn(); }}
                   placeholder="555-123-4567"
-                  className="w-full bg-[#132A42] border-2 border-[#1981EC]/50 rounded-xl px-5 py-4 text-white text-2xl font-mono text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
+                  className="w-full bg-[#132A42] border-2 border-[#2D53D3]/50 rounded-xl px-5 py-4 text-white text-2xl font-mono text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
                 />
 
                 <NumericKeypad value={checkinPhone} onChange={setCheckinPhone} />
@@ -1909,8 +1909,8 @@ export default function MembershipKiosk() {
             {mode === 'buy_time_scan' && (
               <div className="w-full max-w-md space-y-4">
                 <div className="text-center mb-2">
-                  <div className="w-20 h-20 rounded-full bg-[#22D3EE]/15 flex items-center justify-center mx-auto mb-3">
-                    <Timer className="w-10 h-10 text-[#22D3EE]" />
+                  <div className="w-20 h-20 rounded-full bg-[#2D53D3]/15 flex items-center justify-center mx-auto mb-3">
+                    <Timer className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
                   <h2 className="text-2xl font-bold text-white mb-1">Add Time / Buy Hours</h2>
                   <p className="text-[#BDD0E2] text-sm">Scan Your Player Card Or Enter Your Member Number</p>
@@ -1918,7 +1918,7 @@ export default function MembershipKiosk() {
 
                 {cameraActive ? (
                   <div className="space-y-2">
-                    <div className="rounded-xl overflow-hidden border-2 border-[#22D3EE] bg-black">
+                    <div className="rounded-xl overflow-hidden border-2 border-[#2D53D3] bg-black">
                       <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
                     </div>
                     <button
@@ -1934,7 +1934,7 @@ export default function MembershipKiosk() {
                     <button
                       type="button"
                       onClick={() => startCameraScan((val) => handleScanBuyTime(val))}
-                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
                     >
                       <Camera className="w-4 h-4" /> Use Front Camera Scanner
                     </button>
@@ -1948,8 +1948,8 @@ export default function MembershipKiosk() {
                         }}
                         className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
                           nfcListening
-                            ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                            : 'bg-[#0A1829] border-[#5AA9FF]/60 text-[#5AA9FF]'
+                            ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
+                            : 'bg-[#0A1829] border-[#2D53D3]/60 text-[#F2F7FF]'
                         }`}
                       >
                         <Nfc className="w-4 h-4" />
@@ -1966,7 +1966,7 @@ export default function MembershipKiosk() {
                   onKeyDown={e => { if (e.key === 'Enter') handleScanBuyTime(); }}
                   placeholder="Scan QR Or Enter Member Number..."
                   autoFocus
-                  className="w-full bg-[#132A42] border-2 border-[#22D3EE]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#22D3EE]"
+                  className="w-full bg-[#132A42] border-2 border-[#2D53D3]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
                 />
 
                 <button
@@ -1991,14 +1991,14 @@ export default function MembershipKiosk() {
             {mode === 'buy_time_select' && buyTimeMember && (
               <div className="w-full max-w-md space-y-5">
                 <div className="text-center">
-                  <div className="w-16 h-16 rounded-full bg-[#22D3EE]/15 flex items-center justify-center mx-auto mb-3">
-                    <Timer className="w-8 h-8 text-[#22D3EE]" />
+                  <div className="w-16 h-16 rounded-full bg-[#2D53D3]/15 flex items-center justify-center mx-auto mb-3">
+                    <Timer className="w-8 h-8 text-[#F2F7FF]" />
                   </div>
                   <h2 className="text-2xl font-bold text-white">
                     {titleCase(`${buyTimeMember.first_name || ''} ${buyTimeMember.last_name || ''}`.trim() || buyTimeMember.name || 'Member')}
                   </h2>
                   <p className="text-sm text-[#BDD0E2] mt-1">
-                    Current Time Balance: <span className="text-[#86DAFF] font-bold">{buyTimeMember.time_balance_minutes || 0} Min</span>
+                    Current Time Balance: <span className="text-[#F2F7FF] font-bold">{buyTimeMember.time_balance_minutes || 0} Min</span>
                   </p>
                 </div>
 
@@ -2015,7 +2015,7 @@ export default function MembershipKiosk() {
                           setBuyTimeIntentKey(`kiosk-${buyTimeMember?.id || 'm'}-${pkg.minutes}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
                         }}
                         className={`py-5 rounded-2xl text-center border-2 ${active
-                          ? 'bg-[#0C55C0]/25 border-[#86DAFF] text-white'
+                          ? 'bg-[#0C55C0]/25 border-[#2D53D3] text-white'
                           : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF]'
                           }`}
                       >
@@ -2032,7 +2032,7 @@ export default function MembershipKiosk() {
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-2">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-[#BDD0E2] font-semibold">Amount Due</span>
-                    <span className="text-xl font-black text-[#22D3EE] font-mono">
+                    <span className="text-xl font-black text-[#F2F7FF] font-mono">
                       ${buyTimeCalculatedAmount.toFixed(2)}
                     </span>
                   </div>
@@ -2047,7 +2047,7 @@ export default function MembershipKiosk() {
                     onChange={e => setBuyTimeStaffPin(e.target.value.replace(/\D/g, ''))}
                     placeholder="Enter Staff PIN..."
                     autoComplete="off"
-                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg font-mono text-center tracking-widest placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#22D3EE]"
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg font-mono text-center tracking-widest placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
                   />
                 </div>
 
@@ -2072,7 +2072,7 @@ export default function MembershipKiosk() {
                     type="button"
                     onClick={() => handleConfirmBuyTime({ useMemberCredit: true })}
                     disabled={submitting}
-                    className="w-full py-3.5 rounded-2xl bg-[#0C55C0]/25 border border-[#5AA9FF] text-[#86DAFF] text-sm font-bold active:bg-[#0C55C0]/40 disabled:opacity-50"
+                    className="w-full py-3.5 rounded-2xl bg-[#0C55C0]/25 border border-[#2D53D3] text-[#F2F7FF] text-sm font-bold active:bg-[#0C55C0]/40 disabled:opacity-50"
                   >
                     Transfer +{selectedMinutes} Min From Prepaid Card Balance ({buyTimeMember.time_balance_minutes}m Available)
                   </button>
@@ -2084,8 +2084,8 @@ export default function MembershipKiosk() {
             {mode === 'scan_join' && (
               <div className="w-full max-w-md space-y-4">
                 <div className="text-center mb-2">
-                  <div className="w-20 h-20 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center mx-auto mb-3">
-                    <QrCode className="w-10 h-10 text-[#5AA9FF]" />
+                  <div className="w-20 h-20 rounded-full bg-[#2D53D3]/20 flex items-center justify-center mx-auto mb-3">
+                    <QrCode className="w-10 h-10 text-[#F2F7FF]" />
                   </div>
                   <h2 className="text-2xl font-bold text-white mb-1">Scan Card To Join</h2>
                   <p className="text-[#BDD0E2] text-sm">Hold Your Card QR Code Up To The Scanner</p>
@@ -2093,7 +2093,7 @@ export default function MembershipKiosk() {
 
                 {cameraActive ? (
                   <div className="space-y-2">
-                    <div className="rounded-xl overflow-hidden border-2 border-[#5AA9FF] bg-black">
+                    <div className="rounded-xl overflow-hidden border-2 border-[#2D53D3] bg-black">
                       <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
                     </div>
                     <button
@@ -2109,7 +2109,7 @@ export default function MembershipKiosk() {
                     <button
                       type="button"
                       onClick={() => startCameraScan((val) => handleScanJoinWaitlist(val))}
-                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#5AA9FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
                     >
                       <Camera className="w-4 h-4" /> Use Front Camera Scanner
                     </button>
@@ -2123,8 +2123,8 @@ export default function MembershipKiosk() {
                         }}
                         className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
                           nfcListening
-                            ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
-                            : 'bg-[#0A1829] border-[#5AA9FF]/60 text-[#5AA9FF]'
+                            ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
+                            : 'bg-[#0A1829] border-[#2D53D3]/60 text-[#F2F7FF]'
                         }`}
                       >
                         <Nfc className="w-4 h-4" />
@@ -2141,7 +2141,7 @@ export default function MembershipKiosk() {
                   onKeyDown={e => { if (e.key === 'Enter') handleScanJoinWaitlist(); }}
                   placeholder="Waiting For Scan..."
                   autoFocus
-                  className="w-full bg-[#132A42] border-2 border-[#5AA9FF]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#5AA9FF]"
+                  className="w-full bg-[#132A42] border-2 border-[#2D53D3]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
                 />
 
                 <button
@@ -2164,7 +2164,7 @@ export default function MembershipKiosk() {
                   <button
                     type="button"
                     onClick={() => { stopCamera(); stopNfc(); fetchGames(); setMode('join_name'); }}
-                    className="text-[#86DAFF] text-sm font-semibold underline"
+                    className="text-[#F2F7FF] text-sm font-semibold underline"
                   >
                     Enter Name Manually Instead
                   </button>
@@ -2181,26 +2181,26 @@ export default function MembershipKiosk() {
                   <button
                     type="button"
                     onClick={() => { setScanQR(''); setScanError(''); setIdQuickFillOpen(false); setMode('scan_join'); }}
-                    className="py-3.5 px-3 rounded-2xl bg-[#0A1829] border-2 border-[#5AA9FF] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                    className="py-3.5 px-3 rounded-2xl bg-[#0A1829] border-2 border-[#2D53D3] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
-                    <QrCode className="w-5 h-5 text-[#5AA9FF] flex-shrink-0" />
+                    <QrCode className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                     <span>{t(lang, 'scanPlayerCard', 'Scan Player Card')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => { haptic(); setIdRawInput(''); setIdQuickFillOpen(v => !v); }}
-                    className="py-3.5 px-3 rounded-2xl bg-[#0A1829] border-2 border-[#22D3EE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                    className="py-3.5 px-3 rounded-2xl bg-[#0A1829] border-2 border-[#2D53D3] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
-                    <CreditCard className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+                    <CreditCard className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                     <span>{t(lang, 'scanId', 'Scan ID')}</span>
                   </button>
                 </div>
 
                 {/* Driver's License / ID Quick-Fill (AAMVA) Panel */}
                 {idQuickFillOpen && (
-                  <div className="rounded-xl bg-[#0A1829] border border-[#22D3EE]/60 p-3.5 space-y-2.5">
+                  <div className="rounded-xl bg-[#0A1829] border border-[#2D53D3]/60 p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">
+                      <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                         {t(lang, 'idQuickFillTitle', 'ID Barcode Quick-Fill')}
                       </span>
                       <button
@@ -2225,7 +2225,7 @@ export default function MembershipKiosk() {
                       }}
                       placeholder="Scan Or Paste PDF417 ID Barcode..."
                       autoFocus
-                      className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-3 py-2 text-white text-xs font-mono placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#22D3EE]"
+                      className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-3 py-2 text-white text-xs font-mono placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
                     />
                     <div className="flex gap-2">
                       <button
@@ -2260,10 +2260,10 @@ export default function MembershipKiosk() {
                     value={joinName}
                     onChange={e => setJoinName(e.target.value)}
                     placeholder="First And Last Name"
-                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#5AA9FF]"
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
                   />
                   {idDob && (
-                    <p className="text-xs text-[#22D3EE] mt-1.5 text-center font-semibold">
+                    <p className="text-xs text-[#F2F7FF] mt-1.5 text-center font-semibold">
                       {t(lang, 'dobLabel', 'DOB')}: {idDob}
                     </p>
                   )}
@@ -2277,7 +2277,7 @@ export default function MembershipKiosk() {
                     value={joinPhone}
                     onChange={e => setJoinPhone(liveFormatPhone(e.target.value))}
                     placeholder="555-123-4567"
-                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl font-mono text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#5AA9FF]"
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl font-mono text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#2D53D3]"
                   />
                 </div>
 
@@ -2303,7 +2303,7 @@ export default function MembershipKiosk() {
 
                 {gamesLoading ? (
                   <div className="text-center py-10">
-                    <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto mb-2" />
+                    <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" />
                     <p className="text-sm text-[#BDD0E2]">Loading Available Games...</p>
                   </div>
                 ) : gamesError ? (
@@ -2339,8 +2339,8 @@ export default function MembershipKiosk() {
                             }
                           }}
                           className={`py-4 px-3 rounded-2xl text-center border-2 ${isSelected
-                            ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-white'
-                            : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] active:border-[#5AA9FF]'
+                            ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-white'
+                            : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] active:border-[#2D53D3]'
                             }`}
                         >
                           <p className="text-lg font-bold">{g.label}</p>
@@ -2349,7 +2349,7 @@ export default function MembershipKiosk() {
                             {g.waiting_count > 0 ? ` · ${g.waiting_count} Waiting` : ''}
                           </p>
                           {isSelected && (
-                            <p className="text-xs font-bold text-[#5AA9FF] mt-1 flex items-center justify-center gap-1">
+                            <p className="text-xs font-bold text-[#F2F7FF] mt-1 flex items-center justify-center gap-1">
                               <CheckCircle2 className="w-3.5 h-3.5" /> Selected
                             </p>
                           )}
@@ -2384,8 +2384,8 @@ export default function MembershipKiosk() {
             {/* ===== SUCCESS ===== */}
             {mode === 'success' && (
               <div className="w-full max-w-md text-center space-y-5">
-                <div className="w-24 h-24 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-12 h-12 text-[#5AA9FF]" />
+                <div className="w-24 h-24 rounded-full bg-[#2D53D3]/20 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-12 h-12 text-[#F2F7FF]" />
                 </div>
                 <h2 className="text-2xl font-bold text-white whitespace-pre-line">{successMsg}</h2>
 
@@ -2397,19 +2397,19 @@ export default function MembershipKiosk() {
                         {successMeta.position && (
                           <div>
                             <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">{t(lang, 'yourPosition', 'Your Position')}</p>
-                            <p className="text-3xl font-bold text-[#86DAFF]">#{successMeta.position}</p>
+                            <p className="text-3xl font-bold text-[#F2F7FF]">#{successMeta.position}</p>
                           </div>
                         )}
                         {successMeta.estimatedWait && (
                           <div>
                             <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">{t(lang, 'estimatedWait', 'Estimated Wait')}</p>
-                            <p className="text-3xl font-bold text-[#22D3EE]">~{successMeta.estimatedWait}m</p>
+                            <p className="text-3xl font-bold text-[#F2F7FF]">~{successMeta.estimatedWait}m</p>
                           </div>
                         )}
                       </div>
                     )}
                     {successMeta.smsSent && (
-                      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-xs font-semibold text-[#5AA9FF]">
+                      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#2D53D3]/15 border border-[#2D53D3]/30 text-xs font-semibold text-[#F2F7FF]">
                         <MessageSquare className="w-3.5 h-3.5" /> SMS Seat Alerts Enabled
                       </div>
                     )}
@@ -2426,7 +2426,7 @@ export default function MembershipKiosk() {
 
                 {/* Buy-Time Receipt */}
                 {successMeta?.timeReceipt && (
-                  <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-2xl p-4 space-y-1">
+                  <div className="bg-[#0A1829] border border-[#2D53D3]/40 rounded-2xl p-4 space-y-1">
                     <p className="text-sm text-[#BDD0E2]">
                       {successMeta.timeReceipt.addedToSeat
                         ? 'Minutes Added Directly To Your Active Table Clock'
@@ -2436,13 +2436,13 @@ export default function MembershipKiosk() {
                 )}
 
                 {!checkinIsWaitlisted && (
-                  <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-2xl p-4">
+                  <div className="bg-[#0A1829] border border-[#2D53D3]/40 rounded-2xl p-4">
                     <div className="flex items-center justify-center gap-2 mb-1">
-                      <AlertTriangle className="w-5 h-5 text-[#22D3EE]" />
-                      <p className="text-base font-semibold text-[#22D3EE]">Not A Member Yet?</p>
+                      <AlertTriangle className="w-5 h-5 text-[#F2F7FF]" />
+                      <p className="text-base font-semibold text-[#F2F7FF]">Not A Member Yet?</p>
                     </div>
                     <p className="text-[#F2F7FF] text-sm">
-                      Tap New Member On The Home Screen To Register, Or See <span className="text-[#86DAFF] font-bold">{displayVenueName || 'Venue'}</span> Staff.
+                      Tap New Member On The Home Screen To Register, Or See <span className="text-[#F2F7FF] font-bold">{displayVenueName || 'Venue'}</span> Staff.
                     </p>
                   </div>
                 )}
@@ -2453,7 +2453,7 @@ export default function MembershipKiosk() {
                     type="button"
                     onClick={handlePrintKioskReceipt}
                     disabled={printingReceipt}
-                    className="px-6 py-4 rounded-xl bg-[#0C55C0] border border-[#22D3EE]/50 text-[#F2F7FF] text-base font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2 disabled:opacity-50"
+                    className="px-6 py-4 rounded-xl bg-[#0C55C0] border border-[#2D53D3]/50 text-[#F2F7FF] text-base font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2 disabled:opacity-50"
                   >
                     {printingReceipt ? <Loader2 className="w-5 h-5 animate-spin" /> : <Printer className="w-5 h-5" />}
                     {thermalConnected ? 'Print Thermal Receipt' : 'Print Receipt'}
@@ -2483,7 +2483,7 @@ export default function MembershipKiosk() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360

@@ -8,22 +8,22 @@ import { Users, Clock, Play, Wrench } from 'lucide-react';
 const STATUS_CONFIG = {
   available: {
     color: 'bg-[#0C55C0]',
-    textColor: 'text-[#86DAFF]',
+    textColor: 'text-[#F2F7FF]',
     bgColor: 'bg-[#0C55C0]/10',
     icon: Play,
     label: 'Available'
   },
   in_use: {
-    color: 'bg-[#22D3EE]',
-    textColor: 'text-[#22D3EE]',
-    bgColor: 'bg-[#22D3EE]/10',
+    color: 'bg-[#2D53D3]',
+    textColor: 'text-[#F2F7FF]',
+    bgColor: 'bg-[#2D53D3]/10',
     icon: Users,
     label: 'In Use'
   },
   reserved: {
-    color: 'bg-[#22D3EE]',
-    textColor: 'text-[#22D3EE]',
-    bgColor: 'bg-[#22D3EE]/10',
+    color: 'bg-[#2D53D3]',
+    textColor: 'text-[#F2F7FF]',
+    bgColor: 'bg-[#2D53D3]/10',
     icon: Clock,
     label: 'Reserved'
   },
@@ -54,8 +54,8 @@ export default function TableStatus({
       onClick={onClick}
       className={`w-full p-4 rounded-lg border-2 transition-all text-left ${
         selected
-          ? 'border-[#22D3EE] bg-[#22D3EE]/10'
-          : 'border-[#445E77] bg-[#132240] hover:border-[#22D3EE]'
+          ? 'border-[#2D53D3] bg-[#2D53D3]/10'
+          : 'border-[#445E77] bg-[#132240] hover:border-[#2D53D3]'
       }`}
     >
       <div className="flex items-start justify-between mb-2">
@@ -96,7 +96,7 @@ export default function TableStatus({
               <div
                 key={i}
                 className={`h-2 flex-1 rounded-full ${
-                  i < occupiedSeats ? 'bg-[#22D3EE]' : 'bg-[#445E77]'
+                  i < occupiedSeats ? 'bg-[#2D53D3]' : 'bg-[#445E77]'
                 }`}
               />
             ))}

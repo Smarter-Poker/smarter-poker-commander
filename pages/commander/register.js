@@ -608,7 +608,7 @@ export default function RegisterPage() {
   };
 
   const inputClass =
-    'w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1981EC] focus:ring-2 focus:ring-[#1981EC]/20 focus:outline-none';
+    'w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#2D53D3] focus:ring-2 focus:ring-[#2D53D3]/20 focus:outline-none';
 
   const steps = lockedTier
     ? ['Your Account', isHomeGameFlow ? 'Home Game Details' : 'Venue Details', 'Complete']
@@ -634,7 +634,7 @@ export default function RegisterPage() {
           <meta name="robots" content="noindex" />
         </Head>
         <div className="text-center">
-          <div className="w-12 h-12 border-4 border-[#445E77] border-t-[#1981EC] rounded-full animate-spin mx-auto mb-4" />
+          <div className="w-12 h-12 border-4 border-[#445E77] border-t-[#2D53D3] rounded-full animate-spin mx-auto mb-4" />
           <p className="text-[#9FB3C8] text-sm">Checking Your Commander Access...</p>
         </div>
       </div>
@@ -678,9 +678,9 @@ export default function RegisterPage() {
                     : null;
             if (!label) return null;
             return (
-              <div className="inline-flex items-center gap-2 mt-3 px-3 py-1 rounded-full bg-[#0C55C0]/10 border border-[#1981EC]/30">
-                <Check className="w-3.5 h-3.5 text-[#86DAFF]" />
-                <span className="text-xs font-semibold text-[#86DAFF] uppercase tracking-wide">{label}</span>
+              <div className="inline-flex items-center gap-2 mt-3 px-3 py-1 rounded-full bg-[#0C55C0]/10 border border-[#2D53D3]/30">
+                <Check className="w-3.5 h-3.5 text-[#F2F7FF]" />
+                <span className="text-xs font-semibold text-[#F2F7FF] uppercase tracking-wide">{label}</span>
               </div>
             );
           })()}
@@ -701,7 +701,7 @@ export default function RegisterPage() {
                   displayStep > idx + 1
                     ? 'bg-[#0C55C0] text-white'
                     : displayStep === idx + 1
-                      ? 'bg-[#0C55C0] text-white ring-4 ring-[#1981EC]/30'
+                      ? 'bg-[#0C55C0] text-white ring-4 ring-[#2D53D3]/30'
                       : 'bg-[#132A42] text-[#9FB3C8]'
                 }`}
               >
@@ -730,7 +730,7 @@ export default function RegisterPage() {
             <div className="space-y-4 animate-step">
               <div className="flex items-center justify-between gap-2 mb-2">
                 <h2 tabIndex={-1} className="text-xl font-bold text-[#F2F7FF]">Create Your Account</h2>
-                <Link href="/commander/login" className="text-sm text-[#86DAFF] hover:underline">
+                <Link href="/commander/login" className="text-sm text-[#F2F7FF] hover:underline">
                   Sign In Instead
                 </Link>
               </div>
@@ -755,7 +755,7 @@ export default function RegisterPage() {
                     style={{ paddingRight: '40px' }}
                   />
                   {ownerName.trim().length >= 2 && (
-                    <Check className="w-5 h-5 text-[#5AA9FF] absolute right-3 top-1/2 -translate-y-1/2" />
+                    <Check className="w-5 h-5 text-[#F2F7FF] absolute right-3 top-1/2 -translate-y-1/2" />
                   )}
                 </div>
               </div>
@@ -785,7 +785,7 @@ export default function RegisterPage() {
                     style={{ paddingRight: '40px' }}
                   />
                   {ownerEmail.includes('@') && ownerEmail.includes('.') && ownerEmail.length > 5 && (
-                    <Check className="w-5 h-5 text-[#5AA9FF] absolute right-3 top-1/2 -translate-y-1/2" />
+                    <Check className="w-5 h-5 text-[#F2F7FF] absolute right-3 top-1/2 -translate-y-1/2" />
                   )}
                 </div>
               </div>
@@ -805,7 +805,7 @@ export default function RegisterPage() {
                     style={{ paddingRight: '40px' }}
                   />
                   {ownerPhone && isValidPhoneNumber(ownerPhone, 'US') && (
-                    <Check className="w-5 h-5 text-[#5AA9FF] absolute right-3 top-1/2 -translate-y-1/2" />
+                    <Check className="w-5 h-5 text-[#F2F7FF] absolute right-3 top-1/2 -translate-y-1/2" />
                   )}
                 </div>
               </div>
@@ -897,7 +897,7 @@ export default function RegisterPage() {
                   </button>
                 </div>
                 {promoMessage && (
-                  <p className={`text-sm mt-2 ${promoStatus === 'valid' ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+                  <p className={`text-sm mt-2 ${promoStatus === 'valid' ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
                     {promoMessage}
                   </p>
                 )}
@@ -933,7 +933,7 @@ export default function RegisterPage() {
                     style={{ paddingRight: '40px' }}
                   />
                   {clubInfo.name.trim().length >= 2 && (
-                    <Check className="w-5 h-5 text-[#5AA9FF] absolute right-3 top-1/2 -translate-y-1/2" />
+                    <Check className="w-5 h-5 text-[#F2F7FF] absolute right-3 top-1/2 -translate-y-1/2" />
                   )}
                 </div>
               </div>
@@ -1075,7 +1075,7 @@ export default function RegisterPage() {
               {/* Inline Terms + Plan Summary when ?tier= locks the plan (Step 3 skipped) */}
               {lockedTier && (
                 <div className="border-t border-[#445E77] pt-5 mt-5 space-y-4">
-                  <div className="p-4 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl text-[#F2F7FF] text-sm">
+                  <div className="p-4 bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl text-[#F2F7FF] text-sm">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="font-semibold mb-1">
@@ -1109,7 +1109,7 @@ export default function RegisterPage() {
                         href="https://smarter.poker/terms"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[#86DAFF] hover:underline"
+                        className="text-[#F2F7FF] hover:underline"
                       >
                         Terms
                       </a>{' '}
@@ -1118,7 +1118,7 @@ export default function RegisterPage() {
                         href="https://smarter.poker/terms"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[#86DAFF] hover:underline"
+                        className="text-[#F2F7FF] hover:underline"
                       >
                         Privacy Policy
                       </a>
@@ -1141,7 +1141,7 @@ export default function RegisterPage() {
                     onClick={() => setSelectedTier(key)}
                     className={`relative p-5 rounded-xl border-2 text-left transition-colors ${
                       selectedTier === key
-                        ? 'border-[#1981EC] bg-[#0C55C0]/10'
+                        ? 'border-[#2D53D3] bg-[#0C55C0]/10'
                         : 'border-[#445E77] bg-[#132A42]/30 hover:border-[#5A7590]'
                     }`}
                   >
@@ -1154,7 +1154,7 @@ export default function RegisterPage() {
                       <div className="flex items-center gap-3">
                         <div
                           className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                            selectedTier === key ? 'border-[#1981EC] bg-[#0C55C0]' : 'border-[#9FB3C8]'
+                            selectedTier === key ? 'border-[#2D53D3] bg-[#0C55C0]' : 'border-[#9FB3C8]'
                           }`}
                         >
                           {selectedTier === key && <Check className="w-3 h-3 text-white" />}
@@ -1174,7 +1174,7 @@ export default function RegisterPage() {
                   </button>
                 ))}
               </div>
-              <div className="p-4 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl text-center text-[#F2F7FF] text-sm">
+              <div className="p-4 bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl text-center text-[#F2F7FF] text-sm">
                 <span className="font-semibold">{displayTierTrialTagline()}</span> - {COMMANDER_FREE_SUBTEXT}
               </div>
               <div className="flex items-start gap-3">
@@ -1191,7 +1191,7 @@ export default function RegisterPage() {
                     href="https://smarter.poker/terms"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[#86DAFF] hover:underline"
+                    className="text-[#F2F7FF] hover:underline"
                   >
                     Terms
                   </a>{' '}
@@ -1200,7 +1200,7 @@ export default function RegisterPage() {
                     href="https://smarter.poker/terms"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[#86DAFF] hover:underline"
+                    className="text-[#F2F7FF] hover:underline"
                   >
                     Privacy Policy
                   </a>
@@ -1226,7 +1226,7 @@ export default function RegisterPage() {
                     : 'Your Account Has Been Created. One Step Left: Start Your Plan For $1.')}
               </p>
 
-              <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl p-4 text-left">
+              <div className="bg-[#0C55C0]/10 border border-[#2D53D3]/30 rounded-xl p-4 text-left">
                 <p className="text-sm text-[#BDD0E2] mb-1">Login Email</p>
                 <p className="text-[#F2F7FF] font-semibold">{ownerEmail}</p>
                 <p className="text-xs text-[#9FB3C8] mt-2">
@@ -1256,13 +1256,13 @@ export default function RegisterPage() {
               {!isHomeGameFlow && (
                 <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-4 text-left">
                   <div className="flex items-center gap-2 mb-3">
-                    <ShieldCheck className="w-4 h-4 text-[#86DAFF]" />
+                    <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
                     <h3 className="text-sm font-semibold text-[#F2F7FF]">5-Minute Room Setup Checklist</h3>
                   </div>
                   <ol className="space-y-2 text-xs text-[#BDD0E2]">
                     {SETUP_CHECKLIST.map((item, idx) => (
                       <li key={item.href} className="flex items-center gap-2.5">
-                        <span className="w-5 h-5 rounded-full bg-[#132A42] text-[#86DAFF] font-semibold flex items-center justify-center shrink-0">
+                        <span className="w-5 h-5 rounded-full bg-[#132A42] text-[#F2F7FF] font-semibold flex items-center justify-center shrink-0">
                           {idx + 1}
                         </span>
                         <span>{item.label}</span>
@@ -1361,7 +1361,7 @@ export default function RegisterPage() {
         {/* Already have account link */}
         <div className="text-center mt-6">
           <Link href="/commander/login" className="text-[#BDD0E2] hover:text-[#F2F7FF]">
-            Already Have A Club Commander Account? <span className="text-[#86DAFF]">Sign In</span>
+            Already Have A Club Commander Account? <span className="text-[#F2F7FF]">Sign In</span>
           </Link>
         </div>
 
@@ -1371,8 +1371,8 @@ export default function RegisterPage() {
       {/* Phone Verification Modal */}
       {step === 1 && phoneVerificationHash && !phoneVerified && (
         <div className="fixed inset-0 h-[100dvh] bg-black/80 backdrop-blur-sm z-[1100] flex items-center justify-center p-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="registration-phone-title" className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#1981EC] p-6 sm:p-8 text-center shadow-2xl">
-            <h2 id="registration-phone-title" className="text-xl font-bold text-[#86DAFF] mb-2">Verify Phone Number</h2>
+          <div role="dialog" aria-modal="true" aria-labelledby="registration-phone-title" className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#2D53D3] p-6 sm:p-8 text-center shadow-2xl">
+            <h2 id="registration-phone-title" className="text-xl font-bold text-[#F2F7FF] mb-2">Verify Phone Number</h2>
             <p className="text-sm text-[#BDD0E2] mb-5">
               We Sent A 6-Digit Code To <strong className="text-white">{ownerPhone}</strong>.
             </p>
@@ -1383,10 +1383,10 @@ export default function RegisterPage() {
               onChange={(e) => setPhoneVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
               placeholder="000000"
               maxLength={6}
-              className="w-full px-4 py-3 bg-[#040D18] border border-[#445E77] rounded-lg text-white text-2xl text-center tracking-[0.5em] font-mono mb-4 focus:outline-none focus:border-[#38BDF8]"
+              className="w-full px-4 py-3 bg-[#040D18] border border-[#445E77] rounded-lg text-white text-2xl text-center tracking-[0.5em] font-mono mb-4 focus:outline-none focus:border-[#2D53D3]"
             />
             {smsNotice && (
-              <p className="text-sm text-[#5AA9FF] mb-3 font-medium">{smsNotice}</p>
+              <p className="text-sm text-[#F2F7FF] mb-3 font-medium">{smsNotice}</p>
             )}
             {error && (
               <p className="text-sm text-[#EF4444] mb-3 font-medium">{error}</p>
@@ -1395,7 +1395,7 @@ export default function RegisterPage() {
               type="button"
               onClick={handleResendCode}
               disabled={isVerifyingPhone}
-              className="w-full py-2.5 mb-3 rounded-lg border border-[#445E77] text-[#86DAFF] hover:bg-[#132A42] text-sm font-medium disabled:opacity-50 transition-colors"
+              className="w-full py-2.5 mb-3 rounded-lg border border-[#445E77] text-[#F2F7FF] hover:bg-[#132A42] text-sm font-medium disabled:opacity-50 transition-colors"
             >
               Resend Code
             </button>

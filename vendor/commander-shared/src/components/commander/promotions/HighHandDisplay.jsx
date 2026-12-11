@@ -80,7 +80,7 @@ function TimeRemaining({ endTime }) {
   }, []);
 
   if (!endTime) return null;
-  if (!now) return <span className="text-[#22D3EE] font-mono">--</span>;
+  if (!now) return <span className="text-[#F2F7FF] font-mono">--</span>;
 
   const end = parseEndTime(endTime, now);
   if (!end) return null;
@@ -93,7 +93,7 @@ function TimeRemaining({ endTime }) {
   const minutes = Math.floor((diffMs % 3600000) / 60000);
 
   return (
-    <span className="text-[#22D3EE] font-mono">
+    <span className="text-[#F2F7FF] font-mono">
       {hours}h {String(minutes).padStart(2, '0')}m
     </span>
   );
@@ -168,7 +168,7 @@ export default function HighHandDisplay({
       <div className="cmd-panel cmd-corner-lights p-5">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-            <Star size={20} className="text-[#22D3EE]" />
+            <Star size={20} className="text-[#F2F7FF]" />
             Current High Hand
           </h3>
           {promotion?.end_time && (
@@ -200,7 +200,7 @@ export default function HighHandDisplay({
                     {currentHighHand.player_name || currentHighHand.profiles?.display_name || 'Unknown'}
                   </p>
                   {currentDescription && (
-                    <p className="text-lg font-medium text-[#22D3EE]">
+                    <p className="text-lg font-medium text-[#F2F7FF]">
                       {currentDescription}
                     </p>
                   )}
@@ -214,7 +214,7 @@ export default function HighHandDisplay({
               {currentPrize > 0 && (
                 <div className="text-right">
                   <p className="text-sm text-[#9FB3C8]">Prize</p>
-                  <p className="text-2xl font-bold text-[#86DAFF]">
+                  <p className="text-2xl font-bold text-[#F2F7FF]">
                     ${currentPrize.toLocaleString()}
                   </p>
                 </div>
@@ -375,21 +375,21 @@ export default function HighHandDisplay({
           <div className="grid grid-cols-2 gap-3 text-sm">
             {promoPrize > 0 && (
               <div className="flex items-center gap-2">
-                <DollarSign size={14} className="text-[#86DAFF]" />
+                <DollarSign size={14} className="text-[#F2F7FF]" />
                 <span className="text-[#9FB3C8]">Prize:</span>
                 <span className="text-white font-medium">${promoPrize.toLocaleString()}</span>
               </div>
             )}
             {qualifyingHand && (
               <div className="flex items-center gap-2">
-                <Star size={14} className="text-[#22D3EE]" />
+                <Star size={14} className="text-[#F2F7FF]" />
                 <span className="text-[#9FB3C8]">Min Hand:</span>
                 <span className="text-white font-medium">{qualifyingHand}</span>
               </div>
             )}
             {promotion.min_stakes && (
               <div className="flex items-center gap-2">
-                <Table2 size={14} className="text-[#22D3EE]" />
+                <Table2 size={14} className="text-[#F2F7FF]" />
                 <span className="text-[#9FB3C8]">Min Stakes:</span>
                 <span className="text-white font-medium">{promotion.min_stakes}</span>
               </div>
@@ -418,7 +418,7 @@ export default function HighHandDisplay({
                   <div
                     className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold text-white"
                     style={{
-                      backgroundColor: index === 0 ? '#22D3EE' :
+                      backgroundColor: index === 0 ? '#2D53D3' :
                         index === 1 ? '#9CA3AF' :
                         index === 2 ? '#0E7490' : '#445E77'
                     }}
@@ -435,7 +435,7 @@ export default function HighHandDisplay({
                       )}
                     </div>
                     {desc && (
-                      <p className="text-sm text-[#22D3EE]">{desc}</p>
+                      <p className="text-sm text-[#F2F7FF]">{desc}</p>
                     )}
                   </div>
                   <div className="text-right text-sm flex-shrink-0">
@@ -452,7 +452,7 @@ export default function HighHandDisplay({
                     )}
                   </div>
                   {payout > 0 && (
-                    <span className="text-[#86DAFF] font-medium text-sm flex-shrink-0">
+                    <span className="text-[#F2F7FF] font-medium text-sm flex-shrink-0">
                       ${payout.toLocaleString()}
                     </span>
                   )}

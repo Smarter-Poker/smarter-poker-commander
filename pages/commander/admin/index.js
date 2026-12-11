@@ -210,7 +210,7 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
           <div>
             <h3 className="text-lg font-semibold text-white">API Keys</h3>
             {targetVenueObj && (
-              <p className="text-xs text-[#86DAFF]">Scoped To: {targetVenueObj.name}</p>
+              <p className="text-xs text-[#F2F7FF]">Scoped To: {targetVenueObj.name}</p>
             )}
           </div>
           <button type="button" onClick={onClose} aria-label="Close API Keys" className="p-2 hover:bg-[#132A42] rounded-lg">
@@ -245,8 +245,8 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
           </p>
 
           {newFullKey && (
-            <div className="p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-lg">
-              <p className="text-sm text-[#5AA9FF] font-medium mb-1">
+            <div className="p-3 bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-lg">
+              <p className="text-sm text-[#F2F7FF] font-medium mb-1">
                 Copy Your New API Key Now. It Will Not Be Shown Again.
               </p>
               <code className="text-xs text-white font-mono break-all">{newFullKey.key}</code>
@@ -309,7 +309,7 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
                       onClick={() => togglePerm(perm.id)}
                       className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
                         active
-                          ? 'bg-[#0C55C0]/20 border-[#38BDF8] text-[#86DAFF]'
+                          ? 'bg-[#0C55C0]/20 border-[#2D53D3] text-[#F2F7FF]'
                           : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                       }`}
                     >
@@ -362,7 +362,7 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
                         aria-label="Copy API Key"
                         className="p-2 text-[#BDD0E2] hover:text-white rounded"
                       >
-                        {copiedKey === key.id ? <Check className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4" />}
+                        {copiedKey === key.id ? <Check className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4" />}
                       </button>
                     )}
                     <button
@@ -482,7 +482,7 @@ function VenueSettingsModal({ isOpen, onClose, venue, onSave, onSuccess }) {
 
           {loadingSettings ? (
             <div className="py-10 flex justify-center">
-              <Loader2 className="w-6 h-6 animate-spin text-[#86DAFF]" />
+              <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
             </div>
           ) : !loadedOk ? (
             <p className="text-sm text-[#BDD0E2] text-center py-6">
@@ -515,7 +515,7 @@ function VenueSettingsModal({ isOpen, onClose, venue, onSave, onSuccess }) {
                     onChange={(e) => setSettings((prev) => ({ ...prev, sms_notifications_enabled: e.target.checked }))}
                     className="sr-only peer"
                   />
-                  <div className="w-11 h-6 bg-[#132A42] peer-focus:ring-2 peer-focus:ring-[#1981EC] rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#0C55C0]" />
+                  <div className="w-11 h-6 bg-[#132A42] peer-focus:ring-2 peer-focus:ring-[#2D53D3] rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#0C55C0]" />
                 </label>
               </div>
 
@@ -570,7 +570,7 @@ function VenueSettingsModal({ isOpen, onClose, venue, onSave, onSuccess }) {
                         onChange={(e) => setSettings((prev) => ({ ...prev, show_player_names_on_display: e.target.checked }))}
                         className="sr-only peer"
                       />
-                      <div className="w-9 h-5 bg-[#132A42] peer-focus:ring-2 peer-focus:ring-[#1981EC] rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#0C55C0]" />
+                      <div className="w-9 h-5 bg-[#132A42] peer-focus:ring-2 peer-focus:ring-[#2D53D3] rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#0C55C0]" />
                     </label>
                   </div>
                   <div className="flex items-center justify-between">
@@ -996,7 +996,7 @@ export default function AdminDashboard() {
                     onClick={() => setActiveTab(tab.id)}
                     className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
                       isActive
-                        ? 'border-[#1981EC] text-[#86DAFF]'
+                        ? 'border-[#2D53D3] text-[#F2F7FF]'
                         : 'border-transparent text-[#BDD0E2] hover:text-white'
                     }`}
                   >
@@ -1015,14 +1015,14 @@ export default function AdminDashboard() {
                 <>
                   <Link
                     href="/commander/admin/leads"
-                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 transition-colors"
                   >
                     <Users className="w-3.5 h-3.5" />
                     Leads
                   </Link>
                   <Link
                     href="/commander/admin/pilots"
-                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 transition-colors"
                   >
                     <Target className="w-3.5 h-3.5" />
                     Pilots
@@ -1073,7 +1073,7 @@ export default function AdminDashboard() {
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5">
                           <div className="w-9 h-9 rounded-lg bg-[#132240] border border-[#1E3A5F] flex items-center justify-center">
-                            <Activity className="w-5 h-5 text-[#22D3EE]" />
+                            <Activity className="w-5 h-5 text-[#F2F7FF]" />
                           </div>
                           <div>
                             <h2 className="text-base font-bold text-white">First-Party Live Ops Telemetry</h2>
@@ -1084,7 +1084,7 @@ export default function AdminDashboard() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold">
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#2D53D3]/15 border border-[#2D53D3]/40 text-[#F2F7FF] text-xs font-bold">
                             <ShieldCheck className="w-3.5 h-3.5" />
                             Zero-External-SDK Compliance
                           </span>
@@ -1092,7 +1092,7 @@ export default function AdminDashboard() {
                             type="button"
                             onClick={() => loadTelemetry()}
                             disabled={telemetryLoading}
-                            className="px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5 disabled:opacity-50"
+                            className="px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
                           >
                             <RefreshCw className={`w-3.5 h-3.5 ${telemetryLoading ? 'animate-spin' : ''}`} />
                             Refresh Telemetry
@@ -1106,21 +1106,21 @@ export default function AdminDashboard() {
                           label="System Health Score"
                           value={<>{Number(telemetry.system_health_score ?? 100)} / 100</>}
                           color={Number(telemetry.system_health_score ?? 100) >= 85
-                                  ? '#5AA9FF'
+                                  ? '#F2F7FF'
                                   : Number(telemetry.system_health_score ?? 100) >= 60
-                                    ? '#22D3EE'
+                                    ? '#F2F7FF'
                                     : '#EF4444'}
                           labelFirst
-                          footer={<span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#132240] text-[#86DAFF]">{telemetry.health_status || 'Healthy'}</span>}
+                          footer={<span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#132240] text-[#F2F7FF]">{telemetry.health_status || 'Healthy'}</span>}
                         />
 
                         <CommanderMetricCard
                           className="p-3.5 text-xl"
                           label="Active Rooms"
                           value={<>{Number(telemetry.open_rooms || 0)} / {Number(telemetry.active_venues || 0)}</>}
-                          color="#86DAFF"
+                          color="#F2F7FF"
                           labelFirst
-                          footer={<span className="text-xs font-semibold text-[#22D3EE]">{Number(telemetry.fleet_uptime_pct ?? 100)}% Fleet Uptime</span>}
+                          footer={<span className="text-xs font-semibold text-[#F2F7FF]">{Number(telemetry.fleet_uptime_pct ?? 100)}% Fleet Uptime</span>}
                         />
 
                         <CommanderMetricCard
@@ -1135,7 +1135,7 @@ export default function AdminDashboard() {
                           className="p-3.5 text-xl"
                           label="Errors & Security Events"
                           value={Number(telemetry.error_event_count || 0)}
-                          color={Number(telemetry.error_event_count || 0) > 0 ? '#EF4444' : '#5AA9FF'}
+                          color={Number(telemetry.error_event_count || 0) > 0 ? '#EF4444' : '#F2F7FF'}
                           labelFirst
                           footer={<span className="text-xs font-semibold text-[#A9BDD1]">{Number(telemetry.security_event_count || 0)} Security Alerts</span>}
                         />
@@ -1306,7 +1306,7 @@ export default function AdminDashboard() {
                           <button
                             type="button"
                             onClick={() => handleConfigureVenue(venue)}
-                            className="text-[#86DAFF] text-sm font-medium hover:underline"
+                            className="text-[#F2F7FF] text-sm font-medium hover:underline"
                           >
                             Configure
                           </button>
@@ -1347,13 +1347,13 @@ export default function AdminDashboard() {
                 <p className="text-xs text-[#BDD0E2]">Waitlist</p>
               </div>
               <div className="p-3 rounded-lg bg-[#132A42]">
-                <p className="text-xl font-bold text-[#5AA9FF]">
+                <p className="text-xl font-bold text-[#F2F7FF]">
                   ${(detailVenue.stats?.today?.buyin ?? 0).toLocaleString()}
                 </p>
                 <p className="text-xs text-[#BDD0E2]">Today Buy-Ins</p>
               </div>
               <div className="p-3 rounded-lg bg-[#132A42]">
-                <p className="text-xl font-bold text-[#86DAFF]">
+                <p className="text-xl font-bold text-[#F2F7FF]">
                   {detailVenue.stats?.week?.sessions ?? 0}
                 </p>
                 <p className="text-xs text-[#BDD0E2]">7-Day Sessions</p>
@@ -1384,7 +1384,7 @@ export default function AdminDashboard() {
                   setDetailVenue(null);
                   setActiveTab('audit');
                 }}
-                className="w-full py-2.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-sm font-medium"
+                className="w-full py-2.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-medium"
               >
                 View Venue Audit Logs
               </button>

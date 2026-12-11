@@ -90,7 +90,7 @@ function VenueCard({ venue, onSelect, onViewDetails, isSelected }) {
     <div
       onClick={() => onSelect(venue)}
       className={`cmd-panel p-4 cursor-pointer transition-all ${
-        isSelected ? 'ring-2 ring-[#22D3EE] border-[#22D3EE]' : 'hover:border-[#22D3EE]'
+        isSelected ? 'ring-2 ring-[#2D53D3] border-[#2D53D3]' : 'hover:border-[#2D53D3]'
       }`}
     >
       <div className="flex items-start justify-between mb-3">
@@ -120,8 +120,8 @@ function VenueCard({ venue, onSelect, onViewDetails, isSelected }) {
           <span
             className="px-2 py-1 text-xs font-medium rounded capitalize"
             style={{
-              backgroundColor: venue.role === 'owner' ? '#22D3EE20' : '#0D192E',
-              color: venue.role === 'owner' ? '#22D3EE' : '#BDD0E2'
+              backgroundColor: venue.role === 'owner' ? '#2D53D320' : '#0D192E',
+              color: venue.role === 'owner' ? '#F2F7FF' : '#BDD0E2'
             }}
           >
             {String(badgeText).replace(/_/g, ' ')}
@@ -153,7 +153,7 @@ function VenueCard({ venue, onSelect, onViewDetails, isSelected }) {
         <div className="flex justify-between text-sm">
           <span className="text-[#9FB3C8]">{metrics.todaySessions} Sessions</span>
           <span className="text-[#9FB3C8]">{metrics.todayPlayers} Players</span>
-          <span className="text-[#86DAFF]">${metrics.todayBuyin.toLocaleString()}</span>
+          <span className="text-[#F2F7FF]">${metrics.todayBuyin.toLocaleString()}</span>
         </div>
       </div>
 
@@ -165,7 +165,7 @@ function VenueCard({ venue, onSelect, onViewDetails, isSelected }) {
             if (onViewDetails) onViewDetails(venue);
             else onSelect(venue);
           }}
-          className="text-xs text-[#22D3EE] hover:underline flex items-center gap-1"
+          className="text-xs text-[#F2F7FF] hover:underline flex items-center gap-1"
         >
           View Details <ChevronRight size={14} />
         </button>
@@ -174,7 +174,7 @@ function VenueCard({ venue, onSelect, onViewDetails, isSelected }) {
   );
 }
 
-function SummaryCard({ icon: Icon, label, value, change, color = '#22D3EE' }) {
+function SummaryCard({ icon: Icon, label, value, change, color = '#F2F7FF' }) {
   const isPositive = change > 0;
   const isNegative = change < 0;
 
@@ -189,7 +189,7 @@ function SummaryCard({ icon: Icon, label, value, change, color = '#22D3EE' }) {
         </div>
         {change !== undefined && Number.isFinite(change) && (
           <div className={`flex items-center gap-1 text-xs ${
-            isPositive ? 'text-[#86DAFF]' : isNegative ? 'text-red-400' : 'text-[#8FA6BE]'
+            isPositive ? 'text-[#F2F7FF]' : isNegative ? 'text-red-400' : 'text-[#8FA6BE]'
           }`}>
             {isPositive ? <TrendingUp size={14} /> : isNegative ? <TrendingDown size={14} /> : null}
             {Math.abs(change).toFixed(1)}%
@@ -323,25 +323,25 @@ export default function MultiVenueDashboard({
             icon={Building2}
             label="Total Venues"
             value={totalVenues}
-            color="#5AA9FF"
+            color="#F2F7FF"
           />
           <SummaryCard
             icon={Activity}
             label="Active Games"
             value={totalActiveGames}
-            color="#3B82F6"
+            color="#F2F7FF"
           />
           <SummaryCard
             icon={Users}
             label="Total Waitlist"
             value={totalWaitlist}
-            color="#86DAFF"
+            color="#F2F7FF"
           />
           <SummaryCard
             icon={DollarSign}
             label="Today's Buy-Ins"
             value={`$${todayBuyin.toLocaleString()}`}
-            color="#22D3EE"
+            color="#F2F7FF"
           />
         </div>
       </div>
@@ -364,7 +364,7 @@ export default function MultiVenueDashboard({
               <div className="text-sm text-[#9FB3C8]">Play Hours</div>
             </div>
             <div>
-              <div className="text-2xl font-bold text-[#86DAFF]">${asNumber(weekSummary.buyin, 0).toLocaleString()}</div>
+              <div className="text-2xl font-bold text-[#F2F7FF]">${asNumber(weekSummary.buyin, 0).toLocaleString()}</div>
               <div className="text-sm text-[#9FB3C8]">Total Buy-Ins</div>
             </div>
           </div>
@@ -428,7 +428,7 @@ export default function MultiVenueDashboard({
                   key={venue.id}
                   onClick={() => handleVenueSelect(venue)}
                   className={`cmd-panel p-4 cursor-pointer flex items-center justify-between ${
-                    selectedVenue?.id === venue.id ? 'ring-2 ring-[#22D3EE] border-[#22D3EE]' : ''
+                    selectedVenue?.id === venue.id ? 'ring-2 ring-[#2D53D3] border-[#2D53D3]' : ''
                   }`}
                 >
                   <div className="flex items-center gap-3">
@@ -454,7 +454,7 @@ export default function MultiVenueDashboard({
                       <div className="text-xs text-[#8FA6BE]">Waiting</div>
                     </div>
                     <div className="text-center">
-                      <div className="text-[#86DAFF] font-medium">${metrics.todayBuyin.toLocaleString()}</div>
+                      <div className="text-[#F2F7FF] font-medium">${metrics.todayBuyin.toLocaleString()}</div>
                       <div className="text-xs text-[#8FA6BE]">Today</div>
                     </div>
                     <ChevronRight size={20} className="text-[#8FA6BE]" />

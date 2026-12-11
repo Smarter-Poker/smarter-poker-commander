@@ -34,17 +34,17 @@ export function ActiveTableActionPanel({
 }) {
   return (
     <div style={{
-      background: '#0A1829', border: '2px solid #1981EC', borderTop: 'none',
+      background: '#0A1829', border: '2px solid #2D53D3', borderTop: 'none',
       borderRadius: '0 0 12px 12px', padding: '16px',
       animation: 'fadeIn 0.2s',
     }}>
       <div style={{
-        background: 'rgba(25, 129, 236,0.1)', border: '1px solid #1981EC40',
+        background: 'rgba(45, 83, 211,0.1)', border: '1px solid #2D53D340',
         borderRadius: '8px', padding: '12px', marginBottom: '12px',
         display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10,
       }}>
         <div>
-          <div style={{ color: '#86DAFF', fontWeight: 700, fontSize: '15px' }}>
+          <div style={{ color: '#F2F7FF', fontWeight: 700, fontSize: '15px' }}>
             {(game.game_type || table.game_type || '').toUpperCase()} {game.stakes || table.stakes || ''}
           </div>
           <div style={{ color: '#BDD0E2', fontSize: '13px', marginTop: '2px' }}>
@@ -78,7 +78,7 @@ export function ActiveTableActionPanel({
           style={{
             minHeight: 40, padding: '8px 14px', fontSize: '13px', fontWeight: 700,
             borderRadius: '8px', cursor: 'pointer',
-            background: '#0C55C0', color: '#fff', border: '1px solid #1981EC',
+            background: '#0C55C0', color: '#fff', border: '1px solid #2D53D3',
             display: 'flex', alignItems: 'center', gap: 6,
           }}
         >
@@ -90,7 +90,7 @@ export function ActiveTableActionPanel({
           style={{
             minHeight: 40, padding: '8px 14px', fontSize: '13px', fontWeight: 700,
             borderRadius: '8px', cursor: 'pointer',
-            background: '#132A42', color: '#86DAFF', border: '1px solid #2A4560',
+            background: '#132A42', color: '#F2F7FF', border: '1px solid #2A4560',
             display: 'flex', alignItems: 'center', gap: 6,
           }}
         >
@@ -131,7 +131,7 @@ export function IdleTableActionPanel({
 }) {
   return (
     <div style={{
-      background: '#0A1829', border: '2px solid #1981EC', borderRadius: '12px',
+      background: '#0A1829', border: '2px solid #2D53D3', borderRadius: '12px',
       padding: '20px', marginTop: '16px', animation: 'fadeIn 0.2s',
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
@@ -156,8 +156,8 @@ export function IdleTableActionPanel({
           onClick={onStartGame}
           style={{
             width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-            minHeight: 44, padding: '12px', background: 'rgba(90,169,255,0.15)', color: '#5AA9FF',
-            fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: '1px solid #5AA9FF40',
+            minHeight: 44, padding: '12px', background: 'rgba(45,83,211,0.15)', color: '#F2F7FF',
+            fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: '1px solid #2D53D340',
             cursor: 'pointer', marginBottom: '16px',
           }}
         >
@@ -192,7 +192,7 @@ export function IdleTableActionPanel({
           style={{
             minHeight: 40, padding: '8px 14px', fontSize: '13px', fontWeight: 700,
             borderRadius: '8px', cursor: 'pointer',
-            background: '#0C55C0', color: '#fff', border: '1px solid #1981EC',
+            background: '#0C55C0', color: '#fff', border: '1px solid #2D53D3',
             display: 'flex', alignItems: 'center', gap: 6,
           }}
         >

@@ -1,7 +1,7 @@
 /* The approved World Hub bridge artwork and materials, scoped to entry pages. */
 .shell {
   --entry-ink: #f4f8fc;
-  --entry-link: #69e7fc;
+  --entry-link: #f2f7ff;
   --entry-dim: #c3cfd8;
   color: var(--entry-ink);
   color-scheme: dark;
@@ -254,7 +254,7 @@
   border: 1px solid #477587;
   border-radius: 50%;
   background: #103344;
-  color: #8cefff;
+  color: #f2f7ff;
 }
 
 .errorIcon {
@@ -266,7 +266,7 @@
 .successIcon {
   border-color: #285681;
   background: #132A42;
-  color: #86DAFF;
+  color: #F2F7FF;
 }
 
 .loadingIcon {
@@ -320,8 +320,8 @@
 }
 
 .shell input.input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):focus {
-  border-color: #82f1ff;
-  box-shadow: var(--sd-field-depth), 0 0 0 2px #82f1ff88;
+  border-color: var(--sd-blue, #2d53d3);
+  box-shadow: var(--sd-field-depth), 0 0 0 2px #2d53d388;
 }
 
 .passwordField {
@@ -345,7 +345,7 @@
   border: 0;
   border-radius: 0 5px 5px 0;
   background: transparent;
-  color: #cde5f0;
+  color: #f2f7ff;
   cursor: pointer;
 }
 
@@ -372,7 +372,7 @@
   height: 18px;
   margin: 0;
   flex-shrink: 0;
-  accent-color: #129ed2;
+  accent-color: var(--sd-blue, #2d53d3);
 }
 
 .divider {
@@ -458,7 +458,7 @@
 
 /* Repeated root specificity keeps focus visible under the global cmd-sd skin. */
 .shell.shell :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 3px solid #82f1ff;
+  outline: 3px solid var(--sd-blue, #2d53d3);
   outline-offset: 3px;
 }
 

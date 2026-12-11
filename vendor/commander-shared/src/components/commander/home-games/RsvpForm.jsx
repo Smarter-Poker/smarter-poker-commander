@@ -65,8 +65,8 @@ export default function RsvpForm({
             onClick={() => setResponse('yes')}
             className={`flex-1 py-3 rounded-lg border-2 font-medium transition-colors flex items-center justify-center gap-2 ${
               response === 'yes'
-                ? 'border-[#86DAFF] bg-[#0C55C0]/10 text-[#86DAFF]'
-                : 'border-[#445E77] text-[#9FB3C8] hover:border-[#86DAFF]'
+                ? 'border-[#2D53D3] bg-[#0C55C0]/10 text-[#F2F7FF]'
+                : 'border-[#445E77] text-[#9FB3C8] hover:border-[#2D53D3]'
             }`}
           >
             <Check className="w-5 h-5" />
@@ -77,8 +77,8 @@ export default function RsvpForm({
             onClick={() => setResponse('maybe')}
             className={`flex-1 py-3 rounded-lg border-2 font-medium transition-colors flex items-center justify-center gap-2 ${
               response === 'maybe'
-                ? 'border-[#22D3EE] bg-[#22D3EE]/10 text-[#22D3EE]'
-                : 'border-[#445E77] text-[#9FB3C8] hover:border-[#22D3EE]'
+                ? 'border-[#2D53D3] bg-[#2D53D3]/10 text-[#F2F7FF]'
+                : 'border-[#445E77] text-[#9FB3C8] hover:border-[#2D53D3]'
             }`}
           >
             <HelpCircle className="w-5 h-5" />
@@ -101,8 +101,8 @@ export default function RsvpForm({
 
       {/* Capacity warning */}
       {willBeWaitlisted && (
-        <div className="p-3 bg-[#22D3EE]/10 border border-[#22D3EE] rounded-lg">
-          <p className="text-sm text-[#0EA5C6]">
+        <div className="p-3 bg-[#2D53D3]/10 border border-[#2D53D3] rounded-lg">
+          <p className="text-sm text-[#F2F7FF]">
             This Event Is Full. You Will Be Added To The Waitlist.
           </p>
         </div>
@@ -227,7 +227,7 @@ export function RsvpList({ rsvps, isHost = false, onManage }) {
 
                   <div className="flex items-center gap-2">
                     {rsvp.is_confirmed && (
-                      <span className="px-2 py-0.5 bg-[#0C55C0]/10 text-[#86DAFF] text-xs rounded">
+                      <span className="px-2 py-0.5 bg-[#0C55C0]/10 text-[#F2F7FF] text-xs rounded">
                         Confirmed
                       </span>
                     )}
@@ -239,7 +239,7 @@ export function RsvpList({ rsvps, isHost = false, onManage }) {
                     {isHost && section.key !== 'waitlist' && (
                       <button
                         onClick={() => onManage?.(rsvp, rsvp.is_confirmed ? 'unconfirm' : 'confirm')}
-                        className="text-xs text-[#22D3EE] hover:underline"
+                        className="text-xs text-[#F2F7FF] hover:underline"
                       >
                         {rsvp.is_confirmed ? 'Unconfirm' : 'Confirm'}
                       </button>
@@ -247,7 +247,7 @@ export function RsvpList({ rsvps, isHost = false, onManage }) {
                     {isHost && section.key === 'waitlist' && (
                       <button
                         onClick={() => onManage?.(rsvp, 'move_from_waitlist')}
-                        className="text-xs text-[#22D3EE] hover:underline"
+                        className="text-xs text-[#F2F7FF] hover:underline"
                       >
                         Add To Game
                       </button>

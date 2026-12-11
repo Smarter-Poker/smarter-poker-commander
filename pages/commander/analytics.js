@@ -152,7 +152,7 @@ function PeakHoursGrid({ analytics }) {
   return (
     <div className="cmd-panel p-5">
       <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-        <Clock className="w-5 h-5 text-[#22D3EE]" />
+        <Clock className="w-5 h-5 text-[#F2F7FF]" />
         Peak Hours Heatmap
       </h2>
       {totalWeighted === 0 ? (
@@ -171,7 +171,7 @@ function PeakHoursGrid({ analytics }) {
                     className="w-full aspect-square rounded-sm transition-colors"
                     style={{
                       backgroundColor: intensity > 0
-                        ? `rgba(25, 129, 236, ${0.18 + intensity * 0.82})`
+                        ? `rgba(45, 83, 211, ${0.18 + intensity * 0.82})`
                         : '#2A4560',
                     }}
                     title={`${h}: ${count} Sessions`}
@@ -186,7 +186,7 @@ function PeakHoursGrid({ analytics }) {
           <div className="flex items-center gap-2 mt-3">
             <span className="text-xs text-[#BDD0E2]">Less</span>
             {[0.18, 0.38, 0.58, 0.78, 1].map((opacity, i) => (
-              <div key={i} className="w-3 h-3 rounded-sm" style={{ backgroundColor: `rgba(25, 129, 236, ${opacity})` }} />
+              <div key={i} className="w-3 h-3 rounded-sm" style={{ backgroundColor: `rgba(45, 83, 211, ${opacity})` }} />
             ))}
             <span className="text-xs text-[#BDD0E2]">More</span>
           </div>
@@ -202,7 +202,7 @@ function ActivityTrendLine({ dailyData }) {
     return (
       <div className="cmd-panel p-5">
         <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-          <TrendingUp className="w-5 h-5 text-[#5AA9FF]" />
+          <TrendingUp className="w-5 h-5 text-[#F2F7FF]" />
           Activity Trend
         </h2>
         <p className="text-sm text-[#BDD0E2] py-6 text-center">Not Enough Data For Trend Visualization</p>
@@ -229,22 +229,22 @@ function ActivityTrendLine({ dailyData }) {
   return (
     <div className="cmd-panel p-5">
       <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-        <TrendingUp className="w-5 h-5 text-[#5AA9FF]" />
+        <TrendingUp className="w-5 h-5 text-[#F2F7FF]" />
         Activity Trend
       </h2>
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" style={{ maxHeight: 140 }}>
         <defs>
           <linearGradient id="trendGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#1981EC" stopOpacity="0.3" />
-            <stop offset="100%" stopColor="#1981EC" stopOpacity="0.02" />
+            <stop offset="0%" stopColor="#2D53D3" stopOpacity="0.3" />
+            <stop offset="100%" stopColor="#2D53D3" stopOpacity="0.02" />
           </linearGradient>
         </defs>
         <polygon points={areaPoints.join(' ')} fill="url(#trendGrad)" />
-        <polyline points={points.join(' ')} fill="none" stroke="#1981EC" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+        <polyline points={points.join(' ')} fill="none" stroke="#2D53D3" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
         {data.map((d, i) => {
           const x = padding + (i / (data.length - 1)) * usableW;
           const y = padding + usableH - (d.value / maxVal) * usableH;
-          return <circle key={i} cx={x} cy={y} r="3.5" fill="#1981EC" stroke="#040D18" strokeWidth="1.5" />;
+          return <circle key={i} cx={x} cy={y} r="3.5" fill="#2D53D3" stroke="#040D18" strokeWidth="1.5" />;
         })}
       </svg>
       <div className="flex justify-between mt-2 gap-1">
@@ -272,7 +272,7 @@ function StatCard({ title, value, subtitle, change, href }) {
           {change === null ? (
             <p className="text-xs font-medium text-[#93A9C0] mt-1">No Prior Period Data</p>
           ) : hasChange ? (
-            <p className={`text-xs font-semibold mt-1 ${isPositive ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+            <p className={`text-xs font-semibold mt-1 ${isPositive ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
               {isPositive ? 'Up' : 'Down'} {Math.abs(change)}% Vs Prior Period
             </p>
           ) : null}
@@ -344,14 +344,14 @@ function TopPlayersTable({ players }) {
               <td className="py-3 px-4">
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-                    <span className="text-sm font-medium text-[#86DAFF]">{index + 1}</span>
+                    <span className="text-sm font-medium text-[#F2F7FF]">{index + 1}</span>
                   </div>
                   <span className="font-medium text-white">{player.name}</span>
                 </div>
               </td>
               <td className="text-right py-3 px-4 text-sm text-white">{player.sessions}</td>
               <td className="text-right py-3 px-4 text-sm text-white">{player.hours}h</td>
-              <td className="text-right py-3 px-4 text-sm font-medium text-[#5AA9FF]">
+              <td className="text-right py-3 px-4 text-sm font-medium text-[#F2F7FF]">
                 {player.buyins === null ? 'Not Tracked' : `$${player.buyins.toLocaleString()}`}
               </td>
             </tr>
@@ -750,7 +750,7 @@ export default function AnalyticsPage() {
     return (
       <CommanderLayout title="Analytics" backHref="/commander/reports">
         <div className="cmd-page flex items-center justify-center py-20">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -775,11 +775,11 @@ export default function AnalyticsPage() {
             onClick={() => setShowRoomEconomics((prev) => !prev)}
             className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
               showRoomEconomics
-                ? 'bg-[#0C55C0] border-[#1981EC] text-white'
-                : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:border-[#1981EC]'
+                ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
+                : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3]'
             }`}
           >
-            <DollarSign className="w-4 h-4 text-[#86DAFF]" />
+            <DollarSign className="w-4 h-4 text-[#F2F7FF]" />
             Room Economics &amp; VIP Win-Back
           </button>
           <button
@@ -798,7 +798,7 @@ export default function AnalyticsPage() {
             className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
             aria-label="Export CSV"
           >
-            <Download className="w-4 h-4 text-[#86DAFF]" />
+            <Download className="w-4 h-4 text-[#F2F7FF]" />
             CSV
           </button>
           <button
@@ -807,7 +807,7 @@ export default function AnalyticsPage() {
             className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
             aria-label="Print Summary"
           >
-            <Printer className="w-4 h-4 text-[#86DAFF]" />
+            <Printer className="w-4 h-4 text-[#F2F7FF]" />
             Print
           </button>
           <button
@@ -824,7 +824,7 @@ export default function AnalyticsPage() {
           <div className="max-w-6xl mx-auto px-4 pt-3">
             <div className={`px-4 py-2.5 rounded-xl text-sm font-medium ${
               toast.type === 'success'
-                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
+                ? 'bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/30'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
             }`}>
               {toast.text}
@@ -835,7 +835,7 @@ export default function AnalyticsPage() {
         {/* Period selector + custom date range */}
         <div className="max-w-6xl mx-auto px-4 pt-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm text-[#BDD0E2]">
-            <Calendar className="w-4 h-4 text-[#86DAFF]" />
+            <Calendar className="w-4 h-4 text-[#F2F7FF]" />
             <span>{stats.periodLabel || 'Selected Period'}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -845,7 +845,7 @@ export default function AnalyticsPage() {
                 type="button"
                 onClick={() => setPeriod(p.key)}
                 className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${period === p.key
-                  ? 'bg-[#132A42] text-[#86DAFF] border-2 border-[#1981EC]'
+                  ? 'bg-[#132A42] text-[#F2F7FF] border-2 border-[#2D53D3]'
                   : 'bg-[#0A1829] text-[#BDD0E2] border-2 border-[#445E77] hover:bg-[#132A42]'
                 }`}
               >
@@ -906,7 +906,7 @@ export default function AnalyticsPage() {
           {venueId && <MultiVenueRollupPanel />}
           {loading ? (
             <div className="flex justify-center py-12">
-              <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+              <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchAnalytics()} />
@@ -971,7 +971,7 @@ export default function AnalyticsPage() {
               <div className="grid md:grid-cols-2 gap-6">
                 <div className="cmd-panel p-5">
                   <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-                    <BarChart3 className="w-5 h-5 text-[#86DAFF]" />
+                    <BarChart3 className="w-5 h-5 text-[#F2F7FF]" />
                     Sessions By Period
                   </h2>
                   <SimpleBarChart
@@ -982,7 +982,7 @@ export default function AnalyticsPage() {
 
                 <div className="cmd-panel p-5">
                   <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-                    <Trophy className="w-5 h-5 text-[#22D3EE]" />
+                    <Trophy className="w-5 h-5 text-[#F2F7FF]" />
                     Game Type Breakdown
                   </h2>
                   <SimpleBarChart
@@ -1021,7 +1021,7 @@ export default function AnalyticsPage() {
               <div className="cmd-panel">
                 <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
                   <h2 className="text-base font-semibold text-white flex items-center gap-2">
-                    <Users className="w-5 h-5 text-[#86DAFF]" />
+                    <Users className="w-5 h-5 text-[#F2F7FF]" />
                     Top Players (All-Time Roster: {stats.allTimeRoster})
                   </h2>
                   <div className="flex items-center gap-1.5">

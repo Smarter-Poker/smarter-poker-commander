@@ -263,7 +263,7 @@ describe('Wave A — Floor Map Heatmap Helper (getTableHeatmapStyle)', () => {
   it('open_seats mode highlights open tables in emerald and dims full/maintenance tables', () => {
     const open = getTableHeatmapStyle('open_seats', { status: 'in_use', occupiedSeats: 6, maxSeats: 9 });
     expect(open.active).toBe(true);
-    expect(open.borderColor).toBe('#5AA9FF');
+    expect(open.borderColor).toBe('#2D53D3');
     expect(open.badgeText).toBe('3 Open');
     expect(open.opacity).toBe(1);
 

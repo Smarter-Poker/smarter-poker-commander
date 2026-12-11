@@ -182,7 +182,7 @@ export default function TDDealers() {
     return (
       <CommanderLayout title="Commander - Dealer Rotation" backHref={`/commander/td/${tournamentId}`}>
         <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -232,9 +232,9 @@ export default function TDDealers() {
 
         {/* ===== BREAK BANNER ===== */}
         {data.alerts?.on_break && (
-          <div className="mx-4 mt-3 rounded-xl border border-[#22D3EE]/40 bg-[#22D3EE]/10 px-3 py-2 flex items-center gap-2">
-            <Coffee className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
-            <p className="text-xs text-[#22D3EE] font-medium">
+          <div className="mx-4 mt-3 rounded-xl border border-[#2D53D3]/40 bg-[#2D53D3]/10 px-3 py-2 flex items-center gap-2">
+            <Coffee className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+            <p className="text-xs text-[#F2F7FF] font-medium">
               The Clock Is On Break. Pushing Is Held Back Until You Confirm.
             </p>
           </div>
@@ -261,7 +261,7 @@ export default function TDDealers() {
         <div className="px-4 pt-3">
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#86DAFF]" />
+              <Clock className="w-4 h-4 text-[#F2F7FF]" />
               <span className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider">Push Interval</span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -330,7 +330,7 @@ export default function TDDealers() {
                         </p>
                       </>
                     ) : (
-                      <p className="text-xs text-[#22D3EE] font-medium">No Dealer Down (Dead Spread)</p>
+                      <p className="text-xs text-[#F2F7FF] font-medium">No Dealer Down (Dead Spread)</p>
                     )}
                   </div>
 
@@ -357,7 +357,7 @@ export default function TDDealers() {
                   </button>
                   <button
                     onClick={() => setAssignTable(assignTable === t.table_number ? null : t.table_number)}
-                    className="flex-1 min-h-[44px] rounded-lg bg-[#0C55C0]/10 border border-[#1981EC]/30 text-[#86DAFF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
+                    className="flex-1 min-h-[44px] rounded-lg bg-[#0C55C0]/10 border border-[#2D53D3]/30 text-[#F2F7FF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
                     <UserPlus className="w-4 h-4" />
                     Bring A Dealer In
                   </button>
@@ -369,7 +369,7 @@ export default function TDDealers() {
                     <button
                       onClick={() => push({ action: 'send_on_break', tableNumber: t.table_number })}
                       disabled={isBusy}
-                      className="flex-1 min-h-[40px] rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-[#22D3EE] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#22D3EE]/20 disabled:opacity-40"
+                      className="flex-1 min-h-[40px] rounded-lg bg-[#2D53D3]/10 border border-[#2D53D3]/30 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#2D53D3]/20 disabled:opacity-40"
                     >
                       <Coffee className="w-3.5 h-3.5" /> Send On Break
                     </button>
@@ -394,7 +394,7 @@ export default function TDDealers() {
                             onClick={() => push({ action: 'push_table', tableNumber: t.table_number, dealerId: dealer.id })}
                             className="w-full min-h-[44px] px-3 rounded-lg bg-[#132A42] text-left text-sm text-[#F2F7FF] flex items-center justify-between active:bg-[#1B3753]">
                             <span className="truncate">{dealer.name}</span>
-                            <span className="text-xs text-[#5AA9FF] flex-shrink-0">Available</span>
+                            <span className="text-xs text-[#F2F7FF] flex-shrink-0">Available</span>
                           </button>
                         ))}
                         {(data.on_break_dealers || []).map(dealer => (
@@ -402,7 +402,7 @@ export default function TDDealers() {
                             onClick={() => push({ action: 'push_table', tableNumber: t.table_number, dealerId: dealer.id })}
                             className="w-full min-h-[44px] px-3 rounded-lg bg-[#132A42] text-left text-sm text-[#F2F7FF] flex items-center justify-between active:bg-[#1B3753]">
                             <span className="truncate">{dealer.name}</span>
-                            <span className="text-xs text-[#22D3EE] flex-shrink-0">
+                            <span className="text-xs text-[#F2F7FF] flex-shrink-0">
                               On Break {dealer.minutes_on_break != null ? `${Number(dealer.minutes_on_break).toLocaleString()}m` : ''}
                             </span>
                           </button>
@@ -421,7 +421,7 @@ export default function TDDealers() {
           <div className="fixed inset-0 bg-black/70 flex items-end sm:items-center justify-center z-50 p-4">
             <div role="alertdialog" aria-modal="true" aria-labelledby="dealer-break-title" aria-describedby="dealer-break-description" className="cmd-panel bg-[#0A1829] rounded-xl border border-[#445E77] p-4 w-full max-w-md">
               <div className="flex items-center gap-2 mb-2">
-                <Coffee className="w-5 h-5 text-[#22D3EE]" />
+                <Coffee className="w-5 h-5 text-[#F2F7FF]" />
                 <p id="dealer-break-title" className="text-base font-bold text-white">The Clock Is On Break</p>
               </div>
               <p id="dealer-break-description" className="text-sm text-[#BDD0E2] mb-4">{breakConfirm.message}</p>

@@ -70,7 +70,7 @@ export default function DisplayAccessibilityBar({
           onClick={onToggleVoice}
           aria-pressed={Boolean(voiceEnabled)}
           className={`px-2 py-1 rounded-lg font-bold inline-flex items-center gap-1 ${
-            voiceEnabled ? 'bg-[#22D3EE] text-[#040D18]' : 'text-[#BDD0E2] hover:text-white'
+            voiceEnabled ? 'bg-[#2D53D3] text-white' : 'text-[#BDD0E2] hover:text-white'
           }`}
           title="Toggle Offline Blind-Level Voice Announcer"
         >

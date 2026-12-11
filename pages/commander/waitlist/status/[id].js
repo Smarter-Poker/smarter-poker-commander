@@ -371,7 +371,7 @@ function PersonalStatus({ router, id }) {
 
   if (loading) return (
     <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-      <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+      <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
     </div>
   );
 
@@ -440,7 +440,7 @@ function PersonalStatus({ router, id }) {
                   aria-pressed={lang === c}
                   className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
                     lang === c
-                      ? 'bg-[#0C55C0] text-white border border-[#86DAFF]'
+                      ? 'bg-[#0C55C0] text-white border border-[#2D53D3]'
                       : 'text-[#7F97B0] border border-transparent'
                   }`}
                 >
@@ -455,20 +455,20 @@ function PersonalStatus({ router, id }) {
             <h1 className="text-2xl font-bold text-white">
               {entry?.player_name || entry?.name || 'Player'}
             </h1>
-            <p className="text-base font-semibold text-[#86DAFF] mt-1">{gameHeader}</p>
+            <p className="text-base font-semibold text-[#F2F7FF] mt-1">{gameHeader}</p>
             <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
               {entry?.checked_in_at && (isWaiting || isCalled) && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-xs font-semibold text-[#5AA9FF]">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#2D53D3]/15 border border-[#2D53D3]/40 text-xs font-semibold text-[#F2F7FF]">
                   <CheckCircle2 className="w-3.5 h-3.5" /> {t(lang, 'checkedInAtRoom', 'Checked In At Room')}
                 </span>
               )}
               {hasActiveHold && (isWaiting || isCalled) && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-xs font-semibold text-[#22D3EE]">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#2D53D3]/15 border border-[#2D53D3]/40 text-xs font-semibold text-[#F2F7FF]">
                   <Navigation className="w-3.5 h-3.5" /> Arrival Hold: {formatCallCountdown(holdRemainingSec)}
                 </span>
               )}
               {reliability && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF]">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]">
                   <ShieldCheck className="w-3.5 h-3.5" /> {reliability.label} ({reliability.show_rate_pct}%)
                 </span>
               )}
@@ -478,10 +478,10 @@ function PersonalStatus({ router, id }) {
           {notice && (
             <div role={notice.type === 'error' ? 'alert' : 'status'} className={`rounded-xl p-3.5 text-sm font-medium text-center border ${
               notice.type === 'success'
-                ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                ? 'bg-[#2D53D3]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
                 : notice.type === 'error'
                   ? 'bg-[#2A0A0A] border-red-500/40 text-red-400'
-                  : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                  : 'bg-[#2D53D3]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
             }`}>
               {notice.text}
             </div>
@@ -494,7 +494,7 @@ function PersonalStatus({ router, id }) {
           {/* CALLED - Urgent Notification With Live Countdown */}
           {isCalled && (
             <section aria-labelledby="seat-ready-title" className="cmd-panel p-6 text-center">
-              <Bell className="w-12 h-12 text-[#86DAFF] mx-auto mb-3 motion-safe:animate-bounce" />
+              <Bell className="w-12 h-12 text-[#F2F7FF] mx-auto mb-3 motion-safe:animate-bounce" />
               <h2 id="seat-ready-title" className="text-2xl font-bold text-white mb-2">{t(lang, 'seatReady', 'Your Seat Is Ready!')}</h2>
               <p className="text-white/90 text-sm">{callDestination(entry, lang)}</p>
               <div className="cmd-device-band mt-4 py-3 px-4 rounded-xl bg-[#040D18] inline-block">
@@ -512,11 +512,11 @@ function PersonalStatus({ router, id }) {
           {/* SEATED - Done */}
           {isSeated && (
             <div className="cmd-panel p-6 text-center">
-              <CheckCircle2 className="w-12 h-12 text-[#86DAFF] mx-auto mb-3" />
+              <CheckCircle2 className="w-12 h-12 text-[#F2F7FF] mx-auto mb-3" />
               <h2 className="text-2xl font-bold text-white">{t(lang, 'seatedTitle', 'Seated')}</h2>
               <p className="text-[#BDD0E2] mt-1">{t(lang, 'enjoyYourGame', 'You Have Been Seated. Enjoy Your Game!')}</p>
               {entry?.table_number && (
-                <p className="text-lg font-bold text-[#86DAFF] mt-3">
+                <p className="text-lg font-bold text-[#F2F7FF] mt-3">
                   Table {entry.table_number}{entry?.seat_number ? ` · Seat ${entry.seat_number}` : ''}
                 </p>
               )}
@@ -528,7 +528,7 @@ function PersonalStatus({ router, id }) {
             <>
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-8 text-center">
                 <p className="text-sm text-[#BDD0E2] mb-2">{t(lang, 'yourPosition', 'Your Position')}</p>
-                <p className="text-7xl font-bold text-[#86DAFF] tabular-nums">{position || '-'}</p>
+                <p className="text-7xl font-bold text-[#F2F7FF] tabular-nums">{position || '-'}</p>
                 <p className="text-sm text-[#BDD0E2] mt-2">
                   {position === 1
                     ? t(lang, 'youAreNext', 'You Are Next!')
@@ -537,7 +537,7 @@ function PersonalStatus({ router, id }) {
                       : t(lang, 'calculating', 'Calculating...')}
                 </p>
                 {!entry.checked_in_at && Number.isFinite(holdDeadline) ? (
-                  <p className="mt-3 text-sm font-semibold text-[#86DAFF]">
+                  <p className="mt-3 text-sm font-semibold text-[#F2F7FF]">
                     {t(lang, 'checkInAtDeskBy', 'Check In At The Desk By')} <time dateTime={entry.hold_expires_at}>{showVenueTime(entry.hold_expires_at, entry.venue_time_zone, lang)}</time>
                   </p>
                 ) : (
@@ -547,7 +547,7 @@ function PersonalStatus({ router, id }) {
 
               {estWait && (
                 <div className="cmd-panel p-4 flex items-center gap-3">
-                  <Clock className="w-6 h-6 text-[#22D3EE] flex-shrink-0" />
+                  <Clock className="w-6 h-6 text-[#F2F7FF] flex-shrink-0" />
                   <div>
                     <p className="text-base font-semibold text-white">~{estWait} Min · {t(lang, 'estimatedWait', 'Estimated Wait')}</p>
                     <p className="text-xs text-[#BDD0E2]">{t(lang, 'weWillNotifyYou', 'We Will Notify You When Called')}</p>
@@ -565,7 +565,7 @@ function PersonalStatus({ router, id }) {
                   <button
                     type="button"
                     onClick={handleEnableAlerts}
-                    className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] active:bg-[#07377E] flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] active:bg-[#07377E] flex items-center gap-1.5"
                   >
                     <Bell className="w-3.5 h-3.5" /> {t(lang, 'alertMe', 'Alert Me')}
                   </button>
@@ -584,8 +584,8 @@ function PersonalStatus({ router, id }) {
                   disabled={actionBusy !== '' || !canExtend}
                   className={`py-3 px-3 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 border transition-colors disabled:opacity-50 ${
                     hasActiveHold
-                      ? 'bg-[#22D3EE]/15 border-[#22D3EE] text-[#22D3EE]'
-                      : 'bg-[#1981EC] hover:bg-[#0C55C0] border-[#86DAFF]/40 text-white'
+                      ? 'bg-[#2D53D3]/15 border-[#2D53D3] text-[#F2F7FF]'
+                      : 'bg-[#2D53D3] hover:bg-[#0C55C0] border-[#2D53D3]/40 text-white'
                   }`}
                 >
                   {actionBusy === 'on_my_way' ? (
@@ -605,7 +605,7 @@ function PersonalStatus({ router, id }) {
                   {actionBusy === 'pass' ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <SkipForward className="w-4 h-4 text-[#86DAFF]" />
+                    <SkipForward className="w-4 h-4 text-[#F2F7FF]" />
                   )}
                   <span>Pass / Stay On List</span>
                 </button>}
@@ -663,15 +663,15 @@ function PersonalStatus({ router, id }) {
           <section className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Layers className="w-4 h-4 text-[#86DAFF]" />
+                <Layers className="w-4 h-4 text-[#F2F7FF]" />
                 <h2 className="text-sm font-bold text-white">My Live Stack &amp; Seat</h2>
               </div>
               <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
                 isSeated
-                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                  ? 'bg-[#2D53D3]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
                   : isCalled
-                    ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
-                    : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
+                    ? 'bg-[#2D53D3]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
+                    : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
               }`}>
                 {isSeated ? 'Seated Live' : isCalled ? 'Seat Ready' : isWaiting ? 'In Queue' : 'Inactive'}
               </span>
@@ -692,8 +692,8 @@ function PersonalStatus({ router, id }) {
                 <p className="text-xs text-[#7F97B0]">
                   {isTournamentSeat ? 'Tournament Stack' : 'Current Stack'}
                 </p>
-                <p className="text-sm font-bold text-[#86DAFF] mt-0.5 flex items-center gap-1">
-                  <Coins className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
+                <p className="text-sm font-bold text-[#F2F7FF] mt-0.5 flex items-center gap-1">
+                  <Coins className="w-3.5 h-3.5 text-[#F2F7FF] shrink-0" />
                   <span>
                     {liveStack !== null
                       ? isTournamentSeat
@@ -726,8 +726,8 @@ function PersonalStatus({ router, id }) {
               className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-[#0D192E] transition-colors"
             >
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 border border-[#38BDF8]/30 flex items-center justify-center shrink-0">
-                  <QrCode className="w-4 h-4 text-[#86DAFF]" />
+                <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 border border-[#2D53D3]/30 flex items-center justify-center shrink-0">
+                  <QrCode className="w-4 h-4 text-[#F2F7FF]" />
                 </div>
                 <div>
                   <p className="text-sm font-bold text-white">Digital Membership Pass</p>
@@ -735,7 +735,7 @@ function PersonalStatus({ router, id }) {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full bg-[#132A42] border border-[#3A8FC0]/50 text-xs font-semibold text-[#86DAFF]">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#132A42] border border-[#2D53D3]/50 text-xs font-semibold text-[#F2F7FF]">
                   {tierLabel}
                 </span>
                 {passOpen ? (
@@ -757,10 +757,10 @@ function PersonalStatus({ router, id }) {
 
                 <div className="flex items-center justify-between text-xs px-1">
                   <span className="text-[#BDD0E2] flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#5AA9FF]" />
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#F2F7FF]" />
                     {entry?.player_name || 'Guest Player'}
                   </span>
-                  <span className="text-[#86DAFF] font-semibold">{tierLabel}</span>
+                  <span className="text-[#F2F7FF] font-semibold">{tierLabel}</span>
                 </div>
                 <p className="text-center text-xs text-[#7F97B0]">
                   Show This Pass Code At The Front Desk Or Check-In Kiosk.

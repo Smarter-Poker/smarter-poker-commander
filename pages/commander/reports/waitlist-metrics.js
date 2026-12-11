@@ -234,7 +234,7 @@ export default function WaitlistMetrics() {
                   onClick={handleExportCsv}
                   className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
+                  <Download className="w-4 h-4 text-[#F2F7FF]" /> CSV
                 </button>
                 <button
                   type="button"
@@ -287,7 +287,7 @@ export default function WaitlistMetrics() {
         </div>
 
         {loading ? (
-          <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>
+          <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchData()} />
         ) : asNumber(summary.total_entries) === 0 ? (
@@ -314,7 +314,7 @@ export default function WaitlistMetrics() {
           <div className="px-4 pb-8 space-y-4">
             {/* Hero Wait + Call-to-Seat Response */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="bg-gradient-to-br from-[#0C55C0]/20 to-[#5AA9FF]/10 border border-[#1981EC]/30 rounded-2xl p-5 text-center">
+              <div className="bg-gradient-to-br from-[#0C55C0]/20 to-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-2xl p-5 text-center">
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Average Wait Time</p>
                 <p className="text-4xl font-bold text-white">
                   {hasWaitSamples
@@ -329,7 +329,7 @@ export default function WaitlistMetrics() {
               </div>
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 text-center flex flex-col justify-center">
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Avg Call-To-Seat Response</p>
-                <p className="text-4xl font-bold text-[#22D3EE]">
+                <p className="text-4xl font-bold text-[#F2F7FF]">
                   {hasResponseSamples
                     ? <>{asNumber(wt.avg_call_to_seat_minutes)}<span className="text-lg text-[#BDD0E2] ml-1">Min</span></>
                     : 'No Data'}
@@ -360,7 +360,7 @@ export default function WaitlistMetrics() {
 
             {/* Live Status Banner */}
             {(asNumber(summary.currently_waiting) > 0 || asNumber(summary.currently_called) > 0) && (
-              <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-3.5 flex flex-wrap items-center justify-center gap-4 text-xs text-[#86DAFF] font-semibold">
+              <div className="bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl p-3.5 flex flex-wrap items-center justify-center gap-4 text-xs text-[#F2F7FF] font-semibold">
                 <span className="flex items-center gap-1.5"><Clock className="w-4 h-4" /> {asNumber(summary.currently_waiting)} Currently Waiting</span>
                 <span>{asNumber(summary.currently_called)} Currently Called</span>
               </div>
@@ -378,7 +378,7 @@ export default function WaitlistMetrics() {
                       label={SOURCE_LABELS[src.source] || src.source}
                       value={src.count}
                       labelFirst
-                      footer={<p className="text-xs text-[#86DAFF]">{src.percent}% Share</p>}
+                      footer={<p className="text-xs text-[#F2F7FF]">{src.percent}% Share</p>}
                     />
                   ))}
                 </div>
@@ -397,7 +397,7 @@ export default function WaitlistMetrics() {
                         <span className="text-xs text-[#BDD0E2]">{g.total} Entries</span>
                       </div>
                       <div className="grid grid-cols-5 gap-2 text-center">
-                        <div><p className="text-sm font-bold text-[#5AA9FF]">{g.conversion_rate}%</p><p className="text-xs text-[#93A9C0]">Conv Rate</p></div>
+                        <div><p className="text-sm font-bold text-[#F2F7FF]">{g.conversion_rate}%</p><p className="text-xs text-[#93A9C0]">Conv Rate</p></div>
                         <div><p className="text-sm font-bold text-white">{g.seated}</p><p className="text-xs text-[#93A9C0]">Seated</p></div>
                         <div><p className="text-sm font-bold text-[#EF4444]">{g.no_show}</p><p className="text-xs text-[#93A9C0]">No-Shows</p></div>
                         <div><p className="text-sm font-bold text-[#EF4444]">{g.abandonment_rate}%</p><p className="text-xs text-[#93A9C0]">Abandoned</p></div>
@@ -429,7 +429,7 @@ export default function WaitlistMetrics() {
                             className="w-full rounded-t"
                             style={{
                               height: `${Math.max(pct, v > 0 ? 6 : 0)}%`,
-                              background: isTop ? '#22D3EE' : v > 0 ? '#1981EC' : '#132A42',
+                              background: isTop ? '#2D53D3' : v > 0 ? '#2D53D3' : '#132A42',
                               minHeight: v > 0 ? 4 : 2,
                             }}
                             title={`${fmtHour(hour)}: ${v} Joins`}

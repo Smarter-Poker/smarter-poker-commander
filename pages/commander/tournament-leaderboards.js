@@ -386,7 +386,7 @@ export default function TournamentLeaderboards() {
             <CommanderLayout title="Tournament Leaderboards" backHref="/commander/dashboard?card=tournaments">
                 <SEOHead title="Commander - Tournament Leaderboards" description="Club Commander Poker Room Management Tool." noindex={true} />
                 <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-                    <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+                    <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
                 </div>
             </CommanderLayout>
         );
@@ -413,8 +413,8 @@ export default function TournamentLeaderboards() {
                             onClick={() => setActiveTab(activeTab === 'poy' ? 'seasons' : 'poy')}
                             className={`h-11 px-3.5 rounded-xl text-sm font-semibold flex items-center gap-2 border flex-shrink-0 ${
                                 activeTab === 'poy'
-                                    ? 'bg-[#1981EC] border-[#38BDF8] text-[#FFFFFF]'
-                                    : 'bg-[#132A42] border-[#2A4560] text-[#86DAFF] hover:text-[#FFFFFF]'
+                                    ? 'bg-[#2D53D3] border-[#2D53D3] text-[#FFFFFF]'
+                                    : 'bg-[#132A42] border-[#2A4560] text-[#F2F7FF] hover:text-[#FFFFFF]'
                             }`}
                         >
                             <Trophy className="w-4 h-4" />
@@ -470,8 +470,8 @@ export default function TournamentLeaderboards() {
                     {loadError && <LoadError message={loadError} onRetry={() => fetchBoards()} />}
 
                     {activeCount === 0 && !loading && !loadError && (
-                        <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-3">
-                            <p className="text-xs text-[#22D3EE] font-medium">
+                        <div className="bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl p-3">
+                            <p className="text-xs text-[#F2F7FF] font-medium">
                                 No Active Season. Create Or Activate One So Finishes Start Scoring.
                             </p>
                         </div>
@@ -479,7 +479,7 @@ export default function TournamentLeaderboards() {
 
                     {/* Create / Edit Season Form */}
                     {showCreate && (
-                        <div className="bg-[#0A1829] border border-[#1981EC] rounded-xl p-4 space-y-4">
+                        <div className="bg-[#0A1829] border border-[#2D53D3] rounded-xl p-4 space-y-4">
                             <h2 className="text-sm font-bold text-white">
                                 {editingBoardId ? 'Edit Season' : 'Create Season'}
                             </h2>
@@ -491,7 +491,7 @@ export default function TournamentLeaderboards() {
                                     value={form.name}
                                     onChange={e => setForm({ ...form, name: e.target.value })}
                                     placeholder="Fall Points Race"
-                                    className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC] placeholder-[#93A9C0]"
+                                    className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#2D53D3] placeholder-[#93A9C0]"
                                 />
                             </div>
 
@@ -502,7 +502,7 @@ export default function TournamentLeaderboards() {
                                         type="date"
                                         value={form.season_start}
                                         onChange={e => setForm({ ...form, season_start: e.target.value })}
-                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]"
+                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#2D53D3]"
                                     />
                                 </div>
                                 <div>
@@ -511,7 +511,7 @@ export default function TournamentLeaderboards() {
                                         type="date"
                                         value={form.season_end}
                                         onChange={e => setForm({ ...form, season_end: e.target.value })}
-                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]"
+                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#2D53D3]"
                                     />
                                 </div>
                             </div>
@@ -524,7 +524,7 @@ export default function TournamentLeaderboards() {
                                         min="0"
                                         value={form.point_for_entry}
                                         onChange={e => setForm({ ...form, point_for_entry: e.target.value })}
-                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]"
+                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#2D53D3]"
                                     />
                                     <p className="text-xs text-[#BDD0E2] mt-1">Awarded To Every Scored Finisher</p>
                                 </div>
@@ -603,7 +603,7 @@ export default function TournamentLeaderboards() {
                     {/* Board List */}
                     {loading ? (
                         <div className="flex items-center justify-center py-20">
-                            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+                            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
                         </div>
                     ) : !loadError && boards.length === 0 ? (
                         <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-8 text-center">
@@ -620,7 +620,7 @@ export default function TournamentLeaderboards() {
                             <div
                                 key={board.id}
                                 className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden"
-                                style={{ borderLeft: `4px solid ${board.is_active ? '#5AA9FF' : '#2A4560'}` }}
+                                style={{ borderLeft: `4px solid ${board.is_active ? '#2D53D3' : '#2A4560'}` }}
                             >
                                 <div className="p-4 flex items-center gap-2 flex-wrap">
                                     <button
@@ -629,7 +629,7 @@ export default function TournamentLeaderboards() {
                                     >
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <h3 className="text-base font-semibold text-white truncate">{board.name}</h3>
-                                            <span className={`text-xs font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${board.is_active ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                                            <span className={`text-xs font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${board.is_active ? 'bg-[#2D53D3]/15 text-[#F2F7FF]' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
                                                 {board.is_active ? 'Active' : 'Inactive'}
                                             </span>
                                         </div>
@@ -644,7 +644,7 @@ export default function TournamentLeaderboards() {
                                         disabled={busy}
                                         title="Edit Season"
                                         aria-label="Edit Season"
-                                        className="h-11 px-3 rounded-xl bg-[#132A42] text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 flex-shrink-0"
+                                        className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 flex-shrink-0"
                                     >
                                         <Edit2 className="w-3.5 h-3.5" /> Edit
                                     </button>
@@ -680,7 +680,7 @@ export default function TournamentLeaderboards() {
                                                 </button>
                                                 <button
                                                     onClick={() => exportBoardCsv(board, standings)}
-                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5"
+                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
                                                 >
                                                     <Download className="w-3.5 h-3.5" /> Export CSV
                                                 </button>
@@ -689,7 +689,7 @@ export default function TournamentLeaderboards() {
 
                                         {detailLoadingId === board.id && standings.length === 0 ? (
                                             <div className="py-8 flex items-center justify-center">
-                                                <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" />
+                                                <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" />
                                             </div>
                                         ) : standings.length === 0 ? (
                                             <p className="px-4 py-6 text-center text-sm text-[#BDD0E2]">
@@ -709,9 +709,9 @@ export default function TournamentLeaderboards() {
                                                                 className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-[#132A42]/40 transition-colors"
                                                             >
                                                                 <span className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${row.rank === 1
-                                                                    ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                                                                    ? 'bg-[#2D53D3]/20 text-[#F2F7FF]'
                                                                     : row.rank <= 3
-                                                                        ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
+                                                                        ? 'bg-[#0C55C0]/20 text-[#F2F7FF]'
                                                                         : 'bg-[#132A42] text-[#BDD0E2]'
                                                                     }`}>
                                                                     {row.rank}
@@ -724,7 +724,7 @@ export default function TournamentLeaderboards() {
                                                                     </p>
                                                                 </div>
                                                                 <div className="flex items-center gap-1.5 flex-shrink-0">
-                                                                    <Medal className="w-4 h-4 text-[#22D3EE]" />
+                                                                    <Medal className="w-4 h-4 text-[#F2F7FF]" />
                                                                     <span className="text-sm font-bold text-white">
                                                                         {(row.total_points || 0).toLocaleString()}
                                                                     </span>
@@ -748,11 +748,11 @@ export default function TournamentLeaderboards() {
                                                                                     </div>
                                                                                     <div className="flex items-center gap-3 flex-shrink-0">
                                                                                         {ev.finish_position && (
-                                                                                            <span className="px-2 py-0.5 rounded bg-[#132A42] text-[#86DAFF] font-semibold">
+                                                                                            <span className="px-2 py-0.5 rounded bg-[#132A42] text-[#F2F7FF] font-semibold">
                                                                                                 #{ev.finish_position}
                                                                                             </span>
                                                                                         )}
-                                                                                        <span className="text-[#22D3EE] font-bold">
+                                                                                        <span className="text-[#F2F7FF] font-bold">
                                                                                             +{(ev.points || 0).toLocaleString()} Pts
                                                                                         </span>
                                                                                     </div>

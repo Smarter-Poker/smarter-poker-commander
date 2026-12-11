@@ -13,14 +13,15 @@ import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { apiData } from '../../../lib/commander/apiShape';
 import { playUrgentFloorCall, playLevelEnd } from '../../../lib/commander/soundEngine';
 import InlineStyle from '../shared/InlineStyle';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 const KIND_THEMES = {
   high_hand: {
     label: 'High Hand Winner',
-    accent: '#22D3EE',
-    border: '#22D3EE',
-    badgeBg: 'rgba(34, 211, 238, 0.16)',
-    glow: '0 0 80px rgba(34, 211, 238, 0.32)',
+    accent: '#2D53D3',
+    border: '#2D53D3',
+    badgeBg: 'rgba(45, 83, 211, 0.16)',
+    glow: '0 0 80px rgba(45, 83, 211, 0.32)',
     Icon: Trophy,
   },
   bbj: {
@@ -33,18 +34,18 @@ const KIND_THEMES = {
   },
   break: {
     label: 'Tournament Break',
-    accent: '#86DAFF',
-    border: '#1981EC',
-    badgeBg: 'rgba(25, 129, 236, 0.2)',
-    glow: '0 0 80px rgba(25, 129, 236, 0.32)',
+    accent: '#2D53D3',
+    border: '#2D53D3',
+    badgeBg: 'rgba(45, 83, 211, 0.2)',
+    glow: '0 0 80px rgba(45, 83, 211, 0.32)',
     Icon: Clock,
   },
   announcement: {
     label: 'Room Announcement',
-    accent: '#1981EC',
-    border: '#22D3EE',
-    badgeBg: 'rgba(25, 129, 236, 0.2)',
-    glow: '0 0 80px rgba(34, 211, 238, 0.28)',
+    accent: '#2D53D3',
+    border: '#2D53D3',
+    badgeBg: 'rgba(45, 83, 211, 0.2)',
+    glow: '0 0 80px rgba(45, 83, 211, 0.28)',
     Icon: Megaphone,
   },
 };
@@ -199,10 +200,10 @@ export default function TvTakeoverOverlay({ venueId }) {
                 border: `2px solid ${theme.accent}`,
               }}
             >
-              <Icon className="w-6 h-6" style={{ color: theme.accent }} aria-hidden="true" />
+              <Icon className="w-6 h-6" style={{ color: legibleText(theme.accent) }} aria-hidden="true" />
               <span
                 className="text-lg font-extrabold uppercase tracking-[0.2em]"
-                style={{ color: theme.accent }}
+                style={{ color: legibleText(theme.accent) }}
               >
                 {theme.label}
               </span>
@@ -226,7 +227,7 @@ export default function TvTakeoverOverlay({ venueId }) {
                   className="font-black tabular-nums leading-none"
                   style={{
                     fontSize: 'clamp(44px, 7.5vw, 96px)',
-                    color: theme.accent,
+                    color: legibleText(theme.accent),
                   }}
                 >
                   {takeover.amount}
@@ -246,7 +247,7 @@ export default function TvTakeoverOverlay({ venueId }) {
 
             {/* Footer Countdown Pill */}
             <div className="mt-2 inline-flex items-center gap-2.5 px-5 py-2 rounded-full bg-[#132A42] border border-[#445E77]">
-              <Clock className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+              <Clock className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
               <span className="text-sm font-bold text-[#9FB3C8] tabular-nums">
                 Returning To Live Board In {secondsLeft}s
               </span>

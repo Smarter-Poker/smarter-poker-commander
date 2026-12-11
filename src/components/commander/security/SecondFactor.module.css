@@ -76,7 +76,7 @@
   background: #071420;
   border: 1px solid var(--sd-line, #445e77);
   border-radius: 7px;
-  color: var(--sd-ice, #86daff);
+  color: var(--sd-ice, #f2f7ff);
   font: 700 15px/1.3 ui-monospace, Menlo, monospace;
   letter-spacing: 0.06em;
   text-align: center;
@@ -145,7 +145,7 @@
 }
 
 .live {
-  color: var(--sd-ice, #86daff);
+  color: var(--sd-ice, #f2f7ff);
 }
 
 .note {

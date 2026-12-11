@@ -39,15 +39,15 @@ const TableRuleTagsDrawer = dynamic(() => import('../../src/components/commander
 const sp = seatScale(1050);
 
 const STATUS_COLORS = {
-  available: { bg: 'rgba(90, 169, 255,0.15)', border: '#5AA9FF', text: '#5AA9FF', label: 'Available' },
-  in_use: { bg: 'rgba(25, 129, 236,0.15)', border: '#1981EC', text: '#1981EC', label: 'In Use' },
-  reserved: { bg: 'rgba(34, 211, 238,0.15)', border: '#22D3EE', text: '#22D3EE', label: 'Reserved' },
+  available: { bg: 'rgba(45, 83, 211,0.15)', border: '#2D53D3', text: '#F2F7FF', label: 'Available' },
+  in_use: { bg: 'rgba(45, 83, 211,0.15)', border: '#2D53D3', text: '#F2F7FF', label: 'In Use' },
+  reserved: { bg: 'rgba(45, 83, 211,0.15)', border: '#2D53D3', text: '#F2F7FF', label: 'Reserved' },
   maintenance: { bg: 'rgba(239,68,68,0.15)', border: '#EF4444', text: '#EF4444', label: 'Maintenance' },
 };
 
 const PURPOSE_COLORS = {
-  cash_game: { bg: 'rgba(90, 169, 255,0.15)', border: '#5AA9FF', text: '#5AA9FF', label: 'Cash Game' },
-  tournament: { bg: 'rgba(34, 211, 238,0.15)', border: '#22D3EE', text: '#22D3EE', label: 'Tournament' },
+  cash_game: { bg: 'rgba(45, 83, 211,0.15)', border: '#2D53D3', text: '#F2F7FF', label: 'Cash Game' },
+  tournament: { bg: 'rgba(45, 83, 211,0.15)', border: '#2D53D3', text: '#F2F7FF', label: 'Tournament' },
 };
 
 
@@ -499,7 +499,7 @@ export default function CommanderTablesPage() {
           <LoadError message={loadError} onRetry={() => { setLoading(true); setLoadError(null); fetchTables(); }} />
         ) : (
           <div role="status" aria-label="Loading Tables" className="cmd-page flex items-center justify-center py-12">
-            <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+            <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
           </div>
         )}
       </CommanderLayout>
@@ -552,7 +552,7 @@ export default function CommanderTablesPage() {
                     event.preventDefault();
                     router.push('/commander/must-move').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
                   }}
-                  className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]"
+                  className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#F2F7FF]"
                 >
                   Manage Must-Move
                 </a>
@@ -564,9 +564,9 @@ export default function CommanderTablesPage() {
                 style={{
                   display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44,
                   background: showDemandAdvisor ? '#0C55C0' : '#0D192E',
-                  color: showDemandAdvisor ? '#FFFFFF' : '#86DAFF',
+                  color: showDemandAdvisor ? '#FFFFFF' : '#F2F7FF',
                   fontWeight: 600, fontSize: '13px', borderRadius: '8px',
-                  border: `1px solid ${showDemandAdvisor ? '#22D3EE' : '#445E77'}`,
+                  border: `1px solid ${showDemandAdvisor ? '#2D53D3' : '#445E77'}`,
                   cursor: 'pointer',
                 }}
               >
@@ -575,20 +575,20 @@ export default function CommanderTablesPage() {
               <button
                 type="button"
                 onClick={() => setShowRuleTagsDrawer(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44, background: '#132240', color: '#86DAFF', fontWeight: 600, fontSize: '13px', borderRadius: '8px', border: '1px solid #22D3EE', cursor: 'pointer' }}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44, background: '#132240', color: '#F2F7FF', fontWeight: 600, fontSize: '13px', borderRadius: '8px', border: '1px solid #2D53D3', cursor: 'pointer' }}
               >
                 Rule Tags
               </button>
               <button
                 type="button"
                 onClick={() => setShowPrivateBookingModal(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44, background: '#132240', color: '#86DAFF', fontWeight: 600, fontSize: '13px', borderRadius: '8px', border: '1px solid #445E77', cursor: 'pointer' }}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44, background: '#132240', color: '#F2F7FF', fontWeight: 600, fontSize: '13px', borderRadius: '8px', border: '1px solid #445E77', cursor: 'pointer' }}
               >
                 <Lock size={15} /> Private Booking
               </button>
               <button
                 onClick={() => setShowAddModal(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 16px', minHeight: 44, background: '#1981EC', color: '#fff', fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: 'none', cursor: 'pointer' }}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 16px', minHeight: 44, background: '#2D53D3', color: '#fff', fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: 'none', cursor: 'pointer' }}
               >
                 <Plus size={16} /> Add Table
               </button>
@@ -637,7 +637,7 @@ export default function CommanderTablesPage() {
                         minHeight: 40, padding: '0 14px', borderRadius: 8,
                         background: filterMode === f.key ? '#0C55C0' : '#0A1829',
                         color: filterMode === f.key ? '#fff' : '#BDD0E2',
-                        border: `1px solid ${filterMode === f.key ? '#1981EC' : '#2A4560'}`,
+                        border: `1px solid ${filterMode === f.key ? '#2D53D3' : '#2A4560'}`,
                         fontSize: 12, fontWeight: 700, cursor: 'pointer',
                       }}
                     >
@@ -672,7 +672,7 @@ export default function CommanderTablesPage() {
                 <p style={{ color: '#BDD0E2', marginBottom: '16px' }}>Add Tables To Start Managing Your Poker Room</p>
                 <button
                   onClick={() => setShowAddModal(true)}
-                  style={{ padding: '10px 24px', minHeight: 44, background: '#1981EC', color: '#fff', fontWeight: 600, borderRadius: '8px', border: 'none', cursor: 'pointer' }}
+                  style={{ padding: '10px 24px', minHeight: 44, background: '#2D53D3', color: '#fff', fontWeight: 600, borderRadius: '8px', border: 'none', cursor: 'pointer' }}
                 >
                   Add First Table
                 </button>
@@ -687,7 +687,7 @@ export default function CommanderTablesPage() {
                 {/* ═══ ACTIVE TABLES - Oval Visualization ═══ */}
                 {activeTables.length > 0 && (
                   <div>
-                    <h2 style={{ color: '#86DAFF', fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 12 }}>
+                    <h2 style={{ color: '#F2F7FF', fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 12 }}>
                       Live Tables ({activeTables.length})
                     </h2>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -723,7 +723,7 @@ export default function CommanderTablesPage() {
                             <div
                               style={{
                                 background: '#0A1829', borderRadius: 16,
-                                border: `2px solid ${activeCallCount > 0 ? '#EF4444' : isSelected ? '#1981EC' : '#2A4560'}`,
+                                border: `2px solid ${activeCallCount > 0 ? '#EF4444' : isSelected ? '#2D53D3' : '#2A4560'}`,
                                 overflow: 'hidden', cursor: 'pointer',
                                 transition: 'border-color 0.2s',
                               }}
@@ -732,8 +732,8 @@ export default function CommanderTablesPage() {
                               <div style={{
                                 padding: '12px 16px',
                                 background: game.status === 'running'
-                                  ? 'linear-gradient(135deg, #5AA9FF 0%, #5AA9FF 100%)'
-                                  : 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)',
+                                  ? 'linear-gradient(180deg, #3B71E5 0%, #2D53D3 45%, #101D51 100%)'
+                                  : 'linear-gradient(180deg, #2D53D3 0%, #101D51 100%)',
                                 color: '#fff',
                               }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
@@ -797,7 +797,7 @@ export default function CommanderTablesPage() {
                                     display: 'flex', flexDirection: 'column', alignItems: 'center',
                                   }}>
                                     <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(56, 22), { margin: '0 auto 4px' })}>D</div>
-                                    <div className="ca-seat__name" style={{ fontSize: sp(11, 8), fontWeight: 700, color: '#86DAFF', maxWidth: sp(100, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    <div className="ca-seat__name" style={{ fontSize: sp(11, 8), fontWeight: 700, color: '#F2F7FF', maxWidth: sp(100, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                       {missingFeeds.includes('dealer assignments') ? 'Dealer Status Unavailable' : dealerMap[tNum] || game.dealer_name || 'No Dealer'}
                                     </div>
                                   </div>
@@ -826,38 +826,38 @@ export default function CommanderTablesPage() {
 
                                     // Fixed P0-11 Timer computation (works for both time-billing and rake venues)
                                     let timerText = null;
-                                    let timerColor = '#86DAFF';
+                                    let timerColor = '#F2F7FF';
                                     if (isOccupied && seat.taken) {
                                       if (sessStatus === 'meal_break') {
                                         timerText = 'MEAL';
-                                        timerColor = '#22D3EE';
+                                        timerColor = '#F2F7FF';
                                       } else if (sessStatus === 'paused') {
                                         timerText = 'PAUSED';
-                                        timerColor = '#22D3EE';
+                                        timerColor = '#F2F7FF';
                                       } else if (seat.taken.time_remaining != null && !seat.taken.is_tournament && !isTournamentTable) {
                                         const rem = Math.max(0, (seat.taken.time_remaining || 0) - deltaSec);
                                         const mins = Math.floor(rem / 60);
                                         const secs = rem % 60;
                                         timerText = rem <= 0 ? 'EXPIRED' : `${mins}:${String(secs).padStart(2, '0')}`;
-                                        timerColor = rem <= 0 ? '#EF4444' : rem <= 300 ? '#EF4444' : rem <= 900 ? '#22D3EE' : '#5AA9FF';
+                                        timerColor = rem <= 0 ? '#EF4444' : rem <= 300 ? '#EF4444' : rem <= 900 ? '#F2F7FF' : '#F2F7FF';
                                       } else if (seat.taken.started_at && nowMs) {
                                         const elapsed = Math.max(0, Math.floor((nowMs - new Date(seat.taken.started_at).getTime()) / 1000));
                                         const hrs = Math.floor(elapsed / 3600);
                                         const mins = Math.floor((elapsed % 3600) / 60);
                                         timerText = `${hrs}:${String(mins).padStart(2, '0')}`;
-                                        timerColor = '#86DAFF';
+                                        timerColor = '#F2F7FF';
                                       }
                                       if (missedCount > 0) {
                                         timerText = timerText ? `${timerText} · MB${missedCount}` : `MB${missedCount}`;
                                       }
                                     } else if (held) {
                                       timerText = 'HELD';
-                                      timerColor = '#22D3EE';
+                                      timerColor = '#F2F7FF';
                                     }
 
                                     const seatBorder = isOccupied
-                                      ? (isPausedOrBreak ? '#22D3EE' : timerColor === '#EF4444' ? '#EF4444' : 'rgba(25, 129, 236, 0.65)')
-                                      : held ? '#22D3EE' : 'rgba(68, 94, 119, 0.45)';
+                                      ? (isPausedOrBreak ? '#2D53D3' : timerColor === '#EF4444' ? '#EF4444' : 'rgba(45, 83, 211, 0.65)')
+                                      : held ? '#2D53D3' : 'rgba(68, 94, 119, 0.45)';
 
                                     return (
                                       <div
@@ -898,23 +898,23 @@ export default function CommanderTablesPage() {
                                           width: sp(52, 20), height: sp(52, 20), borderRadius: '50%', flexShrink: 0,
                                           display: 'flex', alignItems: 'center', justifyContent: 'center',
                                           background: isOccupied
-                                            ? (isPausedOrBreak ? '#0E7490' : 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)')
+                                            ? (isPausedOrBreak ? '#0E7490' : 'linear-gradient(135deg, #2D53D3 0%, #0C55C0 100%)')
                                             : held
-                                              ? 'rgba(34, 211, 238, 0.2)'
+                                              ? 'rgba(45, 83, 211, 0.2)'
                                               : 'rgba(19, 42, 66, 0.85)',
-                                          border: `2px solid ${isOccupied ? (isPausedOrBreak ? '#22D3EE' : '#1981EC') : held ? '#22D3EE' : '#445E77'}`,
+                                          border: `2px solid ${isOccupied ? (isPausedOrBreak ? '#2D53D3' : '#2D53D3') : held ? '#2D53D3' : '#445E77'}`,
                                           overflow: 'hidden',
                                         }}>
                                           {isOccupied ? (
                                             <span style={{ fontSize: sp(20, 9), fontWeight: 800, color: '#fff' }}>{(firstName.charAt(0) || 'P').toUpperCase()}</span>
                                           ) : (
-                                            <span style={{ fontSize: sp(16, 8), fontWeight: 600, color: held ? '#22D3EE' : '#BDD0E2' }}>{seat.number}</span>
+                                            <span style={{ fontSize: sp(16, 8), fontWeight: 600, color: held ? '#F2F7FF' : '#BDD0E2' }}>{seat.number}</span>
                                           )}
                                         </div>
                                         <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
                                           <div className="ca-seat__name" style={{
                                             fontSize: sp(13, 9), fontWeight: 600, lineHeight: 1.2,
-                                            color: isOccupied ? '#F2F7FF' : held ? '#22D3EE' : '#BDD0E2',
+                                            color: isOccupied ? '#F2F7FF' : held ? '#F2F7FF' : '#BDD0E2',
                                             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                                             maxWidth: sp(110, 40),
                                           }}>
@@ -977,8 +977,8 @@ export default function CommanderTablesPage() {
                             onClick={() => { setSelectedTableId(isSelected ? null : table.id); }}
                             style={{
                               width: '100%', textAlign: 'left', padding: '14px',
-                              background: isSelected ? 'rgba(25, 129, 236,0.12)' : '#0A1829',
-                              border: `2px solid ${isSelected ? '#1981EC' : '#2A4560'}`,
+                              background: isSelected ? 'rgba(45, 83, 211,0.12)' : '#0A1829',
+                              border: `2px solid ${isSelected ? '#2D53D3' : '#2A4560'}`,
                               borderRadius: '10px', cursor: 'pointer',
                               transition: 'all 0.2s',
                             }}
@@ -1111,7 +1111,7 @@ export default function CommanderTablesPage() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

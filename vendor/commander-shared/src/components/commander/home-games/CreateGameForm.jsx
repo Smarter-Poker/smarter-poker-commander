@@ -192,16 +192,16 @@ export default function CreateGameForm({
                 onClick={() => updateField('visibility', opt.value)}
                 className={`w-full flex items-center gap-3 p-3 rounded-lg border transition-colors text-left ${
                   formData.visibility === opt.value
-                    ? 'border-[#22D3EE] bg-[#22D3EE]/10'
+                    ? 'border-[#2D53D3] bg-[#2D53D3]/10'
                     : 'border-[#445E77] hover:border-[#9FB3C8]'
                 }`}
               >
                 <Icon
                   size={20}
-                  className={formData.visibility === opt.value ? 'text-[#22D3EE]' : 'text-[#9FB3C8]'}
+                  className={formData.visibility === opt.value ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}
                 />
                 <div>
-                  <span className={`font-medium ${formData.visibility === opt.value ? 'text-[#22D3EE]' : 'text-white'}`}>
+                  <span className={`font-medium ${formData.visibility === opt.value ? 'text-[#F2F7FF]' : 'text-white'}`}>
                     {opt.label}
                   </span>
                   <p className="text-xs text-[#9FB3C8]">{opt.description}</p>

@@ -52,7 +52,7 @@ const STARTER_TEMPLATES = [
     name: 'Weeknight Cash',
     description: 'Standard Evening Session, 3 Tables For Regular Weeknight Traffic',
     Icon: Moon,
-    color: '#1981EC',
+    color: '#F2F7FF',
     tables: [
       { game_type_name: 'No Limit Hold\'em', short_code: 'NLH', stakes: '1/3', count: 2, max_players: 9, table_numbers: [] },
       { game_type_name: 'No Limit Hold\'em', short_code: 'NLH', stakes: '2/5', count: 1, max_players: 9, table_numbers: [] },
@@ -77,7 +77,7 @@ const STARTER_TEMPLATES = [
     name: 'Tournament Thursday',
     description: 'Cash Game + Weekly Freezeout Tournament Combo',
     Icon: Trophy,
-    color: '#22D3EE',
+    color: '#F2F7FF',
     tables: [
       { game_type_name: 'No Limit Hold\'em', short_code: 'NLH', stakes: '1/2', count: 2, max_players: 9, table_numbers: [] },
     ],
@@ -90,7 +90,7 @@ const STARTER_TEMPLATES = [
     name: 'High Stakes Night',
     description: '3 Premium Tables For High-Roller Action',
     Icon: Crown,
-    color: '#5AA9FF',
+    color: '#F2F7FF',
     tables: [
       { game_type_name: 'No Limit Hold\'em', short_code: 'NLH', stakes: '5/10', count: 2, max_players: 9, table_numbers: [] },
       { game_type_name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '5/10', count: 1, max_players: 9, table_numbers: [] },
@@ -102,7 +102,7 @@ const STARTER_TEMPLATES = [
     name: 'Sunday Special',
     description: 'Full Day, Cash Games + Bounty Tournament For The Sunday Crowd',
     Icon: Sun,
-    color: '#5AA9FF',
+    color: '#F2F7FF',
     tables: [
       { game_type_name: 'No Limit Hold\'em', short_code: 'NLH', stakes: '1/3', count: 2, max_players: 9, table_numbers: [] },
       { game_type_name: 'No Limit Hold\'em', short_code: 'NLH', stakes: '2/5', count: 1, max_players: 9, table_numbers: [] },
@@ -788,16 +788,16 @@ export default function DailyPresetsPage() {
                 <button
                   type="button"
                   onClick={() => { setOpeningPresetId(''); setShowOpenRoomWizard(true); }}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-[#0D192E] border border-[#22D3EE]/60 text-[#86DAFF] rounded-xl text-xs font-semibold hover:bg-[#132240]"
+                  className="flex items-center gap-1.5 px-3 py-2 bg-[#0D192E] border border-[#2D53D3]/60 text-[#F2F7FF] rounded-xl text-xs font-semibold hover:bg-[#132240]"
                 >
-                  <Sun className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" /> Open Room Wizard
+                  <Sun className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> Open Room Wizard
                 </button>
               )}
               {canManage && !showForm && (
                 <>
                   <button
                     onClick={handleCaptureLiveFloor}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-[#132A42] border border-[#5A7590] text-[#86DAFF] rounded-xl text-xs font-semibold hover:bg-[#1B3753]"
+                    className="flex items-center gap-1.5 px-3 py-2 bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] rounded-xl text-xs font-semibold hover:bg-[#1B3753]"
                   >
                     <Camera className="w-4 h-4" /> Capture Live Floor
                   </button>
@@ -816,7 +816,7 @@ export default function DailyPresetsPage() {
             {loadError && <LoadError message={loadError} onRetry={() => fetchData()} />}
 
             {success && (
-              <div className="p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl text-sm text-[#5AA9FF] font-medium flex items-center gap-2">
+              <div className="p-3 bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl text-sm text-[#F2F7FF] font-medium flex items-center gap-2">
                 <CheckCircle className="w-4 h-4 flex-shrink-0" />
                 <span>{success}</span>
               </div>
@@ -825,8 +825,8 @@ export default function DailyPresetsPage() {
             {launchNotice && (
               <div className={`p-4 rounded-xl border space-y-2 ${
                 launchNotice.warnings.length > 0 && launchNotice.gamesOpened === 0
-                  ? 'bg-[#22D3EE]/10 border-[#22D3EE]/40 text-[#22D3EE]'
-                  : 'bg-[#5AA9FF]/10 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                  ? 'bg-[#2D53D3]/10 border-[#2D53D3]/40 text-[#F2F7FF]'
+                  : 'bg-[#2D53D3]/10 border-[#2D53D3]/40 text-[#F2F7FF]'
               }`}>
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2 text-sm font-semibold">
@@ -862,7 +862,7 @@ export default function DailyPresetsPage() {
             )}
 
             {hardStopSuccess && (
-              <div className="p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl text-sm text-[#5AA9FF] font-medium flex items-center gap-2">
+              <div className="p-3 bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl text-sm text-[#F2F7FF] font-medium flex items-center gap-2">
                 <CheckCircle className="w-4 h-4 flex-shrink-0" />
                 <span>{hardStopSuccess}</span>
               </div>
@@ -910,7 +910,7 @@ export default function DailyPresetsPage() {
                       aria-label="Toggle Hard Stop Reminder"
                       onClick={() => { setHardStopEnabled(!hardStopEnabled); setHardStopDirty(true); }}
                       className={`w-12 h-7 rounded-full border transition-colors relative ${
-                        hardStopEnabled ? 'bg-[#0C55C0] border-[#1981EC]' : 'bg-[#132A42] border-[#5A7590]'
+                        hardStopEnabled ? 'bg-[#0C55C0] border-[#2D53D3]' : 'bg-[#132A42] border-[#5A7590]'
                       }`}
                     >
                       <span className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${hardStopEnabled ? 'right-1' : 'left-1'}`} />
@@ -927,13 +927,13 @@ export default function DailyPresetsPage() {
                           type="time"
                           value={hardStopTime}
                           onChange={(e) => { setHardStopTime(e.target.value); setHardStopDirty(true); }}
-                          className="h-10 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white text-center focus:outline-none focus:border-[#1981EC]"
+                          className="h-10 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white text-center focus:outline-none focus:border-[#2D53D3]"
                           style={{ colorScheme: 'dark' }}
                         />
                       </div>
-                      <div className="p-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-lg flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-[#22D3EE] mt-0.5 flex-shrink-0" />
-                        <p className="text-xs text-[#22D3EE]">
+                      <div className="p-3 bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-lg flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-[#F2F7FF] mt-0.5 flex-shrink-0" />
+                        <p className="text-xs text-[#F2F7FF]">
                           Reminder Only: At {formatTime12h(hardStopTime) || 'The Set Time'}, Floor Staff Must Open Close Day To Force Close Open Tables And Lock The Room.
                         </p>
                       </div>
@@ -948,8 +948,8 @@ export default function DailyPresetsPage() {
               <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                 <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#5AA9FF]/15 flex items-center justify-center">
-                      <DollarSign className="w-5 h-5 text-[#5AA9FF]" />
+                    <div className="w-10 h-10 rounded-xl bg-[#2D53D3]/15 flex items-center justify-center">
+                      <DollarSign className="w-5 h-5 text-[#F2F7FF]" />
                     </div>
                     <div>
                       <h2 className="font-semibold text-white">Hourly Comp Rate</h2>
@@ -976,8 +976,8 @@ export default function DailyPresetsPage() {
                           onClick={() => { setAutoCompRate(rate); setAutoCompDirty(true); }}
                           className={`px-4 py-2.5 rounded-xl text-sm font-medium border transition-all ${
                             autoCompRate === rate
-                              ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
-                              : 'bg-[#132A42] border-[#5A7590] text-[#BDD0E2] hover:border-[#5AA9FF]/50'
+                              ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
+                              : 'bg-[#132A42] border-[#5A7590] text-[#BDD0E2] hover:border-[#2D53D3]/50'
                           }`}
                         >
                           {rate === 0 ? 'Off' : `$${rate.toFixed(2)}/hr`}
@@ -1003,17 +1003,17 @@ export default function DailyPresetsPage() {
                     </div>
                   </div>
                   {autoCompRate > 0 && (
-                    <div className="p-3 bg-[#5AA9FF]/10 rounded-lg flex items-start gap-2">
-                      <DollarSign className="w-4 h-4 text-[#5AA9FF] mt-0.5 flex-shrink-0" />
-                      <p className="text-xs text-[#5AA9FF]">
+                    <div className="p-3 bg-[#2D53D3]/10 rounded-lg flex items-start gap-2">
+                      <DollarSign className="w-4 h-4 text-[#F2F7FF] mt-0.5 flex-shrink-0" />
+                      <p className="text-xs text-[#F2F7FF]">
                         Players Automatically Earn <strong>${autoCompRate.toFixed(2)}</strong> In Comps For Every Hour Seated At A Cash Game Table.
                       </p>
                     </div>
                   )}
                   {autoCompSuccess && (
-                    <div className="p-3 bg-[#5AA9FF]/10 rounded-lg flex items-center gap-2">
-                      <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />
-                      <p className="text-xs text-[#5AA9FF]">{autoCompSuccess}</p>
+                    <div className="p-3 bg-[#2D53D3]/10 rounded-lg flex items-center gap-2">
+                      <CheckCircle className="w-4 h-4 text-[#F2F7FF]" />
+                      <p className="text-xs text-[#F2F7FF]">{autoCompSuccess}</p>
                     </div>
                   )}
                 </div>
@@ -1042,7 +1042,7 @@ export default function DailyPresetsPage() {
                         value={form.name}
                         onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
                         placeholder="Friday Night"
-                        className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                        className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#2D53D3]"
                       />
                     </div>
                     <div>
@@ -1051,7 +1051,7 @@ export default function DailyPresetsPage() {
                         value={form.description}
                         onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
                         placeholder="Peak Hours Config"
-                        className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                        className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#2D53D3]"
                       />
                     </div>
                   </div>
@@ -1060,13 +1060,13 @@ export default function DailyPresetsPage() {
                   <div className="border border-[#445E77] rounded-xl overflow-hidden">
                     <div className="p-3 bg-[#0C55C0]/5 border-b border-[#445E77] flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <Layout className="w-4 h-4 text-[#86DAFF]" />
+                        <Layout className="w-4 h-4 text-[#F2F7FF]" />
                         <span className="text-sm font-semibold text-white">Tables</span>
                         {form.tables.length > 0 && <span className="text-xs text-[#BDD0E2]">({getTotalTables(form.tables)} Total)</span>}
                       </div>
                       <button
                         onClick={addTableRow}
-                        className="text-xs text-[#86DAFF] hover:text-[#86DAFF]/80 font-semibold flex items-center gap-1"
+                        className="text-xs text-[#F2F7FF] hover:text-[#F2F7FF]/80 font-semibold flex items-center gap-1"
                       >
                         <Plus className="w-3.5 h-3.5" /> Add Game Row
                       </button>
@@ -1176,8 +1176,8 @@ export default function DailyPresetsPage() {
                                             onClick={() => togglePinnedTableNumber(idx, tNum)}
                                             className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors ${
                                               isPinned
-                                                ? 'bg-[#0C55C0]/30 border-[#86DAFF] text-[#86DAFF]'
-                                                : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2] hover:border-[#86DAFF]/60'
+                                                ? 'bg-[#0C55C0]/30 border-[#2D53D3] text-[#F2F7FF]'
+                                                : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2] hover:border-[#2D53D3]/60'
                                             }`}
                                           >
                                             T{tNum}
@@ -1197,8 +1197,8 @@ export default function DailyPresetsPage() {
 
                   {/* SECTION 2: PROMOTIONS */}
                   <div className="border border-[#445E77] rounded-xl overflow-hidden">
-                    <div className="p-3 bg-[#5AA9FF]/5 border-b border-[#445E77] flex items-center gap-2">
-                      <Gift className="w-4 h-4 text-[#5AA9FF]" />
+                    <div className="p-3 bg-[#2D53D3]/5 border-b border-[#445E77] flex items-center gap-2">
+                      <Gift className="w-4 h-4 text-[#F2F7FF]" />
                       <span className="text-sm font-semibold text-white">Promotions To Activate</span>
                       {form.promotions.length > 0 && <span className="text-xs text-[#BDD0E2]">({form.promotions.length} Selected)</span>}
                     </div>
@@ -1214,14 +1214,14 @@ export default function DailyPresetsPage() {
                               onClick={() => togglePromotion(promo.id)}
                               className={`w-full flex items-center justify-between p-3 rounded-xl transition-all ${
                                 form.promotions.includes(promo.id)
-                                  ? 'bg-[#5AA9FF]/10 border border-[#5AA9FF]'
+                                  ? 'bg-[#2D53D3]/10 border border-[#2D53D3]'
                                   : 'bg-[#132A42]/30 border border-transparent hover:border-[#5A7590]'
                               }`}
                             >
                               <div className="flex items-center gap-3 text-left">
                                 <div className={`w-5 h-5 rounded border-2 flex items-center justify-center ${
                                   form.promotions.includes(promo.id)
-                                    ? 'bg-[#0C55C0] border-[#5AA9FF]'
+                                    ? 'bg-[#0C55C0] border-[#2D53D3]'
                                     : 'border-[#5A7590]'
                                 }`}>
                                   {form.promotions.includes(promo.id) && <CheckCircle className="w-3 h-3 text-white" />}
@@ -1231,7 +1231,7 @@ export default function DailyPresetsPage() {
                                   <p className="text-xs text-[#BDD0E2]">{promo.promotion_type?.replace(/_/g, ' ')}</p>
                                 </div>
                               </div>
-                              {promo.is_active && <span className="text-xs text-[#5AA9FF] font-medium">Active</span>}
+                              {promo.is_active && <span className="text-xs text-[#F2F7FF] font-medium">Active</span>}
                             </button>
                           ))}
                         </div>
@@ -1241,16 +1241,16 @@ export default function DailyPresetsPage() {
 
                   {/* SECTION 3: TOURNAMENTS */}
                   <div className="border border-[#445E77] rounded-xl overflow-hidden">
-                    <div className="p-3 bg-[#22D3EE]/5 border-b border-[#445E77] flex items-center justify-between">
+                    <div className="p-3 bg-[#2D53D3]/5 border-b border-[#445E77] flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <Trophy className="w-4 h-4 text-[#22D3EE]" />
+                        <Trophy className="w-4 h-4 text-[#F2F7FF]" />
                         <span className="text-sm font-semibold text-white">Tournaments To Create</span>
                         {form.tournaments.length > 0 && <span className="text-xs text-[#BDD0E2]">({form.tournaments.length})</span>}
                       </div>
                       <button
                         type="button"
                         onClick={addTournament}
-                        className="text-xs text-[#22D3EE] hover:text-[#22D3EE]/80 font-semibold flex items-center gap-1"
+                        className="text-xs text-[#F2F7FF] hover:text-[#F2F7FF]/80 font-semibold flex items-center gap-1"
                       >
                         <Plus className="w-3.5 h-3.5" /> Add
                       </button>
@@ -1263,7 +1263,7 @@ export default function DailyPresetsPage() {
                           {form.tournaments.map((tmpl, idx) => (
                             <div key={idx} className="bg-[#132A42]/30 rounded-xl p-3 space-y-3">
                               <div className="flex items-center justify-between">
-                                <span className="text-xs text-[#22D3EE] font-bold uppercase">Tournament {idx + 1}</span>
+                                <span className="text-xs text-[#F2F7FF] font-bold uppercase">Tournament {idx + 1}</span>
                                 <button
                                   type="button"
                                   onClick={() => removeTournament(idx)}
@@ -1280,7 +1280,7 @@ export default function DailyPresetsPage() {
                                     value={tmpl.name}
                                     onChange={(e) => updateTournament(idx, 'name', e.target.value)}
                                     placeholder="$200 NLH Freezeout"
-                                    className="w-full mt-0.5 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#22D3EE]"
+                                    className="w-full mt-0.5 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#2D53D3]"
                                   />
                                 </div>
                                 <div>
@@ -1289,7 +1289,7 @@ export default function DailyPresetsPage() {
                                     type="time"
                                     value={tmpl.start_time}
                                     onChange={(e) => updateTournament(idx, 'start_time', e.target.value)}
-                                    className="w-full mt-0.5 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white focus:outline-none focus:border-[#22D3EE]"
+                                    className="w-full mt-0.5 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white focus:outline-none focus:border-[#2D53D3]"
                                     style={{ colorScheme: 'dark' }}
                                   />
                                 </div>
@@ -1315,7 +1315,7 @@ export default function DailyPresetsPage() {
                                     type="number"
                                     value={tmpl.buyin_amount || ''}
                                     onChange={(e) => updateTournament(idx, 'buyin_amount', parseInt(e.target.value, 10) || 0)}
-                                    className="w-full mt-0.5 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white text-center focus:outline-none focus:border-[#22D3EE]"
+                                    className="w-full mt-0.5 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white text-center focus:outline-none focus:border-[#2D53D3]"
                                   />
                                 </div>
                                 <div>
@@ -1324,7 +1324,7 @@ export default function DailyPresetsPage() {
                                     type="number"
                                     value={tmpl.starting_chips || ''}
                                     onChange={(e) => updateTournament(idx, 'starting_chips', parseInt(e.target.value, 10) || 10000)}
-                                    className="w-full mt-0.5 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white text-center focus:outline-none focus:border-[#22D3EE]"
+                                    className="w-full mt-0.5 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white text-center focus:outline-none focus:border-[#2D53D3]"
                                   />
                                 </div>
                                 <div>
@@ -1333,7 +1333,7 @@ export default function DailyPresetsPage() {
                                     type="number"
                                     value={tmpl.guaranteed_pool || ''}
                                     onChange={(e) => updateTournament(idx, 'guaranteed_pool', parseInt(e.target.value, 10) || 0)}
-                                    className="w-full mt-0.5 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white text-center focus:outline-none focus:border-[#22D3EE]"
+                                    className="w-full mt-0.5 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white text-center focus:outline-none focus:border-[#2D53D3]"
                                   />
                                 </div>
                               </div>
@@ -1346,8 +1346,8 @@ export default function DailyPresetsPage() {
 
                   {/* TARGET LAUNCH SCHEDULE REMINDER (RP-P0-4 honest UI copy) */}
                   <div className="border border-[#445E77] rounded-xl overflow-hidden">
-                    <div className="p-3 bg-[#5AA9FF]/5 border-b border-[#445E77] flex items-center gap-2">
-                      <Calendar className="w-4 h-4 text-[#5AA9FF]" />
+                    <div className="p-3 bg-[#2D53D3]/5 border-b border-[#445E77] flex items-center gap-2">
+                      <Calendar className="w-4 h-4 text-[#F2F7FF]" />
                       <span className="text-sm font-semibold text-white">Target Launch Schedule (Reminder Badge)</span>
                       <span className="text-xs text-[#BDD0E2]">(Optional)</span>
                     </div>
@@ -1359,7 +1359,7 @@ export default function DailyPresetsPage() {
                             type="time"
                             value={form.start_time}
                             onChange={(e) => setForm((p) => ({ ...p, start_time: e.target.value }))}
-                            className="w-full mt-0.5 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#5AA9FF]"
+                            className="w-full mt-0.5 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#2D53D3]"
                             style={{ colorScheme: 'dark' }}
                           />
                         </div>
@@ -1374,8 +1374,8 @@ export default function DailyPresetsPage() {
                               onClick={() => toggleDay(idx)}
                               className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all ${
                                 form.day_of_week.includes(idx)
-                                  ? 'bg-[#5AA9FF]/20 border border-[#5AA9FF] text-[#5AA9FF]'
-                                  : 'bg-[#132A42] border border-[#5A7590] text-[#BDD0E2] hover:border-[#5AA9FF]/50'
+                                  ? 'bg-[#2D53D3]/20 border border-[#2D53D3] text-[#F2F7FF]'
+                                  : 'bg-[#132A42] border border-[#5A7590] text-[#BDD0E2] hover:border-[#2D53D3]/50'
                               }`}
                             >
                               {label}
@@ -1384,9 +1384,9 @@ export default function DailyPresetsPage() {
                         </div>
                       </div>
                       {form.start_time && form.day_of_week.length > 0 && (
-                        <div className="p-3 bg-[#5AA9FF]/10 rounded-lg flex items-start gap-2">
-                          <Clock className="w-4 h-4 text-[#5AA9FF] mt-0.5 flex-shrink-0" />
-                          <p className="text-xs text-[#5AA9FF]">
+                        <div className="p-3 bg-[#2D53D3]/10 rounded-lg flex items-start gap-2">
+                          <Clock className="w-4 h-4 text-[#F2F7FF] mt-0.5 flex-shrink-0" />
+                          <p className="text-xs text-[#F2F7FF]">
                             Schedule Reminder Badge Only: Target Launch Is <strong>{formatTime12h(form.start_time)}</strong> On {form.day_of_week.map((d) => DAY_LABELS[d]).join(', ')} (Manual One-Click Launch Required).
                           </p>
                         </div>
@@ -1417,7 +1417,7 @@ export default function DailyPresetsPage() {
 
             {/* PRESETS LIST */}
             {loading ? (
-              <div className="py-16 text-center"><Loader2 className="w-8 h-8 animate-spin text-[#86DAFF] mx-auto" /></div>
+              <div className="py-16 text-center"><Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF] mx-auto" /></div>
             ) : loadError ? null : presets.length === 0 && !showForm ? (
               <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-12 text-center">
                 <Layout className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
@@ -1455,22 +1455,22 @@ export default function DailyPresetsPage() {
                         {/* Summary badges */}
                         <div className="flex flex-wrap gap-1.5 mb-3">
                           {tableCount > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0C55C0]/15 text-[#86DAFF] text-xs font-medium">
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0C55C0]/15 text-[#F2F7FF] text-xs font-medium">
                               <Layout className="w-3.5 h-3.5" /> {tableCount} Table{tableCount !== 1 ? 's' : ''}
                             </span>
                           )}
                           {promoCount > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#5AA9FF]/15 text-[#5AA9FF] text-xs font-medium">
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2D53D3]/15 text-[#F2F7FF] text-xs font-medium">
                               <Gift className="w-3.5 h-3.5" /> {promoCount} Promo{promoCount !== 1 ? 's' : ''}
                             </span>
                           )}
                           {tourneyCount > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#22D3EE]/15 text-[#22D3EE] text-xs font-medium">
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2D53D3]/15 text-[#F2F7FF] text-xs font-medium">
                               <Trophy className="w-3.5 h-3.5" /> {tourneyCount} Tourney{tourneyCount !== 1 ? 's' : ''}
                             </span>
                           )}
                           {hasSchedule && (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#5AA9FF]/15 text-[#5AA9FF] text-xs font-medium">
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2D53D3]/15 text-[#F2F7FF] text-xs font-medium">
                               <Clock className="w-3.5 h-3.5" /> Target: {formatTime12h(schedule.start_time)}{' '}
                               {schedule.day_of_week.map((d) => DAY_LABELS[d]).join(', ')}
                             </span>
@@ -1487,7 +1487,7 @@ export default function DailyPresetsPage() {
                                   <span className="text-[#F2F7FF]">
                                     {t.short_code || t.game_type_name} {t.stakes}
                                     {pinned.length > 0 && (
-                                      <span className="text-xs text-[#86DAFF] ml-1.5">
+                                      <span className="text-xs text-[#F2F7FF] ml-1.5">
                                         ({pinned.map((n) => `T${n}`).join(', ')})
                                       </span>
                                     )}
@@ -1501,7 +1501,7 @@ export default function DailyPresetsPage() {
 
                         {/* Live pre-launch conflict diff pill */}
                         {diff && (diff.conflicts.length > 0 || diff.shortfall > 0) && (
-                          <div className="mb-3 px-2.5 py-1.5 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#22D3EE] flex items-center gap-1.5">
+                          <div className="mb-3 px-2.5 py-1.5 rounded-lg bg-[#2D53D3]/10 border border-[#2D53D3]/30 text-xs text-[#F2F7FF] flex items-center gap-1.5">
                             <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
                             <span>
                               {diff.willOpen}/{diff.requested} Tables Ready
@@ -1544,7 +1544,7 @@ export default function DailyPresetsPage() {
                           <button
                             onClick={() => handleApply(preset)}
                             disabled={applying === preset.id}
-                            className="flex-1 py-2.5 bg-[#0C55C0] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#5AA9FF]/85 disabled:opacity-50"
+                            className="flex-1 py-2.5 bg-[#0C55C0] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#2D53D3]/85 disabled:opacity-50"
                           >
                             {applying === preset.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                             Launch Now
@@ -1557,7 +1557,7 @@ export default function DailyPresetsPage() {
                                 aria-label="Clone Preset"
                                 className="p-2.5 bg-[#132A42] rounded-xl hover:bg-[#1B3753]"
                               >
-                                <Copy className="w-4 h-4 text-[#86DAFF]" />
+                                <Copy className="w-4 h-4 text-[#F2F7FF]" />
                               </button>
                               <button
                                 onClick={() => startEdit(preset)}
@@ -1615,7 +1615,7 @@ export default function DailyPresetsPage() {
                             </span>
                           ))}
                           {tmpl.tournaments.map((t, i) => (
-                            <span key={`t${i}`} className="text-xs px-2 py-0.5 rounded-md bg-[#22D3EE]/15 text-[#22D3EE] font-medium">
+                            <span key={`t${i}`} className="text-xs px-2 py-0.5 rounded-md bg-[#2D53D3]/15 text-[#F2F7FF] font-medium">
                               Tournament: {t.name}
                             </span>
                           ))}

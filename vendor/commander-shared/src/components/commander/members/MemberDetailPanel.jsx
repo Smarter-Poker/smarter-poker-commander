@@ -18,10 +18,11 @@ import {
 import MemberCard from './MemberCard';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
-const TIER_COLORS = { daily: '#3B82F6', weekly: '#22D3EE', monthly: '#86DAFF', yearly: '#5AA9FF' };
+const TIER_COLORS = { daily: '#2D53D3', weekly: '#2D53D3', monthly: '#2D53D3', yearly: '#2D53D3' };
 const TIER_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
-const STATUS_COLORS = { active: '#86DAFF', suspended: '#EF4444', expired: '#9FB3C8', banned: '#DC2626' };
+const STATUS_COLORS = { active: '#2D53D3', suspended: '#EF4444', expired: '#9FB3C8', banned: '#DC2626' };
 
 const US_STATES = [
     'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA',
@@ -302,7 +303,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
     const addr = activeMember.address || {};
     const fullAddress = [addr.street, addr.city, addr.state, addr.zip].filter(Boolean).join(', ');
 
-    const inputClass = "w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none";
+    const inputClass = "w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#2D53D3] focus:outline-none";
     const selectClass = inputClass;
 
     return (
@@ -325,10 +326,10 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                             {activeMember.photo_url ? <img src={activeMember.photo_url} alt="" className="w-20 h-20 rounded-full object-cover" /> : <User className="w-10 h-10 text-[#BDD0E2]" />}
                         </div>
                         <h3 className="text-xl font-bold text-[#F2F7FF]">{activeMember.first_name} {activeMember.last_name}</h3>
-                        <p className="text-sm font-mono text-[#86DAFF]">{activeMember.member_number}</p>
+                        <p className="text-sm font-mono text-[#F2F7FF]">{activeMember.member_number}</p>
                         <div className="flex items-center justify-center gap-2 mt-2">
-                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (TIER_COLORS[activeMember.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[activeMember.membership_tier] || '#BDD0E2' }}>{(TIER_LABELS[activeMember.membership_tier] || activeMember.membership_tier || '-').toUpperCase()}</span>
-                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (STATUS_COLORS[activeMember.membership_status] || '#9FB3C8') + '20', color: STATUS_COLORS[activeMember.membership_status] || '#9FB3C8' }}>{activeMember.membership_status?.toUpperCase()}</span>
+                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (TIER_COLORS[activeMember.membership_tier] || '#BDD0E2') + '20', color: legibleText(TIER_COLORS[activeMember.membership_tier] || '#BDD0E2') }}>{(TIER_LABELS[activeMember.membership_tier] || activeMember.membership_tier || '-').toUpperCase()}</span>
+                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (STATUS_COLORS[activeMember.membership_status] || '#9FB3C8') + '20', color: legibleText(STATUS_COLORS[activeMember.membership_status] || '#9FB3C8') }}>{activeMember.membership_status?.toUpperCase()}</span>
                         </div>
                     </div>
 
@@ -496,9 +497,9 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center"
                                             style={{ backgroundColor: (STATUS_COLORS[activeMember.membership_status] || '#9FB3C8') + '20' }}>
-                                            <Shield className="w-4 h-4" style={{ color: STATUS_COLORS[activeMember.membership_status] || '#9FB3C8' }} />
+                                            <Shield className="w-4 h-4" style={{ color: legibleText(STATUS_COLORS[activeMember.membership_status] || '#9FB3C8') }} />
                                         </div>
-                                        <div className="text-sm font-bold capitalize" style={{ color: STATUS_COLORS[activeMember.membership_status] || '#9FB3C8' }}>
+                                        <div className="text-sm font-bold capitalize" style={{ color: legibleText(STATUS_COLORS[activeMember.membership_status] || '#9FB3C8') }}>
                                             {activeMember.membership_status || 'Unknown'}
                                         </div>
                                         <div className={`text-[10px] mt-0.5 ${activeMember.membership_expires && new Date(activeMember.membership_expires) < new Date() ? 'text-[#EF4444] font-bold' : 'text-[#9FB3C8]'}`}>
@@ -511,10 +512,10 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                                         onClick={() => window.location.href = `/commander/cashier?action=addtime&member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
-                                        <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#3B82F6]/20">
-                                            <Clock className="w-4 h-4 text-[#3B82F6]" />
+                                        <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#2D53D3]/20">
+                                            <Clock className="w-4 h-4 text-[#F2F7FF]" />
                                         </div>
-                                        <div className="text-sm font-bold text-[#3B82F6]">
+                                        <div className="text-sm font-bold text-[#F2F7FF]">
                                             {formatTime(activeMember.time_balance_minutes)}
                                         </div>
                                         <div className="text-[10px] text-[#9FB3C8] mt-0.5">Available Time</div>
@@ -526,9 +527,9 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#0C55C0]/20">
-                                            <DollarSign className="w-4 h-4 text-[#86DAFF]" />
+                                            <DollarSign className="w-4 h-4 text-[#F2F7FF]" />
                                         </div>
-                                        <div className="text-sm font-bold text-[#86DAFF]">
+                                        <div className="text-sm font-bold text-[#F2F7FF]">
                                             {formatCurrency(activeMember.comp_balance)}
                                         </div>
                                         <div className="text-[10px] text-[#9FB3C8] mt-0.5">Comps Available</div>
@@ -566,7 +567,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                     <div className="absolute inset-0 bg-black/70" onClick={() => setShowPinModal(false)} />
                     <div className="relative bg-[#0A1829] rounded-xl w-full max-w-xs p-6 border border-[#445E77] shadow-2xl text-center">
                         <div className="w-14 h-14 bg-[#0C55C0]/20 rounded-full flex items-center justify-center mx-auto mb-4">
-                            <Lock className="w-7 h-7 text-[#86DAFF]" />
+                            <Lock className="w-7 h-7 text-[#F2F7FF]" />
                         </div>
                         <h3 className="text-lg font-bold text-[#F2F7FF] mb-1">Manager PIN Required</h3>
                         <p className="text-xs text-[#9FB3C8] mb-4">Floor Manager Or Above To Save Changes</p>
@@ -580,7 +581,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                             onChange={e => { setPinValue(e.target.value.replace(/\D/g, '')); setPinError(''); }}
                             onKeyDown={e => { if (e.key === 'Enter') verifyPinAndSave(); }}
                             placeholder="Enter PIN"
-                            className="w-full px-4 py-3 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-center text-2xl font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#1981EC] focus:outline-none mb-3"
+                            className="w-full px-4 py-3 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-center text-2xl font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#2D53D3] focus:outline-none mb-3"
                         />
 
                         {pinError && (

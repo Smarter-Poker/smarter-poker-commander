@@ -66,15 +66,15 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
       aria-label="60-Second Guided Sandbox Preview"
       className="fixed inset-0 z-[95] bg-black/75 flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#22D3EE]/60 shadow-2xl">
+      <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0A1829] border border-[#2D53D3]/60 shadow-2xl">
         <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#22D3EE]/15 flex items-center justify-center">
-              <FlaskConical className="w-5 h-5 text-[#22D3EE]" />
+            <div className="w-9 h-9 rounded-xl bg-[#2D53D3]/15 flex items-center justify-center">
+              <FlaskConical className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <div>
               <h2 className="text-base font-bold text-white">60-Second Guided Sandbox Preview</h2>
-              <p className="text-xs text-[#5AA9FF] font-semibold">
+              <p className="text-xs text-[#F2F7FF] font-semibold">
                 100% In-Memory Simulation: Zero Database, Social, Or Poker Near Me Writes
               </p>
             </div>
@@ -83,7 +83,7 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
             <button
               type="button"
               onClick={handleReset}
-              className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1"
+              className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Reset
@@ -127,16 +127,16 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
                   onClick={onClick}
                   className={`p-3 rounded-xl border text-left transition-colors ${
                     done
-                      ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/60'
-                      : 'bg-[#040D18] border-[#2A4560] hover:border-[#86DAFF]/60'
+                      ? 'bg-[#0C55C0]/15 border-[#2D53D3]/60'
+                      : 'bg-[#040D18] border-[#2A4560] hover:border-[#2D53D3]/60'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="text-xs font-bold text-[#86DAFF]">Step {s.step}</span>
+                    <span className="text-xs font-bold text-[#F2F7FF]">Step {s.step}</span>
                     {done ? (
-                      <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
+                      <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />
                     ) : (
-                      <Icon className="w-4 h-4 text-[#22D3EE]" />
+                      <Icon className="w-4 h-4 text-[#F2F7FF]" />
                     )}
                   </div>
                   <p className="text-xs font-bold text-white">{s.title}</p>
@@ -160,7 +160,7 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
                     <span className="font-bold text-white">
                       Table {t.table_number}: {t.stakes} {t.game_type}
                     </span>
-                    <span className="text-[#86DAFF] font-semibold">
+                    <span className="text-[#F2F7FF] font-semibold">
                       {t.seated}/{t.max_seats} Seated
                     </span>
                   </div>
@@ -184,9 +184,9 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
                     <span
                       className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                         w.status === 'called'
-                          ? 'bg-[#22D3EE]/15 text-[#22D3EE]'
+                          ? 'bg-[#2D53D3]/15 text-[#F2F7FF]'
                           : w.status === 'seated'
-                            ? 'bg-[#0C55C0]/15 text-[#5AA9FF]'
+                            ? 'bg-[#0C55C0]/15 text-[#F2F7FF]'
                             : 'bg-[#132A42] text-[#BDD0E2]'
                       }`}
                     >
@@ -200,12 +200,12 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
 
           {/* Live Wall-TV Board Preview */}
           {showTvBoard && (
-            <div className="rounded-xl bg-[#000000] border-2 border-[#1981EC] p-4 space-y-3">
+            <div className="rounded-xl bg-[#000000] border-2 border-[#2D53D3] p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-extrabold text-[#86DAFF] uppercase tracking-wider">
+                <h3 className="text-sm font-extrabold text-[#F2F7FF] uppercase tracking-wider">
                   Wall-TV Board Preview: {tvBoard.venueName}
                 </h3>
-                <span className="text-xs font-bold text-[#5AA9FF]">
+                <span className="text-xs font-bold text-[#F2F7FF]">
                   {tvBoard.totalOpenTables} Tables | {tvBoard.totalWaiting} Waiting
                 </span>
               </div>
@@ -220,11 +220,11 @@ export default function SandboxPreviewModal({ isOpen, onClose, venueName }) {
                 ))}
               </div>
               {tvBoard.highHand && (
-                <div className="rounded-lg bg-[#132A42] border border-[#22D3EE]/50 px-3 py-2 flex items-center justify-between text-xs">
+                <div className="rounded-lg bg-[#132A42] border border-[#2D53D3]/50 px-3 py-2 flex items-center justify-between text-xs">
                   <span className="font-bold text-white">
                     High Hand: {tvBoard.highHand.player_name} ({tvBoard.highHand.hand_rank})
                   </span>
-                  <span className="font-extrabold text-[#22D3EE]">
+                  <span className="font-extrabold text-[#F2F7FF]">
                     ${Number(tvBoard.highHand.prize_amount || 0).toLocaleString()}
                   </span>
                 </div>

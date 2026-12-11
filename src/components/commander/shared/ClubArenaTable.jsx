@@ -7,8 +7,11 @@
  * Arena dealer button." Commander's floor views (Tables, Table Tablets, the
  * dealer tablet, the Waitlist Desk floor and the TV table board) all drew the
  * retired black-and-gold table photo instead. They now draw Club Arena's own
- * "Ocean Suite" look, the free preset whose felt is blue and whose rail light
- * is cyan, so it sits inside the #SmarterDesign palette:
+ * "Ocean Suite" look, the free preset whose felt is blue, so it sits inside
+ * the #SmarterDesign palette. Its rail is black leather and its rail light is
+ * the Add Table blue #2D53D3 (owner direction 2026-12-11: no purple-grey rail,
+ * no baby blue; recoloured by scripts/design/recolor-club-arena-rail.py, the
+ * felt pixels untouched):
  *
  *   felt   club-arena/src/assets/tables/skin_ocean_blue.png (table_id
  *          ocean_blue), cropped to its painted edge and turned on its side

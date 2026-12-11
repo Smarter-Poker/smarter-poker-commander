@@ -114,12 +114,12 @@ export default function PlanBillingPanel() {
   return (
     <section id="plan-billing" className="cmd-panel p-4 space-y-4" aria-labelledby="plan-billing-title">
         <div className="flex items-center gap-3">
-          <CreditCard className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />
+          <CreditCard className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
           <h2 id="plan-billing-title" className="text-lg font-bold text-[#F2F7FF]">Plan &amp; Billing</h2>
         </div>
 
         {notice && (
-          <div role="status" className={`rounded-xl p-4 text-sm border ${notice.ok ? 'bg-[#0C55C0]/10 border-[#5AA9FF]/40 text-[#86DAFF]' : 'bg-[#1981EC]/10 border-[#1981EC]/40 text-[#BDD0E2]'}`}>{notice.text}</div>
+          <div role="status" className={`rounded-xl p-4 text-sm border ${notice.ok ? 'bg-[#0C55C0]/10 border-[#2D53D3]/40 text-[#F2F7FF]' : 'bg-[#2D53D3]/10 border-[#2D53D3]/40 text-[#BDD0E2]'}`}>{notice.text}</div>
         )}
         {error && (
           <div role="alert" className="rounded-xl p-4 text-sm border bg-[#EF4444]/10 border-[#EF4444]/40 text-[#FCA5A5] flex gap-2">
@@ -128,7 +128,7 @@ export default function PlanBillingPanel() {
         )}
 
         {!state && !error && (
-          <div className="flex justify-center py-8"><Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" /></div>
+          <div className="flex justify-center py-8"><Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" /></div>
         )}
 
         {state && (
@@ -191,13 +191,13 @@ export default function PlanBillingPanel() {
                 <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Plans">
                   {asArray(state.plans).map((p) => (
                     <button key={p.tier} type="button" role="radio" aria-checked={choice === p.tier} onClick={() => setChoice(p.tier)}
-                      className={`text-left rounded-xl p-4 border transition-colors ${choice === p.tier ? 'border-[#1981EC] bg-[#0C55C0]/20' : 'border-[#445E77] bg-[#040D18]'}`}>
+                      className={`text-left rounded-xl p-4 border transition-colors ${choice === p.tier ? 'border-[#2D53D3] bg-[#0C55C0]/20' : 'border-[#445E77] bg-[#040D18]'}`}>
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-[#F2F7FF]">{p.name}</span>
-                        {choice === p.tier && <Check className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />}
+                        {choice === p.tier && <Check className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />}
                       </div>
                       <div className="mt-2 text-xl font-bold text-[#F2F7FF]">{money(p.price)}<span className="text-xs text-[#9FB3C8]">/Month</span></div>
-                      {state.first_month_available && <div className="text-xs text-[#86DAFF] mt-1">First Month {money(state.first_month_price)}</div>}
+                      {state.first_month_available && <div className="text-xs text-[#F2F7FF] mt-1">First Month {money(state.first_month_price)}</div>}
                     </button>
                   ))}
                 </div>

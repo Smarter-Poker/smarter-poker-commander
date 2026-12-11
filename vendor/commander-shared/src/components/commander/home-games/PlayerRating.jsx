@@ -23,8 +23,8 @@ function StarRating({ value, onChange, size = 24, readonly = false }) {
         >
           <Star
             size={size}
-            fill={(hovered || value) >= star ? '#22D3EE' : 'transparent'}
-            className={(hovered || value) >= star ? 'text-[#22D3EE]' : 'text-[#8FA6BE]'}
+            fill={(hovered || value) >= star ? '#2D53D3' : 'transparent'}
+            className={(hovered || value) >= star ? 'text-[#F2F7FF]' : 'text-[#8FA6BE]'}
           />
         </button>
       ))}
@@ -64,7 +64,7 @@ export default function PlayerRating({
   if (submitted && !existingReview) {
     return (
       <div className="cmd-panel p-6 text-center">
-        <Star size={36} className="mx-auto text-[#22D3EE] mb-2" fill="#22D3EE" />
+        <Star size={36} className="mx-auto text-[#F2F7FF] mb-2" fill="#2D53D3" />
         <h3 className="text-lg font-medium text-white">Thanks For Your Review</h3>
         <p className="text-sm text-[#9FB3C8] mt-1">Your Feedback Helps The Community</p>
       </div>

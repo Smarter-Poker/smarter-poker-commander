@@ -8,7 +8,7 @@
  * MAKES IT HARDER TO USE THE SITE, WE NEED TO SIMPLY PAGES."
  *
  * Mirrors Club Arena's src/components/help/PageHelp.tsx in behaviour, in the
- * Commander palette (accent #1981EC, surface #0A1829, border #2A4560).
+ * Commander palette (accent #2D53D3, surface #0A1829, border #2A4560).
  *
  * Every page header used to print a giant title and a sentence describing the
  * page. The words moved in here: step 0 ("About This Page") is the page title

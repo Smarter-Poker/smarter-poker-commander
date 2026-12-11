@@ -25,6 +25,7 @@ import { parseDateKey } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
+import { legibleText } from '../../../src/lib/commander/sdBlue';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -32,18 +33,18 @@ const TvTakeoverOverlay = dynamic(
 );
 
 const PROMO_TYPE_STYLES = {
-  high_hand: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'HIGH HAND' },
+  high_hand: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#2D53D3', label: 'HIGH HAND' },
   bad_beat: { bg: 'from-red-900/40 to-red-700/20', accent: '#EF4444', label: 'BAD BEAT JACKPOT' },
-  splash_pot: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#1981EC', label: 'SPLASH POT' },
-  happy_hour: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'HAPPY HOUR' },
-  new_player: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#5AA9FF', label: 'NEW PLAYER BONUS' },
-  referral: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#38BDF8', label: 'REFERRAL BONUS' },
-  loyalty: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'LOYALTY REWARD' },
-  drawing: { bg: 'from-sky-900/40 to-blue-800/20', accent: '#38BDF8', label: 'DRAWING' },
-  tournament_bonus: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#5AA9FF', label: 'TOURNAMENT BONUS' },
-  cash_back: { bg: 'from-blue-900/40 to-sky-800/20', accent: '#3B82F6', label: 'CASH BACK' },
-  custom: { bg: 'from-slate-900/60 to-slate-800/30', accent: '#86DAFF', label: 'PROMOTION' },
-  default: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#1981EC', label: 'PROMOTION' },
+  splash_pot: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#2D53D3', label: 'SPLASH POT' },
+  happy_hour: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#2D53D3', label: 'HAPPY HOUR' },
+  new_player: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#2D53D3', label: 'NEW PLAYER BONUS' },
+  referral: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#2D53D3', label: 'REFERRAL BONUS' },
+  loyalty: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#2D53D3', label: 'LOYALTY REWARD' },
+  drawing: { bg: 'from-sky-900/40 to-blue-800/20', accent: '#2D53D3', label: 'DRAWING' },
+  tournament_bonus: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#2D53D3', label: 'TOURNAMENT BONUS' },
+  cash_back: { bg: 'from-blue-900/40 to-sky-800/20', accent: '#2D53D3', label: 'CASH BACK' },
+  custom: { bg: 'from-slate-900/60 to-slate-800/30', accent: '#2D53D3', label: 'PROMOTION' },
+  default: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#2D53D3', label: 'PROMOTION' },
 };
 
 export default function PromotionsDisplay() {
@@ -288,7 +289,7 @@ export default function PromotionsDisplay() {
         .shimmer { animation: shimmer 3s ease-in-out infinite; }
         @keyframes slideIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
         .slide-in { animation: slideIn 0.45s ease-out; }
-        @keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 30px rgba(25, 129, 236,0.28); } 50% { box-shadow: 0 0 56px rgba(34, 211, 238,0.42); } }
+        @keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 30px rgba(45, 83, 211,0.28); } 50% { box-shadow: 0 0 56px rgba(45, 83, 211,0.42); } }
         .pulse-glow { animation: pulse-glow 3s ease-in-out infinite; }
       `} />
 
@@ -298,7 +299,7 @@ export default function PromotionsDisplay() {
       >
         {/* CLUB BRANDING HEADER */}
         <div style={{
-          background: 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)',
+          background: 'linear-gradient(135deg, #2D53D3 0%, #0C55C0 100%)',
           padding: '14px 32px',
           display: 'flex',
           alignItems: 'center',
@@ -370,7 +371,7 @@ export default function PromotionsDisplay() {
         <div className="flex-1 flex items-center justify-center min-h-0" style={{ padding: '24px 32px' }}>
           {loading ? (
             <div className="text-center">
-              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin mx-auto" />
+              <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin mx-auto" />
             </div>
           ) : slides.length === 0 ? (
             <div className="text-center">
@@ -384,9 +385,9 @@ export default function PromotionsDisplay() {
               className="slide-in w-full cmd-tv-panel cmd-tv-panel--hero rounded-3xl text-center pulse-glow"
               style={{ padding: '40px 56px', maxWidth: '100%' }}
             >
-              <div className="inline-flex items-center gap-3 px-8 py-3 rounded-full mb-5" style={{ backgroundColor: 'rgba(34, 211, 238, 0.18)', border: '2px solid rgba(34, 211, 238, 0.55)' }}>
-                <Trophy size={24} color="#22D3EE" />
-                <p className="text-lg font-extrabold tracking-[0.25em] uppercase text-[#22D3EE] m-0">
+              <div className="inline-flex items-center gap-3 px-8 py-3 rounded-full mb-5" style={{ backgroundColor: 'rgba(45, 83, 211, 0.18)', border: '2px solid rgba(45, 83, 211, 0.55)' }}>
+                <Trophy size={24} color="#F2F7FF" />
+                <p className="text-lg font-extrabold tracking-[0.25em] uppercase text-[#F2F7FF] m-0">
                   CURRENT HIGH HAND LEADER
                 </p>
               </div>
@@ -396,7 +397,7 @@ export default function PromotionsDisplay() {
               </h2>
 
               {Number(currentSlide.highHand.prize_amount) > 0 && (
-                <p className="shimmer" style={{ fontSize: 'clamp(60px, 9vw, 112px)', fontWeight: 900, margin: '0 0 12px', lineHeight: 1, color: '#22D3EE', textShadow: '0 0 40px rgba(34,211,238,0.4)' }}>
+                <p className="shimmer" style={{ fontSize: 'clamp(60px, 9vw, 112px)', fontWeight: 900, margin: '0 0 12px', lineHeight: 1, color: '#F2F7FF', textShadow: '0 0 40px rgba(45,83,211,0.4)' }}>
                   ${Number(currentSlide.highHand.prize_amount).toLocaleString()}
                 </p>
               )}
@@ -404,12 +405,12 @@ export default function PromotionsDisplay() {
               <div className="flex flex-wrap items-center justify-center gap-4 text-2xl font-bold text-[#F2F7FF] mt-2 mb-5">
                 <span>{currentSlide.highHand.player_name || 'Player'}</span>
                 {currentSlide.highHand.table_number && (
-                  <span className="px-4 py-1 rounded-full bg-[#132A42] text-[#86DAFF] text-lg">
+                  <span className="px-4 py-1 rounded-full bg-[#132A42] text-[#F2F7FF] text-lg">
                     Table {currentSlide.highHand.table_number}
                   </span>
                 )}
                 {(currentSlide.highHand.cards || currentSlide.highHand.hand_cards) && (
-                  <span className="px-4 py-1 rounded-full bg-[#0A1829] border border-[#445E77] text-[#22D3EE] font-mono text-lg">
+                  <span className="px-4 py-1 rounded-full bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] font-mono text-lg">
                     {Array.isArray(currentSlide.highHand.cards || currentSlide.highHand.hand_cards)
                       ? (currentSlide.highHand.cards || currentSlide.highHand.hand_cards).join(' ')
                       : String(currentSlide.highHand.cards || currentSlide.highHand.hand_cards)}
@@ -438,7 +439,7 @@ export default function PromotionsDisplay() {
               >
                 <p
                   className="text-lg font-bold tracking-[0.3em] uppercase m-0"
-                  style={{ color: (PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent }}
+                  style={{ color: legibleText((PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent) }}
                 >
                   {(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).label}
                 </p>
@@ -456,7 +457,7 @@ export default function PromotionsDisplay() {
                     fontWeight: 900,
                     margin: '0 0 12px',
                     lineHeight: 1,
-                    color: (PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent,
+                    color: legibleText((PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent),
                     textShadow: `0 0 40px ${(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent}40`,
                   }}
                 >
@@ -495,7 +496,7 @@ export default function PromotionsDisplay() {
                 key={s.id || i}
                 onClick={(e) => { e.stopPropagation(); setCurrentIndex(i); }}
                 aria-label={`Slide ${i + 1}`}
-                className={`h-3 rounded-full transition-all cursor-pointer border-0 ${i === currentIndex ? 'bg-[#22D3EE] w-10' : 'bg-white/25 w-3 hover:bg-white/50'}`}
+                className={`h-3 rounded-full transition-all cursor-pointer border-0 ${i === currentIndex ? 'bg-[#2D53D3] w-10' : 'bg-white/25 w-3 hover:bg-white/50'}`}
               />
             ))}
           </div>
@@ -504,7 +505,7 @@ export default function PromotionsDisplay() {
         {/* DEALER TICKER */}
         <div className="flex-shrink-0">
           <DealerTicker
-            accentColor="#22D3EE"
+            accentColor="#2D53D3"
             bgColor="rgba(0,0,0,0.95)"
             fontSize={18}
             borderColor="rgba(255,255,255,0.15)"

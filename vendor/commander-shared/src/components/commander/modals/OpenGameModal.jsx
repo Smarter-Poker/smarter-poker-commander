@@ -99,7 +99,7 @@ export default function OpenGameModal({ isOpen, onClose, onSubmit, tables = [], 
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-[#22D3EE] rounded-lg flex items-center justify-center">
+            <div className="w-10 h-10 bg-[#2D53D3] rounded-lg flex items-center justify-center">
               <Play className="w-5 h-5 text-white" />
             </div>
             <h2 className="text-lg font-semibold text-white">Open Game</h2>
@@ -173,7 +173,7 @@ export default function OpenGameModal({ isOpen, onClose, onSubmit, tables = [], 
                   type="button"
                   onClick={() => setStakes(s)}
                   className={`h-10 rounded-lg text-sm font-medium transition-colors ${stakes === s
-                    ? 'bg-[#22D3EE] text-white'
+                    ? 'bg-[#2D53D3] text-white'
                     : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                     }`}
                 >
@@ -184,7 +184,7 @@ export default function OpenGameModal({ isOpen, onClose, onSubmit, tables = [], 
                 type="button"
                 onClick={() => setStakes('custom')}
                 className={`h-10 rounded-lg text-sm font-medium transition-colors ${stakes === 'custom'
-                  ? 'bg-[#22D3EE] text-white'
+                  ? 'bg-[#2D53D3] text-white'
                   : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                   }`}
               >
@@ -215,7 +215,7 @@ export default function OpenGameModal({ isOpen, onClose, onSubmit, tables = [], 
                   type="button"
                   onClick={() => setMaxPlayers(num)}
                   className={`flex-1 h-10 rounded-lg text-sm font-medium transition-colors ${maxPlayers === num
-                    ? 'bg-[#22D3EE] text-white'
+                    ? 'bg-[#2D53D3] text-white'
                     : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                     }`}
                 >

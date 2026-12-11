@@ -75,7 +75,7 @@ export default function GoLiveReadinessCard({ venueId }) {
           <p className="text-xs text-[#9FB3C8]">Is This Room Set Up To Run A Real Night</p>
         </div>
         {readiness && (
-          <span className={`px-3 py-1.5 rounded-full text-xs font-bold border ${readiness.ready ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/50 text-[#5AA9FF]' : 'bg-[#22D3EE]/10 border-[#22D3EE]/50 text-[#67E8F9]'}`}>
+          <span className={`px-3 py-1.5 rounded-full text-xs font-bold border ${readiness.ready ? 'bg-[#0C55C0]/15 border-[#2D53D3]/50 text-[#F2F7FF]' : 'bg-[#2D53D3]/10 border-[#2D53D3]/50 text-[#F2F7FF]'}`}>
             {readiness.ready ? 'Ready To Go Live' : `${readiness.blocking.length} To Finish`}
           </span>
         )}
@@ -88,7 +88,7 @@ export default function GoLiveReadinessCard({ venueId }) {
         <ul className="divide-y divide-[#445E77]/60">
           {readiness.items.map((item) => {
             const Icon = item.ok ? CheckCircle2 : item.required ? AlertTriangle : Circle;
-            const tone = item.ok ? 'text-[#5AA9FF]' : item.required ? 'text-[#67E8F9]' : 'text-[#7F97B0]';
+            const tone = item.ok ? 'text-[#F2F7FF]' : item.required ? 'text-[#F2F7FF]' : 'text-[#7F97B0]';
             return (
               <li key={item.key} className="flex items-center gap-3 px-4 py-3">
                 <Icon className={`w-5 h-5 shrink-0 ${tone}`} aria-hidden="true" />

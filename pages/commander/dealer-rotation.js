@@ -500,30 +500,30 @@ export default function DealerRotation() {
         .dr-string-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
         .dr-string-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
         .dr-string-pill { display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 8px; background: #040D18; border: 1px solid #2A4560; font-size: 12px; font-weight: 700; color: #F2F7FF; }
-        .dr-string-pill.incoming { border-color: rgba(90, 169, 255,0.45); color: #5AA9FF; background: rgba(90, 169, 255,0.08); }
-        .dr-string-pill.outgoing { border-color: rgba(34,211,238,0.45); color: #22D3EE; background: rgba(34,211,238,0.08); }
+        .dr-string-pill.incoming { border-color: rgba(45, 83, 211,0.45); color: #F2F7FF; background: rgba(45, 83, 211,0.08); }
+        .dr-string-pill.outgoing { border-color: rgba(45,83,211,0.45); color: #F2F7FF; background: rgba(45,83,211,0.08); }
 
         .dr-card { background: #0A1829; border: 1px solid #2A4560; border-radius: 12px; margin-bottom: 10px; overflow: hidden; transition: border-color 0.2s; }
-        .dr-card.warning { border-color: rgba(34, 211, 238, 0.55); }
+        .dr-card.warning { border-color: rgba(45, 83, 211, 0.55); }
         .dr-card.overdue { border-color: rgba(239, 68, 68, 0.65); }
         .dr-card-body { padding: 12px 16px; display: flex; align-items: center; gap: 12px; }
         .dr-avatar { width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; flex-shrink: 0; }
-        .dr-avatar.dealing { background: rgba(25, 129, 236, 0.16); color: #86DAFF; }
-        .dr-avatar.warning { background: rgba(34, 211, 238, 0.16); color: #22D3EE; }
+        .dr-avatar.dealing { background: rgba(45, 83, 211, 0.16); color: #F2F7FF; }
+        .dr-avatar.warning { background: rgba(45, 83, 211, 0.16); color: #F2F7FF; }
         .dr-avatar.overdue { background: rgba(239, 68, 68, 0.18); color: #EF4444; }
         .dr-name { font-size: 15px; font-weight: 700; color: #fff; }
         .dr-meta { font-size: 12px; color: #9FB3C8; margin-top: 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
         .dr-badge { font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 6px; text-transform: uppercase; letter-spacing: 0.4px; margin-left: auto; flex-shrink: 0; }
-        .dr-badge.push { background: rgba(34, 211, 238, 0.16); color: #22D3EE; border: 1px solid rgba(34, 211, 238, 0.4); }
+        .dr-badge.push { background: rgba(45, 83, 211, 0.16); color: #F2F7FF; border: 1px solid rgba(45, 83, 211, 0.4); }
         .dr-badge.overdue-badge { background: rgba(239, 68, 68, 0.18); color: #EF4444; border: 1px solid rgba(239, 68, 68, 0.45); }
 
         .dr-actions { display: flex; border-top: 1px solid #2A4560; }
         .dr-action-btn { flex: 1; min-height: 44px; padding: 10px 8px; font-size: 12px; font-weight: 700; background: none; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; transition: background 0.15s; }
         .dr-action-btn:not(:last-child) { border-right: 1px solid #2A4560; }
-        .dr-action-btn.push-btn { color: #86DAFF; }
-        .dr-action-btn.push-btn:hover { background: rgba(25, 129, 236, 0.12); }
-        .dr-action-btn.break-btn { color: #22D3EE; }
-        .dr-action-btn.break-btn:hover { background: rgba(34, 211, 238, 0.1); }
+        .dr-action-btn.push-btn { color: #F2F7FF; }
+        .dr-action-btn.push-btn:hover { background: rgba(45, 83, 211, 0.12); }
+        .dr-action-btn.break-btn { color: #F2F7FF; }
+        .dr-action-btn.break-btn:hover { background: rgba(45, 83, 211, 0.1); }
         .dr-action-btn.off-btn { color: #9FB3C8; }
         .dr-action-btn.off-btn:hover { background: rgba(239, 68, 68, 0.1); color: #EF4444; }
 
@@ -531,26 +531,26 @@ export default function DealerRotation() {
         .dr-push-label { font-size: 12px; color: #9FB3C8; margin-bottom: 8px; font-weight: 600; }
         .dr-push-tables { display: flex; flex-wrap: wrap; gap: 6px; }
         .dr-push-table { padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; border: 1px solid #2A4560; background: #0A1829; color: #F2F7FF; transition: all 0.15s; display: inline-flex; align-items: center; gap: 4px; }
-        .dr-push-table:hover { border-color: #1981EC; color: #86DAFF; background: rgba(25, 129, 236, 0.12); }
-        .dr-push-table.unassigned { border-color: rgba(34,211,238,0.5); }
+        .dr-push-table:hover { border-color: #2D53D3; color: #F2F7FF; background: rgba(45, 83, 211, 0.12); }
+        .dr-push-table.unassigned { border-color: rgba(45,83,211,0.5); }
         .dr-push-table.uncertified { border-color: rgba(239,68,68,0.5); }
         .dr-push-table.current { opacity: 0.35; cursor: default; }
         .dr-push-cancel { padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; border: 1px solid #2A4560; background: #132A42; color: #BDD0E2; }
 
         .dr-side-card { background: #0A1829; border: 1px solid #2A4560; border-radius: 12px; padding: 12px; margin-bottom: 8px; }
-        .dr-side-card.break-card { border-color: rgba(34, 211, 238, 0.35); }
+        .dr-side-card.break-card { border-color: rgba(45, 83, 211, 0.35); }
 
-        .dr-warning-box { background: rgba(34, 211, 238, 0.08); border: 1px solid rgba(34, 211, 238, 0.35); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; }
-        .dr-warning-title { font-size: 13px; font-weight: 700; color: #22D3EE; display: flex; align-items: center; gap: 6px; }
+        .dr-warning-box { background: rgba(45, 83, 211, 0.08); border: 1px solid rgba(45, 83, 211, 0.35); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; }
+        .dr-warning-title { font-size: 13px; font-weight: 700; color: #F2F7FF; display: flex; align-items: center; gap: 6px; }
         .dr-warning-detail { font-size: 12px; color: #BDD0E2; margin-top: 4px; }
 
         .dr-history-toggle { background: #0A1829; border: 1px solid #2A4560; border-radius: 10px; padding: 10px 14px; color: #BDD0E2; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; margin-top: 16px; width: 100%; justify-content: center; }
-        .dr-history-toggle:hover { border-color: #1981EC; color: #fff; }
+        .dr-history-toggle:hover { border-color: #2D53D3; color: #fff; }
 
         .dr-timeline { margin-top: 10px; background: #0A1829; border: 1px solid #2A4560; border-radius: 10px; padding: 10px 14px; }
         .dr-timeline-item { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; font-size: 12px; color: #9FB3C8; border-bottom: 1px solid #132A42; }
         .dr-timeline-item:last-child { border-bottom: none; }
-        .dr-timeline-dot { width: 7px; height: 7px; border-radius: 50%; background: #1981EC; margin-top: 5px; flex-shrink: 0; }
+        .dr-timeline-dot { width: 7px; height: 7px; border-radius: 50%; background: #2D53D3; margin-top: 5px; flex-shrink: 0; }
         .dr-timeline-text b { color: #F2F7FF; }
 
         .dr-empty { text-align: center; padding: 18px; color: #9FB3C8; font-size: 13px; }
@@ -570,15 +570,15 @@ export default function DealerRotation() {
               aria-pressed={showFairnessOptimizer}
               className={`px-3 py-2 rounded-lg text-xs font-semibold border min-h-[44px] inline-flex items-center gap-1.5 transition-colors ${
                 showFairnessOptimizer
-                  ? 'bg-[#132A42] border-[#1981EC] text-[#86DAFF]'
-                  : 'bg-[#0A1829] border-[#2A4560] text-[#22D3EE] hover:border-[#22D3EE]'
+                  ? 'bg-[#132A42] border-[#2D53D3] text-[#F2F7FF]'
+                  : 'bg-[#0A1829] border-[#2A4560] text-[#F2F7FF] hover:border-[#2D53D3]'
               }`}
             >
               <Scale className="w-4 h-4" /> Fairness Optimizer
             </button>
             <Link
               href="/commander/dealers"
-              className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#0A1829] border border-[#2A4560] text-[#BDD0E2] hover:text-white hover:border-[#1981EC] min-h-[44px] inline-flex items-center gap-1.5"
+              className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#0A1829] border border-[#2A4560] text-[#BDD0E2] hover:text-white hover:border-[#2D53D3] min-h-[44px] inline-flex items-center gap-1.5"
             >
               <Users className="w-4 h-4" /> Dealer Roster
             </Link>
@@ -605,7 +605,7 @@ export default function DealerRotation() {
             <div style={{ padding: '16px 16px 0 16px' }}>
               {focusedTable && (
                 <p className="text-sm mb-2" role="status">
-                  <span className="font-bold text-[#86DAFF]">Table {focusedTable.table_number}</span> · {getDealerOnTable(focusedTable)?.name || "Needs A Dealer"} · Highlighted In The Push String Below
+                  <span className="font-bold text-[#F2F7FF]">Table {focusedTable.table_number}</span> · {getDealerOnTable(focusedTable)?.name || "Needs A Dealer"} · Highlighted In The Push String Below
                 </p>
               )}
               <PushStringPanel
@@ -647,7 +647,7 @@ export default function DealerRotation() {
                   <div className="dr-string-top">
                     <div>
                       <div className="dr-section-title" style={{ marginBottom: 2 }}>
-                        <ArrowRightLeft style={{ width: 14, height: 14, color: '#86DAFF' }} /> Rotation String ({orderedStringTables.length} Tables)
+                        <ArrowRightLeft style={{ width: 14, height: 14, color: '#F2F7FF' }} /> Rotation String ({orderedStringTables.length} Tables)
                       </div>
                       <div style={{ fontSize: 12, color: '#9FB3C8' }}>
                         {nextIncomingDealer ? `Next In: ${nextIncomingDealer.name}` : 'No Available Dealer Waiting'}
@@ -661,7 +661,7 @@ export default function DealerRotation() {
                         disabled={!pushAdvance.canAdvance}
                         style={{
                           minHeight: 44, padding: '0 16px', borderRadius: 8, fontSize: 13, fontWeight: 700,
-                          background: 'linear-gradient(135deg, #1981EC, #0A4AA8)',
+                          background: 'linear-gradient(135deg, #2D53D3, #0A4AA8)',
                           border: 'none', color: '#fff', cursor: pushAdvance.canAdvance ? 'pointer' : 'not-allowed',
                           display: 'inline-flex', alignItems: 'center', gap: 6,
                           opacity: pushAdvance.canAdvance ? 1 : 0.6,
@@ -680,7 +680,7 @@ export default function DealerRotation() {
                         <Link
                           key={item.label}
                           href={item.href}
-                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1981EC] bg-[#040D18] px-3 text-xs font-bold text-[#86DAFF] hover:bg-[#132A42]"
+                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#2D53D3] bg-[#040D18] px-3 text-xs font-bold text-[#F2F7FF] hover:bg-[#132A42]"
                         >
                           {item.label}
                         </Link>
@@ -692,7 +692,7 @@ export default function DealerRotation() {
                             fetchData();
                             setPanelRefreshKey((k) => k + 1);
                           }}
-                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1981EC] bg-[#040D18] px-3 text-xs font-bold text-[#86DAFF] hover:bg-[#132A42]"
+                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#2D53D3] bg-[#040D18] px-3 text-xs font-bold text-[#F2F7FF] hover:bg-[#132A42]"
                         >
                           {item.label}
                         </button>
@@ -711,7 +711,7 @@ export default function DealerRotation() {
                           <ArrowRight style={{ width: 12, height: 12, color: '#9FB3C8' }} />
                           <span className="dr-string-pill">
                             <span>T{tbl.table_number}</span>
-                            <span style={{ color: '#86DAFF', fontWeight: 500 }}>
+                            <span style={{ color: '#F2F7FF', fontWeight: 500 }}>
                               {d ? `(${d.name.split(' ')[0]})` : '(Open)'}
                             </span>
                           </span>
@@ -771,7 +771,7 @@ export default function DealerRotation() {
                           <div className="dr-meta">
                             {tableInfo.gameType && <span>{formatGameLabel(tableInfo.gameType)}</span>}
                             {tableInfo.stakes && <span>{tableInfo.stakes}</span>}
-                            <span style={{ color: isOverdue ? '#EF4444' : isWarning ? '#22D3EE' : '#BDD0E2', fontWeight: 700 }}>
+                            <span style={{ color: isOverdue ? '#EF4444' : isWarning ? '#F2F7FF' : '#BDD0E2', fontWeight: 700 }}>
                               {mins}m Down
                             </span>
                             <span>· {downsCount} {downsCount === 1 ? 'Down' : 'Downs'} Today</span>
@@ -780,7 +780,7 @@ export default function DealerRotation() {
                             )}
                           </div>
                           {certMismatch && (
-                            <div style={{ fontSize: 12, color: '#22D3EE', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
+                            <div style={{ fontSize: 12, color: '#F2F7FF', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
                               <ShieldAlert style={{ width: 13, height: 13 }} /> Not Certified For {formatGameLabel(tableInfo.gameType)}
                             </div>
                           )}
@@ -873,7 +873,7 @@ export default function DealerRotation() {
 
               {/* On Break */}
               <div className="dr-section-title">
-                <Coffee style={{ width: 14, height: 14, color: '#22D3EE' }} /> On Break ({breakDealers.length})
+                <Coffee style={{ width: 14, height: 14, color: '#F2F7FF' }} /> On Break ({breakDealers.length})
               </div>
               {breakDealers.length === 0 ? (
                 <div className="dr-empty" style={{ fontSize: 12, padding: 12 }}>No Dealers On Break</div>
@@ -883,12 +883,12 @@ export default function DealerRotation() {
                   return (
                     <div key={d.id} className="dr-side-card break-card">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 34, height: 34, borderRadius: '50%', background: 'rgba(34,211,238,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                          <Coffee style={{ width: 16, height: 16, color: '#22D3EE' }} />
+                        <div style={{ width: 34, height: 34, borderRadius: '50%', background: 'rgba(45,83,211,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <Coffee style={{ width: 16, height: 16, color: '#F2F7FF' }} />
                         </div>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>{d.name || d.display_name}</div>
-                          <div style={{ fontSize: 12, color: '#22D3EE' }}>
+                          <div style={{ fontSize: 12, color: '#F2F7FF' }}>
                             {d.break_started_at ? `${minutesSince(d.break_started_at, now)}m On Break` : 'On Break'}
                             {` · ${downsCount} ${downsCount === 1 ? 'Down' : 'Downs'}`}
                           </div>
@@ -901,7 +901,7 @@ export default function DealerRotation() {
                           disabled={actionLoading === d.id}
                           style={{
                             flex: 1, height: 38, borderRadius: 8, fontSize: 12, fontWeight: 700,
-                            background: 'rgba(90, 169, 255,0.16)', color: '#5AA9FF', border: '1px solid rgba(90, 169, 255,0.4)',
+                            background: 'rgba(45, 83, 211,0.16)', color: '#F2F7FF', border: '1px solid rgba(45, 83, 211,0.4)',
                             cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
                           }}
                         >
@@ -927,7 +927,7 @@ export default function DealerRotation() {
 
               {/* Available */}
               <div className="dr-section-title" style={{ marginTop: 20 }}>
-                <CheckCircle2 style={{ width: 14, height: 14, color: '#5AA9FF' }} /> Available ({availableDealers.length})
+                <CheckCircle2 style={{ width: 14, height: 14, color: '#F2F7FF' }} /> Available ({availableDealers.length})
               </div>
               <input type="search" aria-label="Find Available Dealers" placeholder="Find Dealer Or Game" value={dealerQuery} onChange={event => setDealerQuery(event.target.value)} className="w-full mb-3 rounded-lg border border-[#445E77] bg-[#091a2a] px-3 py-2 text-white" />
               {matchingDealers.length === 0 ? (
@@ -939,7 +939,7 @@ export default function DealerRotation() {
                   return (
                     <div key={d.id} className="dr-side-card">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#5AA9FF', flexShrink: 0 }} />
+                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#2D53D3', flexShrink: 0 }} />
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>{d.name || d.display_name}</div>
                           <div style={{ fontSize: 12, color: '#9FB3C8', marginTop: 2 }}>
@@ -968,7 +968,7 @@ export default function DealerRotation() {
                                   onClick={() => assignDealer(d, t)}
                                 >
                                   <span>T{t.table_number}</span>
-                                  {needsDealer && <span style={{ color: '#22D3EE', fontSize: 11 }}>Open</span>}
+                                  {needsDealer && <span style={{ color: '#F2F7FF', fontSize: 11 }}>Open</span>}
                                   {!certified && <ShieldAlert style={{ width: 12, height: 12, color: '#EF4444' }} />}
                                 </button>
                               );
@@ -991,7 +991,7 @@ export default function DealerRotation() {
                               disabled={actionLoading === d.id}
                               style={{
                                 flex: 1, height: 38, borderRadius: 8, fontSize: 12, fontWeight: 700,
-                                background: 'rgba(25,129,236,0.16)', color: '#86DAFF', border: '1px solid rgba(25,129,236,0.4)',
+                                background: 'rgba(45,83,211,0.16)', color: '#F2F7FF', border: '1px solid rgba(45,83,211,0.4)',
                                 cursor: 'pointer',
                               }}
                             >
@@ -1006,7 +1006,7 @@ export default function DealerRotation() {
                             disabled={actionLoading === d.id}
                             style={{
                               height: 38, padding: '0 10px', borderRadius: 8, fontSize: 12, fontWeight: 600,
-                              background: '#040D18', color: '#22D3EE', border: '1px solid #2A4560', cursor: 'pointer',
+                              background: '#040D18', color: '#F2F7FF', border: '1px solid #2A4560', cursor: 'pointer',
                             }}
                           >
                             Break
@@ -1055,7 +1055,7 @@ export default function DealerRotation() {
                             disabled={actionLoading === d.id}
                             style={{
                               height: 34, padding: '0 10px', borderRadius: 8, fontSize: 12, fontWeight: 700,
-                              background: 'rgba(90, 169, 255,0.16)', color: '#5AA9FF', border: '1px solid rgba(90, 169, 255,0.4)',
+                              background: 'rgba(45, 83, 211,0.16)', color: '#F2F7FF', border: '1px solid rgba(45, 83, 211,0.4)',
                               cursor: 'pointer',
                             }}
                           >
@@ -1096,7 +1096,7 @@ export default function DealerRotation() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
