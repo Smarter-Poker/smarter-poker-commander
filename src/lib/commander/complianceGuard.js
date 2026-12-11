@@ -5,11 +5,23 @@
  *  - IRS Form W-2G: flags tournament payouts with net win >= $5,000
  *    (gross payout minus entry buy-in; also notes IRS strict > $5,000 boundary
  *    and 24% backup withholding if TIN is not furnished).
- *  - FinCEN Title 31: aggregates daily cash-in / cash-out transactions per player:
- *      * >= $3,000  -> MTL (Multiple Transaction Log) required
- *      * >= $10,000 -> CTR (Currency Transaction Report) required
- *      * Multiple cash transactions summing >= $8,000 and < $10,000 -> Structuring review flag
+ *  - FinCEN Title 31, per player per business (gaming) day, cash in and cash
+ *    out aggregated SEPARATELY (31 CFR 1021.313; in and out are never added
+ *    together or netted):
+ *      * cash in OR cash out of MORE THAN $10,000 -> CTR (31 CFR 1021.311),
+ *        due 15 days after the day of the transaction (31 CFR 1010.306(a)(1))
+ *      * a side at or above $3,000 -> MTL (Multiple Transaction Log) entry
+ *        (house recordkeeping practice under 31 CFR 1021.410; not a federal
+ *        filing threshold)
+ *      * a side from $8,000 up to $10,000 made of two or more transactions ->
+ *        structuring review (house policy for 31 CFR 1021.320 SAR review)
+ *
+ * 2026-12-11: the CTR boundary was ">= $10,000" on the combined in + out
+ * total. Both halves were wrong: exactly $10,000 is not reportable, and a
+ * player who buys in $6,000 and cashes out $5,000 has no reportable side.
  */
+
+import { addDaysToKey, isDateKey } from './businessDate';
 
 export const W2G_NET_WIN_THRESHOLD = 5000;
 export const TITLE31_MTL_THRESHOLD = 3000;
@@ -94,25 +106,86 @@ export function evaluateTournamentPayoutCompliance(payoutRows = [], defaultBuyIn
   };
 }
 
+/** Cash-ledger types that put currency into the house (31 CFR 1021.311(a)). */
+export const TITLE31_CASH_IN_TYPES = Object.freeze(['buy_in', 'add_on', 'time_purchase', 'membership']);
+/** Cash-ledger types that pay currency out of the house (31 CFR 1021.311(b)). */
+export const TITLE31_CASH_OUT_TYPES = Object.freeze(['cash_out', 'payout']);
+export const TITLE31_CTR_DUE_DAYS = 15;
+
 /**
- * Aggregate daily cash transactions per player for Title 31 MTL ($3,000) and CTR ($10,000).
+ * The ledger type a row really is. Chip fills and table credits were once
+ * written as buy_in rows marked only in notes; they move chips between the
+ * cage and a table, not currency with a customer.
+ */
+export function title31EffectiveType(tx) {
+  if (!tx) return '';
+  const type = String(tx.type || '').toLowerCase();
+  if (type === 'chip_fill' || type === 'table_credit') return type;
+  const notes = String(tx.notes || '');
+  if (notes.startsWith('[CHIP FILL]')) return 'chip_fill';
+  if (notes.startsWith('[TABLE CREDIT]')) return 'table_credit';
+  return type || 'buy_in';
+}
+
+/**
+ * Flags for one player's business-day cash totals. Each side is judged on
+ * its own; in and out are never added together.
+ */
+export function classifyTitle31Flags({ cashIn = 0, cashOut = 0, cashInCount = 0, cashOutCount = 0 } = {}) {
+  const inAmt = Math.max(0, roundCents(cashIn));
+  const outAmt = Math.max(0, roundCents(cashOut));
+  const ctrIn = inAmt > TITLE31_CTR_THRESHOLD;
+  const ctrOut = outAmt > TITLE31_CTR_THRESHOLD;
+  const ctr = ctrIn || ctrOut;
+  const mtl = inAmt >= TITLE31_MTL_THRESHOLD || outAmt >= TITLE31_MTL_THRESHOLD;
+  const nearIn = !ctrIn && inAmt >= TITLE31_STRUCTURING_MIN && Number(cashInCount) >= 2;
+  const nearOut = !ctrOut && outAmt >= TITLE31_STRUCTURING_MIN && Number(cashOutCount) >= 2;
+  const structuring = !ctr && (nearIn || nearOut);
+  return {
+    ctr,
+    ctr_cash_in: ctrIn,
+    ctr_cash_out: ctrOut,
+    mtl,
+    structuring_review: structuring,
+    tier: ctr ? 'ctr' : (mtl ? 'mtl' : 'standard'),
+  };
+}
+
+/** Business date (YYYY-MM-DD) plus the 15-day CTR filing window. */
+export function ctrDueDate(businessDate) {
+  if (!isDateKey(String(businessDate || ''))) return null;
+  return addDaysToKey(businessDate, TITLE31_CTR_DUE_DAYS);
+}
+
+function title31PlayerKey(tx) {
+  if (tx.player_id) return `id:${String(tx.player_id)}`;
+  const name = String(tx.player_name || 'Walk-In').trim() || 'Walk-In';
+  return `name:${name.toLowerCase()}`;
+}
+
+/**
+ * Aggregate one business day's cash transactions per player for Title 31:
+ * CTR (cash in or cash out > $10,000), MTL (a side >= $3,000) and the
+ * structuring review (a side of $8,000-$10,000 built from 2+ transactions).
  */
 export function evaluateTitle31DailyCash(transactions = []) {
   const rows = Array.isArray(transactions) ? transactions : [];
   const byPlayer = new Map();
 
   for (const tx of rows) {
-    if (!tx || tx.voided_at || String(tx.type || '').toLowerCase() === 'void') continue;
+    if (!tx || tx.voided_at) continue;
+    const txType = title31EffectiveType(tx);
+    const isCashIn = TITLE31_CASH_IN_TYPES.includes(txType);
+    const isCashOut = TITLE31_CASH_OUT_TYPES.includes(txType);
+    if (!isCashIn && !isCashOut) continue;
     const method = String(tx.payment_method || 'cash').trim().toLowerCase();
     if (method !== 'cash') continue;
 
     const amount = Math.max(0, roundCents(tx.amount));
     if (amount <= 0) continue;
 
-    const playerKey = String(tx.player_id || tx.player_name || 'Walk-In').trim();
-    const displayName = String(tx.player_name || 'Walk-In').trim();
-    const txType = String(tx.type || '').toLowerCase();
-    const isCashOut = txType === 'cash_out' || txType === 'payout';
+    const playerKey = title31PlayerKey(tx);
+    const displayName = String(tx.player_name || 'Walk-In').trim() || 'Walk-In';
 
     if (!byPlayer.has(playerKey)) {
       byPlayer.set(playerKey, {
@@ -120,59 +193,83 @@ export function evaluateTitle31DailyCash(transactions = []) {
         player_name: displayName,
         cash_in_usd: 0,
         cash_out_usd: 0,
-        total_cash_usd: 0,
+        cash_in_count: 0,
+        cash_out_count: 0,
         transaction_count: 0,
+        first_transaction_at: tx.created_at || null,
+        last_transaction_at: tx.created_at || null,
       });
     }
     const agg = byPlayer.get(playerKey);
-    if (isCashOut) agg.cash_out_usd = roundCents(agg.cash_out_usd + amount);
-    else agg.cash_in_usd = roundCents(agg.cash_in_usd + amount);
-    agg.total_cash_usd = roundCents(agg.cash_in_usd + agg.cash_out_usd);
+    if (isCashOut) {
+      agg.cash_out_usd = roundCents(agg.cash_out_usd + amount);
+      agg.cash_out_count += 1;
+    } else {
+      agg.cash_in_usd = roundCents(agg.cash_in_usd + amount);
+      agg.cash_in_count += 1;
+    }
     agg.transaction_count += 1;
+    if (tx.created_at) {
+      if (!agg.first_transaction_at || tx.created_at < agg.first_transaction_at) agg.first_transaction_at = tx.created_at;
+      if (!agg.last_transaction_at || tx.created_at > agg.last_transaction_at) agg.last_transaction_at = tx.created_at;
+    }
   }
 
+  const players = [];
   const mtlEntries = [];
   const ctrEntries = [];
   const structuringAlerts = [];
 
   for (const agg of byPlayer.values()) {
-    const peakSide = Math.max(agg.cash_in_usd, agg.cash_out_usd);
-    const evaluatedTotal = Math.max(peakSide, agg.total_cash_usd);
+    const flags = classifyTitle31Flags({
+      cashIn: agg.cash_in_usd,
+      cashOut: agg.cash_out_usd,
+      cashInCount: agg.cash_in_count,
+      cashOutCount: agg.cash_out_count,
+    });
+    const row = { ...agg, ...flags };
+    players.push(row);
 
-    if (evaluatedTotal >= TITLE31_CTR_THRESHOLD) {
+    if (flags.ctr) {
       ctrEntries.push({
-        ...agg,
+        ...row,
         filing_level: 'CTR_REQUIRED',
         threshold_usd: TITLE31_CTR_THRESHOLD,
-        action_required: 'File FinCEN Currency Transaction Report (CTR) Within 15 Calendar Days.',
+        action_required: 'File FinCEN Currency Transaction Report (CTR) Within 15 Days.',
       });
-    } else if (evaluatedTotal >= TITLE31_MTL_THRESHOLD) {
+    } else if (flags.mtl) {
       mtlEntries.push({
-        ...agg,
+        ...row,
         filing_level: 'MTL_LOG',
         threshold_usd: TITLE31_MTL_THRESHOLD,
-        action_required: 'Record On Multiple Transaction Log (MTL) And Monitor For $10,000 CTR Crossing.',
+        action_required: 'Record On Multiple Transaction Log (MTL) And Monitor For A CTR Over $10,000.',
       });
-      if (evaluatedTotal >= TITLE31_STRUCTURING_MIN && agg.transaction_count >= 2) {
-        structuringAlerts.push({
-          ...agg,
-          alert_code: 'POTENTIAL_STRUCTURING',
-          action_required: 'Review Multiple Sub-$10,000 Cash Transactions For SAR Assessment.',
-        });
-      }
+    }
+    if (flags.structuring_review) {
+      structuringAlerts.push({
+        ...row,
+        alert_code: 'POTENTIAL_STRUCTURING',
+        action_required: 'Review Multiple Cash Transactions Just Under The CTR Threshold For SAR Assessment.',
+      });
     }
   }
+
+  players.sort((a, b) => Math.max(b.cash_in_usd, b.cash_out_usd) - Math.max(a.cash_in_usd, a.cash_out_usd)
+    || a.player_name.localeCompare(b.player_name));
 
   return {
     thresholds: {
       w2g_net_win_usd: W2G_NET_WIN_THRESHOLD,
       title31_mtl_usd: TITLE31_MTL_THRESHOLD,
       title31_ctr_usd: TITLE31_CTR_THRESHOLD,
+      title31_structuring_min_usd: TITLE31_STRUCTURING_MIN,
+      title31_ctr_rule: 'more_than_per_side',
     },
     players_evaluated: byPlayer.size,
     mtl_count: mtlEntries.length,
     ctr_count: ctrEntries.length,
     structuring_alert_count: structuringAlerts.length,
+    players,
     mtl_entries: mtlEntries,
     ctr_entries: ctrEntries,
     structuring_alerts: structuringAlerts,
@@ -195,7 +292,7 @@ export function buildComplianceSummary({
 
   const lines = [
     `COMMANDER COMPLIANCE SUMMARY${businessDate ? ` (${businessDate})` : ''}`,
-    `Thresholds: W-2G >= $${W2G_NET_WIN_THRESHOLD.toLocaleString()} Net Win | Title 31 MTL >= $${TITLE31_MTL_THRESHOLD.toLocaleString()} | CTR >= $${TITLE31_CTR_THRESHOLD.toLocaleString()}`,
+    `Thresholds: W-2G >= $${W2G_NET_WIN_THRESHOLD.toLocaleString()} Net Win | Title 31 MTL >= $${TITLE31_MTL_THRESHOLD.toLocaleString()} | CTR > $${TITLE31_CTR_THRESHOLD.toLocaleString()} Cash In Or Cash Out`,
     `W-2G Flagged Payouts: ${w2g.w2g_flagged_count}`,
     `Title 31 CTR Required: ${title31.ctr_count}`,
     `Title 31 MTL Logged: ${title31.mtl_count}`,
@@ -227,6 +324,10 @@ export default {
   BACKUP_WITHHOLDING_RATE,
   evaluateW2GTournamentPayout,
   evaluateTournamentPayoutCompliance,
+  TITLE31_CTR_DUE_DAYS,
   evaluateTitle31DailyCash,
+  classifyTitle31Flags,
+  title31EffectiveType,
+  ctrDueDate,
   buildComplianceSummary,
 };

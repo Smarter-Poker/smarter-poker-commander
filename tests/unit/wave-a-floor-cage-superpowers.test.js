@@ -334,16 +334,20 @@ describe('Wave A — Cage Compliance & Denomination Helpers', () => {
     expect(calculateDenominationTotal(null)).toBe(0);
   });
 
-  it('classifyTitle31Tier enforces exact Watch ($2,000), MTL ($3,000), and CTR ($10,000) boundaries', () => {
+  it('classifyTitle31Tier enforces exact Watch ($2,000), MTL ($3,000), and CTR (over $10,000) boundaries per side', () => {
+    // 31 CFR 1021.311 / 1021.313: cash in and cash out are judged separately,
+    // and a CTR is MORE than $10,000 (corrected 2026-12-11).
     expect(classifyTitle31Tier(1000, 999.99)).toBe('none');
-    expect(classifyTitle31Tier(1500, 500)).toBe('watch');
+    expect(classifyTitle31Tier(1500, 500)).toBe('none');
+    expect(classifyTitle31Tier(2000, 0)).toBe('watch');
     expect(classifyTitle31Tier(2999, 0)).toBe('watch');
     expect(classifyTitle31Tier(3000, 0)).toBe('mtl');
-    expect(classifyTitle31Tier(1500, 1500)).toBe('mtl');
+    expect(classifyTitle31Tier(1500, 1500)).toBe('none');
     expect(classifyTitle31Tier(9999, 0)).toBe('mtl');
-    expect(classifyTitle31Tier(10000, 0)).toBe('ctr');
-    expect(classifyTitle31Tier(0, 10000)).toBe('ctr');
-    expect(classifyTitle31Tier(6000, 4000)).toBe('ctr');
+    expect(classifyTitle31Tier(10000, 0)).toBe('mtl');
+    expect(classifyTitle31Tier(10000.01, 0)).toBe('ctr');
+    expect(classifyTitle31Tier(0, 10000.01)).toBe('ctr');
+    expect(classifyTitle31Tier(6000, 4000)).toBe('mtl');
   });
 });
 
@@ -368,7 +372,7 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
       if (table === 'commander_cash_transactions') {
         return makeQueryChain({
           data: [
-            { id: '1', player_id: 'p1', player_name: 'High Roller', type: 'buy_in', amount: 6500, payment_method: 'cash', voided_at: null, created_at: '2026-12-02T19:00:00Z' },
+            { id: '1', player_id: 'p1', player_name: 'High Roller', type: 'buy_in', amount: 10500, payment_method: 'cash', voided_at: null, created_at: '2026-12-02T19:00:00Z' },
             { id: '2', player_id: 'p1', player_name: 'High Roller', type: 'cash_out', amount: 4000, payment_method: 'cash', voided_at: null, created_at: '2026-12-02T20:00:00Z' },
             { id: '3', player_id: 'p2', player_name: 'Mid Stakes', type: 'buy_in', amount: 3200, payment_method: 'cash', voided_at: null, created_at: '2026-12-02T19:30:00Z' },
             { id: '4', player_id: 'p3', player_name: 'Card Buyer', type: 'buy_in', amount: 15000, payment_method: 'card', voided_at: null, created_at: '2026-12-02T19:45:00Z' },
@@ -391,9 +395,9 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     expect(ok.res.body.data.players).toHaveLength(3);
     expect(ok.res.body.data.players[0]).toMatchObject({
       player_name: 'High Roller',
-      cash_in: 6500,
+      cash_in: 10500,
       cash_out: 4000,
-      total_cash: 10500,
+      total_cash: 14500,
       tier: 'ctr',
     });
   });
