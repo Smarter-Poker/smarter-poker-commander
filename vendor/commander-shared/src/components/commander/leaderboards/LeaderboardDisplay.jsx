@@ -8,9 +8,9 @@ import { Trophy, Medal, Calendar, Users, Award, ChevronRight } from 'lucide-reac
 import { formatDateKey, isDateKey } from '../../../lib/commander/businessDate';
 
 const RANK_STYLES = {
-  1: { bg: '#E0F2FE', text: '#92400E', icon: '#22D3EE' },
+  1: { bg: '#E0F2FE', text: '#0C4A6E', icon: '#22D3EE' },
   2: { bg: '#E5E7EB', text: '#374151', icon: '#9CA3AF' },
-  3: { bg: '#E0F2FE', text: '#9A3412', icon: '#F97316' }
+  3: { bg: '#E0F2FE', text: '#1E3A5F', icon: '#7FA6C9' }
 };
 
 function LeaderboardDisplay({
