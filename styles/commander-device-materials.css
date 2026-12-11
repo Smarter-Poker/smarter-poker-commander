@@ -3,7 +3,7 @@
 @media screen {
   .cmd-sd .cmd-device-band {
     background-image: var(--sd-grain), linear-gradient(168deg, #a0ceef24, #4161810b 32%, #020c192e 72%);
-    box-shadow: inset 0 1px 0 #bbdcf952, inset 0 -1px 1px #0109139e;
+    box-shadow: var(--sd-row-depth);
   }
   .cmd-sd .cmd-device-sheet {
     background-color: #0a1829;
@@ -17,6 +17,9 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  .cmd-sd {
+    --sd-danger-key: var(--sd-grain), linear-gradient(175deg, #b47a82, #743746 8%, #542330 32%, #321520 75%, #52232f);
+  }
   .cmd-sd .cmd-device-key {
     background: var(--sd-control);
     border: 1px solid #546e85;
@@ -28,7 +31,7 @@
     border-color: #6aa9ee;
   }
   .cmd-sd .cmd-device-key[data-tone="danger"] {
-    background: var(--sd-grain), linear-gradient(175deg, #b47a82, #743746 8%, #542330 32%, #321520 75%, #52232f);
+    background: var(--sd-danger-key);
     border-color: #a26370;
     color: #fff4f5;
   }
@@ -49,6 +52,62 @@
   .cmd-sd :is(.cmd-device-sheet, .cmd-device-band, .cmd-device-close, .cmd-device-key, .cmd-device-key[data-tone], .cmd-device-key[aria-pressed]) {
     background-image: none;
     box-shadow: none;
+  }
+}
+
+/* Add relief to device controls while keeping the room's own seat states,
+   timeline colors, and artwork. Broadcast canvases never enter this scope. */
+@media screen and (forced-colors: none) {
+  :where([data-standalone-material]) :where(button, a, [role="button"]):is(
+    [class*="rounded"], [style*="border-radius"], [aria-pressed]
+  ):not(:where(
+    [data-cobalt-global-header] *, [data-artwork="approved-global-header"] *,
+    [aria-label="Mobile Commander Navigation"] *, [data-page-image-header] *,
+    .inset-0, [class*="scrim"], [class*="backdrop"], [aria-hidden="true"],
+    .ca-seat, [class*="ca-seat__"], [aria-label^="Seat "][class*="rounded-full"],
+    [style*="background-image"], [class*="h-2.5"], [class*="h-3 rounded-full"]
+  )) {
+    background-image: linear-gradient(168deg, #a4c9ec30, #3858750a 38%, #02091245 85%, #7595af1a);
+    box-shadow: var(--sd-key-depth);
+  }
+  :where([data-standalone-material]) :where(div, article, section, fieldset):is(
+    [class*="rounded-xl"], [class*="rounded-2xl"], [class*="rounded-3xl"]
+  ):where(.border, .border-2):not(:where(
+    [data-cobalt-global-header] *, [data-page-image-header] *, [aria-hidden="true"],
+    [role="presentation"], [class*="inset-0"], [class*="overflow-hidden"][class*="w-"]
+  )) {
+    background-image: var(--sd-grain), linear-gradient(155deg, #6185a235, transparent 48%, #01091562);
+    box-shadow: var(--sd-panel-depth);
+  }
+  /* Preserve seat occupancy colors and open-seat dashed outlines on the felt. */
+  :where([data-standalone-material]) button[aria-label^="Seat "][class*="rounded-full"] {
+    box-shadow: var(--sd-row-depth);
+  }
+  :where([data-standalone-material]) :is(.lb-row, .announcement-card) {
+    box-shadow: var(--sd-row-depth);
+  }
+}
+
+.cmd-tablet-rule-tools, .cmd-tablet-action-tools { position: absolute; }
+.cmd-tablet-rule-tools { max-width: 58%; }
+@media (max-width: 960px) {
+  .cmd-tablet-rule-tools, .cmd-tablet-action-tools {
+    position: static;
+    flex: none;
+    flex-wrap: wrap;
+    max-width: 100%;
+    padding: 5px 10px;
+  }
+}
+
+@media (max-width: 640px) {
+  .cmd-announcement-heading, .cmd-announcement-heading > div { flex-wrap: wrap; }
+  .cmd-announcement-body { position: relative; }
+  .cmd-announcement-body .mgmt-panel {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    z-index: 1;
   }
 }
 

@@ -968,7 +968,7 @@ export default function TabletDisplay() {
                     />
                 </div>
                 {/* Top-Left Compact Table House Rules Toggle Chips */}
-                <div style={{ position: 'absolute', top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), left: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '58%' }}>
+                <div className="cmd-tablet-rule-tools" style={{ top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), left: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     {TABLE_HOUSE_RULE_CHIPS.map((rule) => {
                         const active = Boolean(houseRules[rule.key]);
                         return (
@@ -980,7 +980,7 @@ export default function TabletDisplay() {
                                 aria-pressed={active}
                                 style={{
                                     padding: '6px 10px', borderRadius: 999,
-                                    background: active ? 'rgba(34,211,238,0.2)' : 'rgba(10,24,41,0.88)',
+                                    backgroundColor: active ? 'rgba(34,211,238,0.2)' : 'rgba(10,24,41,0.88)',
                                     border: `1px solid ${active ? '#22D3EE' : '#445E77'}`,
                                     color: active ? '#22D3EE' : '#BDD0E2',
                                     fontSize: 11, fontWeight: 700, cursor: 'pointer',
@@ -993,7 +993,7 @@ export default function TabletDisplay() {
                 </div>
 
                 {/* Corner Floating Controls: Print Seat Slip + QR Table Concierge + Player Service + PIN Dealer Switch */}
-                <div style={{ position: 'absolute', top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div className="cmd-tablet-action-tools" style={{ top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
                     <button
                         type="button"
                         disabled={preview}
@@ -1001,7 +1001,7 @@ export default function TabletDisplay() {
                         aria-label="QR Table Concierge"
                         style={{
                             padding: '8px 12px', borderRadius: 10,
-                            background: conciergeCount > 0 ? 'rgba(12,85,192,0.88)' : 'rgba(10,24,41,0.88)',
+                            backgroundColor: conciergeCount > 0 ? 'rgba(12,85,192,0.88)' : 'rgba(10,24,41,0.88)',
                             border: `1px solid ${conciergeCount > 0 ? '#22D3EE' : '#445E77'}`,
                             color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                             display: 'flex', alignItems: 'center', gap: 6
@@ -1025,7 +1025,7 @@ export default function TabletDisplay() {
                         aria-label="Print Seat Slip"
                         style={{
                             padding: '8px 12px', borderRadius: 10,
-                            background: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
+                            backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
                             color: '#22D3EE', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                             display: 'flex', alignItems: 'center', gap: 6, opacity: printingSlip ? 0.6 : 1
                         }}
@@ -1037,7 +1037,7 @@ export default function TabletDisplay() {
                         onClick={() => { setServiceType('food'); setServiceSeat(''); setServiceOpen(true); }}
                         style={{
                             padding: '8px 14px', borderRadius: 10,
-                            background: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
+                            backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
                             color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                             display: 'flex', alignItems: 'center', gap: 6
                         }}
@@ -1052,7 +1052,7 @@ export default function TabletDisplay() {
                         title="Switch To Dealer Mode (PIN Required)"
                         style={{
                             padding: '8px 12px', borderRadius: 10,
-                            background: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
+                            backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
                             color: '#BDD0E2', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                             display: 'flex', alignItems: 'center', gap: 6
                         }}
@@ -1067,7 +1067,7 @@ export default function TabletDisplay() {
                             title="This Tablet Is Not Paired - Names Are Shortened Until A Staff PIN Pairs It"
                             style={{
                                 padding: '8px 12px', borderRadius: 10,
-                                background: 'rgba(10,24,41,0.88)', border: '1px solid #22D3EE',
+                                backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #22D3EE',
                                 color: '#22D3EE', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                                 display: 'flex', alignItems: 'center', gap: 6
                             }}

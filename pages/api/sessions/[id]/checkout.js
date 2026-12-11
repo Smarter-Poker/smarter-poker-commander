@@ -5,7 +5,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../../src/lib/commander/errorMonitoring';
-import { guardStaff } from '../../../../src/lib/commander/auth';
+import { guardCageSecondFactor, guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
@@ -34,6 +34,10 @@ export default async function handler(req, res) {
     // Auth guard: require staff auth
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
+
+    // Cage money asks for the second factor when the role's policy row is ON
+    // (all Commander rows installed OFF; 2026-12-11, security lane X3).
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !(await guardCageSecondFactor(req, res, _staff))) return;
 
     if (req.method !== 'POST') {
       return res.status(405).json({

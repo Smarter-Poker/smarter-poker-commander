@@ -1089,6 +1089,7 @@ test('floor bookmark opens actionable alerts and distinguishes an unavailable fe
   await page.route('**/api/commander/dealers/push-string?**', route => route.fulfill({ status: 503, json: { success: false } }));
   await dashboard.open('/commander/dashboard?card=floor');
   const alerts = page.getByRole('region', { name: 'Needs Attention' });
+  await expect(alerts.getByRole('link').first()).toHaveCSS('box-shadow', /inset.*0px 2px 2px/);
   await expect(alerts.getByRole('link', { name: /Table 12/ })).toHaveAttribute('href', '/commander/floor-calls?callId=call-12');
   await expect(alerts.getByText(/Dealer Coverage Unavailable/)).toBeVisible();
   await expect(alerts.getByText('No outstanding alerts.')).toHaveCount(0);
@@ -1178,6 +1179,7 @@ test('saved and discarded floor layouts across two staff contexts', async ({ pag
     await page.getByRole('button', { name: 'Unlock To Edit' }).click();
     await page.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
     await expect(page.locator('#floor-table-layout-table-7')).toHaveCSS('left', '40px');
+    await expect(page.locator('#floor-table-layout-table-7 [data-floor-table-face]')).toHaveCSS('box-shadow', /inset.*0px [2-9]px/);
     await page.getByRole('button', { name: 'Discard Edits' }).click();
     await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '200px');
     expect(writes).toBe(0);
@@ -1390,6 +1392,9 @@ test('floor staff review scoped cash, bulk, rotation and move requests before co
   await page.getByRole('button', { name: 'Advance Entire String', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Ash Goes To Table 2');
   await expect(page.getByRole('dialog')).toContainText('Sam Goes To Break');
+  const confirmation = page.getByRole('dialog');
+  await expect(confirmation.locator(':scope > div').first()).toHaveCSS('box-shadow', /inset.*0px 5px 9px/);
+  await expect(confirmation).toHaveCSS('box-shadow', 'none');
   expect(writes).toHaveLength(2);
   await page.getByRole('dialog').getByRole('button', { name: 'Advance Entire String' }).click();
   await expect.poll(() => writes[2]).toMatchObject({ incoming_dealer_id: 'incoming', slots: expect.any(Array), request_id: expect.any(String) });
@@ -2221,4 +2226,58 @@ test('Membership Plans shows four standard access periods and excludes sale of e
   }
   await expect(paid.getByRole('heading', { name: 'VIP Membership' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Earned Venue Rewards' }).getByText('Standard · Gold · Platinum · VIP')).toBeVisible();
+});
+
+for (const width of [390, 1440]) {
+  test('room dashboard uses the Members masthead and raised category surfaces at ' + width, async ({ page, dashboard }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await dashboard.open();
+    const masthead = page.locator('[data-cobalt-page-header]');
+    await expect(masthead.getByRole('heading', { level: 1 })).toHaveText('Cobalt Verified Room');
+    await expect(masthead).toHaveCSS('background-image', /satin-face/);
+    expect(await masthead.evaluate(el => getComputedStyle(el, '::after').borderImageSource)).toContain('satin-bezel');
+    await expect.poll(() => masthead.locator('img').evaluateAll(images => images.every(image =>
+      (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    const help = masthead.getByRole('button', { name: 'Help For Dashboard' });
+    await expect(help).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Seated Players: 7' })).toHaveCSS('box-shadow', /inset/);
+    if (width === 1440) {
+      const previewTool = page.locator('[data-room-card="tournaments"]').getByRole('button', { name: 'Tournament Manager', exact: true });
+      await expect(previewTool).toBeVisible();
+      await expect(previewTool).toHaveCSS('box-shadow', /inset.*rgb[a]?\([^)]+\) 0px 2px 3px/);
+    }
+    await page.screenshot({ path: info.outputPath('dashboard-' + width + '.jpg') });
+    await help.click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('dashboard-help-' + width + '.jpg') });
+    await page.keyboard.press('Escape');
+    await roomTrigger(page, 'Tournaments & Events').click();
+    const dialog = roomDialog(page, 'Tournaments & Events');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[data-cobalt-tool-card]').first()).toHaveCSS('box-shadow', /inset/);
+    await expect(dialog.getByRole('button', { name: 'Close Tools' })).toHaveCSS('box-shadow', /inset/);
+    await page.screenshot({ path: info.outputPath('dashboard-category-' + width + '.jpg') });
+  });
+}
+
+test('record-only staff resolution and removal actions keep their semantic materials', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const created_at = new Date().toISOString();
+  const fixture = async (suffix: string, data: unknown) => page.route('**/api/commander/' + suffix + '?*', route =>
+    route.request().method() === 'GET' ? route.fulfill({ json: { success: true, data } }) : route.abort());
+  await fixture('announcements', [{ id: 'fixture-notice', title: 'Room notice', message: 'Fixture notice', is_active: true, created_at }]);
+  await fixture('floor-calls', [{ id: 'fixture-call', table_number: 1, status: 'pending', priority: 'normal', reason: 'ruling', created_at }]);
+  await fixture('incidents', { incidents: [{ id: 'fixture-ruling', description: 'Fixture ruling', resolved: false, created_at }] });
+  const buttons = [
+    { path: 'announcements', opener: 'Remove Announcement', action: 'Remove', expected: /linear-gradient.*rgb\(116, 55, 70\)/ },
+    { path: 'floor-calls', opener: 'Resolve', action: 'Resolve', expected: /linear-gradient.*rgb\(2, 103, 240\)/ },
+    { path: 'incidents', opener: /Fixture ruling/, action: 'Mark As Resolved', expected: /linear-gradient.*rgb\(2, 103, 240\)/ },
+  ];
+  for (const { path, opener, action, expected } of buttons) {
+    await page.goto('/commander/' + path);
+    await page.getByRole('button', { name: opener, exact: typeof opener === 'string' }).first().click();
+    const key = page.getByRole('dialog').getByRole('button', { name: action, exact: true });
+    await expect(key).toHaveCSS('background-image', expected);
+    await expect(key).toHaveCSS('box-shadow', /inset/);
+  }
 });

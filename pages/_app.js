@@ -7,6 +7,7 @@ import '../styles/globals.css';
 import '../styles/single-field-focus.css';
 import '../styles/smarterdesign.css';
 import '../styles/commander-smarterdesign.css';
+import '../styles/commander-staff-relief.css';
 import '../styles/commander-device-materials.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
 import { useEffect } from 'react';
@@ -146,6 +147,13 @@ export default function CommanderApp({ Component, pageProps }) {
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
     && !isPublicScreenRoute(router.pathname);
   const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
+  const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
+    router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreenRoute(router.pathname)
+  );
+
+  const standaloneMaterial = !staffWorkspace && !OUTPUT_ONLY_ROUTES.has(router.pathname) && (
+    needsAppHeader || isPublicScreenRoute(router.pathname) || router.pathname === '/auth/callback'
+  );
 
   // Report auth-flow failures (unhealable 401s, login/SSO completion errors)
   // to the local browser console with stable event names.
@@ -185,7 +193,7 @@ export default function CommanderApp({ Component, pageProps }) {
   return (
     <PageHelpHost>
       <PageHeaderSlotContext.Provider value={renderPageHeader}>
-        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${showPublicHeader ? ' commander-public-screen' : ''}`} data-commander-sd="">
+        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${showPublicHeader ? ' commander-public-screen' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
           {needsAppHeader && <StandaloneGlobalHeader />}
           {/* Standalone staff routes do not render CommanderLayout, so the
               image header comes from here (no entry = no header). */}

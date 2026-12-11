@@ -493,7 +493,7 @@ export default function LeaderboardDisplay() {
         style={{ height: isPreview ? 'calc(100vh - 56px)' : 'var(--commander-public-viewport, 100vh)' }}
       >
         {/* HEADER */}
-        <div className="bg-gradient-to-r from-[#0C55C0] to-[#3B82F6] px-8 py-4 flex items-center justify-between flex-shrink-0 gap-4">
+        <div className="cmd-device-band bg-[#0C55C0] px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-3">
               <Trophy className="w-8 h-8 text-[#86DAFF] shrink-0" />
@@ -507,19 +507,21 @@ export default function LeaderboardDisplay() {
             </p>
           </div>
 
-          <div className="flex items-center gap-4 flex-shrink-0">
+          <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-1 bg-[#040D18]/35 p-1 rounded-lg border border-white/15" onClick={e => e.stopPropagation()}>
               <button
                 type="button"
                 onClick={() => setDisplayMode('standard')}
-                className={`px-3 py-1 rounded-md text-xs font-bold transition-colors ${displayMode === 'standard' ? 'bg-[#FFFFFF] text-[#0C55C0]' : 'text-white/80 hover:text-[#FFFFFF]'}`}
+                aria-pressed={displayMode === 'standard'}
+                className="cmd-device-key px-3 py-1 rounded-md text-xs font-bold"
               >
                 Room Boards
               </button>
               <button
                 type="button"
                 onClick={() => setDisplayMode('poy')}
-                className={`px-3 py-1 rounded-md text-xs font-bold transition-colors ${displayMode === 'poy' ? 'bg-[#22D3EE] text-[#040D18]' : 'text-white/80 hover:text-[#FFFFFF]'}`}
+                aria-pressed={displayMode === 'poy'}
+                className="cmd-device-key px-3 py-1 rounded-md text-xs font-bold"
               >
                 POY Standings
               </button>
@@ -530,7 +532,8 @@ export default function LeaderboardDisplay() {
                   <button
                     key={opt.value}
                     onClick={() => setPeriod(opt.value)}
-                    className={`px-3 py-1 rounded-md text-xs font-bold ${period === opt.value ? 'bg-white text-[#0C55C0]' : 'text-white/80 hover:text-white'}`}
+                    aria-pressed={period === opt.value}
+                    className="cmd-device-key px-3 py-1 rounded-md text-xs font-bold"
                   >
                     {opt.label}
                   </button>
@@ -569,7 +572,7 @@ export default function LeaderboardDisplay() {
               <Trophy className="w-20 h-20 text-white/20" />
               <div className="text-center max-w-lg">
                 <p className="text-3xl font-bold text-white/50 mb-4">No Leaderboard Data Yet</p>
-                <div className="text-left bg-white/5 rounded-xl p-6 border border-white/10 space-y-3">
+                <div className="cmd-device-sheet text-left rounded-xl p-6 border border-white/10 space-y-3">
                   <p className="text-sm text-white/60 font-semibold uppercase tracking-wider mb-3">How To Get Started:</p>
                   <div className="flex items-start gap-3 text-base text-white/60"><span className="font-bold text-[#86DAFF]">1.</span><p><strong className="text-white">Add Members</strong> - Register Players In Members</p></div>
                   <div className="flex items-start gap-3 text-base text-white/60"><span className="font-bold text-[#86DAFF]">2.</span><p><strong className="text-white">Check In Players</strong> - Track Visits Via Kiosk Or Manual Check-In</p></div>
