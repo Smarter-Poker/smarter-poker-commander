@@ -262,8 +262,8 @@ function StatCard({ title, value, subtitle, change, icon: Icon, color = '#1981EC
   const isPositive = hasChange && change >= 0;
 
   const content = (
-    <div className="cmd-panel p-4 h-full transition-colors hover:border-[#5A7590]">
-      <div className="flex items-start justify-between mb-2">
+    <div className="cmd-metric-card cmd-panel p-4 h-full transition-colors hover:border-[#5A7590]">
+      <div className="flex flex-wrap items-center justify-center gap-2 mb-2">
         <div
           className="w-10 h-10 rounded-lg flex items-center justify-center"
           style={{ backgroundColor: `${color}15` }}

@@ -2190,8 +2190,8 @@ function SelectedMemberBanner({ member, onClear }) {
 
 function StatCard({ label, value, icon: Icon, color }) {
   return (
-    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
-      <div className="flex items-center gap-2 mb-1">
+    <div className="cmd-metric-card bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
+      <div className="flex items-center justify-center gap-2 mb-1">
         <Icon className="w-4 h-4" style={{ color }} />
         <span className="text-xs text-[#BDD0E2]">{label}</span>
       </div>

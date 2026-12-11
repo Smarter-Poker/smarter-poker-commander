@@ -2055,7 +2055,7 @@ export default function TDControlCenter() {
 
 function StatCard({ icon: Icon, label, value, color }) {
   return (
-    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 flex flex-col items-center">
+    <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-3 flex flex-col items-center">
       <Icon className="w-4 h-4 mb-1" style={{ color }} />
       <span className="text-lg font-bold text-white">{value}</span>
       <span className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">{label}</span>
