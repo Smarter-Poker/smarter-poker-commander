@@ -15,7 +15,6 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { ArrowRight, ChevronRight, CircleHelp, Lock, StopCircle, Activity, Award, BadgeCheck, BarChart3, Bell, BellRing, Building2, CalendarClock, CalendarDays, ClipboardList, Clock, DollarSign, Download, FileBarChart, FileText, Gauge, Gavel, Gift, HardDriveDownload, HeartHandshake, Hourglass, Info, Landmark, LayoutDashboard, LayoutGrid, LayoutTemplate, LineChart, ListOrdered, Map, Medal, Megaphone, Monitor, Moon, PieChart, PlusCircle, Receipt, Repeat, RotateCw, Rss, Settings, ShieldAlert, Shuffle, SlidersHorizontal, Spade, Sparkles, Star, Store, Tablet, Tag, Ticket, Timer, TrendingDown, Trophy, Tv, Upload, UserCheck, UserCog, UserSquare, Users, Video, Wrench } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { supabase } from '../../src/lib/supabase';
 import {
   canAccessRoute,
@@ -41,6 +40,9 @@ const VenueDeskArtwork = dynamic(() => import('../../src/components/commander/da
   ssr: false,
   loading: () => <picture className={styles.artwork}><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/waitlist-480.webp?v=venue-20261209`} alt="" width="960" height="400" /></picture>,
 });
+
+// Keep the interactive tutorial out of the dashboard's first-load payload.
+const PageHelp = dynamic(() => import('../../src/components/commander/shared/PageHelp'), { ssr: false });
 
 const DashboardPulseBar = dynamic(
   () => import('../../src/components/commander/dashboard/DashboardLive').then(module => module.DashboardPulseBar),
