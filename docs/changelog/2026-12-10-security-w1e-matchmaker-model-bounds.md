@@ -23,3 +23,8 @@ the cap's counter under its limit.
 
 World Hub counterpart: Smarter-Poker-World-Hub
 `.agent/audits/2026-12-10-w1-e-model-routes.md`.
+
+`check_rate_limit_strict(p_key text, p_limit integer, p_window_seconds
+integer) returns boolean` is added to `scripts/ci/commander-schema-manifest.json`
+for the RPC contract law. The signature was read back from production
+`pg_proc` on 2026-12-10; `service_role` holds EXECUTE.
