@@ -3,6 +3,10 @@
 // is open, and the registry already calls them Offline after two minutes.
 export const TABLET_STALE_MS = 5 * 60 * 1000;
 
+// A dealer still on the same table this long is due a push. Dealer Rotation
+// marks the card Push Due at the same point, so both screens agree.
+export const DEALER_PUSH_DUE_MINUTES = 30;
+
 export const floorFeeds = [
   { key: 'calls', label: 'Floor Calls', route: '/commander/floor-calls', endpoint: 'floor-calls', field: null },
   { key: 'dealers', label: 'Dealer Coverage', route: '/commander/dealer-rotation', endpoint: 'dealers/push-string', field: 'string_slots' },
@@ -110,10 +114,24 @@ export function floorAttentionRows(feed, data, handoff, now) {
     });
   }
   if (feed.key === 'dealers') {
-    return rows.filter(slot => slot?.table_id && !slot.dealer_id).map(slot => ({
+    const uncovered = rows.filter(slot => slot?.table_id && !slot.dealer_id).map(slot => ({
       href: feed.route + '?tableId=' + encodeURIComponent(slot.table_id),
       label: 'Table ' + slot.table_number + ' Needs A Dealer', detail: slot.game_label, rank: 1,
     }));
+    // A dealer who has been down longer than the push point is waiting on relief.
+    const dueRelief = rows.filter(slot => slot?.table_id && slot.dealer_id && slot.started_at).flatMap(slot => {
+      const since = Date.parse(slot.started_at);
+      const minutes = Math.floor((now - since) / 60000);
+      if (!Number.isFinite(minutes) || minutes < DEALER_PUSH_DUE_MINUTES) return [];
+      return [{
+        href: feed.route + '?tableId=' + encodeURIComponent(slot.table_id),
+        label: 'Table ' + slot.table_number + ' Dealer Push Due',
+        detail: (slot.dealer_name || 'Dealer') + ' · ' + minutes + ' Min On Table',
+        rank: 1,
+        since,
+      }];
+    });
+    return [...uncovered, ...dueRelief];
   }
   return rows.filter(move => move?.must_move_game_id).map(move => ({
     href: feed.route + '?gameId=' + encodeURIComponent(move.must_move_game_id),
