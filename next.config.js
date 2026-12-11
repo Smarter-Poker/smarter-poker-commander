@@ -206,9 +206,38 @@ const nextConfig = {
   },
   async headers() {
     const version = (process.env.VERCEL_GIT_COMMIT_SHA || 'local').substring(0, 8);
+    // script-src carries NO 'unsafe-inline' and NO 'unsafe-eval' in production
+    // (2026-12-10, OWASP ZAP medium "CSP: script-src unsafe-inline/unsafe-eval").
+    // Measured against the source, not assumed:
+    //   - the production build is webpack (`next build --webpack`), whose Pages
+    //     Router document emits only <script src> tags and the JSON
+    //     __NEXT_DATA__ block (type application/json, never executed). The one
+    //     inline executable script Next emits in Pages Router is Turbopack's
+    //     chunk bootstrap, and that is only a `next dev` / Turbopack build;
+    //   - Next's own guide (node_modules/next/dist/docs/app/guides/
+    //     content-security-policy.md): "unsafe-eval is not required for
+    //     production. Neither React nor Next.js use eval in production";
+    //   - no Commander source calls eval or new Function, and no page renders
+    //     an inline <script> other than JSON-LD (not executed). The one inline
+    //     event handler (the staff QR badge print window) now attaches its
+    //     handler from the opener instead.
+    // 'wasm-unsafe-eval' stays: ZXing PDF417 and Tesseract compile WebAssembly.
+    // `next dev` keeps both keywords, because React Refresh and the Turbopack
+    // dev bootstrap need them; that branch never reaches a deployment.
+    // Pinned by tests/unit/scriptSrcHasNoInlineOrEval.law.test.js.
+    const isDevServer = process.env.NODE_ENV !== 'production';
+    const scriptSrc = [
+      "script-src 'self'",
+      ...(isDevServer ? ["'unsafe-inline'", "'unsafe-eval'"] : []),
+      "'wasm-unsafe-eval' https://commander.smarter.poker https://smarter.poker https://js.stripe.com",
+    ].join(' ');
     const sharedCspDirectives = [
       "default-src 'self' https://commander.smarter.poker https://smarter.poker",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://commander.smarter.poker https://smarter.poker https://js.stripe.com",
+      scriptSrc,
+      // Inline event-handler attributes (onerror=, onload=) are the usual
+      // payload of injected markup. Nothing in Commander uses one.
+      "script-src-attr 'none'",
+      "object-src 'none'",
       "worker-src 'self' blob: https://commander.smarter.poker",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://commander.smarter.poker https://smarter.poker",
       "font-src 'self' data: https://fonts.gstatic.com https://commander.smarter.poker",
