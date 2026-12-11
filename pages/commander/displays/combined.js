@@ -356,7 +356,7 @@ export default function CombinedDisplay() {
 
       <div
         onClick={goFullscreen}
-        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col`}
+        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
       >
         {/* Branded Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-5 py-2.5 flex items-center justify-between flex-shrink-0">

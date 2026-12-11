@@ -26,7 +26,8 @@ import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
-import { announcementScheduleError, blankAnnouncementForm } from '../../../src/lib/commander/announcementForm';
+import { announcementScheduleError, blankAnnouncementForm, rerunAnnouncementForm, announcementPhase, announcementCountLabel } from '../../../src/lib/commander/announcementForm';
+import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 
 const PRIORITY_RANK = {
   urgent: 0,
@@ -127,6 +128,9 @@ export default function AnnouncementsDisplay() {
   const [editingAnnouncement, setEditingAnnouncement] = useState(null);
   const [saving, setSaving] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
+  // The route keeps expired rows (include_expired=1); the list hides them
+  // unless asked, and an expired one can be run again from a fresh form.
+  const [showExpired, setShowExpired] = useState(false);
   const [formData, setFormData] = useState({
     title: '', message: '', priority: 'normal', type: 'general', expires_at: '', starts_at: '',
   });
@@ -201,7 +205,7 @@ export default function AnnouncementsDisplay() {
     if (!venueId) return;
     const opts = signal ? { signal } : {};
     try {
-      const json = await commanderFetchJSON(`/api/commander/announcements?venue_id=${venueId}&include_scheduled=1`, opts);
+      const json = await commanderFetchJSON(`/api/commander/announcements?venue_id=${venueId}&include_scheduled=1${showExpired ? '&include_expired=1' : ''}`, opts);
       if (json?.success) {
         const raw = asArray(json.data).length > 0 ? asArray(json.data) : asArray(apiData(json).announcements);
         setAllAnnouncements(sortAnnouncementsByPriority(raw));
@@ -210,7 +214,7 @@ export default function AnnouncementsDisplay() {
     } catch (err) {
       if (err?.name !== 'AbortError' && !signal?.aborted) setManageError(true);
     }
-  }, [venueId]);
+  }, [venueId, showExpired]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -316,6 +320,25 @@ export default function AnnouncementsDisplay() {
     setShowTemplates(false);
     setShowForm(true);
   };
+
+  // An expired announcement starts a NEW one with its words and no dates.
+  const openRunAgain = (a) => {
+    setFormData(rerunAnnouncementForm(a));
+    setEditingAnnouncement(null);
+    setShowTemplates(false);
+    setShowForm(true);
+  };
+
+  const closeForm = () => {
+    // A save in flight keeps its form open so its result is seen.
+    if (saving) return;
+    setShowForm(false);
+    setEditingAnnouncement(null);
+  };
+
+  // Escape closes the form, as on the stream settings modal; a delete
+  // confirm takes the Escape for itself.
+  useEscapeToClose([[showForm, closeForm]], { yieldToConfirm: true });
 
   const applyTemplate = (tpl) => {
     setFormData(p => ({ ...p, title: tpl.title, message: tpl.message, priority: tpl.priority, type: tpl.type }));
@@ -701,12 +724,28 @@ export default function AnnouncementsDisplay() {
                 </div>
               </div>
 
+              {/* COUNTS AND EXPIRED TOGGLE */}
+              <div style={{ padding: '10px 16px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <span role="status" style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
+                  {now ? announcementCountLabel(allAnnouncements, now.getTime()) : ''}
+                </span>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#BDD0E2', cursor: 'pointer', minHeight: 32 }}>
+                  <input
+                    type="checkbox"
+                    checked={showExpired}
+                    onChange={(e) => setShowExpired(e.target.checked)}
+                    style={{ width: 16, height: 16, accentColor: '#1981EC' }}
+                  />
+                  Show Expired
+                </label>
+              </div>
+
               {/* LIST OF ALL ANNOUNCEMENTS */}
               <div style={{ flex: 1, overflow: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {allAnnouncements.length === 0 ? (
                   <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12 }}>
                     <Megaphone size={36} style={{ color: '#2A4560' }} />
-                    <p style={{ fontSize: 13, color: '#93A9C0', margin: 0 }}>No Announcements Yet</p>
+                    <p style={{ fontSize: 13, color: '#93A9C0', margin: 0 }}>{showExpired ? 'No Announcements Yet' : 'No Live Or Scheduled Announcements'}</p>
                     <button
                       onClick={openCreate}
                       style={{ padding: '10px 20px', borderRadius: 10, backgroundColor: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}
@@ -717,13 +756,18 @@ export default function AnnouncementsDisplay() {
                 ) : (
                   allAnnouncements.map(a => {
                     const pcfg = PRIORITY_CONFIG[a.priority] || PRIORITY_CONFIG.normal;
-                    const isScheduled = a.starts_at && now && new Date(a.starts_at) > now;
+                    const phase = now ? announcementPhase(a, now.getTime()) : 'live';
+                    const isScheduled = phase === 'scheduled';
+                    const isExpired = phase === 'expired';
                     return (
                       <div key={a.id} style={{ backgroundColor: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12, borderLeft: `3px solid ${pcfg.color}` }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
                           <span style={{ fontSize: 12, fontWeight: 700, color: pcfg.color, textTransform: 'uppercase', letterSpacing: 0.5, padding: '2px 6px', borderRadius: 4, background: pcfg.bg }}>{pcfg.label}</span>
                           {isScheduled && (
                             <span style={{ fontSize: 12, fontWeight: 700, color: '#5AA9FF', textTransform: 'uppercase', padding: '2px 6px', borderRadius: 4, background: 'rgba(90, 169, 255,0.15)' }}>Scheduled</span>
+                          )}
+                          {isExpired && (
+                            <span style={{ fontSize: 12, fontWeight: 700, color: '#93A9C0', textTransform: 'uppercase', padding: '2px 6px', borderRadius: 4, background: 'rgba(147, 169, 192,0.15)' }}>Expired</span>
                           )}
                         </div>
                         {a.title && <p style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF', margin: '0 0 2px' }}>{a.title}</p>}
@@ -732,16 +776,25 @@ export default function AnnouncementsDisplay() {
                         </p>
                         {a.expires_at && (
                           <p style={{ fontSize: 12, color: '#93A9C0', margin: '0 0 8px' }}>
-                            Expires: {new Date(a.expires_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                            {isExpired ? 'Expired' : 'Expires'}: {new Date(a.expires_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
                           </p>
                         )}
                         <div style={{ display: 'flex', gap: 6 }}>
-                          <button
-                            onClick={() => openEdit(a)}
-                            style={{ flex: 1, padding: '8px', borderRadius: 6, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
-                          >
-                            <Edit3 size={12} /> Edit
-                          </button>
+                          {isExpired ? (
+                            <button
+                              onClick={() => openRunAgain(a)}
+                              style={{ flex: 1, padding: '8px', borderRadius: 6, backgroundColor: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
+                            >
+                              <RefreshCw size={12} /> Run Again
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => openEdit(a)}
+                              style={{ flex: 1, padding: '8px', borderRadius: 6, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
+                            >
+                              <Edit3 size={12} /> Edit
+                            </button>
+                          )}
                           <button
                             onClick={() => deleteAnnouncement(a.id)}
                             style={{ flex: 1, padding: '8px', borderRadius: 6, background: 'rgba(239,68,68,0.12)', border: 'none', color: '#EF4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
@@ -776,7 +829,7 @@ export default function AnnouncementsDisplay() {
               <h2 id="announcement-form-title" style={{ fontSize: 16, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
                 {editingAnnouncement ? 'Edit Announcement' : 'New Announcement'}
               </h2>
-              <button onClick={() => { setShowForm(false); setEditingAnnouncement(null); }} aria-label="Close Modal" style={{ background: 'none', border: 'none', color: '#BDD0E2', cursor: 'pointer', padding: 4 }}>
+              <button onClick={closeForm} aria-label="Close Modal" style={{ background: 'none', border: 'none', color: '#BDD0E2', cursor: 'pointer', padding: 4 }}>
                 <X size={20} />
               </button>
             </div>
@@ -895,7 +948,7 @@ export default function AnnouncementsDisplay() {
 
             <div style={{ display: 'flex', gap: 10, padding: '16px 20px', borderTop: '1px solid #2A4560' }}>
               <button
-                onClick={() => { setShowForm(false); setEditingAnnouncement(null); }}
+                onClick={closeForm}
                 style={{ flex: 1, padding: '12px', borderRadius: 10, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
               >
                 Cancel

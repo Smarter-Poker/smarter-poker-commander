@@ -371,7 +371,7 @@ export default function PokerRoomFunctions() {
         description="Club Commander Live Poker Room Command Center."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Poker Room Functions"
           summary="Control Live Room Open And Close Status, Monitor Active Cash And Tournament Tables, Track Live Waitlist Demand, And Jump Into Pending Floor Calls."

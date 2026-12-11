@@ -415,7 +415,7 @@ export default function TournamentStreamOverlay() {
       <InlineStyle css={globalCss} />
 
       <div
-        className="relative w-screen h-screen overflow-hidden select-none font-['Inter']"
+        className="relative w-screen h-screen overflow-hidden select-none font-sans"
         style={{ background: isChroma ? '#0000FF' : 'transparent' }}
       >
         {/* Top-Right Compact Broadcast Bug (or Bottom-Right when ticker is pinned Top) */}
