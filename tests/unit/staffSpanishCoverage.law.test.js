@@ -13,7 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { SPANISH_COVERED_FILES, missingSpanish, visibleStrings, templateKey } from '../../scripts/staff-spanish-coverage.mjs';
+import { SPANISH_COVERED_FILES, SPANISH_COVERED_WHEN_PRESENT, missingSpanish, visibleStrings, templateKey } from '../../scripts/staff-spanish-coverage.mjs';
 import { translateString, translateTemplate } from '../../src/lib/commander/staffTranslate.js';
 
 const root = path.resolve(__dirname, '../..');
@@ -39,6 +39,18 @@ describe('Spanish coverage of the Reports & Systems screens', () => {
   it('every visible string on those screens has a Spanish entry', () => {
     const missing = missingSpanish(dict);
     expect(missing.map((m) => `${m.file}:${m.line} ${m.text}`)).toEqual([]);
+  });
+
+  it('checks the panels other round 3 lanes add as soon as they land, and their Spanish is already here', () => {
+    expect(SPANISH_COVERED_WHEN_PRESENT).toEqual(expect.arrayContaining([
+      'src/components/commander/settings/ScheduledReportsPanel.jsx',
+      'src/components/commander/exports/AccountingConnections.jsx',
+      'src/components/commander/reports/CurrencyReportsPanel.jsx',
+    ]));
+    for (const k of ['Scheduled Report Emails', 'Send Chosen Reports Now', 'Currency Reports', 'CTR Filings Not Yet Recorded',
+      'Accounting Connections', 'Map {{1}} Accounts', 'Row Limit Reached ({{1}}). Export A Shorter Date Range To Get The Rest']) {
+      expect(typeof dict[k], k).toBe('string');
+    }
   });
 
   it('fails when an entry is taken away', () => {

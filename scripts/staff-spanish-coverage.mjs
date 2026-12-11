@@ -24,7 +24,7 @@
  *   node scripts/staff-spanish-coverage.mjs --json     the same, as JSON
  *   node scripts/staff-spanish-coverage.mjs [files...] other files
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, astUnits, looksLikeCode, wordCount } from './title-case-scan.mjs';
@@ -38,6 +38,18 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/reputation.js',
   'src/components/commander/settings/PlanBillingPanel.jsx',
   'src/components/commander/members/VenueRewards.jsx',
+  'src/components/commander/security/StaffTwoFactorPanel.jsx',
+];
+
+/**
+ * Panels other round 3 lanes add to these pages and to Close Day / Daily
+ * Summary. Each is checked as soon as it exists on the branch; until then it
+ * is skipped. Their Spanish entries are already in the dictionary.
+ */
+export const SPANISH_COVERED_WHEN_PRESENT = [
+  'src/components/commander/settings/ScheduledReportsPanel.jsx',
+  'src/components/commander/exports/AccountingConnections.jsx',
+  'src/components/commander/reports/CurrencyReportsPanel.jsx',
 ];
 
 /**
@@ -127,7 +139,7 @@ export function templateCovered(s, dict) {
 }
 
 /** Strings the translator would leave English: [{ file, line, text, template }] */
-export function missingSpanish(dict, files = SPANISH_COVERED_FILES) {
+export function missingSpanish(dict, files = [...SPANISH_COVERED_FILES, ...SPANISH_COVERED_WHEN_PRESENT.filter((f) => existsSync(join(ROOT, f)))]) {
   const missing = [];
   const seen = new Set();
   for (const rel of files) {
@@ -151,7 +163,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const json = args.includes('--json');
   const files = args.filter((a) => !a.startsWith('--'));
   const dict = JSON.parse(readFileSync(join(ROOT, 'src/lib/commander/i18n/staff-es.json'), 'utf8'));
-  const missing = missingSpanish(dict, files.length ? files : SPANISH_COVERED_FILES);
+  const missing = files.length ? missingSpanish(dict, files) : missingSpanish(dict);
   if (json) console.log(JSON.stringify(missing, null, 2));
   else {
     for (const m of missing) console.log(`${m.file}:${m.line}  ${m.template ? '[template] ' : ''}${m.text}`);
