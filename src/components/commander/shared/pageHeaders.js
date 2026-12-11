@@ -119,7 +119,11 @@ export function pageHeaderFor(pathname) {
 /** "Members | Commander" -> "Members"; "Commander - Clock" -> "Clock". */
 export function cleanLayoutTitle(title) {
   if (typeof title !== 'string') return '';
+  // A layout title is "Page | Suffix" for the browser tab, where the suffix is
+  // the brand or the venue ("Tournament Templates | Club JAQK"). The masthead
+  // shows the page name only, so any spaced " | " tail is dropped.
   return title
+    .replace(/\s+\|\s+.*$/, '')
     .replace(/\s*\|\s*(Club\s+)?Commander\s*$/i, '')
     .replace(/^(Club\s+)?Commander\s*[-|]\s*/i, '')
     .trim();

@@ -349,8 +349,10 @@ test.describe('signed-in staff pages', () => {
             await expect.soft(page.locator('.cmd-pin-gate-input'), `${path}: PIN gate input visible`).toBeVisible();
             staffPinGateCount += 1;
             info.annotations.push({ type: 'gated', description: `${path}: staff PIN gate (Access Restricted)` });
-          } else if (await adminPinGate.isVisible()) {
-            expect.soft(new URL(page.url()).pathname, `${path}: redirected to admin PIN entry`).toBe('/commander/admin/pin-entry');
+          } else if (new URL(page.url()).pathname === '/commander/admin/pin-entry' && await adminPinGate.isVisible()) {
+            // The admin gate is the redirect to /commander/admin/pin-entry. A
+            // page's own password field (Settings has the Kiosk Exit PIN) is
+            // not the gate, so the URL decides, not the form shape.
             await expect.soft(page.locator('main h1'), `${path}: Admin PIN heading`).toHaveText(/^(Create )?Admin PIN$/i);
             await expect.soft(page.locator('main input[type="password"]').first(), `${path}: Admin PIN input visible`).toBeVisible();
             adminPinGateCount += 1;
