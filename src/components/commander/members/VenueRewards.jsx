@@ -3,7 +3,8 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { DEFAULT_REWARD_RULES, REWARD_RULE_FIELDS, REWARD_TIERS } from '../../../lib/commander/venueRewards';
 
 const fieldStyle = 'w-full rounded-md border border-[#445E77] bg-[#0A1829] px-3 py-2 text-white';
-const buttonStyle = 'rounded-md border border-[#5AA9FF] bg-[#163D69] px-3 py-2 text-sm font-semibold text-white';
+// The shared satin key, the same control Membership Plans uses beside this panel.
+const buttonStyle = 'sd-button';
 
 async function loadRewards(path, options) {
   const res = await commanderFetch(path, options);
@@ -90,7 +91,7 @@ export function VenueRewardRules({ venueId }) {
             </div>
           </fieldset>
           {data.can_edit && <div className="flex flex-wrap gap-2">
-            <button type="submit" disabled={!draft || saving} className={buttonStyle}>{saving ? 'Saving Rewards' : 'Save Rewards Rules'}</button>
+            <button type="submit" disabled={!draft || saving} className="sd-button sd-primary">{saving ? 'Saving Rewards' : 'Save Rewards Rules'}</button>
             {draft && <button type="button" disabled={saving} className={buttonStyle} onClick={() => { setDraft(null); setFeedback(null); read(); }}>Discard And Reload</button>}
           </div>}
         </form>
