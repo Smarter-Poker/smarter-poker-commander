@@ -115,8 +115,10 @@ export default function OpenGame() {
     setVenueId(vid);
   }, [router]);
 
+  const roomRead = useRef(0);
   const fetchRoomState = useCallback(async (signal) => {
     if (!venueId) return;
+    const read = ++roomRead.current;
     const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
     try {
       const [catRes, tabRes, wlRes, gamesRes] = await Promise.all([
@@ -126,55 +128,28 @@ export default function OpenGame() {
         commanderFetch(`/api/commander/games/venue/${venueId}`, fetchOpts).catch(() => null),
       ]);
 
-      if (catRes && catRes.ok) {
-        const catJson = await catRes.json().catch(() => ({}));
-        if (catJson.success) {
-          setCatalog(asArray(catJson.data).map(gt => ({
-            ...gt,
-            color: normalizeSdColor(gt.color, '#1981EC'),
-          })));
-        }
+      const responses = [catRes, tabRes, wlRes, gamesRes];
+      const labels = ['Game Catalog', 'Room Tables', 'Waitlist', 'Active Games'];
+      const bodies = await Promise.all(responses.map(res => res?.json().catch(() => null)));
+      if (read !== roomRead.current || fetchOpts.signal?.aborted) return;
+      const failed = responses.findIndex((res, i) => !res?.ok || !bodies[i]?.success || bodies[i].data == null);
+      if (failed >= 0) {
+        setLoadError(apiError(responses[failed], bodies[failed], labels[failed]));
+        return;
       }
-
-      if (tabRes && tabRes.ok) {
-        const tabJson = await tabRes.json().catch(() => ({}));
-        if (tabJson.success) {
-          setLoadError(null);
-          const payload = apiData(tabJson);
-          const list = Array.isArray(tabJson.data) ? tabJson.data : asArray(payload.tables);
-          setAllTables(list);
-        } else {
-          setLoadError(apiError(tabRes, tabJson, 'Room Tables'));
-        }
-      } else {
-        const tabJson = tabRes ? await tabRes.json().catch(() => null) : null;
-        setLoadError(apiError(tabRes, tabJson, 'Room Tables'));
-      }
-
-      if (wlRes && wlRes.ok) {
-        const wlJson = await wlRes.json().catch(() => ({}));
-        if (wlJson.success) {
-          const payload = apiData(wlJson);
-          const list = Array.isArray(wlJson.data) ? wlJson.data : asArray(payload.entries || payload.waitlist);
-          setAllWaitlist(list.filter(w => w && w.status === 'waiting'));
-        }
-      }
-
-      if (gamesRes && gamesRes.ok) {
-        const gJson = await gamesRes.json().catch(() => ({}));
-        if (gJson.success) {
-          const payload = apiData(gJson);
-          const list = Array.isArray(gJson.data) ? gJson.data : asArray(payload.games);
-          setActiveGames(list.filter(g => g && ['waiting', 'running', 'active'].includes(g.status)));
-        }
-      }
+      const [cat, tab, wl, games] = bodies.map(body => body.data);
+      setCatalog(asArray(cat).map(gt => ({ ...gt, color: normalizeSdColor(gt.color, '#1981EC') })));
+      setAllTables(Array.isArray(tab) ? tab : asArray(tab.tables));
+      setAllWaitlist((Array.isArray(wl) ? wl : asArray(wl.entries || wl.waitlist)).filter(w => w?.status === 'waiting'));
+      setActiveGames((Array.isArray(games) ? games : asArray(games.games)).filter(g => ['waiting', 'running', 'active', 'breaking'].includes(g?.status)));
+      setLoadError(null);
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (read === roomRead.current && !fetchOpts.signal?.aborted && err?.name !== 'AbortError') {
         console.warn(err);
         setLoadError('Could Not Load Room Tables');
       }
     } finally {
-      setLoading(false);
+      if (read === roomRead.current && !fetchOpts.signal?.aborted) setLoading(false);
     }
   }, [venueId]);
 
@@ -329,7 +304,7 @@ export default function OpenGame() {
     const targetCode = normalizeCode(selectedGame.type);
     const targetStakes = normalizeStakesKey(stakes);
     return activeGames.filter(g =>
-      normalizeCode(g.game_type) === targetCode &&
+      g.status !== 'breaking' && normalizeCode(g.game_type) === targetCode &&
       normalizeStakesKey(g.stakes) === targetStakes
     ).map(g => {
       const tbl = allTables.find(t => t.id === g.table_id);
@@ -345,19 +320,6 @@ export default function OpenGame() {
   const gameSeatLimit = Math.min(10, selectedTable?.max_seats || selectedTable?.seats || 9,
     matchedCatalogEntry?.max_players || selectedGame?.max_players || 10);
 
-  // Default Must-Move parent when entering Step 3 with an existing running table
-  useEffect(() => {
-    if (step !== 3) return;
-    if (matchingActiveGames.length > 0) {
-      const mainGame = matchingActiveGames.find(g => !g.is_must_move) || matchingActiveGames[0];
-      setParentGameId(mainGame.id);
-      setLinkMustMove(true);
-    } else {
-      setParentGameId('');
-      setLinkMustMove(false);
-    }
-  }, [step, matchingActiveGames]);
-
   // Matching waitlist players for Step 3 (normalized game_type + stakes)
   const matchingWaitlist = useMemo(() => {
     if (!selectedGame) return [];
@@ -372,14 +334,37 @@ export default function OpenGame() {
     });
   }, [allWaitlist, selectedGame, stakes, showAnyStakes]);
 
-  // Auto-select top N players when entering Step 3
+  const reviewGame = () => {
+    const parent = matchingActiveGames.find(game => !game.is_must_move) || matchingActiveGames[0];
+    setParentGameId(parent?.id || '');
+    setLinkMustMove(Boolean(parent));
+    setSelectedWaitlistIds(matchingWaitlist.slice(0, gameSeatLimit).map(player => player.id).filter(Boolean));
+    setStep(3);
+  };
+
+  // A room refresh can remove a choice but must never select new people or re-enable a declined feeder link.
   useEffect(() => {
-    if (step !== 3) return;
-    setSelectedWaitlistIds(matchingWaitlist.slice(0, gameSeatLimit).map(p => p.id).filter(Boolean));
-  }, [step, matchingWaitlist, gameSeatLimit]);
+    if (step !== 3 || loadError || opening) return;
+    if (!availableTables.some(t => t.id === selectedTable?.id)) {
+      setSelectedTable(null);
+      setStep(2);
+      setToast({ type: 'error', text: 'This Table Changed. Choose An Available Table.' });
+      return;
+    }
+    if (parentGameId && !matchingActiveGames.some(game => game.id === parentGameId)) {
+      setParentGameId('');
+      setLinkMustMove(false);
+    }
+    const eligible = new Set(matchingWaitlist.map(player => player.id));
+    setSelectedWaitlistIds(prev => {
+      const kept = prev.filter(id => eligible.has(id)).slice(0, gameSeatLimit);
+      return kept.length === prev.length ? prev : kept;
+    });
+  }, [step, loadError, opening, availableTables, selectedTable, parentGameId, matchingActiveGames, matchingWaitlist, gameSeatLimit]);
 
   const toggleWaitlistPlayer = (id) => {
-    setSelectedWaitlistIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+    setSelectedWaitlistIds(prev => prev.includes(id) ? prev.filter(selected => selected !== id) :
+      (prev.length < gameSeatLimit ? [...prev, id] : prev));
   };
 
   const quickPickInterestList = (item) => {
@@ -560,7 +545,7 @@ export default function OpenGame() {
             <LoadError message={loadError} onRetry={() => fetchRoomState()} />
           )}
           {/* STEP 1: Select Game + Stakes */}
-          {step === 1 && (
+          {!loadError && step === 1 && (
             <>
               <InterestTriggerBanner onGameLaunched={() => fetchRoomState()} />
               {/* Live Interest Lists Quick-Pick Strip */}
@@ -689,7 +674,7 @@ export default function OpenGame() {
           )}
 
           {/* STEP 2: Select Available Cash Table */}
-          {step === 2 && (
+          {!loadError && step === 2 && (
             <>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-lg font-bold text-white">
@@ -759,7 +744,7 @@ export default function OpenGame() {
                 <button
                   type="button"
                   disabled={!selectedTable}
-                  onClick={() => setStep(3)}
+                  onClick={reviewGame}
                   className="flex-1 py-4 min-h-[52px] rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8] disabled:opacity-40"
                 >
                   Review & Confirm <ChevronRight className="w-5 h-5" />
@@ -769,7 +754,7 @@ export default function OpenGame() {
           )}
 
           {/* STEP 3: Confirm + Must-Move Auto-Link + Call Top Players */}
-          {step === 3 && (
+          {!loadError && step === 3 && (
             <>
               <h2 className="text-lg font-bold text-white">Confirm & Open Table</h2>
 
@@ -846,7 +831,7 @@ export default function OpenGame() {
                       {matchingWaitlist.length} Player{matchingWaitlist.length !== 1 ? 's' : ''} Waiting For {selectedGame?.type} {showAnyStakes ? '(All Stakes)' : stakes}
                     </p>
                     <p className="text-xs text-[#BDD0E2]">
-                      Selected Players Will Be Texted / Called Immediately When Table Opens
+                      Select Up To {gameSeatLimit} Players To Call When The Table Opens
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -883,6 +868,7 @@ export default function OpenGame() {
                         <button
                           key={p.id || i}
                           type="button"
+                          disabled={!checked && selectedWaitlistIds.length >= gameSeatLimit}
                           onClick={() => p.id && toggleWaitlistPlayer(p.id)}
                           className={`w-full px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
                             checked

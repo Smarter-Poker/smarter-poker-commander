@@ -506,14 +506,14 @@ describe('Wave 1C owned pages static regression invariants', () => {
     expect(src).not.toMatch(/\btables\.sort\(/);
   });
 
-  it('pages/commander/table-assignments.js & game-types.js use requestConfirm (no native confirm/alert) and guard AbortSignal', () => {
+  it('assignment and game types pages use accessible confirmation and scope their refreshes', () => {
     for (const file of ['pages/commander/table-assignments.js', 'pages/commander/game-types.js']) {
       const src = read(file);
       expect(src, file).not.toMatch(/\bconfirm\(/);
       expect(src, file).not.toMatch(/\balert\(/);
-      expect(src, file).toContain('signal instanceof AbortSignal');
-      expect(src, file).toContain('useCommanderSync(venueId, () =>');
     }
+    expect(read('pages/commander/table-assignments.js')).toContain('createFloorRefresh(readAssignments)');
+    expect(read('pages/commander/game-types.js')).toContain('signal instanceof AbortSignal');
     const taApi = read('pages/api/table-assignments.js');
     expect(taApi).toContain('.limit(5000)');
     expect(taApi).toContain('LIVE_SEAT_STATUSES');

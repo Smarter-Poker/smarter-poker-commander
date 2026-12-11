@@ -32,6 +32,7 @@ function makeChain(resolvedValue) {
       chain._eqs.push([col, val]);
       return chain;
     }),
+    is: vi.fn((col, val) => { chain._eqs.push([col, val]); return chain; }),
     in: vi.fn(() => chain),
     order: vi.fn(() => chain),
     limit: vi.fn(() => chain),
@@ -209,6 +210,42 @@ describe('Wave 1B API Multi-Tenant Isolation & Batch Contracts', () => {
     expect(mockUpdateCalls[0].eqs).toContainEqual(['venue_id', 101]);
   });
 
+  it.each([
+    { id: 'tbl-2', position_x: null },
+    { id: 'tbl-2', position_y: '' },
+    { id: 'tbl-2', rotation: false },
+    { id: 'tbl-2', position_x: 2147483648 },
+    { id: 'tbl-2' },
+    { id: 'tbl-1', position_x: 75 },
+    { position_x: 12 },
+  ])('rejects malformed or repeated layout entries before writing any table (%j)', async invalid => {
+    const { default: handler } = await import('../../pages/api/tables/index.js');
+    const res = makeRes();
+    await handler({ method: 'PATCH', query: {}, body: { venue_id: 101, updates: [
+      { id: 'tbl-1', position_x: 30, position_y: 50 }, invalid,
+    ] } }, res);
+    expect(res.statusCode).toBe(400);
+    expect(mockUpdateCalls).toHaveLength(0);
+  });
+
+  it('conditions the layout write on its original nullable snapshot and returns a conflict if it changed', async () => {
+    const { default: handler } = await import('../../pages/api/tables/index.js');
+    const res = makeRes();
+    mockMissingLayoutX = 400;
+    try {
+      await handler({ method: 'PATCH', query: {}, body: { venue_id: 101, updates: [
+        { id: 'tbl-1', position_x: 400, expected: { position_x: null, position_y: 240, rotation: 0 } },
+      ] } }, res);
+    } finally {
+      mockMissingLayoutX = null;
+    }
+    expect(mockUpdateCalls[0].eqs).toEqual([
+      ['id', 'tbl-1'], ['venue_id', 101], ['position_x', null], ['position_y', 240], ['rotation', 0],
+    ]);
+    expect(res.statusCode).toBe(409);
+    expect(res.body.data).toEqual({ updated: 0, failed: 1, failedIds: ['tbl-1'], conflictIds: ['tbl-1'] });
+  });
+
   it('reports the exact unsaved floor table when an update matches no room row', async () => {
     const { default: handler } = await import('../../pages/api/tables/index.js');
     const res = makeRes();
@@ -276,11 +313,11 @@ describe('Wave 1B Page P0 Fixes & Table Captain 1:1+ Upgrades', () => {
     expect(src).toMatch(/<ClubArenaTableFelt\s*\/>/);
   });
 
-  it('pages/commander/tables.js uses sessions-batch, guards AbortSignal, fixes timers, and lazy-loads SeatActionDrawer', () => {
+  it('pages/commander/tables.js uses sessions-batch, coalesces floor updates, fixes timers, and lazy-loads SeatActionDrawer', () => {
     const src = read('pages/commander/tables.js');
-    // P0-10: AbortSignal guard & wrapped sync
-    expect(src).toMatch(/signal instanceof AbortSignal/);
-    expect(src).toMatch(/useCommanderSync\(venueId,\s*\(\) => fetchTables\(\)/);
+    // P0-10: One scoped refresh queue for polling and realtime.
+    expect(src).toMatch(/createFloorRefresh\(readTables\)/);
+    expect(src).toMatch(/useCommanderSync\(venueId,\s*fetchTables/);
     // P0-11: No nonexistent venue_type === 'texas' or elapsed_seconds
     expect(src).not.toContain("venue_type === 'texas'");
     expect(src).not.toContain('elapsed_seconds');
@@ -307,11 +344,11 @@ describe('Wave 1B Page P0 Fixes & Table Captain 1:1+ Upgrades', () => {
     // P0-20: Merges seated_count
     expect(src).toMatch(/t\.seated_count/);
     expect(src).toMatch(/Math\.max\(game\.current_players \|\| 0,\s*baseSeated\)/);
-    // P0-21: Batch PATCH save + dirty tracking + AbortSignal guard
-    expect(src).toMatch(/dirtyIdsRef/);
+    // P0-21: Save only changed tables with their original layout snapshot.
+    expect(src).toMatch(/Array\.from\(dirtyTables\.current\)/);
     expect(src).toMatch(/commanderFetch\('\/api\/commander\/tables',\s*\{\s*method:\s*'PATCH'/);
-    expect(src).toMatch(/signal instanceof AbortSignal/);
-    expect(src).toMatch(/useCommanderSync\(venueId,\s*\(\) => fetchAll\(\)/);
+    expect(src).toMatch(/createFloorRefresh\(readMap\)/);
+    expect(src).toMatch(/useCommanderSync\(venueId,\s*fetchAll/);
     // P0-22 & P1-10..12: Action sheet, seat dots, dealer badge, pulsing floor calls, snap-to-grid
     expect(src).toMatch(/FloorTableActionSheet/);
     expect(src).toContain('Snap-To-Grid');

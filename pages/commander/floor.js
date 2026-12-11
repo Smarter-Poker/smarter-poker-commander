@@ -21,6 +21,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { hasPermission } from '../../src/lib/commander/roleGuard';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
@@ -105,9 +106,10 @@ export default function FloorMap() {
 
   const canvasRef = useRef(null);
   const handledTableLink = useRef(null);
-  const latestRead = useRef(0);
-  const dirtyIdsRef = useRef(new Set());
-  const hasChangesRef = useRef(false);
+  const mapRefresh = useRef(null);
+  const dirtyTables = useRef(new Map());
+  const persistedLayout = useRef(new Map());
+  const layoutVersion = useRef(0);
   const savedLayout = useRef({ positions: {}, rotations: {} });
 
   const [tables, setTables] = useState([]);
@@ -142,7 +144,10 @@ export default function FloorMap() {
   const [hasChanges, setHasChanges] = useState(false);
   const [toast, setToast] = useState(null);
 
-  useEffect(() => { hasChangesRef.current = hasChanges; }, [hasChanges]);
+  const stageTable = useCallback(id => {
+    if (!dirtyTables.current.has(id)) dirtyTables.current.set(id, persistedLayout.current.get(id));
+    setHasChanges(true);
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -170,11 +175,11 @@ export default function FloorMap() {
     }
   }, [router]);
 
-  const fetchAll = useCallback(async (signal) => {
+  const readMap = useCallback(async (signal) => {
     if (!venueId) return;
-    const read = ++latestRead.current;
-    const outdated = () => read !== latestRead.current || signal?.aborted;
-    const sigOpt = signal instanceof AbortSignal ? { signal } : {};
+    const outdated = () => signal.aborted;
+    const sigOpt = { signal };
+    const layoutAtReadStart = layoutVersion.current;
     try {
       const [tablesRes, waitlistRes, gamesRes, rotRes, fcRes, dealersRes] = await Promise.all([
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt)
@@ -247,7 +252,13 @@ export default function FloorMap() {
       // Sync saved positions & rotations from server whenever there are no unsaved local edits
       const posMap = {};
       const rotMap = {};
+      const persisted = new Map();
       rawTables.forEach((t, idx) => {
+        persisted.set(t.id, {
+          position_x: t.position_x == null ? null : Number(t.position_x),
+          position_y: t.position_y == null ? null : Number(t.position_y),
+          rotation: t.rotation == null ? null : Number(t.rotation),
+        });
         if (t.position_x != null && t.position_y != null) {
           posMap[t.id] = { x: Number(t.position_x), y: Number(t.position_y) };
         } else {
@@ -258,23 +269,26 @@ export default function FloorMap() {
         rotMap[t.id] = Number(t.rotation) || 0;
       });
 
-      if (tablesRes?.success) savedLayout.current = { positions: posMap, rotations: rotMap };
-      setPositions((prev) => {
-        if (!hasChangesRef.current || Object.keys(prev || {}).length === 0) return posMap;
-        const merged = { ...posMap };
-        dirtyIdsRef.current.forEach((dirtyId) => {
-          if (prev[dirtyId]) merged[dirtyId] = prev[dirtyId];
+      if (layoutAtReadStart === layoutVersion.current) {
+        savedLayout.current = { positions: posMap, rotations: rotMap };
+        persistedLayout.current = persisted;
+        setPositions((prev) => {
+          if (dirtyTables.current.size === 0) return posMap;
+          const merged = { ...posMap };
+          dirtyTables.current.forEach((_, dirtyId) => {
+            if (prev[dirtyId]) merged[dirtyId] = prev[dirtyId];
+          });
+          return merged;
         });
-        return merged;
-      });
-      setRotations((prev) => {
-        if (!hasChangesRef.current || Object.keys(prev || {}).length === 0) return rotMap;
-        const merged = { ...rotMap };
-        dirtyIdsRef.current.forEach((dirtyId) => {
-          if (prev[dirtyId] !== undefined) merged[dirtyId] = prev[dirtyId];
+        setRotations((prev) => {
+          if (dirtyTables.current.size === 0) return rotMap;
+          const merged = { ...rotMap };
+          dirtyTables.current.forEach((_, dirtyId) => {
+            if (prev[dirtyId] !== undefined) merged[dirtyId] = prev[dirtyId];
+          });
+          return merged;
         });
-        return merged;
-      });
+      }
 
       // Waitlist counts
       if (waitlistRes?.success) {
@@ -353,32 +367,33 @@ export default function FloorMap() {
     }
   }, [venueId]);
 
+  const fetchAll = useCallback(() => mapRefresh.current?.refresh(), []);
+
   useEffect(() => {
     if (!venueId) return;
-    const controller = new AbortController();
-    fetchAll(controller.signal);
-    const poll = setInterval(() => fetchAll(), 30000);
+    const reader = createFloorRefresh(readMap);
+    mapRefresh.current = reader;
+    setSaving(false);
+    fetchAll();
+    const poll = setInterval(fetchAll, 30000);
     return () => {
-      latestRead.current += 1;
-      controller.abort();
+      mapRefresh.current = null;
+      reader.stop();
       clearInterval(poll);
     };
-  }, [venueId, fetchAll]);
+  }, [venueId, readMap, fetchAll]);
 
-  // Cross-tab + cross-device real-time sync (wrapped to avoid passing entity string as AbortSignal)
-  useCommanderSync(venueId, () => fetchAll(), { entities: ['tables', 'games', 'waitlist', 'dealers', 'floor_calls'] });
+  useCommanderSync(venueId, fetchAll, { entities: ['tables', 'games', 'waitlist', 'dealers', 'floor_calls'] });
 
-  // Single-request batch save for dirty tables (P0-21 fix — never trips 30/min write rate limit)
   const savePositions = async () => {
-    const dirtyIds = Array.from(dirtyIdsRef.current);
-    const targetIds = dirtyIds.length > 0 ? dirtyIds : tables.map((t) => t.id);
-    const updates = targetIds
-      .filter((tid) => positions[tid])
-      .map((tid) => ({
-        id: tid,
-        position_x: Math.round(positions[tid].x),
-        position_y: Math.round(positions[tid].y),
-        rotation: rotations[tid] || 0,
+    const updates = Array.from(dirtyTables.current)
+      .filter(([id, expected]) => expected && positions[id])
+      .map(([id, expected]) => ({
+        id,
+        position_x: Math.round(positions[id].x),
+        position_y: Math.round(positions[id].y),
+        rotation: rotations[id] || 0,
+        expected,
       }));
 
     if (updates.length === 0) {
@@ -387,6 +402,8 @@ export default function FloorMap() {
     }
 
     setSaving(true);
+    setDraggingId(null);
+    const reader = mapRefresh.current;
     try {
       const res = await commanderFetch('/api/commander/tables', {
         method: 'PATCH',
@@ -394,38 +411,49 @@ export default function FloorMap() {
         body: JSON.stringify({ venue_id: venueId, updates }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || json.success === false) {
+      if (reader !== mapRefresh.current) return;
+      if (res.status !== 409 && (!res.ok || !json.success)) {
         setToast({ type: 'error', text: extractErr(json, 'Failed To Save Floor Layout') });
         return;
       }
-      const receipt = json.data;
-      if (receipt?.failed || receipt?.updated !== updates.length) {
-        if (Array.isArray(receipt?.failedIds) && receipt.failedIds.length) {
-          const failed = new Set(receipt.failedIds);
-          dirtyIdsRef.current = failed;
-          for (const update of updates) {
-            if (!failed.has(update.id)) {
-              savedLayout.current.positions[update.id] = { x: update.position_x, y: update.position_y };
-              savedLayout.current.rotations[update.id] = update.rotation;
-            }
+      const receipt = apiData(json);
+      const failed = asArray(receipt.failedIds);
+      const completeReceipt = Number.isInteger(receipt.updated) &&
+        receipt.failed === failed.length && receipt.updated + failed.length === updates.length &&
+        new Set(failed).size === failed.length && failed.every(id => updates.some(update => update.id === id));
+      if (completeReceipt && receipt.updated > 0) {
+        layoutVersion.current += 1;
+        for (const { id, expected: _expected, ...layout } of updates) {
+          if (!failed.includes(id)) {
+            dirtyTables.current.delete(id);
+            persistedLayout.current.set(id, layout);
+            savedLayout.current.positions[id] = { x: layout.position_x, y: layout.position_y };
+            savedLayout.current.rotations[id] = layout.rotation;
           }
         }
-        setToast({ type: 'error', text: 'Some Table Positions Could Not Be Saved. Review The Layout And Retry.' });
+      }
+      if (!completeReceipt || failed.length > 0) {
+        const conflict = receipt?.conflictIds?.length > 0;
+        fetchAll();
+        setToast({ type: 'error', text: conflict
+          ? 'The Saved Layout Changed. Discard Conflicting Edits Before Editing Those Tables Again.'
+          : 'Some Table Positions Could Not Be Saved. Review The Layout And Retry.' });
         return;
       }
-      dirtyIdsRef.current.clear();
+      dirtyTables.current.clear();
       setHasChanges(false);
       setSaved(true);
       setToast({ type: 'success', text: `Saved Layout (${updates.length} ${updates.length === 1 ? 'Table' : 'Tables'})` });
       busEmit.celebration('confetti');
       setTimeout(() => setSaved(false), 2500);
       broadcastChange('tables');
-      await fetchAll();
+      fetchAll();
     } catch (err) {
+      if (reader !== mapRefresh.current) return;
       console.warn('Save error:', err);
       setToast({ type: 'error', text: 'Action Failed: Save Layout. Please Try Again.' });
     } finally {
-      setSaving(false);
+      if (reader === mapRefresh.current) setSaving(false);
     }
   };
 
@@ -439,11 +467,10 @@ export default function FloorMap() {
       const row = Math.floor(idx / GRID_COLS);
       nextPos[t.id] = { x: 40 + col * 200, y: 40 + row * 160 };
       nextRot[t.id] = 0;
-      dirtyIdsRef.current.add(t.id);
+      stageTable(t.id);
     });
     setPositions(nextPos);
     setRotations(nextRot);
-    setHasChanges(true);
     setToast({ type: 'success', text: 'Grid Arranged. Tap Save To Persist.' });
   };
 
@@ -483,13 +510,13 @@ export default function FloorMap() {
       newX = Math.round(newX / GRID_SNAP_PX) * GRID_SNAP_PX;
       newY = Math.round(newY / GRID_SNAP_PX) * GRID_SNAP_PX;
     }
-    dirtyIdsRef.current.add(draggingId);
+    if (saving) return;
+    stageTable(draggingId);
     setPositions((prev) => ({
       ...prev,
       [draggingId]: { x: newX, y: newY },
     }));
-    setHasChanges(true);
-  }, [draggingId, dragOffset, zoom, snapToGrid]);
+  }, [draggingId, dragOffset, zoom, snapToGrid, saving, stageTable]);
 
   const handleDragEnd = useCallback(() => {
     setDraggingId(null);
@@ -501,11 +528,13 @@ export default function FloorMap() {
     window.addEventListener('mouseup', handleDragEnd);
     window.addEventListener('touchmove', handleDragMove, { passive: false });
     window.addEventListener('touchend', handleDragEnd);
+    window.addEventListener('touchcancel', handleDragEnd);
     return () => {
       window.removeEventListener('mousemove', handleDragMove);
       window.removeEventListener('mouseup', handleDragEnd);
       window.removeEventListener('touchmove', handleDragMove);
       window.removeEventListener('touchend', handleDragEnd);
+      window.removeEventListener('touchcancel', handleDragEnd);
     };
   }, [draggingId, handleDragMove, handleDragEnd]);
 
@@ -722,8 +751,7 @@ export default function FloorMap() {
             {editMode && hasChanges && (
               <button type="button" disabled={saving} style={{ ...btnStyle, width: 'auto', padding: '0 12px' }}
                 onClick={() => {
-                  dirtyIdsRef.current.clear();
-                  hasChangesRef.current = false;
+                  dirtyTables.current.clear();
                   setPositions(savedLayout.current.positions);
                   setRotations(savedLayout.current.rotations);
                   setHasChanges(false);
@@ -1145,9 +1173,8 @@ export default function FloorMap() {
                           aria-label={`Rotate Table ${tNum}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            dirtyIdsRef.current.add(table.id);
+                            stageTable(table.id);
                             setRotations((prev) => ({ ...prev, [table.id]: ((prev[table.id] || 0) + 90) % 360 }));
-                            setHasChanges(true);
                           }}
                           onMouseDown={(e) => e.stopPropagation()}
                           onTouchStart={(e) => e.stopPropagation()}
@@ -1222,7 +1249,7 @@ export default function FloorMap() {
 
       {/* TOAST */}
       {toast && (
-        <div style={{
+        <div role={toast.type === 'error' ? 'alert' : 'status'} style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
           background: toast.type === 'success' ? '#31A24C' : '#EF4444',
