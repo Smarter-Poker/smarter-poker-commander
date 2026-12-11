@@ -23,7 +23,10 @@ import { tmpdir } from 'node:os';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const WORKFLOW = 'ci.yml';
-const JOB = 'build';
+// The job that runs the guardrails. The required check `build` is a gate
+// job that needs it (JOB LAYOUT in ci.yml); the last test here pins that.
+const JOB = 'verify';
+const REQUIRED = 'build';
 const ci = (f) => join(ROOT, 'scripts/ci', f);
 const pins = await import(ci('check-actions-pinned.mjs'));
 const locks = await import(ci('check-lockfile-integrity.mjs'));
@@ -175,7 +178,7 @@ test('a pull request touching a sensitive path needs a filled Security review se
   assert.equal(run('filled'), 0);
 });
 
-test(`the required job ${JOB} runs all three checks`, () => {
+test(`${JOB}, which the required ${REQUIRED} check needs, runs all three checks`, () => {
   const text = readFileSync(join(ROOT, '.github/workflows', WORKFLOW), 'utf8');
   const start = text.search(new RegExp(`^  ${JOB}:\\s*$`, 'm'));
   assert.ok(start >= 0, `job ${JOB} not found in ${WORKFLOW}`);
@@ -194,4 +197,21 @@ test(`the required job ${JOB} runs all three checks`, () => {
   const ours = job.slice(from, after === -1 ? job.length : review + 1 + after);
   assert.doesNotMatch(ours, /continue-on-error/, 'an advisory check is not a check');
   assert.match(ours, /if: github\.event_name == 'pull_request'/);
+});
+
+test(`the required ${REQUIRED} check waits on ${JOB} and is red unless every job it needs succeeded`, () => {
+  const text = readFileSync(join(ROOT, '.github/workflows', WORKFLOW), 'utf8');
+  const start = text.search(new RegExp(`^  ${REQUIRED}:\\s*$`, 'm'));
+  assert.ok(start >= 0, `job ${REQUIRED} not found in ${WORKFLOW}`);
+  const rest = text.slice(start + 1);
+  const next = rest.search(/^  [A-Za-z0-9_-]+:\s*$/m);
+  const job = next === -1 ? rest : rest.slice(0, next);
+  const needs = /^    needs: \[([^\]]*)\]$/m.exec(job);
+  assert.ok(needs, `${REQUIRED} has no needs list`);
+  assert.ok(needs[1].split(',').map((s) => s.trim()).includes(JOB), `${REQUIRED} does not need ${JOB}`);
+  // A skipped required check counts as passing: the gate must always run.
+  assert.match(job, /^    if: \$\{\{ always\(\) \}\}$/m);
+  assert.doesNotMatch(job, /^    name:/m, `${REQUIRED} must report under its own id`);
+  assert.match(job, /select\(\.value\.result != "success"\)/);
+  assert.doesNotMatch(job, /continue-on-error/, 'an advisory check is not a check');
 });

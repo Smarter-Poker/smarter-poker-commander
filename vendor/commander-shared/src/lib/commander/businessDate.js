@@ -317,18 +317,24 @@ export function toDateTimeLocalValue(value) {
   return `${keyFromYmd(d.getFullYear(), d.getMonth() + 1, d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** Business days in each preset report window, today included (2026-12-11). */
+export const REPORT_RANGE_DAYS = Object.freeze({ today: 1, week: 7, month: 30, quarter: 90 });
+
 /**
- * Start of a report window ending now: 'today' is the venue's business day
- * start; 'week' / 'month' / 'quarter' are rolling windows. Returns ISO.
+ * Start of a preset report window ending now, as ISO. Every preset begins on
+ * a business-day boundary at the venue: 'today' is the start of the current
+ * business day and 'week' / 'month' / 'quarter' are the last 7, 30 and 90
+ * business days, today included, matching the "7 Days", "30 Days" and
+ * "90 Days" buttons.
+ *
+ * Until 2026-12-11 the longer windows were rolling (now minus 7 days, minus a
+ * calendar month, minus three), so a 7-day report opened at 3 PM started at
+ * 3 PM eight days back and counted part of a business day, and "30 Days" was
+ * 28 to 31 days depending on the month. An unknown range is treated as 'today'.
  */
 export function reportRangeStartISO(range, timeZone, now = new Date(), rolloverHour = 0) {
-  const d = new Date(now);
-  switch (range) {
-    case 'week': return new Date(d.getTime() - 7 * DAY_MS).toISOString();
-    case 'month': d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString();
-    case 'quarter': d.setUTCMonth(d.getUTCMonth() - 3); return d.toISOString();
-    case 'today':
-    default:
-      return businessDayStartISO(now, timeZone, rolloverHour);
-  }
+  const days = REPORT_RANGE_DAYS[range] || 1;
+  const todayKey = businessDateKey(now, timeZone, rolloverHour);
+  const start = zonedDayStart(addDaysToKey(todayKey, -(days - 1)), timeZone, rolloverHour);
+  return start ? start.toISOString() : null;
 }

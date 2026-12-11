@@ -20,6 +20,7 @@ import PageHelp from './PageHelp';
 import { usePageHelpHost } from './PageHelpHost';
 import { pageHeaderFor, cleanLayoutTitle } from './pageHeaders';
 import { HEADER_SCENE_640 } from './headerSceneVariants';
+import { headerTitleEm } from './headerTitleFit';
 
 // The scene is 57-58% of the header, which is at most the viewport wide.
 const SCENE_SIZES = '(max-width: 640px) 58vw, 57vw';
@@ -62,7 +63,7 @@ export default function CommanderImageHeader({ title: layoutTitle }) {
         </span>
         <div className="cmd-sd-header__copy">
           {entry.parent ? <div className="cmd-sd-header__parent">{entry.parent}</div> : null}
-          <h1 className="cmd-sd-header__title">{title}</h1>
+          <h1 className="cmd-sd-header__title" style={{ '--cmd-title-em': headerTitleEm(title) }}>{title}</h1>
         </div>
         <PageHelp embedded title={help.title || title} summary={help.summary} steps={help.steps} />
       </header>
