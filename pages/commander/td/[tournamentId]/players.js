@@ -816,7 +816,7 @@ export default function TDPlayers() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-20 font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-20 font-sans">
 
         {/* Header */}
         <PageBar

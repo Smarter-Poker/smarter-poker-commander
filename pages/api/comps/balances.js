@@ -82,6 +82,48 @@ async function resolveCompAuthorizer(req, terminalStaff) {
   return { staff: verified.staff, overrideUsed: true };
 }
 
+/**
+ * Every comp log row of a room, for the dashboard totals (2026-12-11).
+ * All-Time Awarded and Total Redeemed came from ONE read capped at 5000
+ * rows (and PostgREST caps a single read at its own max rows, commonly
+ * 1000), so a busy room's totals stopped growing. The rows are now read
+ * 1000 at a time until a short page, newest first so that if the bound of
+ * COMP_LOG_MAX_PAGES is ever reached the rows left out are the oldest and
+ * Today and This Week stay right; `truncated` says so. A row written while
+ * the pages are read can shift a later page by one; ids are de-duplicated
+ * so nothing is counted twice. No aggregate function for this table exists
+ * in the repository.
+ */
+const COMP_LOG_PAGE_SIZE = 1000;
+const COMP_LOG_MAX_PAGES = 200;
+
+async function readEveryCompLogRow(venueId) {
+  const rows = [];
+  const seen = new Set();
+  for (let page = 0; page < COMP_LOG_MAX_PAGES; page += 1) {
+    const from = page * COMP_LOG_PAGE_SIZE;
+    const { data, error } = await getSupabase()
+      .from('commander_member_comp_log')
+      .select('id, amount, type, notes, created_at')
+      .eq('venue_id', venueId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, from + COMP_LOG_PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    const list = Array.isArray(data) ? data : [];
+    for (const r of list) {
+      const key = r.id === undefined || r.id === null ? null : String(r.id);
+      if (key !== null) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      rows.push(r);
+    }
+    if (list.length < COMP_LOG_PAGE_SIZE) return { data: rows, error: null, truncated: false };
+  }
+  return { data: rows, error: null, truncated: true };
+}
+
 export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
@@ -509,15 +551,7 @@ async function getBalances(req, res) {
       // 2. Server-side KPI aggregation across ALL venue comp rows (never truncated to 50)
       const [pageResult, aggResult, topEarnersResult] = await Promise.all([
         logQuery,
-        getSupabase()
-          .from('commander_member_comp_log')
-          .select('id, amount, type, notes, created_at')
-          .eq('venue_id', venue_id)
-          // Newest first: when a room has more rows than one read returns,
-          // the rows that drop off are the oldest, so Today and This Week
-          // stay right. Unordered, any rows could be the ones left out.
-          .order('created_at', { ascending: false })
-          .limit(5000),
+        readEveryCompLogRow(venue_id),
         getSupabase()
           .from('commander_members')
           .select('id, first_name, last_name, member_number, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, time_balance_minutes, membership_tier')
@@ -597,6 +631,8 @@ async function getBalances(req, res) {
         total_count: totalCount,
         today_count: todayCount,
         week_count: weekCount,
+        // True only past COMP_LOG_MAX_PAGES x COMP_LOG_PAGE_SIZE rows.
+        truncated: Boolean(aggResult.truncated),
       };
 
       // Enrich rows with member names

@@ -219,7 +219,7 @@ export default function WaitlistMetrics() {
         description="Club Commander Waitlist Conversion, Abandonment, And 24-Hour Demand Metrics."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Waitlist Metrics"
           summary="Track Wait Times, Conversion, And Demand By Signup Date. Entries Removed From Storage Are Excluded."

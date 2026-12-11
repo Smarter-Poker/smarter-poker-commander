@@ -301,7 +301,7 @@ export default function VenueOnboardingPage() {
         noindex={true}
       />
 
-      <div className="cmd-page min-h-screen font-['Inter']">
+      <div className="cmd-page min-h-screen font-sans">
         <main className="max-w-5xl mx-auto px-4 py-8">
           <div className="flex items-center justify-between mb-6">
             <Link href="/commander" className="inline-flex items-center gap-2 text-[#86DAFF] hover:underline text-sm font-medium">

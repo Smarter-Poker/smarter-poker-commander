@@ -244,7 +244,7 @@ export default function TableVibes() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Table Vibes"
           summary="Aggregated Player Atmosphere Ratings Across Cash Tables."

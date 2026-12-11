@@ -147,9 +147,16 @@ async function updateHighHand(req, res, id, staff) {
     let createdAward = null;
     const nowIso = new Date().toISOString();
 
+    if (action === 'void') {
+      return voidHighHand(res, existing, staff, nowIso);
+    }
+
     if (action === 'verify') {
       if (existing.verified_at) {
         return res.status(400).json({ success: false, error: 'High Hand Already Verified' });
+      }
+      if (String(existing.status || '') === VOIDED_STATUS) {
+        return res.status(409).json({ success: false, error: 'A Voided High Hand Cannot Be Verified' });
       }
       updates = {
         verified_by: staff.id || null,
@@ -173,6 +180,9 @@ async function updateHighHand(req, res, id, staff) {
       const alreadyPaid = Boolean(existing.paid_at || existingNotes.includes('[PAID'));
       if (alreadyPaid) {
         return res.status(400).json({ success: false, error: 'High Hand Already Marked Paid' });
+      }
+      if (String(existing.status || '') === VOIDED_STATUS) {
+        return res.status(409).json({ success: false, error: 'A Voided High Hand Cannot Be Paid' });
       }
 
       const targetPromoId = promotion_id || existing.promotion_id || null;
@@ -403,6 +413,64 @@ async function updateHighHand(req, res, id, staff) {
     console.warn('Update high hand error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
+}
+
+/**
+ * Void Hand (2026-12-11). A hand verified by mistake could not be removed:
+ * Delete refuses verified hands and there was no un-verify, so it stayed the
+ * leader on the board and every TV until the period closed. An owner or a
+ * manager can now void a verified hand that has NOT been paid. The row is
+ * kept (status 'rejected', one of the values the live CHECK on
+ * commander_high_hands.status accepts, scripts/ci/commander-check-constraints.json)
+ * and loses its verification. Every reader of the board, the TVs, the dealer
+ * tablets, the period winner and the High Hand leaderboards counts only rows
+ * with verified_at set, so the hand leaves all of them. A paid hand is a
+ * settled record and is never voided here; the write only lands while the
+ * row still holds the notes and status that were read, so a payout that
+ * lands first wins and the void answers 409.
+ */
+const VOIDED_STATUS = 'rejected';
+
+async function voidHighHand(res, existing, staff, nowIso) {
+  if (!['owner', 'manager'].includes(staff.role)) {
+    return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Void A High Hand' });
+  }
+  if (isPaidHighHand(existing)) {
+    return res.status(409).json({ success: false, error: 'A Paid High Hand Cannot Be Voided' });
+  }
+  if (String(existing.status || '') === VOIDED_STATUS) {
+    return res.status(400).json({ success: false, error: 'High Hand Already Voided' });
+  }
+  if (!existing.verified_at) {
+    return res.status(400).json({ success: false, error: 'Only A Verified High Hand Is Voided. Delete An Unverified One.' });
+  }
+
+  let write = getSupabase()
+    .from('commander_high_hands')
+    .update({
+      status: VOIDED_STATUS,
+      verified: false,
+      verified_at: null,
+      verified_by: null,
+      updated_at: nowIso,
+    })
+    .eq('id', existing.id)
+    .eq('venue_id', existing.venue_id);
+  write = existing.notes === null || existing.notes === undefined ? write.is('notes', null) : write.eq('notes', existing.notes);
+  write = existing.status === null || existing.status === undefined ? write.is('status', null) : write.eq('status', existing.status);
+  const { data: rows, error } = await write.select('*');
+  if (error) throw error;
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row) {
+    return res.status(409).json({ success: false, error: 'High Hand Changed While Voiding. Refresh And Try Again.' });
+  }
+  const enriched = enrichHighHandRow(row);
+  return res.status(200).json({
+    success: true,
+    high_hand: enriched,
+    data: { high_hand: enriched },
+    message: 'High Hand Voided',
+  });
 }
 
 async function deleteHighHand(req, res, id, staff) {

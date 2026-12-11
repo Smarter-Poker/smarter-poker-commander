@@ -287,7 +287,7 @@ export default function PlayerCheckIn() {
         description="Club Commander Self-Service Player Check-In And Live Time Balance."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] p-4 pb-12 max-w-md mx-auto">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans p-4 pb-12 max-w-md mx-auto">
 
         {/* Top Venue & Refresh Bar */}
         <div className="flex items-center justify-between gap-2 mb-4 pt-1">

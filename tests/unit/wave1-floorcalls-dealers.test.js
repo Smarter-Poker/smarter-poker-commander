@@ -556,7 +556,10 @@ describe('Wave 1D UI Page Regression Contracts', () => {
     const src = readFileSync(join(ROOT, 'pages/commander/dealer-rotation.js'), 'utf8');
     expect(src).toContain('assignedTableIds');
     expect(src).toContain('assignedTableNumbers');
-    expect(src).toContain("'push_string'");
+    // Push String advances through PushStringPanel's own handler (server slot
+    // order, one operation key); the page no longer posts its own push_string.
+    expect(src).not.toContain("'push_string'");
+    expect(src).toMatch(/advanceRef=\{pushAdvanceRef\}/);
     expect(src).toContain('Push String');
     expect(src).toContain('Push Due');
     expect(src).toContain('isDealerCertifiedForGame');
