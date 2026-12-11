@@ -70,6 +70,11 @@ const CobaltDashboardHeader = dynamic(() => import('../../src/components/command
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 const noImageHeader = () => null;
 
+// The Pages Router gives each pushed entry its own key. Keep the key across
+// an in-app tool visit so Close can undo the open without duplicating history.
+// Full-document visits and bookmarks have no recorded opener in this module.
+let openedToolsHistoryKey;
+
 const PIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export function isValidPinStaffSession(sessionData) {
@@ -288,6 +293,8 @@ export default function CommanderDashboard() {
   const [tileBadges, setTileBadges] = useState({});
   const [showOpenRoomWizard, setShowOpenRoomWizard] = useState(false);
   const [showAnomalyRadar, setShowAnomalyRadar] = useState(false);
+  const closingTools = useRef(false);
+  useEffect(() => { closingTools.current = false; }, [activeCard]);
 
   // Old ?card=<id> links (and bookmarks) land on that section.
   useEffect(() => {
@@ -297,18 +304,34 @@ export default function CommanderDashboard() {
   }, [activeCard, staff]);
 
   // A single query source keeps bookmarks, repeated opens and browser Back coherent.
-  const openTools = useCallback((cardId) => {
-    router.push({ pathname: router.pathname, query: { ...router.query, card: cardId } }, undefined, { shallow: true, scroll: false })
-      .catch(error => console.warn('[Dashboard] Tool navigation failed:', error?.message || error));
+  const openTools = useCallback(async (cardId) => {
+    const previousKey = window.history.state?.key;
+    try {
+      const opened = await router.push({ pathname: router.pathname, query: { ...router.query, card: cardId } }, undefined, { shallow: true, scroll: false });
+      const key = window.history.state?.key;
+      if (opened && key && key !== previousKey && new URLSearchParams(window.location.search).get('card') === cardId) {
+        openedToolsHistoryKey = key;
+      }
+    } catch (error) {
+      console.warn('[Dashboard] Tool navigation failed:', error?.message || error);
+    }
   }, [router]);
   const closeTools = useCallback(async () => {
     const { card, ...query } = router.query;
-    if (card === undefined) return true;
+    if (card === undefined || closingTools.current) return;
+    closingTools.current = true;
+    const key = window.history.state?.key;
+    if (key && key === openedToolsHistoryKey) {
+      router.back();
+      return;
+    }
     try {
-      return await router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
+      if (!await router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false })) {
+        closingTools.current = false;
+      }
     } catch (error) {
+      closingTools.current = false;
       console.warn('[Dashboard] Closing tools failed:', error?.message || error);
-      return false;
     }
   }, [router]);
 
@@ -519,7 +542,7 @@ export default function CommanderDashboard() {
 
   return (
     <PageHeaderSlotContext.Provider value={noImageHeader}>
-      <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} renderGlobalHeader={props => <CobaltDashboardHeader {...props} availableCardIds={availableCardIds} />}>
+      <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} renderGlobalHeader={props => <CobaltDashboardHeader {...props} availableCardIds={availableCardIds} onOpenTools={openTools} />}>
         <SEOHead title="Commander Dashboard - Room Overview" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className={styles.dashboard} data-cobalt-dashboard="">
           <div className={styles.pageHeading} data-cobalt-page-header="">

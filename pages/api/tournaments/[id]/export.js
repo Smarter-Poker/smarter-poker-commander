@@ -26,6 +26,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { buildReconciliation } from './reconciliation';
+import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 import { buildHendonMobCSV, buildHendonMobJSON } from '../../exports/hendon-mob';
 import { entryBountyWinnings, entryBountyValue, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { assessEntryW2G, entryTotalInvested } from '../../../../src/lib/commander/taxEvents';
@@ -210,22 +211,22 @@ async function loadEventRows(tournamentId) {
     bounties_collected, registered_at, eliminated_at, current_chips, metadata,
     profiles:player_id (id, display_name, first_name, last_name, city, state, country)`;
 
-  const q = (columns) => getSupabase()
+  const q = (columns) => readTournamentRows(options => getSupabase()
     .from('commander_tournament_entries')
-    .select(columns)
-    .eq('tournament_id', tournamentId)
-    .order('finish_position', { ascending: true, nullsFirst: false })
-    .limit(2000);
+    .select(columns, options)
+    .eq('tournament_id', tournamentId));
 
   let { data: entries, error } = await q(`${BASE}, bounty_value, bounty_winnings, is_reentry, reentry_of`);
   if (error && (error.code === '42703' || error.code === 'PGRST204' ||
     /column .* does not exist/i.test(String(error.message || '')))) {
-    ({ data: entries } = await q(BASE));
+    ({ data: entries, error } = await q(BASE));
   }
+  if (error) throw error;
 
   return {
     tournament,
-    entries: entries || [],
+    entries: entries.sort((left, right) =>
+      (left.finish_position ?? Infinity) - (right.finish_position ?? Infinity)),
     venue: tournament.poker_venues || null
   };
 }
