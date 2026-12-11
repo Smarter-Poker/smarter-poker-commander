@@ -24,3 +24,9 @@ locally one worker at a time. Added to the CI browser shard list
 (`.github/workflows/ci.yml`), which runs Chromium.
 
 No application code changed: every action already held up.
+
+## TV Displays help
+The hub's "?" help gains two steps and an extended Hands Free step for the TV
+behaviours added the same day (#396): the quiet reload after an update, the
+"Updated N Min Ago" note during outages, the rotation and break strip, dimming
+under takeovers, and the Scan For Promotions code.
