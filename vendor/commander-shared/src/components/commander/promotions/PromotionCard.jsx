@@ -46,7 +46,7 @@ const PROMOTION_TYPE_COLORS = {
   loyalty: '#22D3EE',
   tournament_bonus: '#86DAFF',
   cash_back: '#3B82F6',
-  drawing: '#F97316',
+  drawing: '#A9C4DE',
   custom: '#6B7280',
   other: '#6B7280'
 };

@@ -482,7 +482,7 @@ export default function DisplayManagement() {
         {!clockOnly && <>
         {/* Room-Wide TV Takeover & Fleet Control */}
         <div className="px-4 pb-4">
-          <details className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
+          <details className="cmd-hub-group bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
             <summary className="cursor-pointer font-bold text-[#F2F7FF]">Room-Wide TV Controls {activeTakeover?.id && <span className="text-[#86DAFF]">· Takeover Active</span>}</summary>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -1035,9 +1035,10 @@ export default function DisplayManagement() {
 
         {/* Player / Table Displays (Dynamic Venue Tables) */}
         <div className="px-4 pb-3">
-          <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
+          <details className="cmd-hub-group" open={tables.length > 0 && tables.length <= 2}>
+          <summary className="cursor-pointer text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
             Player Table Displays ({tables.length})
-          </h2>
+          </summary>
           <p className="text-xs text-[#BDD0E2] mb-2">
             Mount At Each Table - Players See Live Countdown Timers. Clean URL Per Configured Table.
           </p>
@@ -1071,6 +1072,7 @@ export default function DisplayManagement() {
               })}
             </div>
           )}
+          </details>
         </div>
 
         {/* Staff Displays */}
@@ -1268,53 +1270,53 @@ export default function DisplayManagement() {
 
 function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy, onOpen, color }) {
   const previewPath = buildPreviewPath(path);
+  const isCopied = copied === url;
+  // One row per screen: what it is on the left, the three things staff do
+  // with it on the right. On a phone the actions wrap under the text.
   return (
-    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
-      <div className="flex items-start gap-3 mb-3">
+    <div className="cmd-display-card bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex flex-col md:flex-row md:items-center gap-3">
+      <div className="flex items-start gap-3 flex-1 min-w-0">
         <div
-          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+          className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
           style={{ backgroundColor: `${color}15` }}
         >
-          <Icon className="w-5 h-5" style={{ color }} />
+          <Icon className="w-4 h-4" style={{ color }} />
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-base font-semibold text-white">{title}</p>
-          <p className="text-xs text-[#BDD0E2]">{description}</p>
+          <p className="text-sm font-semibold text-white leading-tight">{title}</p>
+          <p className="text-xs text-[#BDD0E2] leading-snug">{description}</p>
+          <code className="block text-[11px] text-[#7F97B0] truncate mt-1" title={url}>{url}</code>
         </div>
       </div>
-
-      {/* Clean TV URL display */}
-      <div className="bg-[#132A42]/50 rounded-lg px-3 py-2 mb-3 flex items-center gap-2">
-        <code className="text-xs text-[#BDD0E2] flex-1 truncate">{url}</code>
+      <div className="flex items-center gap-2 md:shrink-0">
         <button
+          type="button"
           onClick={() => onCopy(url)}
           title="Copy Clean Fullscreen TV URL"
           aria-label={`Copy Clean TV URL For ${title}`}
-          className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]"
+          className="h-9 px-3 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
         >
-          {copied === url
+          {isCopied
             ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
-            : <Copy className="w-4 h-4 text-[#BDD0E2]" />}
+            : <Copy className="w-4 h-4" />}
+          {isCopied ? 'Copied' : 'Copy Link'}
         </button>
-      </div>
-
-      {/* Actions */}
-      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => onOpen(previewPath)}
+          title="Open With Staff Preview Controls"
+          className="h-9 px-3 flex-1 md:flex-none whitespace-nowrap rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold active:bg-[#1B3753]"
+        >
+          Preview
+        </button>
         <button
           type="button"
           onClick={() => onOpen(path)}
           title="Launch Clean Fullscreen TV Display"
-          className="flex-1 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 active:opacity-90"
+          className="h-9 px-3 md:px-4 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-xs font-semibold flex items-center gap-1.5 active:opacity-90"
           style={{ backgroundColor: '#0C55C0', color: '#FFFFFF' }}
         >
           <ExternalLink className="w-4 h-4" /> Open Display
-        </button>
-        <button
-          onClick={() => onOpen(previewPath)}
-          title="Open With Staff Preview Controls"
-          className="px-4 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-sm font-semibold active:bg-[#1B3753]"
-        >
-          Preview
         </button>
       </div>
     </div>

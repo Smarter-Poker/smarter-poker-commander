@@ -17,7 +17,7 @@ const PROMOTION_TYPES = [
   { value: 'new_player', label: 'New Player', description: 'First-Time Player Bonus', color: '#5AA9FF', icon: Gift },
   { value: 'referral', label: 'Referral', description: 'Refer A Friend Rewards', color: '#38BDF8', icon: Gift },
   { value: 'loyalty', label: 'Loyalty', description: 'Reward Returning Players', color: '#22D3EE', icon: Star },
-  { value: 'drawing', label: 'Drawing', description: 'Raffle / Drawing Entry', color: '#F97316', icon: Gift },
+  { value: 'drawing', label: 'Drawing', description: 'Raffle / Drawing Entry', color: '#A9C4DE', icon: Gift },
   { value: 'custom', label: 'Custom', description: 'Define Your Own Promotion', color: '#6B7280', icon: Settings }
 ];
 
