@@ -13,7 +13,6 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import { Plus, Table2, Loader2, Bell, Search, Lock } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
-import { useFocusParam } from '../../src/lib/commander/useFocusParam';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
 import { tableMatchesTestFilter } from '../../src/lib/commander/testDataFilter';
@@ -35,6 +34,8 @@ const PrivateTableBookingModal = dynamic(() => import('../../src/components/comm
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 const FloorSuggestions = dynamic(() => import('../../src/components/commander/floor/FloorSuggestions'), { ssr: false });
+// Opens a seat and focuses its clearing control for Needs Attention links; after first paint.
+const TablesDeepLink = dynamic(() => import('../../src/components/commander/tables/TablesDeepLink'), { ssr: false });
 const TableRuleTagsDrawer = dynamic(() => import('../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
@@ -496,21 +497,6 @@ export default function CommanderTablesPage() {
     if (page > totalPages && totalPages > 0) setPage(totalPages);
   }, [filteredTables.length, page]);
 
-  // Arriving from Needs Attention with ?tableId=&seat=: open that seat once, and
-  // ?focus=end-session lands on its Unseat Player control (which ends the clock).
-  const openedSeatRef = useRef(null);
-  useEffect(() => {
-    if (!router.isReady) return;
-    const tableId = typeof router.query.tableId === 'string' ? router.query.tableId : null;
-    const seatNumber = Number(router.query.seat);
-    if (!tableId || !Number.isInteger(seatNumber) || seatNumber < 1) return;
-    const key = `${tableId}:${seatNumber}`;
-    const table = tables.find((t) => String(t.id) === tableId);
-    if (!table || openedSeatRef.current === key) return;
-    openedSeatRef.current = key;
-    setSeatDrawer({ tableId: table.id, seatNumber });
-  }, [router.isReady, router.query.tableId, router.query.seat, tables]);
-  useFocusParam();
 
   if (!staff || loading || loadError) {
     return (
@@ -628,6 +614,7 @@ export default function CommanderTablesPage() {
               />
             )}
             <FloorSuggestions venueId={venueId} games={games} onMoveGames={setMoveGames} />
+            <TablesDeepLink tables={tables} openSeat={setSeatDrawer} />
             {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
             {showDemandAdvisor && venueId && (
               <div style={{ marginBottom: 16 }}>
