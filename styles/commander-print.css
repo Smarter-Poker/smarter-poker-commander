@@ -1,0 +1,66 @@
+/* Print is plain black on white (2026-12-11).
+
+   Print Station tickets, receipts and reports, and every staff page printed
+   with the browser's own Print, must come out as black text on white paper:
+   no satin textures, bezels, cast or inset shadows, text glows or dark faces.
+   The satin skin (smarterdesign.css, commander-smarterdesign.css) is not
+   limited to screen, and several of its rules use !important with selectors
+   more specific than any print rule could match. So these declarations sit
+   in a cascade layer: an !important declaration in a layer outranks every
+   unlayered !important declaration whatever its specificity, and every
+   inline style without !important.
+
+   The staff-relief sheet is already `@media screen` only and the law keeps
+   it so; this layer also resets the few unconditional device-material and
+   skin rules. The help key's own sd-header-help layer is the one earlier
+   layer, and print hides that key. Receipts and
+   tickets printed through printHtml()/window.open carry their own white
+   documents (receiptTemplates.js, print-station.js, reportExport.js).
+
+   Pinned by tests/unit/printPlain.law.test.js. */
+@layer commander-print {
+  @media print {
+    html,
+    body,
+    .cmd-sd {
+      background: #fff !important;
+      color: #000 !important;
+    }
+
+    .cmd-sd *,
+    .cmd-sd *::before,
+    .cmd-sd *::after {
+      background-color: transparent !important;
+      background-image: none !important;
+      border-image: none !important;
+      box-shadow: none !important;
+      text-shadow: none !important;
+      filter: none !important;
+      backdrop-filter: none !important;
+      mix-blend-mode: normal !important;
+      color: #000 !important;
+      -webkit-text-fill-color: currentColor !important;
+      -webkit-print-color-adjust: economy !important;
+      print-color-adjust: economy !important;
+      transition: none !important;
+      animation: none !important;
+    }
+
+    /* Hairlines stay as grey rules so tables and boxes keep their shape. */
+    .cmd-sd :is(table, th, td, hr, [class*="border"]) {
+      border-color: #999 !important;
+    }
+
+    /* Screen chrome never belongs on paper: the image masthead, the global
+       header, the phone navigation, the floating Power Host toolbar (Quick
+       Jump, rulebook, shortcuts) and the help key with its panel. */
+    .cmd-sd-header-wrap,
+    [data-cobalt-global-header],
+    [data-artwork="approved-global-header"],
+    [aria-label="Mobile Commander Navigation"],
+    [data-power-host],
+    [data-page-help] {
+      display: none !important;
+    }
+  }
+}
