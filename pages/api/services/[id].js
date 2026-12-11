@@ -203,6 +203,19 @@ async function handlePatch(req, res, requestId, staff) {
           error: { code: 'VALIDATION_ERROR', message: `Invalid Status. Must Be: ${VALID_STATUSES.join(', ')}` }
         });
       }
+      const repeat = request.status === status && assigned_to === undefined && notes === undefined;
+      if (!repeat && ['completed', 'cancelled'].includes(request.status)) {
+        return res.status(409).json({ success: false, error: { message: 'This Request Is Already Closed' } });
+      }
+      if (repeat) {
+        if (status === 'acknowledged' && request.assigned_to && String(request.assigned_to) !== String(staff.id)) {
+          return res.status(409).json({ success: false, error: { message: 'Another Operator Claimed This Request' } });
+        }
+        return res.status(200).json({ success: true, data: { request } });
+      }
+      // Subscription owners without a staff row carry a profile ID, which cannot own the staff foreign key.
+      const hasStaffRow = staff.id && !(staff.role === 'owner' && staff.id === staff.user_id);
+      if (status === 'acknowledged' && hasStaffRow && !request.assigned_to) updates.assigned_to = staff.id;
       updates.status = status;
 
       // Set timestamps based on status
@@ -214,7 +227,15 @@ async function handlePatch(req, res, requestId, staff) {
       }
     }
 
-    if (assigned_to !== undefined) updates.assigned_to = assigned_to;
+    if (assigned_to !== undefined) {
+      if (assigned_to !== null) {
+        const assignee = await getSupabase().from('commander_staff').select('id')
+          .eq('venue_id', request.venue_id).eq('id', assigned_to).eq('is_active', true).maybeSingle();
+        if (assignee.error) throw assignee.error;
+        if (!assignee.data) return res.status(400).json({ success: false, error: { message: 'Choose Active Staff In This Room' } });
+      }
+      updates.assigned_to = assigned_to;
+    }
     if (notes !== undefined) updates.notes = notes;
 
     if (Object.keys(updates || {}).length === 0) {
@@ -228,6 +249,8 @@ async function handlePatch(req, res, requestId, staff) {
       .from('commander_service_requests')
       .update(updates)
       .eq('id', requestId)
+      .eq('venue_id', request.venue_id)
+      .eq('status', request.status)
       .select()
       .maybeSingle();
 
@@ -239,6 +262,7 @@ async function handlePatch(req, res, requestId, staff) {
       });
     }
 
+    if (!updated) return res.status(409).json({ success: false, error: { message: 'Another Operator Updated This Request' } });
     return res.status(200).json({
       success: true,
       data: { request: updated }
@@ -291,6 +315,8 @@ async function handleDelete(req, res, requestId) {
       .from('commander_service_requests')
       .update({ status: 'cancelled' })
       .eq('id', requestId)
+      .eq('player_id', user.id)
+      .eq('status', request.status)
       .select()
       .maybeSingle();
 
@@ -302,6 +328,7 @@ async function handleDelete(req, res, requestId) {
       });
     }
 
+    if (!updated) return res.status(409).json({ success: false, error: { message: 'Request Status Changed. Refresh To See Its Status.' } });
     return res.status(200).json({
       success: true,
       data: { request: updated }

@@ -200,10 +200,11 @@ export default async function handler(req, res) {
           const noRows = { data: null, error: null };
 
           const isTournamentTable = tableData?.mode === 'tournament' && !!tableData?.tournament_id;
-          // The display row is a write: only a paired device or a staff
-          // session registers or refreshes it. A stranger's GET writes nothing.
-          const heartbeatDeviceId = trusted && resolvedVenueId
-              ? `tablet-${resolvedVenueId}-table-${tableNum}`
+          // Only a tablet presenting its own credential is a paired device.
+          // Each issuance has a separate display row, including two tablets at one table.
+          const pairedDevice = caller.kind === 'device' && caller.device.kind === 'tablet' && tableData;
+          const heartbeatDeviceId = pairedDevice
+              ? `paired-${resolvedVenueId}-table-${tableNum}-v${caller.device.version}-${caller.device.pairing_id}-${caller.device.issued_at}`
               : null;
           const heartbeatMode = heartbeatDeviceId
               ? claimHeartbeat(heartbeatDeviceId)
@@ -229,6 +230,8 @@ export default async function handler(req, res) {
               tournamentEntriesRes,
               highHandsRes,
               waitlistRes,
+              floorCallRes,
+              serviceRes,
               heartbeatRes
           ] = await Promise.all([
               resolvedVenueId
@@ -309,6 +312,20 @@ export default async function handler(req, res) {
                       .eq('status', 'waiting')
                       .limit(200)
                   : Promise.resolve(noRows),
+              pairedDevice
+                  ? getSupabase().from('commander_floor_calls')
+                      .select('id,status,created_at')
+                      .eq('venue_id', resolvedVenueId).eq('table_number', tableNum)
+                      .eq('reason', 'floor_request').order('created_at', { ascending: false }).limit(1)
+                  : Promise.resolve(noRows),
+              pairedDevice
+                  ? getSupabase().from('commander_service_requests')
+                      .select('id,request_type,status,created_at')
+                      .eq('venue_id', resolvedVenueId)
+                      .eq('details->>source', 'table_tablet')
+                      .eq('details->>table_number', String(tableNum))
+                      .order('created_at', { ascending: false }).limit(3)
+                  : Promise.resolve(noRows),
               heartbeatMode === HEARTBEAT_MODE_REGISTER
                   ? getSupabase()
                       .from('commander_table_displays')
@@ -340,6 +357,7 @@ export default async function handler(req, res) {
           })));
 
           if (heartbeatRes?.error) {
+              _heartbeatAt.delete(heartbeatDeviceId);
               console.warn('[tablet-data] Heartbeat write failed:', heartbeatRes.error.message || heartbeatRes.error);
           }
 
@@ -537,6 +555,7 @@ export default async function handler(req, res) {
 
               success: true,
               data: {
+                  ...(pairedDevice ? { pairing_label: caller.device.pairing_id.slice(-8).toUpperCase(), floor_call: floorCallRes.error ? undefined : floorCallRes.data?.[0] || null, recent_service_requests: serviceRes.error ? null : serviceRes.data || [] } : {}),
                   table: tableData || {
                       table_number: tableNum,
                       max_seats: 9,

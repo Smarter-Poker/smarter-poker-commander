@@ -5,7 +5,10 @@
  * PUT  /api/commander/floor-calls - Acknowledge/en_route/resolve/release/cancel a floor call
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../src/lib/commander/auth';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { DEFAULT_UNDO_TTL_MS } from '../../src/lib/commander/undoBus';
+import { deriveSessionSubkey, guardStaff } from '../../src/lib/commander/auth';
+import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -27,6 +30,20 @@ const VALID_PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 const VALID_STATUSES = ['pending', 'acknowledged', 'en_route', 'resolved', 'cancelled'];
 const DUPLICATE_WINDOW_MS = 30 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Only the operator who just resolved this exact call may use its Undo action.
+function undoSignature(call, expiresAt) {
+  return createHmac('sha256', deriveSessionSubkey('floor-call-undo'))
+    .update(JSON.stringify([call.id, call.venue_id, call.responded_by, call.responded_at, call.resolution, expiresAt]))
+    .digest('hex');
+}
+
+function validUndo(token, call, actorId) {
+  if (call.status !== 'resolved' || String(call.responded_by) !== String(actorId) || typeof token !== 'string') return false;
+  const match = /^(\d{13})\.([a-f0-9]{64})$/.exec(token);
+  if (!match || Number(match[1]) <= Date.now()) return false;
+  return timingSafeEqual(Buffer.from(match[2], 'hex'), Buffer.from(undoSignature(call, Number(match[1])), 'hex'));
+}
 
 // Auth: STAFF - requires valid staff session
 export const MAX_CALLED_BY = 80;
@@ -89,6 +106,7 @@ export default async function handler(req, res) {
           query = query.in('status', ['pending', 'acknowledged', 'en_route']);
         }
 
+        if (req.query.id) query = query.eq('id', req.query.id);
         if (reason) query = query.eq('reason', reason);
         if (priority) query = query.eq('priority', priority);
         if (responded_by) query = query.eq('responded_by', responded_by);
@@ -111,6 +129,7 @@ export default async function handler(req, res) {
             const { data: staffRows, error: staffLookupErr } = await getSupabase()
               .from('commander_staff')
               .select('id, display_name, role')
+              .eq('venue_id', effectiveVenueId)
               .in('id', staffIds);
             if (staffLookupErr) {
               console.warn('Floor calls staff lookup warning (non-critical):', staffLookupErr?.message || staffLookupErr);
@@ -129,6 +148,7 @@ export default async function handler(req, res) {
 
         const enriched = rows.map(row => ({
           ...row,
+          claimed_by_me: Boolean(row.responded_by && String(row.responded_by) === String(staffResult.id || staffResult.user_id || staffResult.linked_user_id)),
           responded_by_name: row.responded_by
             ? (staffNameMap[row.responded_by] || (UUID_RE.test(String(row.responded_by)) ? 'Floor Staff' : String(row.responded_by)))
             : null,
@@ -246,6 +266,9 @@ export default async function handler(req, res) {
 
       // PUT - Acknowledge, en_route, resolve, release (pending), or cancel
       if (req.method === 'PUT') {
+        if (!canRoleAccessRoute(staffResult.role, '/commander/floor-calls')) {
+          return res.status(403).json({ success: false, error: 'Floor Dispatch Access Required' });
+        }
         const body = req.body && typeof req.body === 'object' ? req.body : {};
         const { id, status, resolution } = body;
         if (!id || !status) {
@@ -257,7 +280,7 @@ export default async function handler(req, res) {
 
         const { data: existing, error: fetchErr } = await getSupabase()
           .from('commander_floor_calls')
-          .select('id, created_at, responded_at, responded_by, venue_id')
+          .select('id, status, created_at, responded_at, responded_by, venue_id, resolution')
           .eq('id', id)
           .maybeSingle();
 
@@ -277,8 +300,31 @@ export default async function handler(req, res) {
         // Always derive responder identity from authenticated staff session (never trust client-supplied responded_by)
         const actorId = staffResult.id || staffResult.user_id || staffResult.linked_user_id || null;
 
+        if (!actorId) return res.status(403).json({ success: false, error: 'Staff Identity Required' });
+        const managerRelease = status === 'pending' && ['owner', 'manager', 'admin'].includes(staffResult.role);
+        if (!managerRelease && existing.responded_by && String(existing.responded_by) !== String(actorId)) {
+          return res.status(409).json({ success: false, error: 'Another Operator Has Claimed This Call' });
+        }
+        const undoRequested = body.undo_token !== undefined;
+        const undo = undoRequested && status === 'pending' && validUndo(body.undo_token, existing, actorId);
+        if (undoRequested && !undo) {
+          return res.status(409).json({ success: false, error: 'This Undo Is No Longer Available. Refresh The Queue.' });
+        }
+        if (status === existing.status) {
+          return res.status(200).json({ success: true, data: existing });
+        }
+        const allowed = {
+          pending: ['acknowledged', 'en_route', 'resolved', 'cancelled'],
+          acknowledged: ['en_route', 'pending', 'resolved', 'cancelled'],
+          en_route: ['pending', 'resolved', 'cancelled'],
+        };
+        if (!undo && !allowed[existing.status]?.includes(status)) {
+          return res.status(409).json({ success: false, error: 'This Call Has Already Changed. Refresh The Queue.' });
+        }
+
         if (status === 'pending') {
           // Release / unclaim back to open floor queue
+          if (undo) updates.resolution = null;
           updates.responded_by = null;
           updates.responded_at = null;
         }
@@ -302,15 +348,18 @@ export default async function handler(req, res) {
           updates.resolution = resolution || 'Cancelled';
         }
 
-        const { data, error } = await getSupabase()
+        let update = getSupabase()
           .from('commander_floor_calls')
           .update(updates)
           .eq('id', id)
           .eq('venue_id', existing.venue_id)
-          .select()
-          .maybeSingle();
+          .eq('status', existing.status);
+        update = existing.responded_by ? update.eq('responded_by', existing.responded_by) : update.is('responded_by', null);
+        if (undo) update = update.eq('resolution', existing.resolution).eq('responded_at', existing.responded_at);
+        const { data, error } = await update.select().maybeSingle();
 
-        if (error || !data) throw error || new Error('Floor Call Not Found');
+        if (error) throw error;
+        if (!data) return res.status(409).json({ success: false, error: 'Another Operator Updated This Call' });
 
         const responderName = data.responded_by
           ? (actorId && String(data.responded_by) === String(actorId)
@@ -318,8 +367,10 @@ export default async function handler(req, res) {
             : (UUID_RE.test(String(data.responded_by)) ? 'Floor Staff' : String(data.responded_by)))
           : null;
 
+        const expiresAt = Date.now() + DEFAULT_UNDO_TTL_MS;
         return res.status(200).json({
           success: true,
+          ...(status === 'resolved' ? { undo_token: `${expiresAt}.${undoSignature(data, expiresAt)}` } : {}),
           data: { ...data, responded_by_name: responderName },
         });
       }

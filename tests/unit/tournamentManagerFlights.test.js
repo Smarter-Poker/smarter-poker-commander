@@ -17,8 +17,14 @@ const blind = [{ small_blind: 10, big_blind: 20, duration: 15 }];
 const event = (id, fields = {}) => ({ id, venue_id: venue, name: id, status: 'registration', blind_structure: blind,
   is_multi_day: true, late_registration_levels: 1, payout_structure: [{percentage:100}], ...fields });
 const bag = (id, tournament_id, member, current_chips, status = 'bagged') => ({ id, tournament_id, player_name: 'Alex', metadata: { member_id: member }, status, current_chips });
-const request = (source_tournament_ids, mode = 'best_stack') => call(merge, {method:'POST', query:{id:'final'}, body:{source_tournament_ids, mode, table_numbers:[1]}});
+const request = (source_tournament_ids, mode = 'best_stack') => {
+  sortFixtureRows();
+  return call(merge, {method:'POST', query:{id:'final'}, body:{source_tournament_ids, mode, table_numbers:[1]}});
+};
 const rows = () => harness.db.tables.commander_tournament_entries;
+// The general in-memory harness ignores PostgREST ORDER BY. Mirror the ID
+// order only for these keyset-reading fixtures.
+const sortFixtureRows = () => rows().sort((left, right) => left.id === right.id ? 0 : left.id < right.id ? -1 : 1);
 beforeEach(() => {
   harness.reset({
     commander_staff: [staff],
@@ -29,6 +35,29 @@ beforeEach(() => {
       bag('x','other','sam',80000),{...bag('seat','final','other',10000,'seated'),table_number:1,seat_number:1}],
     commander_tables:[{id:'table-1',venue_id:venue,table_number:1,status:'available'}],
   });
+  // Handler wiring only. The maintained PostgreSQL fixture exercises the real
+  // statement, conflict/rollback and two-session locking behavior.
+  harness.db.rpcHandlers.commander_commit_day2_seating = (batch) => {
+    const {p_tournament_id, p_entries, p_updates} = batch;
+    const changed = [];
+    for (const update of p_updates) {
+      const row = rows().find(e => e.id === update.id && e.current_chips === update.previous_chips);
+      if (!row) return {data:null,error:{code:'40001',message:'Day 2 stack changed'}};
+      changed.push([row, update]);
+    }
+    for (const [row, update] of changed) Object.assign(row, {current_chips:update.chips, metadata:update.metadata});
+    const claimed = [];
+    for (const table of harness.db.tables.commander_tables) {
+      if (!p_entries.some(e => e.table_number === table.table_number) || table.tournament_id === p_tournament_id) continue;
+      table.tournament_id = p_tournament_id;
+      table.mode = 'tournament';
+      table.status = 'in_use';
+      claimed.push(table.table_number);
+    }
+    rows().push(...p_entries.map(e => ({...e, tournament_id:p_tournament_id})));
+    sortFixtureRows();
+    return {data:{entries:p_entries.slice().reverse(),claimed,updated_stacks:p_updates.length}, error:null};
+  };
 });
 
 it.each([['best_stack',20000],['cumulative',37000]])('moves duplicate flight bags under %s rules without combining names or importing alternate, busted, empty or other-event stacks', async (mode, expected) => {
@@ -50,15 +79,6 @@ it.each([['best_stack',20000],['cumulative',37000]])('moves duplicate flight bag
 });
 
 it.each([['best_stack',20000],['cumulative',37000]])('replays an incremental %s merge with one stack adjustment and the same chair',async(mode, chips)=>{
-  // The SQL path has a separate PostgreSQL transaction/concurrency test.
-  harness.db.rpcHandlers.commander_merge_day2_stacks = ({p_updates}) => {
-    for(const change of p_updates) {
-      const row=rows().find(e=>e.id===change.id && e.current_chips===change.previous_chips);
-      if(!row) return {data:null,error:{code:'40001'}};
-      Object.assign(row,{current_chips:change.chips,metadata:change.metadata});
-    }
-    return {data:p_updates.length,error:null};
-  };
   await request(['a'],mode);
   const original=rows().find(e=>e.tournament_id==='final' && e.metadata.member_id==='sam');
   const before=[original.table_number,original.seat_number];
@@ -94,11 +114,120 @@ it('routes automatic redraws to available physical chairs and rejects a requeste
   ];
   expect((await request(['a'])).body.error.code).toBe('TABLE_CAPACITY');
   expect(rows().filter(e=>e.tournament_id==='final')).toHaveLength(1);
+  sortFixtureRows();
   const merged=await call(merge,{method:'POST',query:{id:'final'},body:{source_tournament_ids:['a']}});
   expect(merged.statusCode).toBe(200);
   expect(merged.body.data.tables_used).toEqual([9]);
   expect(merged.body.data.assignments.map(a=>a.seat_number).sort()).toEqual([1,2]);
   expect(harness.db.tables.commander_tables[0]).toMatchObject({mode:'cash',status:'in_use'});
+});
+
+it('keeps the source flight table with seated players out of the automatic draw', async () => {
+  Object.assign(harness.db.tables.commander_tournaments.find(event => event.id === 'a'), {status:'running'});
+  Object.assign(rows().find(entry => entry.id === 'a1'), {status:'active',table_number:1,seat_number:1});
+  harness.db.tables.commander_tables = [
+    {id:'source',venue_id:venue,table_number:1,status:'in_use',mode:'tournament',tournament_id:'a'},
+    {id:'free',venue_id:venue,table_number:2,status:'available',mode:'inactive'},
+  ];
+  const explicit = await request(['a']);
+  expect(explicit.body.error.code).toBe('TABLE_CAPACITY');
+  const automatic = await call(merge,{method:'POST',query:{id:'final'},body:{source_tournament_ids:['a']}});
+  expect(automatic.statusCode).toBe(200);
+  expect(automatic.body.data.tables_used).toEqual([2]);
+  expect(harness.db.tables.commander_tables[0]?.tournament_id).toBe('a');
+});
+
+it('does not change a stack if a new player cannot be seated', async () => {
+  await request(['a'], 'cumulative');
+  const table = harness.db.tables.commander_tables[0];
+  table.max_seats = 1;
+  const original = rows().find(e => e.tournament_id === 'final' && e.metadata?.member_id === 'sam');
+  rows().push(bag('b-extra','b','new',12000));
+  const result = await request(['b'], 'cumulative');
+  expect(result.body.error.code).toBe('TABLE_CAPACITY');
+  expect(original.current_chips).toBe(17000);
+  expect(rows().filter(e => e.tournament_id === 'final')).toHaveLength(3);
+});
+
+it('passes online seats into the same batch and refuses an incomplete receipt', async () => {
+  const body = {action:'import_online_flight',online_qualifiers:[
+    {player_name:'Online One',club_arena_player_id:'one',chip_count:15000},
+    {player_name:'Online Two',club_arena_player_id:'two',chip_count:20000},
+  ]};
+  const result = await call(merge,{method:'POST',query:{id:'final'},body});
+  expect(result.statusCode).toBe(200);
+  for (const assignment of result.body.data.assignments) {
+    expect(rows().find(e => e.id === assignment.entry_id)).toMatchObject({
+      player_name:assignment.player_name,table_number:assignment.table_number,seat_number:assignment.seat_number
+    });
+  }
+  harness.db.rpcHandlers.commander_commit_day2_seating = () => ({
+    data:{claimed:[],updated_stacks:0,entries:[]}, error:null
+  });
+  body.online_qualifiers = [{player_name:'Online Three',club_arena_player_id:'three',chip_count:10000}];
+  const incomplete = await call(merge,{method:'POST',query:{id:'final'},body});
+  expect(incomplete.statusCode).toBe(503);
+  expect(incomplete.body.error.code).toBe('SEATING_UNCONFIRMED');
+});
+
+it('keeps the saved pool if a later capped count page fails and pins every buy-in on retry', async () => {
+  const target = harness.db.tables.commander_tournaments.find(event => event.id === 'final');
+  const flight = harness.db.tables.commander_tournaments.find(event => event.id === 'a');
+  Object.assign(target, {actual_prizepool:91,settings:{kept:true}});
+  Object.assign(flight, {buyin_amount:10});
+  rows().push(...Array.from({length:1001}, (_, index) => bag(
+    'paid-' + String(index).padStart(4, '0'), 'a', 'busted-' + index, 0, 'eliminated',
+  )));
+
+  let failLater = true;
+  let countPages = 0;
+  const count = rows().filter(row => row.tournament_id === 'a' && row.status !== 'cancelled').length;
+  const from = harness.db.client.from;
+  harness.db.client.from = name => {
+    const builder = from(name);
+    if (name !== 'commander_tournament_entries') return builder;
+    let forPool = false;
+    let exactCount = false;
+    let tournamentId;
+    let after;
+    const { select, eq, gt, limit, then } = builder;
+    builder.select = (fields, options) => {
+      forPool = fields.includes('rebuy_count');
+      exactCount = options?.count === 'exact';
+      return select(fields, options);
+    };
+    builder.eq = (field, value) => {
+      if (field === 'tournament_id') tournamentId = value;
+      return eq(field, value);
+    };
+    builder.gt = (field, value) => {
+      if (field === 'id') after = value;
+      return gt(field, value);
+    };
+    builder.limit = requested => limit(forPool && tournamentId === 'a' ? Math.min(requested, 500) : requested);
+    builder.then = (resolve, reject) => {
+      if (!(forPool && tournamentId === 'a')) return then(resolve, reject);
+      countPages++;
+      if (after && failLater) return Promise.resolve({data:null,error:{message:'later count page unavailable'}}).then(resolve,reject);
+      return then(result => resolve({...result,count:exactCount ? count : null}), reject);
+    };
+    return builder;
+  };
+
+  const incomplete = await request(['a']);
+  expect(incomplete.statusCode).toBe(503);
+  expect(incomplete.body.error.code).toBe('POOL_PENDING');
+  expect(target).toMatchObject({actual_prizepool:91,settings:{kept:true}});
+  expect(target.settings.merged_flight_ids).toBeUndefined();
+  const seatedBeforeRetry = rows().filter(row => row.tournament_id === 'final').map(row => row.id);
+
+  failLater = false;
+  const retried = await request(['a']);
+  expect(retried.statusCode).toBe(200);
+  expect(retried.body.data.prize_pool).toBe(10040);
+  expect(target).toMatchObject({actual_prizepool:10040,settings:{kept:true,merged_flight_ids:['a']}});
+  expect(rows().filter(row => row.tournament_id === 'final').map(row => row.id)).toEqual(seatedBeforeRetry);
+  expect(countPages).toBe(5); // One good and one failed page, then three complete pages.
 });
 
 it('rejects wrong parents and single-day events before any player or prize-pool changes',async () => {

@@ -12,10 +12,11 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { DEVICE_CREDENTIAL_HEADER, checkDeviceCredential } from '../../src/lib/commander/deviceCredential';
+import { tabletRequestId } from '../../src/lib/commander/tabletRequestId';
 import { guardWriteStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
-import { noteWrite } from '../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -41,12 +42,22 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardWriteStaff(req, res);
-    if (!staff) return;
-
-    const scopedVenueId = (staff && staff.venue_id !== undefined && staff.venue_id !== null)
-      ? staff.venue_id
-      : null;
+    const token = req.headers?.[DEVICE_CREDENTIAL_HEADER];
+    let staff;
+    let device;
+    if (token) {
+      const checked = await checkDeviceCredential(token, getSupabase());
+      if (checked.error) return res.status(checked.error.status).json({ success: false, error: checked.error });
+      device = checked.device;
+      if (device.kind !== 'tablet' || req.body?.action || Number(req.body?.table_number) !== device.table_number) {
+        return res.status(403).json({ success: false, error: 'This Device Can Only Call Its Own Table' });
+      }
+    } else {
+      staff = await guardWriteStaff(req, res);
+      if (!staff) return;
+    }
+    const scopedVenueId = device?.venue_id ?? staff?.venue_id;
+    if (!scopedVenueId) return res.status(403).json({ success: false, error: 'Room Required' });
 
     try {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -56,7 +67,7 @@ export default async function handler(req, res) {
       if (action === 'cancel' && call_id) {
         const { data: existingCall, error: lookupErr } = await getSupabase()
           .from('commander_floor_calls')
-          .select('id, venue_id')
+          .select('id, venue_id, status')
           .eq('id', call_id)
           .maybeSingle();
 
@@ -71,7 +82,8 @@ export default async function handler(req, res) {
 
         if (denyCrossVenue(res, staff, existingCall, 'Floor Call')) return;
 
-        const { error } = await getSupabase()
+        if (existingCall.status === 'cancelled') return res.status(200).json({ success: true, data: { cancelled: true } });
+        const { data: cancelled, error } = await getSupabase()
           .from('commander_floor_calls')
           .update({
             status: 'cancelled',
@@ -79,12 +91,14 @@ export default async function handler(req, res) {
             resolution: 'Cancelled By Tablet',
           })
           .eq('id', call_id)
-          .eq('venue_id', existingCall.venue_id);
+          .eq('venue_id', existingCall.venue_id)
+          .eq('status', 'pending').select('id').maybeSingle();
 
         if (error) {
           console.warn('Floor call cancel error:', error);
           return res.status(500).json({ success: false, error: 'Failed To Cancel Floor Call' });
         }
+        if (!cancelled) return res.status(409).json({ success: false, error: 'This Call Has Already Been Picked Up Or Closed' });
         return res.status(200).json({ success: true, data: { cancelled: true } });
       }
 
@@ -99,12 +113,22 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Venue ID And Table Number Are Required' });
       }
 
+      const key = req.headers?.['x-idempotency-key'];
+      const rowId = tabletRequestId(key, effectiveVenueId, parsedTable, 'tablet-floor-call');
+      if (key && !rowId) return res.status(400).json({ success: false, error: 'Invalid Request Key' });
+      if (rowId) {
+        const { data: receipt, error } = await getSupabase().from('commander_floor_calls')
+          .select('id, status').eq('id', rowId).eq('venue_id', effectiveVenueId).eq('table_number', parsedTable).maybeSingle();
+        if (error) throw error;
+        if (receipt) return res.status(200).json({ success: true, data: receipt });
+      }
       // Check for existing open call from same table (prevent spam).
       const { data: existing, error: existingErr } = await getSupabase()
         .from('commander_floor_calls')
-        .select('id, created_at')
+        .select('id, created_at, status')
         .eq('venue_id', effectiveVenueId)
         .eq('table_number', parsedTable)
+        .eq('reason', 'floor_request')
         .in('status', ['pending', 'acknowledged', 'en_route'])
         .limit(1);
 
@@ -114,28 +138,23 @@ export default async function handler(req, res) {
       }
 
       if (existing && existing.length > 0) {
-        const age = (Date.now() - new Date(existing[0].created_at).getTime()) / 1000;
-        if (age < 60) {
-          return res.status(200).json({
-            success: true,
-            data: { id: existing[0].id, already_active: true, message: 'Floor Call Already Active' },
-          });
-        }
-        // Resolve old stale call
-        noteWrite(await getSupabase()
-          .from('commander_floor_calls')
-          .update({ status: 'resolved', responded_at: new Date().toISOString(), resolution: 'Auto-Expired' })
-          .eq('id', existing[0].id)
-          .eq('venue_id', effectiveVenueId), 'floor-call:commander_floor_calls.update');
+        return res.status(200).json({
+          success: true,
+          data: { id: existing[0].id, status: existing[0].status, already_active: true, message: 'Floor Call Already Active' },
+        });
       }
 
+      const seat = Number(body.seat_number);
+      const seatLabel = Number.isInteger(seat) && seat > 0 && seat <= 99 ? ` · Seat ${seat}` : '';
+      const notes = device && typeof body.details?.notes === 'string' ? body.details.notes.trim().slice(0, 300) : '';
       const { data: call, error } = await getSupabase()
         .from('commander_floor_calls')
         .insert({
+          ...(rowId ? { id: rowId } : {}),
           venue_id: effectiveVenueId,
           table_number: parsedTable,
           reason: 'floor_request',
-          description: `Table ${parsedTable}${table_name ? ` (${String(table_name).slice(0, 60)})` : ''} Needs Floor Assistance`,
+          description: `Table ${parsedTable}${table_name ? ` (${String(table_name).slice(0, 60)})` : ''} Needs Floor Assistance${seatLabel}${notes ? ` · ${notes}` : ''}`,
           priority: 'normal',
           status: 'pending',
           // 2026-12-10 (CMD-J): label and table name bounded.
@@ -144,6 +163,12 @@ export default async function handler(req, res) {
         .select()
         .maybeSingle();
 
+      if (rowId && error?.code === '23505') {
+        const { data: saved, error: readError } = await getSupabase().from('commander_floor_calls')
+          .select('id, status').eq('id', rowId).eq('venue_id', effectiveVenueId).eq('table_number', parsedTable).maybeSingle();
+        if (readError || !saved) throw readError || new Error('Missing Floor Call Receipt');
+        return res.status(200).json({ success: true, data: saved });
+      }
       if (error || !call) {
         console.warn('Floor call create error:', error);
         return res.status(500).json({ success: false, error: 'Failed To Create Floor Call' });

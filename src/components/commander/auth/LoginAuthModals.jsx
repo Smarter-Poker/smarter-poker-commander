@@ -10,7 +10,7 @@
 import { useState, useEffect } from 'react';
 import { X, Mail, KeyRound, Loader2, CheckCircle2, Delete, ArrowRight } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
-import { storeCommanderSession } from '../../../lib/commander/staffSession';
+import { storeCommanderSession, consumeReturnUrl } from '../../../lib/commander/staffSession';
 import { apiData } from '../../../lib/commander/apiShape';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../../lib/commander/staffPinRules';
 
@@ -165,7 +165,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
       } catch {
         // Ignore unavailable storage
       }
-      window.location.href = '/commander/dashboard';
+      window.location.href = consumeReturnUrl();
     } catch (err) {
       setPinError(err?.message || 'Network Error Verifying PIN.');
     } finally {

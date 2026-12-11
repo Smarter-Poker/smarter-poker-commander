@@ -29,10 +29,12 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import useClientNow from '../../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
+import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
+import { flushOfflineQueue } from '../../../src/lib/commander/offlineQueue';
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
-import { deviceCredentialHeaders, deviceCredentialFetch, getDeviceCredential, clearDeviceCredential, isDeviceCredentialRefusal, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
+import { deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
 
 const TableConciergeQueuePanel = dynamic(
     () => import('../../../src/components/commander/floor/TableConciergeQueuePanel'),
@@ -138,6 +140,7 @@ export default function TabletDisplay() {
     useEffect(() => { busEmit.sessionStart('commander-tablet-tableNumber'); }, []);
     const router = useRouter();
     const { tableNumber } = router.query;
+    const preview = router.query.preview === '1';
     const venue = router.query.venue || router.query.venue_id;
 
     const [data, setData] = useState(null);
@@ -177,6 +180,7 @@ export default function TabletDisplay() {
     const [serviceType, setServiceType] = useState('food');
     const [serviceSeat, setServiceSeat] = useState('');
     const [serviceNotes, setServiceNotes] = useState('');
+    const serviceSubmitting = useRef(false);
     const [serviceBusy, setServiceBusy] = useState(false);
     const [toastMsg, setToastMsg] = useState(null);
 
@@ -204,6 +208,7 @@ export default function TabletDisplay() {
     ]);
     const [houseRules, setHouseRules] = useState({});
     const [houseRuleSaving, setHouseRuleSaving] = useState('');
+    const pickupSubmitting = useRef(false);
     const [pickupCallSeat, setPickupCallSeat] = useState(null);
     const [printingSlip, setPrintingSlip] = useState(false);
 
@@ -311,13 +316,10 @@ export default function TabletDisplay() {
             // A paired tablet proves its room and table with its device
             // credential; an unpaired one gets the minimized view.
             const credentialVenue = vidParam || venueIdRef.current || '';
-            const res = await fetch(url, { ...fetchOpts, headers: deviceCredentialHeaders(credentialVenue, tableNumber) });
+            const res = preview
+                ? await fetch(url, { ...fetchOpts, headers: buildTabletAuthHeaders() })
+                : await deviceCredentialFetch(credentialVenue, tableNumber)(url, fetchOpts);
             const json = await res.json().catch(() => ({}));
-            if (isDeviceCredentialRefusal(res.status, json) && getDeviceCredential(credentialVenue, tableNumber)) {
-                // Unpaired by the room or expired: drop it and carry on unpaired.
-                clearDeviceCredential(credentialVenue, tableNumber);
-                return fetchData(signal);
-            }
             if (!res.ok || !json.success) {
                 setError(extractErr(json, 'Failed To Load Table Data'));
                 setLoadError(apiError(res, json, 'Table Display'));
@@ -343,7 +345,7 @@ export default function TabletDisplay() {
         } finally {
             setLoading(false);
         }
-    }, [router.isReady, tableNumber, venue, fallbackVenueId]);
+    }, [router.isReady, tableNumber, venue, fallbackVenueId, preview]);
 
     useCommanderSync(
         venueId,
@@ -358,7 +360,13 @@ export default function TabletDisplay() {
     useEffect(() => {
         if (!router.isReady || !tableNumber) return;
         const ctrl = new AbortController();
-        fetchData(ctrl.signal);
+        const reconnect = () => {
+            fetchData(ctrl.signal);
+            if (!preview) flushOfflineQueue().catch(e => console.warn('[tablet] queued requests unavailable', e?.message));
+        };
+        if (navigator.onLine && !preview) reconnect();
+        else fetchData(ctrl.signal);
+        window.addEventListener('online', reconnect);
         const poll = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
             fetchData(ctrl.signal);
@@ -366,13 +374,14 @@ export default function TabletDisplay() {
         return () => {
             ctrl.abort();
             clearInterval(poll);
+            window.removeEventListener('online', reconnect);
         };
-    }, [router.isReady, tableNumber, fetchData]);
+    }, [router.isReady, tableNumber, fetchData, preview]);
 
     // Pair this tablet silently when the browser already holds a staff session
     // for this room (opened from Table Tablets, or a signed-in floor device).
     useEffect(() => {
-        if (!router.isReady || !tableNumber || !venueId) return undefined;
+        if (preview || !router.isReady || !tableNumber || !venueId) return undefined;
         if (getDeviceCredential(venueId, tableNumber)) return undefined;
         const staffSess = getStaffSession();
         if (!staffSess) return undefined;
@@ -381,7 +390,7 @@ export default function TabletDisplay() {
             .then((ok) => { if (ok && !cancelled) fetchData(); })
             .catch(() => {});
         return () => { cancelled = true; };
-    }, [router.isReady, tableNumber, venueId, fetchData]);
+    }, [router.isReady, tableNumber, venueId, fetchData, preview]);
 
     // 1-second local clock for drift-free countdowns
     useEffect(() => {
@@ -536,7 +545,7 @@ export default function TabletDisplay() {
     }, [tournamentId, isTabletH4hActive, fetchHandForHand]);
 
     const toggleTabletHandForHand = async () => {
-        if (!tournamentId || h4hBusy) return;
+        if (preview || !tournamentId || h4hBusy) return;
         const parsedTableNum = parseInt(tableNumber, 10);
         if (!Number.isInteger(parsedTableNum) || parsedTableNum <= 0) return;
         const completedList = asArray(h4hState?.completed_tables).map((t) => Number(t));
@@ -584,13 +593,18 @@ export default function TabletDisplay() {
             setToastMsg({ type: 'error', text: 'Venue Not Ready Yet.' });
             return;
         }
+        if (serviceSubmitting.current || preview) return;
+        serviceSubmitting.current = true;
         setServiceBusy(true);
         try {
-            const label = serviceType === 'chips' ? 'Chip Runner' : serviceType === 'drink' ? 'Drink Service' : 'Food Service';
+            const floorCall = serviceType === 'floor';
+            const label = floorCall ? 'Floor Call' : serviceType === 'chips' ? 'Chip Runner' : serviceType === 'drink' ? 'Drink Service' : 'Food Service';
+            const action = `tablet-${tableNumber}-service`;
             const wr = await resilientWrite(
-                '/api/commander/services/request',
+                floorCall ? '/api/commander/floor-call' : '/api/commander/services/request',
                 {
                     method: 'POST',
+                    headers: { 'X-Idempotency-Key': floorOperationKey(venueId, action, [serviceType, serviceSeat, serviceNotes.trim()]) },
                     body: {
                         venue_id: venueId,
                         table_number: parseInt(tableNumber, 10),
@@ -601,7 +615,7 @@ export default function TabletDisplay() {
                     },
                 },
                 {
-                    actionType: 'service_request',
+                    actionType: floorCall ? 'floor_call' : 'service_request',
                     label: `${label} - Table ${tableNumber}`,
                     fetchImpl: deviceCredentialFetch(venueId, tableNumber),
                 }
@@ -616,16 +630,20 @@ export default function TabletDisplay() {
                     ? `Offline - ${label} Queued For Auto-Sync`
                     : `${label} Requested For Table ${tableNumber}!`,
             });
+            finishFloorOperation(venueId, action);
+            if (!wr.queuedOffline) { fetchData(); broadcastChange('floor_calls'); }
             setServiceOpen(false);
             setServiceNotes('');
         } catch {
             setToastMsg({ type: 'error', text: 'Connection Error - Try Again' });
         } finally {
+            serviceSubmitting.current = false;
             setServiceBusy(false);
         }
     };
 
     const verifyPinAndSwitch = async () => {
+        if (preview) return;
         if (!pinValue || pinValue.length !== 4) {
             setPinError('Enter 4-Digit Staff PIN');
             return;
@@ -663,6 +681,7 @@ export default function TabletDisplay() {
     };
 
     const startSeatTimer = (seatNum, preset, playerName) => {
+        if (preview) return;
         const key = String(seatNum);
         const nowMs = Date.now();
         const entry = {
@@ -689,6 +708,7 @@ export default function TabletDisplay() {
     };
 
     const clearSeatTimer = (seatNum) => {
+        if (preview) return;
         const key = String(seatNum);
         setSeatTimers((prev) => {
             const next = { ...prev };
@@ -709,11 +729,14 @@ export default function TabletDisplay() {
             setToastMsg({ type: 'error', text: 'Venue Not Ready Yet' });
             return;
         }
+        if (pickupSubmitting.current || preview) return;
+        pickupSubmitting.current = true;
+        const action = `tablet-${tableNumber}-pickup-${seatNum}`;
         setPickupCallSeat(seatNum);
         try {
             const res = await deviceCredentialFetch(venueId, tableNumber)('/api/commander/services/request', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': floorOperationKey(venueId, action, [seatNum, timerInfo?.expiresAt]) },
                 body: JSON.stringify({
                     venue_id: venueId,
                     table_number: parseInt(tableNumber, 10),
@@ -736,12 +759,13 @@ export default function TabletDisplay() {
         } catch {
             setToastMsg({ type: 'error', text: 'Connection Error - Try Again' });
         } finally {
+            pickupSubmitting.current = false;
             setPickupCallSeat(null);
         }
     };
 
     const toggleHouseRule = async (ruleKey, ruleLabel) => {
-        if (houseRuleSaving) return;
+        if (preview || houseRuleSaving) return;
         const prevRules = { ...houseRules };
         const nextValue = !houseRules[ruleKey];
         const nextRules = { ...houseRules, [ruleKey]: nextValue };
@@ -951,7 +975,7 @@ export default function TabletDisplay() {
                             <button
                                 key={rule.key}
                                 type="button"
-                                disabled={houseRuleSaving === rule.key}
+                                disabled={preview || Boolean(houseRuleSaving)}
                                 onClick={() => toggleHouseRule(rule.key, rule.label)}
                                 aria-pressed={active}
                                 style={{
@@ -972,6 +996,7 @@ export default function TabletDisplay() {
                 <div style={{ position: 'absolute', top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
                     <button
                         type="button"
+                        disabled={preview}
                         onClick={() => setConciergeOpen(true)}
                         aria-label="QR Table Concierge"
                         style={{
@@ -1021,6 +1046,7 @@ export default function TabletDisplay() {
                     </button>
                     <button
                         type="button"
+                        disabled={preview}
                         onClick={() => { setPinValue(''); setPinError(''); setPinPurpose('dealer'); setPinOpen(true); }}
                         aria-label="Switch To Dealer Mode"
                         title="Switch To Dealer Mode (PIN Required)"
@@ -1033,7 +1059,7 @@ export default function TabletDisplay() {
                     >
                         <Lock size={14} /> Dealer
                     </button>
-                    {data?.access === 'public' && (
+                    {!preview && data?.access === 'public' && (
                         <button
                             type="button"
                             onClick={() => { setPinValue(''); setPinError(''); setPinPurpose('pair'); setPinOpen(true); }}
@@ -1125,7 +1151,7 @@ export default function TabletDisplay() {
                             </div>
                             <button
                                 type="button"
-                                disabled={h4hBusy}
+                                disabled={preview || h4hBusy}
                                 onClick={toggleTabletHandForHand}
                                 style={{
                                     minHeight: 64, minWidth: 260, padding: '12px 24px',
@@ -1178,7 +1204,7 @@ export default function TabletDisplay() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                     <button
                                         type="button"
-                                        disabled={pickupCallSeat === seatNum}
+                                        disabled={preview || pickupCallSeat === seatNum}
                                         onClick={() => callFloorToPickUp(seatNum, info)}
                                         style={{
                                             padding: '7px 12px', borderRadius: 8, border: 'none', cursor: 'pointer',
@@ -1190,6 +1216,7 @@ export default function TabletDisplay() {
                                     </button>
                                     <button
                                         type="button"
+                                        disabled={preview}
                                         onClick={() => clearSeatTimer(seatNum)}
                                         style={{
                                             padding: '7px 10px', borderRadius: 8, border: '1px solid #445E77',
@@ -1526,6 +1553,7 @@ export default function TabletDisplay() {
                                         <button
                                             key={preset.kind}
                                             type="button"
+                                            disabled={preview}
                                             onClick={() => startSeatTimer(activeSeatModal.number, preset, activeSeatModal.player?.player_name)}
                                             style={{
                                                 padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
@@ -1546,7 +1574,7 @@ export default function TabletDisplay() {
                                         {modalExpired && (
                                             <button
                                                 type="button"
-                                                disabled={pickupCallSeat === activeSeatModal.number}
+                                                disabled={preview || pickupCallSeat === activeSeatModal.number}
                                                 onClick={() => callFloorToPickUp(activeSeatModal.number, modalTimer)}
                                                 style={{
                                                     flex: 1, padding: '12px', borderRadius: 10, border: 'none', cursor: 'pointer',
@@ -1559,6 +1587,7 @@ export default function TabletDisplay() {
                                         )}
                                         <button
                                             type="button"
+                                            disabled={preview}
                                             onClick={() => clearSeatTimer(activeSeatModal.number)}
                                             style={{
                                                 flex: 1, padding: '12px', borderRadius: 10, border: '1px solid #445E77',
@@ -1628,11 +1657,19 @@ export default function TabletDisplay() {
                                     <X size={18} />
                                 </button>
                             </div>
+                            {preview && <p role="status">Preview Mode. Open The Table Link On Its Tablet To Send Requests.</p>}
+                            {data?.access === 'device' && <div aria-live="polite">
+                                {data.pairing_label && <p>Paired Tablet {data.pairing_label}</p>}
+                                {data.floor_call && <p>Last Floor Call · {data.floor_call.status.replace('_', ' ')}</p>}
+                                {data.recent_service_requests === null ? 'Service Status Unavailable' :
+                                    data.recent_service_requests?.map(r => <div key={r.id}>{r.request_type} · {r.status.replace('_', ' ')} · {new Date(r.created_at).toLocaleTimeString()}</div>)}
+                            </div>}
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                                 {[
                                     { key: 'food', label: 'Food', Icon: UtensilsCrossed },
                                     { key: 'drink', label: 'Drink', Icon: Coffee },
-                                    { key: 'chips', label: 'Chip Runner', Icon: Coins }
+                                    { key: 'chips', label: 'Chip Runner', Icon: Coins },
+                                    ...(data?.access === 'device' ? [{ key: 'floor', label: 'Call Floor', Icon: Bell }] : [])
                                 ].map(({ key, label, Icon }) => (
                                     <button key={key} type="button" onClick={() => setServiceType(key)} style={{
                                         padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
@@ -1662,7 +1699,7 @@ export default function TabletDisplay() {
                                 placeholder="Optional Order Or Chip Details..."
                                 style={{ padding: '12px 14px', borderRadius: 10, background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
                             />
-                            <button type="button" onClick={submitServiceRequest} disabled={serviceBusy} style={{
+                            <button type="button" onClick={submitServiceRequest} disabled={serviceBusy || preview} style={{
                                 padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer',
                                 background: '#31A24C', color: '#fff', fontSize: 15, fontWeight: 700,
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8
