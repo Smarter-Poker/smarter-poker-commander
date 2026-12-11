@@ -15,7 +15,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic screen fixtures require a local server.');
   const device = { device_id: 'rail-tv', device_type: 'tv', device_name: 'Rail TV', venue_id: 990001, display_mode: 'clock', clock_tournament_id: a, reported_screen: 'clock', reported_tournament_id: b as string | null, reported_at: new Date().toISOString(), is_online: true, last_heartbeat: new Date().toISOString() };
   const observedEvents: string[] = [];
-  const state = { offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', cycle: false };
+  const state = { offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
   const writes: string[] = [];
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.addInitScript(({ origin, publicScreen }) => {
@@ -43,6 +43,10 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       if (path === '/displays') data = { displays: [device] };
       if (path === '/displays/status') data = [device];
       if (path === '/settings') data = { venue_profile: { id: 990001, name: 'Screen Test Room' } };
+      if (path === '/displays/room-board' && url.searchParams.get('section') === 'floor') {
+        if (publicScreen) return route.fulfill({status:401,headers,json:{success:false}});
+        data = state.floor;
+      }
       if (path === '/displays/rail-tv/config') {
         if (req.method() === 'PATCH') Object.assign(device, req.postDataJSON());
         data = { display: device };
@@ -250,4 +254,18 @@ test('TD clock mirror fits the whole broadcast board at phone and desktop widths
     })).toBe(true);
   }
   expect(writes.filter(path => path.endsWith('/clock') || path.includes('/displays/heartbeat'))).toEqual([]);
+});
+
+test('the room clock shows dealer rotation and table breaks along its bottom edge, and only for a staff screen', async ({ page, context, baseURL }) => {
+  const { state } = await screens(context, baseURL);
+  state.floor = { dealer_rotation_tables: [3, 5], table_breaks: [2] };
+  await page.goto('/commander/tournaments/' + b + '/clock-display?venue_id=990001');
+  await expect(page.getByText('Night Flight', { exact: true })).toBeVisible();
+  const strip = page.getByRole('complementary', { name: 'Dealer Rotation And Table Breaks' });
+  await expect(strip).toContainText('Dealer Rotation · T3, T5');
+  await expect(strip).toContainText('Table Break · T2');
+  state.floor = { dealer_rotation_tables: [], table_breaks: [] };
+  await page.reload();
+  await expect(page.getByText('Night Flight', { exact: true })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Dealer Rotation And Table Breaks' })).toHaveCount(0);
 });

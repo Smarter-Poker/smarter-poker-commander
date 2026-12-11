@@ -30,3 +30,11 @@
 
 Tests: `tests/unit/tv-hub-compact-and-promo-palette.test.js`. Screens checked
 in a local build with mocked APIs at 1440 px and 390 px.
+
+## Dealer rotation and table break strip (test only)
+- The strip on the waitlist TV and the tournament clock had no test, and on
+  production nothing was in rotation, so it had never been seen. A new case in
+  `tests/e2e/tournament-clock-screen.spec.ts` serves a rotation at tables 3 and
+  5 and a break at table 2, checks the clock shows both, then checks the strip
+  disappears when the floor is clear. The waitlist TV was checked by screenshot
+  with the same fixture. No behaviour change.
