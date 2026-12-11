@@ -37,8 +37,10 @@ import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/c
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { pickIncomingDealer } from '../../src/lib/commander/dealerString';
+import { DEALER_PUSH_DUE_MINUTES } from '../../src/lib/commander/floorAttention';
 
-const PUSH_THRESHOLD = 30; // minutes before Push Due crimson alert
+// Shared with Needs Attention so both screens call a dealer Push Due at the same point.
+const PUSH_THRESHOLD = DEALER_PUSH_DUE_MINUTES;
 const PUSH_WARNING = 25;   // minutes before Push Soon cyan warning
 
 /* ─── Pure Helpers ───────────────────────────────────────────── */
