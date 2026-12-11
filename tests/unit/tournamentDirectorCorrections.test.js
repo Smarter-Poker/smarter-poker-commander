@@ -47,6 +47,23 @@ const change = (table, seat, old={table:1,seat:4}) => call(move,{method:'POST',q
 const edit = (name, previous='Sam Flooor', staff=floor) => call(rename,{method:'PUT',query:{id:eventId,entryId:ticket},body:{ticket_name:name,expected_name:previous},headers:{staff}});
 
 describe('tournament Director corrections and registration', () => {
+  it('limits exact assignments to directors and preserves the authorized tablet roles on moves and chip counts', async () => {
+    await seed();
+    for (const role of ['dealer','brush','cashier','security']) {
+      const staff = { ...floor, role };
+      const exact = await call(assign,{method:'PUT',query:{id:eventId,entryId:ticket},body:{table_number:2,seat_number:5},headers:{staff}});
+      expect(exact.statusCode).toBe(403);
+      const chip = await call(chips,{method:'PUT',query:{id:eventId,entryId:ticket},body:{chips:21000},headers:{staff}});
+      const moveResult = await call(move,{method:'POST',query:{id:eventId},body:{entry_id:ticket,to_table:role === 'brush' ? 4 : 3,to_seat:4},headers:{staff}});
+      if (role === 'cashier' || role === 'security') {
+        expect(chip.statusCode).toBe(403);
+        expect(moveResult.statusCode).toBe(403);
+      } else {
+        expect(chip.statusCode).toBe(200);
+        expect(moveResult.statusCode).toBe(200);
+      }
+    }
+  });
   it('concurrent moves from one chair commit exactly once', async () => {
     await seed();
     const results = await Promise.all([change(2,1),change(3,2)]);

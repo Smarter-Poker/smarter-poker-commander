@@ -5,7 +5,7 @@
  * Seat dots: filled (occupied) / empty, color-coded by balance status
  * Tap table -> detail modal with player list, chip counts, break button
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
@@ -21,6 +21,8 @@ import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTempl
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { useConfirmAction } from "../../../../src/components/commander/shared/ConfirmModal";
 import PageBar from '../../../../src/components/commander/shared/PageBar';
+import { useDirectorFloorSafety } from '../../../../src/hooks/useDirectorFloorSafety';
+import DirectorSeatingRecovery from '../../../../src/components/commander/tournaments/DirectorSeatingRecovery';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 import { calculateOverlayRadar, pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
@@ -86,6 +88,8 @@ export default function TDTablesMap() {
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-tables'); }, []);
   const router = useRouter();
   const { tournamentId } = router.query;
+  const safety = useDirectorFloorSafety(tournamentId);
+  const { confirmFloor, forgetFloor } = safety;
   const [floor, setFloor] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -122,7 +126,10 @@ export default function TDTablesMap() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const floorRead = useRef(0);
   const fetchFloor = useCallback(async (signal) => {
+    const sequence = ++floorRead.current;
+    const current = () => sequence === floorRead.current && !signal?.aborted;
     if (!router.isReady) return null;
     if (!tournamentId) return;
     try {
@@ -136,8 +143,11 @@ export default function TDTablesMap() {
         commanderFetch(`/api/commander/tournaments/${tournamentId}/auto-break`, fetchOpts).catch(() => null)
       ]);
       const json = await readJson(floorRes);
-      if (apiFailed(floorRes, json)) {
+      if (!current()) return false;
+      if (apiFailed(floorRes, json) || !json?.success || !confirmFloor(apiData(json))) {
+        if ([401, 403, 404].includes(floorRes.status)) { forgetFloor(); setFloor(null); }
         setLoadError(apiError(floorRes, json, 'Table Map'));
+        return false;
       } else {
         setFloor(apiData(json));
         setFloorFetchedAtMs(Date.now());
@@ -147,14 +157,15 @@ export default function TDTablesMap() {
         const breakJson = await readJson(breakRes);
         if (breakJson?.success) setAutoBreak(apiData(breakJson));
       }
+      return true;
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (current() && err?.name !== 'AbortError') {
         console.warn(err);
         setLoadError('Could Not Load Table Map. Please Try Again.');
       }
     }
-    finally { setLoading(false); }
-  }, [router.isReady, tournamentId]);
+    finally { if (current()) setLoading(false); }
+  }, [router.isReady, tournamentId, confirmFloor, forgetFloor]);
 
   // Realtime first. The 30s fallback poll is unchanged while the channel is
   // unproven or broken, and stretches to 5 minutes only once the channel has
@@ -186,7 +197,7 @@ export default function TDTablesMap() {
     if (!autoBreak?.break_table) return;
     setBreakExecuting(true);
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/auto-break`, {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/auto-break`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -288,7 +299,7 @@ export default function TDTablesMap() {
     }));
 
     try {
-      const res = await commanderFetch('/api/commander/print-jobs', {
+      const res = await safety.write('/api/commander/print-jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -359,7 +370,7 @@ export default function TDTablesMap() {
     setBalanceExecuting(true);
     setBalanceFailures([]);
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/balance-execute`, {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}/balance-execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -474,7 +485,7 @@ export default function TDTablesMap() {
   // success:false, so failures are read from the body, not the status.
 
   const postSeatConflict = async (body) => {
-    const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/seat-conflicts`, {
+    const res = await safety.write(`/api/commander/tournaments/${tournamentId}/seat-conflicts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
@@ -609,7 +620,7 @@ export default function TDTablesMap() {
       } else {
         next = current.filter(n => n !== tableNumber);
       }
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, {
+      const res = await safety.write(`/api/commander/tournaments/${tournamentId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -646,7 +657,7 @@ export default function TDTablesMap() {
       async () => {
         setActionLoading('final_table');
         try {
-          const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/final-table`, {
+          const res = await safety.write(`/api/commander/tournaments/${tournamentId}/final-table`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ final_table_number: 1 })
@@ -698,7 +709,7 @@ export default function TDTablesMap() {
       onConfirm: async () => {
         setActionLoading(entryId);
         try {
-          const elimRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}/eliminate`, {
+          const elimRes = await safety.write(`/api/commander/tournaments/${tournamentId}/eliminate`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ entry_id: entryId, finish_position: floor?.stats?.players_remaining || 0 })
@@ -736,7 +747,7 @@ export default function TDTablesMap() {
       onConfirm: async () => {
         setActionLoading('seat_draw');
         try {
-          const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/seat-draw`, {
+          const res = await safety.write(`/api/commander/tournaments/${tournamentId}/seat-draw`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({})
@@ -817,7 +828,7 @@ export default function TDTablesMap() {
       const body = isCashWaitlist
         ? { waitlist_ids: [nextAlternate.id] }
         : {};
-      const res = await commanderFetch(url, {
+      const res = await safety.write(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -849,6 +860,15 @@ export default function TDTablesMap() {
     }
   };
 
+  if (safety.offline || safety.uncertain || (loadError && safety.snapshot)) {
+    return (
+      <CommanderLayout title="Commander - Seating Review" backHref={`/commander/td/${tournamentId}`}>
+        <DirectorSeatingRecovery snapshot={safety.snapshot} uncertain={safety.uncertain}
+          offline={safety.offline || Boolean(loadError)} refresh={fetchFloor}
+          acknowledge={() => { safety.acknowledge(); router.reload(); }} />
+      </CommanderLayout>
+    );
+  }
   if (loading) {
     return (
       <CommanderLayout title="Commander - Tables" backHref={`/commander/td/${tournamentId}`}>
@@ -1450,7 +1470,7 @@ export default function TDTablesMap() {
                               }
 
                               // Step 2: Execute the break via break-table API
-                              const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/break-table`, {
+                              const res = await safety.write(`/api/commander/tournaments/${tournamentId}/break-table`, {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({
@@ -1961,6 +1981,7 @@ export default function TDTablesMap() {
       {flightModalOpen && (
         <FlightMergeModal
           isOpen={flightModalOpen}
+          write={safety.write}
           onClose={() => setFlightModalOpen(false)}
           tournamentId={tournamentId}
           tournament={floor?.tournament}

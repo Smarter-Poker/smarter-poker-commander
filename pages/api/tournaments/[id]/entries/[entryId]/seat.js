@@ -6,6 +6,7 @@ import { recordTournamentCorrection } from '../../../../../../src/lib/commander/
  * Changes a player's seat (same table or different table)
  * Used for seat change requests and manual reassignment
  */
+import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentRoles';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
@@ -27,14 +28,6 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: any active staff session for THIS venue (guardStaff + denyCrossVenue).
-// NOT role-gated. This header used to claim "requires manager or owner
-// role"; neither guardStaff nor guardWriteStaff performs any role check,
-// so every role in commander_staff - including dealer and brush - passes.
-// Stated accurately rather than aspirationally: a comment that overstates
-// the guard is worse than none, because the next reader trusts it.
-// Whether the cash-taking routes SHOULD be manager-only is a product
-// decision, not a bug fix - see .agent/audits/.
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -42,7 +35,7 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const _g = await guardWriteStaff(req, res); if (!_g) return;
+    const _g = await guardWriteStaff(req, res); if (!_g || denyNonDirector(res, _g)) return;
 
     if (req.method !== 'PUT') {
       res.setHeader('Allow', ['PUT']);

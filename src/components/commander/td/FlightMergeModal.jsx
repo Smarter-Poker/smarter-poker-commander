@@ -227,6 +227,7 @@ export default function FlightMergeModal({
   venueId: propVenueId,
   onMerged,
   onToast,
+  write = commanderFetch,
 }) {
   const [activeTab, setActiveTab] = useState('merge'); // 'merge' | 'online' | 'satellites'
   const [venueTournaments, setVenueTournaments] = useState([]);
@@ -348,7 +349,7 @@ export default function FlightMergeModal({
         .map((s) => Number(s.trim()))
         .filter((n) => Number.isInteger(n) && n > 0);
 
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/merge-flights`, {
+      const res = await write(`/api/commander/tournaments/${tournamentId}/merge-flights`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -449,7 +450,7 @@ export default function FlightMergeModal({
       );
       const selectedTarget = venueTournaments.find((t) => String(t.id) === String(targetEventId));
 
-      const res = await commanderFetch(
+      const res = await write(
         `/api/commander/tournaments/${tournamentId}/satellite-tickets`,
         {
           method: 'POST',
@@ -576,7 +577,7 @@ export default function FlightMergeModal({
         .map((s) => Number(s.trim()))
         .filter((n) => Number.isInteger(n) && n > 0);
 
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/merge-flights`, {
+      const res = await write(`/api/commander/tournaments/${tournamentId}/merge-flights`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

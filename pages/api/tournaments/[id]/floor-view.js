@@ -268,7 +268,8 @@ export default async function handler(req, res) {
       ]);
 
       const { data: tournament, error: tErr } = tournamentRes;
-      if (tErr || !tournament) return res.status(404).json({ success: false, error: 'Tournament Not Found' });
+      if (tErr) return res.status(503).json({ success: false, error: 'Tournament Read Unavailable' });
+      if (!tournament) return res.status(404).json({ success: false, error: 'Tournament Not Found' });
 
       // Venue scope: this payload is the whole floor - every player name,
       // chip count, seat and the alternate queue.
@@ -299,6 +300,7 @@ export default async function handler(req, res) {
         _entriesHaveBountyColumns = true;
       }
 
+      if (entriesResult.error) return res.status(503).json({ success: false, error: 'Tournament Roster Unavailable' });
       const entries = entriesResult.data || [];
       // TWO different questions, two different lists. Conflating them is what
       // made a bagged player vanish from the field.
@@ -345,6 +347,7 @@ export default async function handler(req, res) {
           : Promise.resolve({ data: null })
       ]);
 
+      if (dbTablesRes.error) return res.status(503).json({ success: false, error: 'Table Configuration Unavailable' });
       // Batch fetch profile avatars for linked players
       const avatarMap = {};
       if (profilesRes.data) {
