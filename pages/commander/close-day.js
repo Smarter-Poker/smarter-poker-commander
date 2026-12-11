@@ -8,6 +8,7 @@
  * 3. Manager / Owner 4-digit PIN sign-off
  * 4. Confirmed daily lock, printable Z-Report, and 14-day close history
  */
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 
@@ -1917,10 +1918,10 @@ function AdvisoryItem({ icon: Icon, label, detail, ok, actionLabel, actionDisabl
 
 function StatCard({ label, value, color }) {
   return (
-    <div className="cmd-metric-card bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-      <p className="text-lg font-bold" style={{ color }}>{value}</p>
-      <p className="text-lg text-[#BDD0E2] mt-0.5">{label}</p>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value} color={color}
+      className="p-3 text-lg"
+    />
   );
 }
 

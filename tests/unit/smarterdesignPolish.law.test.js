@@ -109,13 +109,17 @@ describe('dense pages have readable text', () => {
 });
 
 describe('Commander summary tiles', () => {
-  it('matches each Leads caption to its number’s font size', () => {
-    const cards = read('pages/commander/admin/leads.js').split('className="cmd-panel cmd-metric-card p-4">').slice(1);
-    expect(cards).toHaveLength(6);
-    for (const card of cards) {
-      const sizes = [...card.matchAll(/<div className="(text-[^ ]+)/g)].slice(0, 2);
-      expect(sizes.map(match => match[1])).toEqual(['text-2xl', 'text-2xl']);
+  it('uses a single inherited type size for every metric value and caption', () => {
+    const component = read('src/components/commander/shared/CommanderMetricCard.jsx');
+    expect(component).toContain('cmd-metric-label');
+    expect(component).toContain('cmd-metric-value');
+    expect(read('styles/commander-smarterdesign.css')).toMatch(/\.cmd-metric-value,\s*\.cmd-sd \.cmd-metric-card > \.cmd-metric-label\s*\{\s*font-size: inherit;/);
+    const leads = read('pages/commander/admin/leads.js');
+    for (const label of ['Total Leads', 'New', 'Demos Scheduled', 'Signed', 'Live', 'Conversion']) {
+      expect(leads).toContain(`['${label}',`);
     }
+    expect(leads).toContain('leadMetrics.map(');
+    expect(leads).toContain('className="p-4 text-2xl"');
   });
 
   it('centers the value and caption together on both axes in all six Leads cards', () => {
@@ -123,6 +127,6 @@ describe('Commander summary tiles', () => {
     for (const declaration of ['display: flex', 'flex-direction: column', 'justify-content: center', 'text-align: center']) {
       expect(rule).toContain(declaration);
     }
-    expect(read('pages/commander/admin/leads.js').match(/className="[^"]*cmd-metric-card[^"]*"/g)).toHaveLength(6);
+    expect(rule).toContain('overflow-wrap: anywhere');
   });
 });

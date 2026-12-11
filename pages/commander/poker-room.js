@@ -7,6 +7,7 @@
  * - Live table grid with properly unwrapped commander_games arrays
  * - Live Waitlist counts per cash game + Pending Floor Calls alert strip
  */
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -817,11 +818,11 @@ export default function PokerRoomFunctions() {
 
 function StatCard({ value, label, icon: Icon, color }) {
   return (
-    <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-2.5 text-center">
-      <Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />
-      <p className="text-lg font-bold text-white">{value}</p>
-      <p className="text-lg text-[#BDD0E2] uppercase">{label}</p>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value}
+      className="p-2.5 text-lg"
+      header={<Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />}
+    />
   );
 }
 

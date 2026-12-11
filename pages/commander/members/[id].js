@@ -10,6 +10,7 @@
  * - Tabs: Overview, Sessions (member_id filtered), Transactions (Cashier), Comps, Tournaments, Notes
  * NO EMOJIS (per /no-emoji-commander)
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import dynamic from 'next/dynamic';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { returnToPreviousPage } from '../../../src/lib/commander/returnToPreviousPage';
@@ -1286,10 +1287,10 @@ function ordinalPlace(n) {
 
 function StatTile({ label, value, color }) {
   return (
-    <div className="cmd-metric-card bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-      <p className="text-base text-[#BDD0E2] uppercase tracking-wider">{label}</p>
-      <p className="text-base font-bold" style={{ color: color || '#F2F7FF' }}>{value}</p>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value} color={color} labelFirst
+      className="p-3 text-base"
+    />
   );
 }
 

@@ -6,6 +6,7 @@
  * Bottom nav bar links to Tables, Players, Clock screens
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
+import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
@@ -2055,10 +2056,10 @@ export default function TDControlCenter() {
 
 function StatCard({ icon: Icon, label, value, color }) {
   return (
-    <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-3 flex flex-col items-center">
-      <Icon className="w-4 h-4 mb-1" style={{ color }} />
-      <span className="text-lg font-bold text-white">{value}</span>
-      <span className="text-lg text-[#BDD0E2] uppercase tracking-wider">{label}</span>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value}
+      className="p-3 text-lg"
+      header={<Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />}
+    />
   );
 }

@@ -5,6 +5,7 @@
  * PUT    - Update plan (manager/owner auth, explicit allowlist — zero mass-assignment)
  * DELETE - Deactivate plan (manager/owner auth)
  */
+import { createRequestId, replayCreate } from '../../src/lib/commander/createRequest';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
@@ -283,23 +284,6 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Tier And Plan Name Are Required' });
       }
 
-      // Check duplicate tier at this venue
-      const { data: dup, error: dupErr } = await getSupabase()
-        .from('commander_membership_plans')
-        .select('id')
-        .eq('venue_id', venue_id)
-        .eq('tier', rawTier)
-        .maybeSingle();
-
-      if (dupErr) {
-        console.error('[membership-plans] Duplicate tier check error:', dupErr.message || dupErr);
-        return res.status(500).json({ success: false, error: 'Database Error' });
-      }
-
-      if (dup) {
-        return res.status(409).json({ success: false, error: 'A Plan With That Tier Already Exists' });
-      }
-
       const pDaily = parseNullableNumber(body.price_daily, { min: 0 });
       const pWeekly = parseNullableNumber(body.price_weekly, { min: 0 });
       const pMonthly = parseNullableNumber(body.price_monthly, { min: 0 });
@@ -323,36 +307,67 @@ export default async function handler(req, res) {
       }
 
       const { color } = body;
+      let operationId;
+      try {
+        operationId = createRequestId(req, venue_id, _authResult, 'commander_membership_plans');
+      } catch (error) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+      const expected = {
+        tier: rawTier,
+        name,
+        description: body.description ? String(body.description).trim() : '',
+        color: normalizeSdColor(color, '#1981EC'),
+        sort_order: sortOrder.value ?? 10,
+        price_daily: pDaily.value ?? null,
+        price_weekly: pWeekly.value ?? null,
+        price_monthly: pMonthly.value ?? null,
+        price_yearly: pYearly.value ?? null,
+        seat_fee_override: seatOverride.value ?? null,
+        seat_fee_discount_pct: seatDisc.value ?? 0,
+        comp_multiplier: compMult.value ?? 1.0,
+        priority_waitlist: Boolean(body.priority_waitlist),
+        free_food_drinks: Boolean(body.free_food_drinks),
+        free_parking: Boolean(body.free_parking),
+        guest_passes_per_month: guestPasses.value ?? 0,
+        reserved_seating: Boolean(body.reserved_seating),
+        tournament_discount_pct: tourneyDisc.value ?? 0,
+        custom_perks: sanitizeCustomPerks(body.custom_perks),
+        max_members: maxMembers.value ?? null,
+        is_active: body.is_active !== false,
+      };
+      const replay = () => replayCreate(getSupabase(), 'commander_membership_plans', operationId, venue_id, expected, 'plan', res);
+      if (operationId && await replay()) return;
+
+      // Check duplicate tier at this venue
+      const { data: dup, error: dupErr } = await getSupabase()
+        .from('commander_membership_plans')
+        .select('id')
+        .eq('venue_id', venue_id)
+        .eq('tier', rawTier)
+        .maybeSingle();
+
+      if (dupErr) {
+        console.error('[membership-plans] Duplicate tier check error:', dupErr.message || dupErr);
+        return res.status(500).json({ success: false, error: 'Database Error' });
+      }
+
+      if (dup) {
+        if (operationId && dup.id === operationId && await replay()) return;
+        return res.status(409).json({ success: false, error: 'A Plan With That Tier Already Exists' });
+      }
+
       const { data, error } = await getSupabase()
         .from('commander_membership_plans')
-        .insert({
-          venue_id: parseInt(venue_id, 10),
-          tier: rawTier,
-          name,
-          description: body.description ? String(body.description).trim() : '',
-          color: normalizeSdColor(color, '#1981EC'),
-          sort_order: sortOrder.value ?? 10,
-          price_daily: pDaily.value ?? null,
-          price_weekly: pWeekly.value ?? null,
-          price_monthly: pMonthly.value ?? null,
-          price_yearly: pYearly.value ?? null,
-          seat_fee_override: seatOverride.value ?? null,
-          seat_fee_discount_pct: seatDisc.value ?? 0,
-          comp_multiplier: compMult.value ?? 1.0,
-          priority_waitlist: Boolean(body.priority_waitlist),
-          free_food_drinks: Boolean(body.free_food_drinks),
-          free_parking: Boolean(body.free_parking),
-          guest_passes_per_month: guestPasses.value ?? 0,
-          reserved_seating: Boolean(body.reserved_seating),
-          tournament_discount_pct: tourneyDisc.value ?? 0,
-          custom_perks: sanitizeCustomPerks(body.custom_perks),
-          max_members: maxMembers.value ?? null,
-          is_active: body.is_active !== false,
-        })
+        .insert({ ...expected, venue_id: parseInt(venue_id, 10), ...(operationId ? { id: operationId } : {}) })
         .select()
         .maybeSingle();
 
-      if (error) {
+      if (error?.code === '23505') {
+        if (operationId && await replay()) return;
+        return res.status(409).json({ success: false, error: 'A Plan With That Tier Already Exists' });
+      }
+      if (error || !data) {
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
       return res.status(201).json({ success: true, data: { plan: data } });
@@ -424,16 +439,27 @@ export default async function handler(req, res) {
       }
 
       if (updates.color !== undefined) updates.color = normalizeSdColor(updates.color, '#1981EC');
-      updates.updated_at = new Date().toISOString();
-
-      const { data, error } = await getSupabase()
+      const expectedRevision = body.expected_updated_at;
+      if (expectedRevision != null && (typeof expectedRevision !== 'string' || !Number.isFinite(Date.parse(expectedRevision)))) {
+        return res.status(400).json({ success: false, error: 'Invalid Plan Revision' });
+      }
+      // A same-millisecond replay must not match the previous revision again.
+      const updateTime = Math.max(Date.now(), expectedRevision ? Date.parse(expectedRevision) + 1 : 0);
+      const query = getSupabase()
         .from('commander_membership_plans')
-        .update(updates)
+        .update({ ...updates, updated_at: new Date(updateTime).toISOString() })
         .eq('id', id)
-        .eq('venue_id', venue_id)
-        .select()
-        .maybeSingle();
+        .eq('venue_id', venue_id);
+      if (expectedRevision != null) query.eq('updated_at', expectedRevision);
 
+      let { data, error } = await query.select().maybeSingle();
+      if (!error && !data && expectedRevision != null) {
+        ({ data, error } = await getSupabase().from('commander_membership_plans').select('*')
+          .eq('id', id).eq('venue_id', venue_id).maybeSingle());
+        if (data && !Object.entries(updates).every(([field, value]) => JSON.stringify(data[field]) === JSON.stringify(value))) {
+          return res.status(409).json({ success: false, error: 'This Plan Has Changed. Reopen It Before Saving.' });
+        }
+      }
       if (error) {
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }

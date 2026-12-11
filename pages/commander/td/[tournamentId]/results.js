@@ -6,6 +6,7 @@
  * pre-close checklist, one-click Publish To Club Page, and Hendon Mob + CSV exports.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets.
  */
+import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
@@ -1252,10 +1253,10 @@ function ChecklistRow({ ok, label, actionLabel, onAction }) {
 
 function SummaryCard({ label, value, color }) {
     return (
-        <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
-            <p className="text-lg text-[#BDD0E2] uppercase tracking-wider">{label}</p>
-            <p className="text-lg font-bold" style={{ color: color || '#F2F7FF' }}>{value}</p>
-        </div>
+        <CommanderMetricCard
+          label={label} value={value} color={color} labelFirst
+          className="p-3 text-lg"
+        />
     );
 }
 

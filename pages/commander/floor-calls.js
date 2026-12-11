@@ -11,6 +11,7 @@
  * - New Call modal with live tappable active table grid + manual fallback
  * - History with response time metrics & CSV export
  */
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
@@ -1117,7 +1118,7 @@ export default function FloorCalls() {
             {tab === 'history' && (
               <>
                 {resolved.length > 0 && (
-                  <div style={{ display: 'flex', gap: 12, marginBottom: 12, overflowX: 'auto', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 12, alignItems: 'center' }}>
                     <StatCard label="Total Closed" value={resolved.length} color="#31A24C" />
                     <StatCard label="Avg Response" value={formatDuration(avgResponse)} color="#86DAFF" />
                     <button
@@ -1514,13 +1515,10 @@ export default function FloorCalls() {
 
 function StatCard({ label, value, color }) {
   return (
-    <div className="cmd-metric-card" style={{
-      background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12,
-      padding: '10px 16px', minWidth: 120, flexShrink: 0,
-    }}>
-      <div style={{ fontSize: 20, fontWeight: 800, color }}>{value}</div>
-      <div style={{ fontSize: 20, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', marginTop: 2 }}>{label}</div>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value} color={color}
+      className="basis-32 grow p-3 text-xl"
+    />
   );
 }
 

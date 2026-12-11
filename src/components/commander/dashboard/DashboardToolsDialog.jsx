@@ -1,7 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { ChevronRight, Lock, X } from 'lucide-react';
-import CobaltToolIllustration from './CobaltToolIllustration';
-import { pageHeaderFor } from '../shared/pageHeaders';
 import styles from './DashboardToolsDialog.module.css';
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
@@ -55,12 +53,12 @@ export default function DashboardToolsDialog({ card, onClose, onSelect, isLocked
           </div>
           <div className={styles.tools}>
             {card.features.map(feature => {
-              const floorArt = card.id === 'floor' && pageHeaderFor(feature.href)?.art;
+              const Icon = feature.Icon;
               const locked = isLocked(feature);
               const count = badges[feature.href.split('?')[0]] || 0;
               return (
                 <button key={feature.href} type="button" className={styles.tool} data-cobalt-tool-card="" data-feature-href={feature.href} onClick={() => onSelect(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
-                  <span className={styles.illustration}>{floorArt ? <img className={styles.toolArtwork} src={`${ASSET_PREFIX}/images/smarterdesign/headers/${floorArt}-seal.webp`} alt="" width="80" height="80" /> : <CobaltToolIllustration href={feature.href} category={card.id} size={64} className={styles.toolArtwork} />}</span>
+                  <span className={styles.illustration}><Icon className={styles.toolArtwork} aria-hidden="true" focusable="false" strokeWidth={1.8} data-cobalt-tool-illustration={feature.href} /></span>
                   <span className={styles.toolLabel} data-cobalt-tool-title="">{feature.label}</span>
                   <span className={styles.toolMeta}>
                     {locked ? <span className={styles.lock}><Lock size={12} aria-hidden="true" />Upgrade Required</span> : count > 0 ? <span className={styles.badge} aria-label={`${count} Active`}>{count > 99 ? '99+' : count}<span aria-hidden="true"> Active</span></span> : <span className={styles.openLabel}>Open Tool</span>}

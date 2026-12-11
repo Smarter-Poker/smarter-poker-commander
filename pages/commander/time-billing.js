@@ -1525,10 +1525,10 @@ export default function TimeBilling() {
           className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/60 p-4"
           onClick={() => { if (!paying) { setPayModal(null); setPayAmount(''); } }}
         >
-          <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-5 w-full max-w-sm" onClick={e => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-labelledby="time-payment-title" className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-5 w-full max-w-sm" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-2 mb-4">
               <CreditCard className="w-5 h-5 text-[#31A24C]" />
-              <h3 className="text-base font-bold text-white flex-1">Record Payment</h3>
+              <h3 id="time-payment-title" className="text-base font-bold text-white flex-1">Record Payment</h3>
               <button
                 onClick={() => { if (!paying) { setPayModal(null); setPayAmount(''); } }}
                 className="p-1 text-[#BDD0E2]"

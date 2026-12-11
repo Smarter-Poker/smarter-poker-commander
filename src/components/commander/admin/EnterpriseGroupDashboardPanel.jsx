@@ -6,6 +6,7 @@
  * per-property comparison table with live operational alert badges,
  * 1-click quick-switch property action, and CSV snapshot export.
  */
+import CommanderMetricCard from '../shared/CommanderMetricCard';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Building2,
@@ -477,12 +478,10 @@ export default function EnterpriseGroupDashboardPanel({
 
 function KpiCard({ label, value, icon: Icon, accent }) {
   return (
-    <div className="cmd-metric-card rounded-xl bg-[#0A1829] border border-[#445E77] p-3.5">
-      <div className="flex items-center justify-center gap-2 mb-1.5">
-        <span className="text-xl font-semibold text-[#BDD0E2]">{label}</span>
-        <Icon className="w-4 h-4 shrink-0" style={{ color: accent }} />
-      </div>
-      <p className="text-xl font-bold text-[#F2F7FF] truncate">{value}</p>
-    </div>
+    <CommanderMetricCard
+      label={label} value={value} labelFirst
+      className="p-3.5 text-xl"
+      header={<Icon className="w-4 h-4 mx-auto mb-1" style={{ color: accent }} />}
+    />
   );
 }

@@ -1,0 +1,151 @@
+import { test, expect, type Page, type TestInfo } from '@playwright/test';
+import { createHmac } from 'node:crypto';
+
+test.use({ serviceWorkers: 'block', video: 'off' });
+
+const pilot = {
+  id: 'qa-pilot', venue_name: 'KingFish QA Pilot', state: 'TX', status: 'active',
+  uptime_percentage: 99.8, support_tickets_count: 0, staff_satisfaction_score: 4.5,
+  player_adoption_percentage: 72, live_active_games: null, live_tables_count: 4,
+};
+const lead = {
+  id: 'qa-lead', venue_name: 'Club JAQK QA Lead', source: 'onboarding',
+  status: 'demo_scheduled', contact_name: 'Staging Contact', city: 'Austin', state: 'TX',
+};
+
+async function adminFixture(page: Page, baseURL: string | undefined) {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+  if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) throw Error('Admin fixtures require loopback');
+  const payload = Buffer.from(JSON.stringify({ userId: 'local-metrics-qa', exp: Math.floor(Date.now()/1000) + 600 })).toString('base64url');
+  const signature = createHmac('sha256', 'local-commander-metrics-test-only').update(payload).digest('base64url');
+  await page.context().addCookies([{ name: 'commander_admin_session', value: payload + '.' + signature, url: origin, httpOnly: true }]);
+  await page.context().routeWebSocket('**/*', socket => socket.close());
+  await page.addInitScript(() => {
+    const now = Date.now();
+    localStorage.setItem('commander_staff', JSON.stringify({
+      id: 'fixture', role: 'owner', venue_id: 990001, venue_name: 'Club JAQK QA', display_name: 'QA Staff',
+      auth_type: 'pin', pin_verified: true, sig: 'invalid-local-fixture', session_ts: now,
+      expires_at: new Date(now + 864e5).toISOString(),
+    }));
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: 990001, tier: 'enterprise', status: 'active', created_at: new Date(now).toISOString() }));
+    localStorage.setItem('commander_venue', JSON.stringify({ id: 990001, name: 'Club JAQK QA', timezone: 'America/Chicago' }));
+  });
+  let mode: 'denied' | 'empty' | 'populated' | 'stress' | 'partial' = 'denied';
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, OPTIONS' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.pathname.startsWith('/api/')) {
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/admin/leads' || path === '/admin/pilots') {
+        expect(req.method()).toBe('GET');
+        if (mode === 'denied') return route.fulfill({ status: 403, headers, json: { error: 'Platform Admin Access Required' } });
+        const populated = mode !== 'empty';
+        const json = path === '/admin/leads'
+          ? { success: true, data: { leads: populated ? [lead] : [], partial: mode === 'partial', stats: mode === 'partial' ? null : mode === 'stress' ? { demo_scheduled: 123456789, signed: 123456789 } : populated ? { demo_scheduled: 1 } : {} } }
+          : { success: true, pilots: populated ? [pilot] : [] };
+        return route.fulfill({ headers, json });
+      }
+      if (path === '/reports/summary') return route.fulfill({ headers, json: { success: true, data: { revenue: 1234567890.12, deltas: { revenue_pct: 12345.67 } } } });
+      if (path === '/staff/verify-pin') {
+        expect(req.postDataJSON().pin_code).toBe('0000');
+        return route.fulfill({ headers, json: { success: true, data: { staff: { role: 'owner' } } } });
+      }
+      return route.fulfill({ headers, json: { success: true, data: {} } });
+    }
+    if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+  return (next: typeof mode) => { mode = next; };
+}
+
+async function photograph(page: Page, info: TestInfo, name: string) {
+  await page.evaluate(() => document.fonts.ready);
+  const path = info.outputPath(name + '.png');
+  await page.screenshot({ path, animations: 'disabled' });
+  await info.attach(name, { path, contentType: 'image/png' });
+}
+
+test('failed and empty requests produce distinct totals and empty states', async ({ page, baseURL }) => {
+  const mode = await adminFixture(page, baseURL);
+  for (const route of ['leads', 'pilots']) {
+    mode('denied');
+    await page.goto('/commander/admin/' + route);
+    await expect(page.getByRole('alert').filter({ hasText: 'Platform Admin Access Required' })).toBeVisible();
+    const values = page.locator('.cmd-metric-value');
+    const count = route === 'leads' ? 6 : 4;
+    await expect(values).toHaveText(Array(count).fill('Unavailable'));
+    await expect(page.getByText('No Pilot Venues Yet')).toHaveCount(0);
+    await expect(page.getByText('No Leads Found')).toHaveCount(0);
+    if (route === 'leads') {
+      mode('partial');
+      await page.getByRole('button', { name: 'Try Again' }).click();
+      await expect(page.getByText('Only Some Lead Sources Loaded.', { exact: false })).toBeVisible();
+      await expect(values).toHaveText(Array(6).fill('Unavailable'));
+      await expect(page.getByRole('row').filter({ hasText: lead.venue_name })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
+    }
+    mode('empty');
+    await page.getByRole('button', { name: route === 'leads' ? 'Retry' : 'Try Again', exact: true }).click();
+    if (route === 'leads') {
+      await expect(values).toHaveText(['0','0','0','0','0','0.0%']);
+      await expect(page.getByText('No Leads Found')).toBeVisible();
+    } else {
+      await expect(values).toHaveText(Array(4).fill('Pending'));
+      await expect(page.getByText('No Pilot Venues Yet')).toBeVisible();
+      await expect(page.getByText('0/5 Venues', { exact: true })).toBeVisible();
+    }
+  }
+});
+
+for (const width of [320, 390, 1440]) {
+  test('metric alignment, lead status and admin record details at ' + width, async ({ page, baseURL }, info) => {
+    const mode = await adminFixture(page, baseURL);
+    mode(width === 320 ? 'stress' : 'populated');
+    await page.setViewportSize({ width, height: width > 400 ? 1000 : 844 });
+    await page.goto('/commander/admin/leads');
+    if (width === 320) await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%', 'important'));
+    await expect(page.locator('.cmd-metric-value').first()).toHaveText(width === 320 ? '246913578' : '1');
+    for (const card of await page.locator('.cmd-metric-card').all()) {
+      const fit = await card.evaluate(el => {
+        const elements = [el.querySelector('.cmd-metric-label')!, el.querySelector('.cmd-metric-value')!];
+        const [label, value] = elements.map(node => getComputedStyle(node));
+        const bounds = el.getBoundingClientRect();
+        const rows = elements.map(node => node.getBoundingClientRect());
+        const centerY = (Math.min(...rows.map(r => r.top)) + Math.max(...rows.map(r => r.bottom))) / 2;
+        return label.fontSize === value.fontSize && label.textAlign === 'center' && value.textAlign === 'center'
+          && Math.abs(centerY - (bounds.top + bounds.bottom) / 2) < 2 && bounds.right <= innerWidth
+          && elements.every(node => node.clientWidth >= node.scrollWidth && node.clientHeight >= node.scrollHeight);
+      });
+      expect(fit).toBe(true);
+    }
+    if (width === 320) {
+      await page.goto('/commander/reports');
+      await page.getByPlaceholder('• • • •').fill('0000');
+      await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+      await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%', 'important'));
+      const revenue = page.locator('.cmd-metric-card').filter({ hasText: 'House Revenue' });
+      await expect(revenue.locator('.cmd-metric-value')).toHaveText('$1,234,567,890.12');
+      await expect(revenue).toContainText('+12345.67%');
+      expect(await revenue.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+      return;
+    }
+    const row = page.getByRole('row').filter({ hasText: lead.venue_name });
+    await row.getByRole('button', { name: 'Demo Scheduled', exact: true }).click();
+    const choices = page.getByRole('group', { name: 'Lead Status Choices' });
+    await expect(choices.getByRole('button')).toHaveCount(10);
+    await expect(choices.getByRole('button', { name: 'Lost', exact: true })).toBeInViewport();
+    await photograph(page, info, 'lead-status-' + width);
+    await page.keyboard.press('Escape');
+    await row.getByRole('button', { name: 'Open Lead Details' }).click();
+    await expect(page.getByRole('button', { name: 'Close Lead Details' })).toBeVisible();
+    await photograph(page, info, 'lead-detail-' + width);
+    await page.goto('/commander/admin/pilots');
+    await page.getByRole('heading', { name: pilot.venue_name }).click();
+    await expect(page.getByRole('button', { name: 'Close Pilot Modal' })).toBeVisible();
+    await expect(page.getByText('Unavailable Games / 4 Tables', { exact: true })).toBeVisible();
+    await photograph(page, info, 'pilot-detail-' + width);
+  });
+}

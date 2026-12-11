@@ -4,6 +4,7 @@
  * Unified intelligence hub linking all 13 reporting & analytics screens with
  * real house revenue, period-over-period deltas, custom range, and 1-tap Shift Packet export.
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import {
@@ -510,26 +511,28 @@ function QuickStat({ label, value, sub, delta, icon: Icon }) {
   const isUp = delta > 0;
   const isDown = delta < 0;
   return (
-    <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-3.5">
-      <div className="flex items-center justify-center gap-2 mb-1.5">
-        <Icon className="w-4 h-4 text-[#86DAFF]" />
-        <span
-          className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-semibold ${
-            isUp
-              ? 'bg-[#31A24C]/20 text-[#31A24C]'
-              : isDown
-                ? 'bg-[#EF4444]/20 text-[#EF4444]'
-                : 'bg-[#132A42] text-[#BDD0E2]'
-          }`}
-        >
-          {isUp && <ArrowUpRight className="w-3 h-3" />}
-          {isDown && <ArrowDownRight className="w-3 h-3" />}
-          {isUp ? '+' : ''}{delta}%
-        </span>
-      </div>
-      <p className="text-xl font-bold text-white truncate">{value}</p>
-      <p className="text-xl text-[#BDD0E2] font-medium mt-0.5">{label}</p>
-      {sub && <p className="text-xs text-[#93A9C0] truncate mt-0.5">{sub}</p>}
-    </div>
+    <CommanderMetricCard
+      label={label} value={value}
+      className="text-xl p-3.5"
+      header={
+        <div className="flex items-center justify-center gap-2 mb-1.5">
+          <Icon className="w-4 h-4 text-[#86DAFF]" />
+          <span
+            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-semibold ${
+              isUp
+                ? 'bg-[#31A24C]/20 text-[#31A24C]'
+                : isDown
+                  ? 'bg-[#EF4444]/20 text-[#EF4444]'
+                  : 'bg-[#132A42] text-[#BDD0E2]'
+            }`}
+          >
+            {isUp && <ArrowUpRight className="w-3 h-3" />}
+            {isDown && <ArrowDownRight className="w-3 h-3" />}
+            {isUp ? '+' : ''}{delta}%
+          </span>
+        </div>
+      }
+      footer={sub && <p className="text-xs text-[#93A9C0] mt-0.5">{sub}</p>}
+    />
   );
 }

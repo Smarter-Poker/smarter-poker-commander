@@ -4,6 +4,7 @@
  * POST: Create a new member (preserves supplied member_number or auto-generates PREFIX-NNNNN + qr_code)
  */
 import crypto from 'crypto';
+import { createRequestId, replayCreate } from '../../../src/lib/commander/createRequest';
 import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -267,7 +268,39 @@ async function handleCreate(req, res, staff) {
   }
   const trimmedMemberNum = rawMemberNumber ? String(rawMemberNumber).trim() : '';
 
+  let operationId;
   try {
+    operationId = createRequestId(req, venue_id, staff, 'commander_members');
+  } catch (error) {
+    return res.status(400).json({ success: false, error: error.message });
+  }
+  try {
+    const expected = {
+      first_name: trimmedFirst,
+      last_name: trimmedLast,
+      email: trimmedEmail || null,
+      phone: phone ? String(phone).trim() || null : null,
+      date_of_birth: dobResult.value ?? null,
+      id_type: id_type || 'drivers_license',
+      id_number: id_number ? String(id_number).trim() || null : null,
+      id_state: id_state ? String(id_state).trim() || null : null,
+      id_expiry: idExpiryResult.value ?? null,
+      photo_url: photo_url || null,
+      address: address || {},
+      // A new member has no paid plan until one is sold (O-8).
+      membership_tier: startingMembershipTier(membership_tier, memExpiryResult.value),
+      membership_status: normalizedStatus,
+      notes: notes ? String(notes).trim() || null : null,
+      created_by: staff?.id || null,
+    };
+
+    if (memExpiryResult.value !== undefined) {
+      expected.membership_expires = memExpiryResult.value;
+    }
+
+    if (trimmedMemberNum) expected.member_number = trimmedMemberNum;
+    const replay = () => replayCreate(getSupabase(), 'commander_members', operationId, venue_id, expected, 'member', res);
+    if (operationId && await replay()) return;
     // Duplicate detection with escaped LIKE wildcards: member_number (if supplied), name, or email in same venue
     if (trimmedMemberNum) {
       const { data: numMatches, error: numErr } = await getSupabase()
@@ -278,6 +311,7 @@ async function handleCreate(req, res, staff) {
 
       if (numErr) throw numErr;
       if (numMatches && numMatches.length > 0) {
+        if (operationId && numMatches[0].id === operationId && await replay()) return;
         return res.status(200).json({
           success: true,
           data: { member: numMatches[0] },
@@ -296,6 +330,7 @@ async function handleCreate(req, res, staff) {
 
     if (nameErr) throw nameErr;
     if (nameMatches && nameMatches.length > 0) {
+      if (operationId && nameMatches[0].id === operationId && await replay()) return;
       return res.status(200).json({
         success: true,
         data: { member: nameMatches[0] },
@@ -313,6 +348,7 @@ async function handleCreate(req, res, staff) {
 
       if (emailErr) throw emailErr;
       if (emailMatches && emailMatches.length > 0) {
+        if (operationId && emailMatches[0].id === operationId && await replay()) return;
         return res.status(200).json({
           success: true,
           data: { member: emailMatches[0] },
@@ -352,31 +388,8 @@ async function handleCreate(req, res, staff) {
 
     const qrCode = `CMD-${venue_id}-${crypto.randomUUID().split('-')[0]}`;
 
-    const insertRow = {
-      venue_id,
-      member_number: memberNumber,
-      qr_code: qrCode,
-      first_name: trimmedFirst,
-      last_name: trimmedLast,
-      email: trimmedEmail || null,
-      phone: phone ? String(phone).trim() || null : null,
-      date_of_birth: dobResult.value ?? null,
-      id_type: id_type || 'drivers_license',
-      id_number: id_number ? String(id_number).trim() || null : null,
-      id_state: id_state ? String(id_state).trim() || null : null,
-      id_expiry: idExpiryResult.value ?? null,
-      photo_url: photo_url || null,
-      address: address || {},
-      // A new member has no paid plan until one is sold (O-8).
-      membership_tier: startingMembershipTier(membership_tier, memExpiryResult.value),
-      membership_status: normalizedStatus,
-      notes: notes ? String(notes).trim() || null : null,
-      created_by: staff?.id || null,
-    };
-
-    if (memExpiryResult.value !== undefined) {
-      insertRow.membership_expires = memExpiryResult.value;
-    }
+    const insertRow = { ...expected, venue_id, member_number: memberNumber, qr_code: qrCode };
+    if (operationId) insertRow.id = operationId;
 
     let member = null;
     let error = null;
@@ -396,6 +409,7 @@ async function handleCreate(req, res, staff) {
       member = resInsert.data;
       error = resInsert.error;
       if (!error || String(error.code) !== '23505') break;
+      if (operationId && await replay()) return;
     }
 
     if (error) {

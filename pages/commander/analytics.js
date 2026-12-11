@@ -3,6 +3,7 @@
  * /commander/analytics
  * View venue performance metrics, period-over-period comparisons, daily rollup, and top players.
  */
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -262,30 +263,32 @@ function StatCard({ title, value, subtitle, change, icon: Icon, color = '#1981EC
   const isPositive = hasChange && change >= 0;
 
   const content = (
-    <div className="cmd-metric-card cmd-panel p-4 h-full transition-colors hover:border-[#5A7590]">
-      <div className="flex flex-wrap items-center justify-center gap-2 mb-2">
-        <div
-          className="w-10 h-10 rounded-lg flex items-center justify-center"
-          style={{ backgroundColor: `${color}15` }}
-        >
-          <Icon className="w-5 h-5" style={{ color }} />
+    <CommanderMetricCard
+      label={title} value={value}
+      className="text-2xl p-4 h-full transition-colors hover:border-[#5A7590]"
+      header={
+        <div className="flex flex-wrap items-center justify-center gap-2 mb-2">
+          <div
+            className="w-10 h-10 rounded-lg flex items-center justify-center"
+            style={{ backgroundColor: `${color}15` }}
+          >
+            <Icon className="w-5 h-5" style={{ color }} />
+          </div>
+          <div className="flex items-center gap-1.5">
+            {change === null ? (
+              <span className="text-xs font-medium text-[#93A9C0]">No Prior Data</span>
+            ) : hasChange ? (
+              <div className={`flex items-center gap-1 text-xs font-semibold ${isPositive ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
+                {isPositive ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
+                {Math.abs(change)}%
+              </div>
+            ) : null}
+            {href && <ArrowUpRight className="w-4 h-4 text-[#86DAFF]" />}
+          </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          {change === null ? (
-            <span className="text-xs font-medium text-[#93A9C0]">No Prior Data</span>
-          ) : hasChange ? (
-            <div className={`flex items-center gap-1 text-xs font-semibold ${isPositive ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
-              {isPositive ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
-              {Math.abs(change)}%
-            </div>
-          ) : null}
-          {href && <ArrowUpRight className="w-4 h-4 text-[#86DAFF]" />}
-        </div>
-      </div>
-      <p className="text-2xl font-bold text-white">{value}</p>
-      <p className="text-2xl text-[#BDD0E2]">{title}</p>
-      {subtitle && <p className="text-xs text-[#93A9C0] mt-0.5">{subtitle}</p>}
-    </div>
+      }
+      footer={subtitle && <p className="text-xs text-[#93A9C0] mt-0.5">{subtitle}</p>}
+    />
   );
 
   if (href) {

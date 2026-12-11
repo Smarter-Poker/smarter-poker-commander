@@ -395,12 +395,15 @@ for (const viewport of [
       const dialog = roomDialog(page, card.title);
       await expect(dialog).toBeVisible();
       await expect(dialog.locator('[data-cobalt-tool-title]')).toHaveText(card.features.map(([label]) => label));
-      if (card.id === 'floor' || card.id === 'tournaments') {
-        const seals = dialog.locator('[data-cobalt-tool-card] img[alt=""]');
-        await expect(seals).toHaveCount(card.features.length);
-        await expect.poll(() => seals.evaluateAll(images => images.every(image => (image as HTMLImageElement).naturalWidth > 0))).toBeTruthy();
-        expect(new Set(await seals.evaluateAll(images => images.map(image => image.getAttribute('src')))).size).toBe(card.features.length);
-      } else await expect(dialog.locator('svg[data-cobalt-tool-illustration][aria-hidden="true"]')).toHaveCount(card.features.length);
+      const icons = dialog.locator('svg[data-cobalt-tool-illustration][aria-hidden="true"]');
+      await expect(icons).toHaveCount(card.features.length);
+      expect(new Set(await icons.evaluateAll(items => items.map(item => item.getAttribute('class')))).size).toBe(card.features.length);
+      const iconFits = await icons.evaluateAll(items => items.every(item => {
+        const glyph = item.getBoundingClientRect();
+        const frame = item.parentElement!.getBoundingClientRect();
+        return glyph.width >= 24 && glyph.width <= frame.width * 0.65;
+      }));
+      expect(iconFits).toBe(true);
       const hero = dialog.locator('[data-cobalt-tools-hero]');
       await expect.poll(() => hero.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
       const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
@@ -1144,3 +1147,69 @@ test('cashier customer display ignores snapshots and clears from other clubs', a
   await broadcast({ venueId: '990001', clear: true });
   await expect(page.getByText('Welcome To The Poker Cage')).toBeVisible();
 });
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000 }]) {
+  test(`staff can inspect staged billing, dealer relief and rental screens at ${viewport.width}px`, async ({ page, dashboard }, info) => {
+    await page.setViewportSize(viewport);
+    await dashboard.open();
+    const session = { player_name: 'Sample Member', table_number: 2, seat_number: 3,
+      started_at: '2026-12-09T17:00:00Z', duration_minutes: 60, rate_per_hour: 12, total_charge: 12 };
+    await page.route('**/api/commander/time-billing/sessions?**', route => route.fulfill({ json: { success: true, data: [
+      { ...session, id: 101, status: 'active' }, { ...session, id: 102, status: 'completed', amount_paid: 12 },
+    ] } }));
+    await page.goto('/commander/time-billing');
+    await page.getByRole('button', { name: /^(Collect Payment|Pay)$/ }).first().click();
+    await expect(page.getByRole('dialog', { name: 'Record Payment' })).toBeVisible();
+    await page.screenshot({ path: info.outputPath('staged-payment.png') });
+    await page.getByRole('button', { name: 'Close Payment Modal' }).click();
+    await page.getByRole('button', { name: /^Completed \(1\)/ }).click();
+    // Freeze the application's deferred print callback so the receipt can be
+    // inspected without invoking an operating-system printer.
+    await page.clock.install({ time: new Date('2026-12-09T18:00:00Z') });
+    await page.clock.pauseAt(new Date('2026-12-09T18:01:00Z'));
+    const [receipt] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.getByRole('button', { name: 'Print Receipt' }).click(),
+    ]);
+    await expect(receipt.getByText('Sample Member')).toBeVisible();
+    await expect(receipt.getByText('$12.00', { exact: true })).toBeVisible();
+    await receipt.screenshot({ path: info.outputPath('staged-receipt.png') });
+    await receipt.close();
+    await page.clock.resume();
+
+    await page.route('**/api/commander/tournaments/42/dealers', route => {
+      if (route.request().method() === 'POST') {
+        expect(route.request().postDataJSON()).toEqual({ action: 'push_table', table_number: 2, dealer_id: 8 });
+        return route.fulfill({ status: 409, json: { error: { code: 'ON_BREAK', message: 'Scheduled break in progress.' } } });
+      }
+      return route.fulfill({ json: { success: true, data: {
+      tournament: { id: 42, venue_id: 990001, name: 'Sample Tournament' },
+      tables: [{ table_number: 2, current_dealer: { id: 7, name: 'Sample Dealer' }, next_dealer: { id: 8, name: 'Relief Dealer' } }],
+      available_dealers: [{ id: 8, name: 'Relief Dealer' }],
+      } } });
+    });
+    await page.goto('/commander/td/42/dealers');
+    await expect(page.getByRole('button', { name: 'Push This Table' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Bring A Dealer In' }).click();
+    const relief = page.getByRole('button', { name: /Relief Dealer.*Available/ });
+    await expect(relief).toBeVisible();
+    await relief.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('staged-dealer-relief.png') });
+
+    await relief.click();
+    const confirm = page.getByRole('alertdialog', { name: 'The Clock Is On Break' });
+    await expect(confirm).toBeVisible();
+    await page.screenshot({ path: info.outputPath('staged-dealer-confirmation.png') });
+    await confirm.getByRole('button', { name: 'Wait' }).click();
+    await expect(confirm).toBeHidden();
+
+    await page.route('**/api/commander/marketplace/equipment?limit=50', route => route.fulfill({ json: { success: true, data: {
+      equipment: [{ id: 9, name: 'Sample Table', category: 'tables', available: true, daily_rate: 25 }],
+    } } }));
+    await page.goto('/commander/marketplace');
+    await page.getByRole('button', { name: 'Equipment', exact: true }).click();
+    await page.getByRole('button', { name: 'Request Rental' }).click();
+    await expect(page.getByRole('heading', { name: 'Request Equipment Rental' })).toBeVisible();
+    await page.screenshot({ path: info.outputPath('staged-rental.png') });
+  });
+}

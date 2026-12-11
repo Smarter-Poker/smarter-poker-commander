@@ -46,7 +46,8 @@ describe('Wave 5E — Security P0s (Admin Multi-Tenant, Pin Setup/Verify, Settin
     const leads = read('pages/api/admin/leads.js');
     expect(leads).toMatch(/isPlatformSuperAdmin/);
     expect(leads).toMatch(/Platform Admin Access Required/);
-    expect(leads).toMatch(/stats,\s*\n\s*total:/);
+    expect(leads).toContain('stats: partial ? null : stats');
+    expect(leads).toContain('total: partial ? null : allLeads.length');
 
     const pilots = read('pages/api/admin/pilots.js');
     expect(pilots).toMatch(/isPlatformSuperAdmin/);

@@ -419,12 +419,12 @@ export default function TDDealers() {
         {/* ===== BREAK CONFIRM ===== */}
         {breakConfirm && (
           <div className="fixed inset-0 bg-black/70 flex items-end sm:items-center justify-center z-50 p-4">
-            <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 w-full max-w-md">
+            <div role="alertdialog" aria-modal="true" aria-labelledby="dealer-break-title" aria-describedby="dealer-break-description" className="cmd-panel bg-[#0A1829] rounded-xl border border-[#445E77] p-4 w-full max-w-md">
               <div className="flex items-center gap-2 mb-2">
                 <Coffee className="w-5 h-5 text-[#22D3EE]" />
-                <p className="text-base font-bold text-white">The Clock Is On Break</p>
+                <p id="dealer-break-title" className="text-base font-bold text-white">The Clock Is On Break</p>
               </div>
-              <p className="text-sm text-[#BDD0E2] mb-4">{breakConfirm.message}</p>
+              <p id="dealer-break-description" className="text-sm text-[#BDD0E2] mb-4">{breakConfirm.message}</p>
               <div className="flex gap-2">
                 <button onClick={() => setBreakConfirm(null)}
                   className="flex-1 min-h-[44px] rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold">

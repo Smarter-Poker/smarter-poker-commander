@@ -188,6 +188,21 @@ body.cmd-sd {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Keep whole labels and long values readable as the base font grows. */
+@media (max-width: 40rem) {
+  .cmd-sd .grid:has(> .cmd-metric-card) {
+    grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  }
+}
+.cmd-sd .cmd-metric-card > .cmd-metric-value,
+.cmd-sd .cmd-metric-card > .cmd-metric-label {
+  font-size: inherit;
+  line-height: 1.2;
+  max-width: 100%;
+  white-space: normal;
+}
+.cmd-sd .cmd-metric-label { color: #bdd0e2; }
+.cmd-sd .cmd-metric-value { color: #f2f7ff; }
 /* A surface inside a surface: hairline only (one frame per surface). */
 .cmd-sd :is(.bg-\[\#0A1829\], .cmd-card) :is(.bg-\[\#0A1829\], .cmd-card):is(.border, .border-2, [class*="rounded"]) {
   border-image: none;
@@ -309,6 +324,19 @@ body.cmd-sd {
 }
 .cmd-sd .mp-plan { background: var(--sd-navy); border-radius: 9px; box-shadow: var(--sd-panel-depth); }
 .cmd-sd .mp-plan + .mp-plan { margin-top: 4px; }
+
+/* A centered sheet must remain scrollable when a phone keyboard reduces
+   available height. Full-screen displays and drawer layouts size themselves. */
+@media (max-width: 767px) {
+  .cmd-sd .fixed.inset-0.items-center.justify-center > :is(form, section, div).w-full[class*="max-w-"] {
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    scroll-padding-block: 1rem;
+  }
+}
+.cmd-sd :is(.cmd-btn, .cmd-btn-secondary, .cmd-menu-item, .standalone-approved-menu__item):enabled:active {
+  box-shadow: inset 0 2px 5px #020914, inset 0 -1px 0 #607f99;
+}
 
 /* ── Focus ───────────────────────────────────────────────────────────── */
 .cmd-sd :is(button, a, input, textarea, select, summary, [tabindex]):focus-visible {

@@ -5,6 +5,7 @@
  * Time Sales, Memberships, Voids) + Floor Operations (/api/commander/reports/daily),
  * Prev/Next business day stepper, Day/Swing/Graveyard shift filter, CSV & HTML-safe Print.
  */
+import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -545,12 +546,12 @@ export default function DailySummaryReport() {
 
 function StatCard({ icon: Icon, label, value, sub, color }) {
   return (
-    <div className="cmd-metric-card bg-[#0A1829] rounded-xl border border-[#445E77] p-4 text-center">
-      <Icon className="w-5 h-5 mx-auto mb-1.5" style={{ color }} />
-      <p className="text-xl font-bold text-white truncate">{value}</p>
-      <p className="text-xl text-[#BDD0E2] font-semibold mt-0.5">{label}</p>
-      {sub && <p className="text-xs text-[#93A9C0] mt-0.5 truncate">{sub}</p>}
-    </div>
+    <CommanderMetricCard
+      label={label} value={value}
+      className="p-4 text-xl"
+      header={<Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />}
+      footer={sub && <p className="text-xs text-[#93A9C0] mt-0.5">{sub}</p>}
+    />
   );
 }
 
