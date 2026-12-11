@@ -3,8 +3,37 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 113,
+  "tableCount": 115,
   "tables": {
+    "commander_accounting_connections": {
+      "access_token_enc": "string | null",
+      "account_map": "Json",
+      "connected_at": "string | null",
+      "connected_by": "string | null",
+      "disconnected_at": "string | null",
+      "external_org_id": "string | null",
+      "org_name": "string | null",
+      "provider": "string",
+      "refresh_token_enc": "string | null",
+      "token_expires_at": "string | null",
+      "venue_id": "number"
+    },
+    "commander_accounting_posts": {
+      "ambiguous": "boolean",
+      "business_date": "string",
+      "created_at": "string",
+      "error": "string | null",
+      "id": "string",
+      "idempotency_key": "string",
+      "line_count": "number | null",
+      "posted_at": "string | null",
+      "posted_by": "string | null",
+      "provider": "string",
+      "provider_ref": "string | null",
+      "status": "string",
+      "total_debits": "number | null",
+      "venue_id": "number"
+    },
     "commander_activity_log": {
       "actor_id": "string | null",
       "actor_name": "string | null",
