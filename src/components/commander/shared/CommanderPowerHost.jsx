@@ -32,7 +32,9 @@ import useClubSwitchFollow, { isFloorRoute } from '../../../lib/commander/useClu
 import ClubSwitchNotice from './ClubSwitchNotice';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { searchTdaRules, formatRuleCitation } from '../../../lib/commander/tdaRules';
-import { installDock, measureBottomBar, DOCK_GAP_PX } from '../../../lib/commander/quickJumpDock';
+import {
+  installDock, measureBottomBar, DOCK_GAP_PX, DOCK_LEFT_PX, collapsedRect, findCoveredControl,
+} from '../../../lib/commander/quickJumpDock';
 
 const RulebookLookupModal = dynamic(
   () => import('../ops/RulebookLookupModal'),
@@ -302,6 +304,41 @@ export default function CommanderPowerHost() {
     };
   }, []);
   const dockBottom = { bottom: `${DOCK_GAP_PX + bottomBar}px` };
+
+  // The toolbar rests as one small button and opens on hover, focus or a
+  // first tap. While resting it steps aside whenever a page control lies
+  // under it, so it never covers a button, link or field (quickJumpDock.js).
+  const [dockOpen, setDockOpen] = useState(false);
+  const [dockYield, setDockYield] = useState(false);
+  const dockRef = useRef(null);
+  useEffect(() => {
+    if (dockOpen) {
+      setDockYield(false);
+      return undefined;
+    }
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const rect = collapsedRect(window.innerHeight, DOCK_GAP_PX + bottomBar);
+      setDockYield(Boolean(findCoveredControl(document, rect, window)));
+    };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(check);
+    };
+    check();
+    const timer = setInterval(schedule, 700);
+    window.addEventListener('scroll', schedule, { capture: true, passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      clearInterval(timer);
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule, { capture: true });
+      window.removeEventListener('resize', schedule);
+    };
+  }, [dockOpen, bottomBar, router.asPath]);
+  const closeDockOnBlur = (e) => {
+    if (dockRef.current && !dockRef.current.contains(e.relatedTarget)) setDockOpen(false);
+  };
 
   // Global urgent floor calls pill
   const [urgentCalls, setUrgentCalls] = useState([]);
@@ -936,51 +973,78 @@ export default function CommanderPowerHost() {
         </div>
       )}
 
-      {/* Subtle Desktop Quick-Jump Trigger Pill (bottom-left) */}
-      <div data-power-host="" style={dockBottom} className="hidden md:flex fixed left-4 z-40 items-center gap-1.5 print:hidden">
+      {/* Quick Jump dock (bottom-left, desktop): one small button at rest,
+          the full toolbar on hover, focus or a first tap. */}
+      <div
+        ref={dockRef}
+        data-power-host=""
+        data-quick-jump-dock={dockOpen ? 'open' : dockYield ? 'yielding' : 'resting'}
+        style={{ ...dockBottom, left: `${DOCK_LEFT_PX}px` }}
+        onMouseEnter={() => setDockOpen(true)}
+        onMouseLeave={() => setDockOpen(false)}
+        onFocus={() => setDockOpen(true)}
+        onBlur={closeDockOnBlur}
+        className={`hidden md:flex fixed z-40 items-center gap-1.5 print:hidden transition-opacity duration-150 ${
+          dockYield && !dockOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
+      >
         <button
           type="button"
-          onClick={() => setPaletteOpen(true)}
+          onClick={() => (dockOpen ? setPaletteOpen(true) : setDockOpen(true))}
           aria-label="Open Command Palette (Cmd+K)"
-          className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#2D53D3] shadow-lg text-xs font-semibold transition-colors"
-        >
-          <Command className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-          <span>Quick Jump</span>
-          <kbd className="px-1.5 py-0.5 rounded bg-[#040D18] border border-[#2A4560] text-[#F2F7FF] font-mono text-xs">
-            ⌘K
-          </kbd>
-        </button>
-        <button
-          type="button"
-          onClick={() => openRulebook('', '')}
-          aria-label="Open TDA Rulebook Lookup"
-          title="TDA Rulebook Lookup"
-          className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#F2F7FF] hover:text-[#F2F7FF] hover:border-[#2D53D3] shadow-lg transition-colors"
-        >
-          <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setShortcutsOpen(true)}
-          aria-label="Keyboard Shortcuts (?)"
-          title="Keyboard Shortcuts (?)"
-          className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#2D53D3] shadow-lg transition-colors"
-        >
-          <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={handleToggleMute}
-          aria-label={muted ? 'Unmute Commander Audio Alerts' : 'Mute Commander Audio Alerts'}
-          title={muted ? 'Unmute Audio Alerts' : 'Mute Audio Alerts'}
-          className={`p-2 rounded-xl bg-[#0A1829]/95 border shadow-lg transition-colors ${
-            muted
+          aria-expanded={dockOpen}
+          title="Quick Jump (Cmd+K)"
+          className={`flex items-center justify-center gap-2 h-9 rounded-xl bg-[#0A1829]/95 border shadow-lg text-xs font-semibold transition-colors ${
+            dockOpen ? 'px-3' : 'w-9'
+          } ${
+            muted && !dockOpen
               ? 'border-[#EF4444]/60 text-[#FCA5A5]'
-              : 'border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3]'
+              : 'border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#2D53D3]'
           }`}
         >
-          {muted ? <VolumeX className="w-3.5 h-3.5" aria-hidden="true" /> : <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />}
+          <Command className={`${dockOpen ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[#F2F7FF]`} aria-hidden="true" />
+          {dockOpen && <span>Quick Jump</span>}
+          {dockOpen && (
+            <kbd className="px-1.5 py-0.5 rounded bg-[#040D18] border border-[#2A4560] text-[#F2F7FF] font-mono text-xs">
+              ⌘K
+            </kbd>
+          )}
         </button>
+        {dockOpen && (
+          <>
+            <button
+              type="button"
+              onClick={() => openRulebook('', '')}
+              aria-label="Open TDA Rulebook Lookup"
+              title="TDA Rulebook Lookup"
+              className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#F2F7FF] hover:text-[#F2F7FF] hover:border-[#2D53D3] shadow-lg transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              aria-label="Keyboard Shortcuts (?)"
+              title="Keyboard Shortcuts (?)"
+              className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#2D53D3] shadow-lg transition-colors"
+            >
+              <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleMute}
+              aria-label={muted ? 'Unmute Commander Audio Alerts' : 'Mute Commander Audio Alerts'}
+              title={muted ? 'Unmute Audio Alerts' : 'Mute Audio Alerts'}
+              className={`p-2 rounded-xl bg-[#0A1829]/95 border shadow-lg transition-colors ${
+                muted
+                  ? 'border-[#EF4444]/60 text-[#FCA5A5]'
+                  : 'border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3]'
+              }`}
+            >
+              {muted ? <VolumeX className="w-3.5 h-3.5" aria-hidden="true" /> : <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />}
+            </button>
+          </>
+        )}
       </div>
 
       {/* Live Urgent Floor Call Floating Pill (bottom-right, only off /commander/floor-calls) */}
