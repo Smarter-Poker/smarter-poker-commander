@@ -357,7 +357,7 @@ export default function CombinedDisplay() {
         noindex={true}
       />
       <InlineStyle css={`
-        @keyframes pulse-called { 0%, 100% { opacity: 1; } 50% { opacity: 0.65; } }
+        @keyframes pulse-called { 0%, 100% { background-color: rgba(12, 85, 192, 0.45); } 50% { background-color: rgba(12, 85, 192, 0.2); } }
         .called { animation: pulse-called 1.5s ease-in-out infinite; }
       `} />
 

@@ -38,7 +38,7 @@ const TvTakeoverOverlay = dynamic(
 
 const PROMO_TYPE_STYLES = {
   high_hand: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'HIGH HAND' },
-  bad_beat: { bg: 'from-red-900/40 to-red-700/20', accent: '#EF4444', label: 'BAD BEAT JACKPOT' },
+  bad_beat: { bg: 'from-red-900/40 to-red-700/20', accent: '#FF7A7A', label: 'BAD BEAT JACKPOT' },
   splash_pot: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#5AA9FF', label: 'SPLASH POT' },
   happy_hour: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'HAPPY HOUR' },
   new_player: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#5AA9FF', label: 'NEW PLAYER BONUS' },
