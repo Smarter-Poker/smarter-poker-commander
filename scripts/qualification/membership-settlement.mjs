@@ -27,6 +27,7 @@ export async function qualifyMembershipSettlement(sql, { member, other, actor })
   await assert.rejects(sql(sale(op,25,plan,other)), /Member Card Not Found/);
   await assert.rejects(sql(sale(op,25,foreignPlan)), /Plan Is Unavailable/);
   await assert.rejects(sql(`set role authenticated; ${sale(op)}`), /permission denied/);
+  await assert.rejects(sql('set role service_role; delete from commander_cashier_memberships'), /permission denied/);
   assert.deepEqual(JSON.parse(await status()), before);
   const receipts = (await Promise.all([sql(sale(op)),sql(sale(op))])).map(JSON.parse);
   assert.equal(receipts[0].transaction.id, receipts[1].transaction.id);

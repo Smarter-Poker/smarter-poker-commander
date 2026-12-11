@@ -38,7 +38,7 @@ create table public.commander_cashier_memberships (
   void_transaction_id uuid unique references public.commander_cash_transactions(id)
 );
 alter table public.commander_cashier_memberships enable row level security;
-revoke all on public.commander_cashier_memberships from public,anon,authenticated;
+revoke all on public.commander_cashier_memberships from public,anon,authenticated,service_role;
 
 create function public.commander_purchase_membership(
   p_venue bigint,p_member uuid,p_plan uuid,p_price numeric,p_method text,
