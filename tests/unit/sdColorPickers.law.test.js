@@ -146,7 +146,10 @@ describe('every read and write of a saved colour goes through the normaliser', (
   it('pages that load clock presets to paint them normalise them', () => {
     const src = read('pages/commander/clock-setup.js');
     expect(src).toMatch(/setPresets\((?:\(json\.data \|\| \[\]\)|rawPresets)\.map\(normalizeClockPreset\)\)/);
-    expect(read('pages/commander/tournaments/[id]/clock-display.js')).toMatch(/setPreset\(normalizeClockPreset\(found\)\)/);
+    const clockDisplay = read('pages/commander/tournaments/[id]/clock-display.js');
+    expect(clockDisplay).toMatch(/const next = row \? normalizeClockPreset\(row\) : null;[\s\S]*?setPreset\(next\)/);
+    expect(clockDisplay).toMatch(/applyPreset\(found\)/);
+    expect(clockDisplay).toMatch(/applyPreset\(payload\.preset\)/);
     // any other page that paints preset.theme must do the same
     for (const f of files('pages')) {
       if (f.startsWith('pages/api')) continue;

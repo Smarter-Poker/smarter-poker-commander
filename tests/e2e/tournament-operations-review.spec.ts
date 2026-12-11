@@ -29,6 +29,7 @@ test('staff can review handoff and closeout and handle a superseded correction o
   });
   const continuationIncludes: string[] = [];
   let clockWrites = 0;
+  let correctionWrites = 0;
   let seatWrites = 0;
   let liveClock = 83;
   let clockFloorReads = 0;
@@ -46,7 +47,9 @@ test('staff can review handoff and closeout and handle a superseded correction o
       if (offset) continuationIncludes.push(requested || '');
       if (requested === 'tournament,clock,stats,alerts') clockFloorReads++;
       const entries = field.slice(offset, offset + limit);
-      const entries_page = { has_more: offset + limit < field.length, next_offset: offset + limit };
+      const hasMore = offset + entries.length < field.length;
+      const entries_page = { offset, limit, returned: entries.length, total: field.length,
+        has_more: hasMore, next_offset: hasMore ? offset + entries.length : null };
       data = requested === 'entries' ? { entries, entries_page } : {
         tournament: { ...event, name: event.name, status: url.searchParams.has('include') ? 'running' : event.status },
         clock: { display_level: 8, clock_state: { status: 'paused', remaining_seconds: liveClock } },
@@ -88,9 +91,11 @@ test('staff can review handoff and closeout and handle a superseded correction o
       expect(request.postDataJSON()).toEqual({
         expected_correction_id: 'version-1', expected_name: 'Corrected Name', ticket_name: 'Previous Name'
       });
-      return route.fulfill({
+      correctionWrites++;
+      if (correctionWrites === 1) return route.fulfill({
         status: 409, json: { success: false, error: { code: 'ENTRY_CHANGED', message: 'This entry changed on another device.' } }
       });
+      return route.fulfill({ json: {} });
     } else if (url.pathname.endsWith('/settings')) {
       data = { security_gate_enabled: false };
     }
@@ -119,6 +124,12 @@ test('staff can review handoff and closeout and handle a superseded correction o
   await page.getByRole('button', { name: 'Restore Previous Value' }).click();
   await page.getByRole('button', { name: 'Confirm Restore' }).click();
   await expect(page.getByText(/entry changed on another device/i)).toBeVisible();
+  await page.getByRole('button', { name: 'Restore Previous Value' }).click();
+  await page.getByRole('button', { name: 'Confirm Restore' }).click();
+  await expect(page.getByText('Outcome Unavailable. Check The Current Ticket Or Seat Before Trying Again.')).toBeVisible();
+  await expect(page.getByText('Previous Value Restored')).toHaveCount(0);
+  expect(correctionWrites).toBe(2);
+
 
   await page.goto(`${endpoint}/players`);
   const search = page.getByPlaceholder('Search Players Or Ticket Number');
