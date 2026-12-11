@@ -20,6 +20,7 @@ import {
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { membershipAfterCompVoid, membershipCompDays, membershipCompNotes } from '../../../src/lib/commander/compRules';
+import { canDo } from '../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -31,7 +32,6 @@ function getSupabase() {
   return _supabase;
 }
 
-const COMP_ROLES = ['owner', 'manager', 'dualrate'];
 
 // 2026-12-10 route audit (CMD-B). One award had no ceiling at all: a single
 // request could credit any number of comp dollars, prepaid minutes or
@@ -163,7 +163,7 @@ async function awardComp(req, res, terminalStaff) {
     const staffRecord = resolved.staff;
 
     // ── ROLE CHECK: Only owner, manager, dualrate can issue comps ──
-    if (staffRecord && staffRecord !== true && staffRecord.role && !COMP_ROLES.includes(staffRecord.role)) {
+    if (staffRecord && staffRecord !== true && staffRecord.role && !canDo(staffRecord, 'comp.issue')) {
       return res.status(403).json({
         success: false,
         error: `Comp Issuance Requires Owner, Manager, Or Dual Rate Role. Current Role: ${staffRecord.role}`,
@@ -852,7 +852,7 @@ async function voidComp(req, res, terminalStaff) {
     const { comp_log_id, authorized_by, void_reason } = req.body || {};
     if (!comp_log_id) return res.status(400).json({ success: false, error: 'Comp Log ID Required' });
 
-    if (staffAuth && staffAuth !== true && staffAuth.role && !COMP_ROLES.includes(staffAuth.role)) {
+    if (staffAuth && staffAuth !== true && staffAuth.role && !canDo(staffAuth, 'comp.void')) {
       return res.status(403).json({
         success: false,
         error: `Void Or Revoke Requires Owner, Manager, Or Dual Rate Role. Current Role: ${staffAuth.role}`,
