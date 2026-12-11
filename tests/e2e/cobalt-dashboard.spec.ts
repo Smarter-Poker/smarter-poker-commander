@@ -338,6 +338,9 @@ for (const width of [320, 375, 393, 430, 1440]) {
         continue;
       }
       const assetName = card.id === 'staff' ? 'operations' : card.id;
+      if (assetName === 'floor' || assetName === 'operations') {
+        await expect(artwork).toHaveCSS('filter', /grayscale\(1\).*hue-rotate\(165deg\)/);
+      }
       await expect.poll(() => artwork.evaluate((image: HTMLImageElement) => ({
         // srcset width descriptors make naturalWidth density-corrected, so it
         // need not equal the file's physical 480/960 pixel width on mobile.
