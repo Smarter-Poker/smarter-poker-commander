@@ -74,9 +74,13 @@ test('Commander shares the dashboard bar and keeps the original menu owners', ()
   const layout = read('src/components/commander/shared/CommanderLayout.jsx');
   const dashboard = read('pages/commander/dashboard.js');
   const bar = read('src/components/commander/dashboard/CobaltDashboardHeader.jsx');
-  assert.match(layout, /renderGlobalHeader=\{customHeader \|\| renderGlobalHeader\}/);
-  assert.match(layout, /import\('\.\.\/dashboard\/CobaltDashboardHeader'\)/);
-  assert.match(dashboard, /<CobaltDashboardHeader \{\.\.\.props\} showDashboardNav/);
+  const loader = read('src/components/commander/shared/GlobalHeader.jsx');
+  assert.match(layout, /renderGlobalHeader=\{renderHeader\}/);
+  assert.match(layout, /import GlobalHeader from '\.\/GlobalHeader'/);
+  assert.match(loader, /import\('\.\.\/dashboard\/CobaltDashboardHeader'\)/);
+  assert.match(appRoot, /<GlobalHeader publicScreen/);
+  assert.match(dashboard, /dashboardCardIds=\{availableCardIds\}/);
+  assert.doesNotMatch(dashboard, /import\([^)]*CobaltDashboardHeader/);
   assert.match(fallbackHeader, /<GlobalHeader profileAvatar=\{profileAvatar\} onOpenMenu=/);
   for (const source of [fallbackHeader, sharedLayout]) {
     assert.match(source, /useHeaderPortrait\(supabase\)/);

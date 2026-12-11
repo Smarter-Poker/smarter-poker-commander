@@ -13,6 +13,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
 import CommanderImageHeader from '../src/components/commander/shared/CommanderImageHeader';
+import GlobalHeader from '../src/components/commander/shared/GlobalHeader';
 import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
@@ -22,8 +23,6 @@ import { installVersionSkewRecovery } from '../src/lib/commander/versionSkew';
 const StandaloneGlobalHeader = dynamic(
   () => import('../src/components/commander/shared/StandaloneGlobalHeader')
 );
-
-const PublicGlobalHeader = dynamic(() => import('../src/components/commander/dashboard/CobaltDashboardHeader'));
 
 const CommanderPowerHost = dynamic(
   () => import('../src/components/commander/shared/CommanderPowerHost'),
@@ -100,24 +99,12 @@ const renderPageHeader = ({ title }) => <CommanderImageHeader title={title} />;
 const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
   '/auth/sso',
   '/commander/admin/pin-entry',
-  '/commander/check-in/[code]',
-  '/commander/dealer/[tableNumber]',
-  '/commander/displays/waitlist',
   '/commander',
-  '/commander/kiosk',
-  '/commander/lobby',
   '/commander/login',
   '/commander/choose-club',
   '/commander/onboarding',
-  '/commander/player/[tableNumber]',
   '/commander/register',
-  '/commander/tablet/[tableNumber]',
-  '/commander/tournaments/[id]/clock-display',
-  '/commander/tournaments/[id]/public',
-  '/commander/tournaments/[id]/seating-display',
-  '/commander/tournaments/[id]/structure-display',
   '/commander/waitlist/desk',
-  '/commander/waitlist/status/[id]',
 ]);
 
 // Public player screens and TVs may show branding. Staff controls stay on
@@ -213,7 +200,7 @@ export default function CommanderApp({ Component, pageProps }) {
           {/* Standalone staff routes do not render CommanderLayout, so the
               image header comes from here (no entry = no header). */}
           {needsAppHeader && <CommanderImageHeader />}
-          {showPublicHeader && <PublicGlobalHeader publicScreen />}
+          {showPublicHeader && <GlobalHeader publicScreen />}
           <Component {...pageProps} />
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}

@@ -1,9 +1,11 @@
-import dynamic from 'next/dynamic';
 import SharedCommanderLayout from '@smarter-poker/commander-shared/components/commander/shared/CommanderLayout';
+import GlobalHeader from './GlobalHeader';
 
-const GlobalHeader = dynamic(() => import('../dashboard/CobaltDashboardHeader'));
 const renderGlobalHeader = (props) => <GlobalHeader {...props} />;
 
-export default function CommanderLayout({ renderGlobalHeader: customHeader, ...props }) {
-  return <SharedCommanderLayout {...props} renderGlobalHeader={customHeader || renderGlobalHeader} />;
+export default function CommanderLayout({ dashboardCardIds, ...props }) {
+  const renderHeader = dashboardCardIds
+    ? (headerProps) => <GlobalHeader {...headerProps} showDashboardNav availableCardIds={dashboardCardIds} />
+    : renderGlobalHeader;
+  return <SharedCommanderLayout {...props} renderGlobalHeader={renderHeader} />;
 }

@@ -63,10 +63,6 @@ const DashboardUpgradeModal = dynamic(
 );
 
 const DashboardToolsDialog = dynamic(() => import('../../src/components/commander/dashboard/DashboardToolsDialog'), { ssr: false });
-const CobaltDashboardHeader = dynamic(() => import('../../src/components/commander/dashboard/CobaltDashboardHeader'), {
-  ssr: false,
-  loading: () => <div className={styles.headerLoading} role="status" aria-label="Loading Navigation">Smarter<span>.Poker</span></div>,
-});
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 const noImageHeader = () => null;
 
@@ -510,7 +506,7 @@ export default function CommanderDashboard() {
 
   return (
     <PageHeaderSlotContext.Provider value={noImageHeader}>
-      <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} renderGlobalHeader={props => <CobaltDashboardHeader {...props} showDashboardNav availableCardIds={availableCardIds} />}>
+      <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} dashboardCardIds={availableCardIds}>
         <SEOHead title="Commander Dashboard - Room Overview" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className={styles.dashboard} data-cobalt-dashboard="">
           <div className={styles.pageHeading} data-cobalt-page-header="">
