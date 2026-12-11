@@ -1803,6 +1803,7 @@
     "commander_venue_reward_rules": {
       "enabled": "boolean",
       "gold_points": "number",
+      "max_session_hours": "number",
       "platinum_points": "number",
       "points_per_hour": "number",
       "revision": "string",
@@ -2502,7 +2503,7 @@
     },
     "commander_member_play_rewards": {
       "params": ["p_member", "p_venue"],
-      "sourceMigration": "20261211152000_commander_venue_membership_rewards.sql"
+      "sourceMigration": "20261211190000_commander_rewards_session_cap_and_expired_play.sql"
     },
     "commander_end_table_session": {
       "params": [
