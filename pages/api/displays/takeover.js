@@ -6,6 +6,11 @@
  * Persists active room-wide TV takeover banner, remote fleet reload nonce,
  * and sponsor slides inside commander_venue_settings.desk_customization.tc_config.
  * Logs every takeover trigger, clear, and remote reload to commander_activity_log.
+ *
+ * 2026-12-11 (lane 2): action 'reset_all_tvs' (owner and manager, like every
+ * POST here) clears the active takeover, returns every paired TV to its saved
+ * standard screen (config.standard, else the pairing default playlist) and
+ * sends the reload signal so the TVs move at once. Per-device results.
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -21,6 +26,7 @@ import {
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
+import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
 
 const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
 const MIN_DURATION_SECONDS = 5;
@@ -436,6 +442,98 @@ export default async function handler(req, res) {
           active_takeover: existingActive ? { ...existingActive, reload_nonce: nextNonce } : null,
           reload_nonce: nextNonce,
         },
+      });
+    }
+
+    if (action === 'reset_all_tvs') {
+      let takeoverIdToExpire = rawTakeover?.id || null;
+      if (!takeoverIdToExpire) {
+        const latestSql = await readDedicatedRows(supabase, 'display_takeovers', venue_id, { limit: 1 });
+        if (latestSql.available && latestSql.rows.length > 0) {
+          takeoverIdToExpire = latestSql.rows[0]?.id || null;
+        }
+      }
+      if (takeoverIdToExpire) {
+        await updateDedicatedRow(supabase, 'display_takeovers', takeoverIdToExpire, venue_id, {
+          expires_at: nowIso,
+        });
+      }
+      const nextNonce = String(nowMs);
+      const { error: clearErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'tv_takeover'],
+        value: {
+          id: null, kind: null, headline: '', subtext: '', amount: '',
+          duration_seconds: 0, expires_at: null, triggered_at: null, reload_nonce: nextNonce,
+        },
+        updatedBy: staff.id || null,
+      });
+      if (clearErr) {
+        console.warn('TV reset clear upsert error:', clearErr);
+        return res.status(500).json({ success: false, error: 'Failed To Clear The Active Takeover. No TV Was Changed.' });
+      }
+
+      const { data: rows, error: listErr } = await supabase
+        .from('commander_table_displays')
+        .select('device_id, device_name, device_type, config, venue_id')
+        .eq('venue_id', venue_id)
+        .limit(200);
+      if (listErr) {
+        console.warn('TV reset list error:', listErr);
+        return res.status(500).json({ success: false, error: 'Takeover Cleared, But The TV List Could Not Be Read' });
+      }
+
+      const results = [];
+      for (const dev of (rows || []).filter(isTvDevice)) {
+        const std = standardFor(dev);
+        const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config) ? { ...dev.config } : null;
+        if (cfg) delete cfg.schedule_hold_at;
+        const patchRow = {
+          display_mode: std.display_mode,
+          rotation_screens: std.rotation_screens,
+          rotation_interval: std.rotation_interval,
+          ...(cfg ? { config: cfg } : {}),
+        };
+        try {
+          const { data: updated, error: upErr } = await supabase
+            .from('commander_table_displays')
+            .update(patchRow)
+            .eq('device_id', dev.device_id)
+            .eq('venue_id', venue_id)
+            .select('device_id')
+            .maybeSingle();
+          results.push({
+            device_id: dev.device_id,
+            device_name: dev.device_name || dev.device_id,
+            ok: !upErr && Boolean(updated),
+            standard: std.display_mode,
+            error: upErr || !updated ? 'Could Not Be Reset' : null,
+          });
+        } catch (devErr) {
+          console.warn('TV reset device error:', devErr?.message || devErr);
+          results.push({ device_id: dev.device_id, device_name: dev.device_name || dev.device_id, ok: false, standard: std.display_mode, error: 'Could Not Be Reset' });
+        }
+      }
+
+      const failed = results.filter((r) => !r.ok).length;
+      try {
+        const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
+          venue_id,
+          event_type: 'tv_fleet_reset',
+          message: 'All TVs Reset To Standard',
+          detail: `${results.length - failed} Of ${results.length} TVs Reset`,
+          actor_id: staff.id || null,
+          actor_name: actor,
+          metadata: { reload_nonce: nextNonce, results },
+        });
+        if (logInsertErr) console.warn('TV reset activity log insert warning:', logInsertErr?.message || logInsertErr);
+      } catch (logErr) {
+        console.warn('TV reset activity log warning:', logErr?.message || logErr);
+      }
+
+      return res.status(200).json({
+        success: true,
+        data: { active_takeover: null, reload_nonce: nextNonce, devices: results, failed },
       });
     }
 

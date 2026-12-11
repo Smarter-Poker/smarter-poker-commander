@@ -160,8 +160,15 @@ jobs:
               'Auto-filed by `.github/workflows/login-bridge-probe.yml`. It re-checks every 30 minutes and closes this issue itself when the probe passes again.',
               'Runbook: `docs/runbooks/login-bridge.md`.',
             ].join('\n');
+            // The browser job's section (failing legs and census lines, written
+            // by scripts/ci/login-bridge-incident.mjs) stays in the same issue.
+            const prevBody = previous?.body || '';
+            const censusStart = prevBody.indexOf('<!-- login-bridge-census:start -->');
+            const censusEnd = prevBody.indexOf('<!-- login-bridge-census:end -->');
+            const censusSection = censusStart >= 0 && censusEnd > censusStart
+              ? prevBody.slice(censusStart, censusEnd + '<!-- login-bridge-census:end -->'.length) : '';
             if (open.data.length) {
-              await github.rest.issues.update({ owner, repo, issue_number: open.data[0].number, title, body });
+              await github.rest.issues.update({ owner, repo, issue_number: open.data[0].number, title, body: censusSection ? `${body}\n\n${censusSection}` : body });
             } else {
               await github.rest.issues.create({ owner, repo, title, body, labels: ['login-bridge-probe', 'incident'] });
             }
@@ -176,6 +183,11 @@ jobs:
             const { owner, repo } = context.repo;
             const open = await github.rest.issues.listForRepo({ owner, repo, labels: 'login-bridge-probe', state: 'open', per_page: 5 });
             for (const issue of open.data) {
+              // The browser job clears its own section and closes the issue then.
+              if ((issue.body || '').includes('<!-- login-bridge-census:start -->')) {
+                core.notice(`Probe passed; issue #${issue.number} stays open for the browser checks, whose job clears or closes it.`);
+                continue;
+              }
               const domainIncident = /<!-- login-bridge-incident:(domain-outage|renewal-risk) -->/.test(issue.body || '')
                 || /^Domain renewal risk -|^Domain registration or delegation/.test(issue.title || '');
               if (domainIncident && process.env.REGISTRAR_RECOVERY_VERIFIED !== 'true') {
@@ -238,6 +250,7 @@ jobs:
           done
           echo "::warning::production still serves ${got:-?} after 10 min (wanted $want) - probing what is live"
       - name: Playwright - tests/e2e/login-bridge.spec.ts against production
+        id: bridge
         env:
           CI: '1'
           PLAYWRIGHT_BASE_URL: https://commander.smarter.poker
@@ -273,7 +286,16 @@ jobs:
             echo "### Staff header census: SKIPPED (PROBE_EMAIL / PROBE_PASSWORD not set)" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          npx playwright test tests/e2e/staff-headers.spec.ts --project=chromium --reporter=line
+          npx playwright test tests/e2e/staff-headers.spec.ts --project=chromium --reporter=line 2>&1 | tee staff-headers.log
+          status=${PIPESTATUS[0]}
+          line=$(grep -o '\[staff-headers\] visited.*' staff-headers.log | tail -1)
+          fails=$(grep -o '\[staff-headers\] FAILURES.*' staff-headers.log | tail -1 | cut -c1-60000)
+          {
+            echo "visited<<CENSUS_EOF_${GITHUB_RUN_ID}"; echo "$line"; echo "CENSUS_EOF_${GITHUB_RUN_ID}"
+            echo "failures<<CENSUS_EOF_${GITHUB_RUN_ID}"; echo "$fails"; echo "CENSUS_EOF_${GITHUB_RUN_ID}"
+          } >> "$GITHUB_OUTPUT"
+          if [ -n "$fails" ]; then echo "::error title=Staff header census failures::${fails}"; echo "${fails}" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$status" -ne 0 ]; then echo "### Staff header census: FAILED. ${line}" >> "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
           echo "### Staff header census: PASSED ($(ls test-results/staff-headers | wc -l) pages, screenshots in the staff-header-screenshots artifact)" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload staff page screenshots
         if: ${{ !cancelled() && steps.staff_headers.outcome != 'skipped' }}
@@ -290,6 +312,27 @@ jobs:
           name: login-bridge-e2e-staff-traces
           path: test-results/
           retention-days: 7
+      # 2026-12-11: a red browser leg files the incident too. The census was
+      # red on every run for over two hours with no issue, because only the
+      # probe job wrote one. This step puts the failing legs and the census
+      # FAILURES lines into the same open `login-bridge-probe` issue (or opens
+      # it), and clears that section, closing the issue when the probe is
+      # green as well, once the browser checks pass. GitHub issues only: no
+      # external service (CLAUDE.md 3.2); the dispatcher SMS path is separate.
+      - name: File, refresh or clear the browser incident
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          JOB_STATUS: ${{ job.status }}
+          PROBE_RESULT: ${{ needs.probe.result }}
+          BRIDGE_OUTCOME: ${{ steps.bridge.outcome }}
+          CENSUS_OUTCOME: ${{ steps.staff_headers.outcome }}
+          CENSUS_VISITED: ${{ steps.staff_headers.outputs.visited }}
+          CENSUS_FAILURES: ${{ steps.staff_headers.outputs.failures }}
+        with:
+          script: |
+            const incident = await import('${{ github.workspace }}/scripts/ci/login-bridge-incident.mjs');
+            await incident.runBrowserIncident({ github, context, core, env: process.env });
 
   # Runs in parallel with `e2e` (staff headers) so the full browser sweep cuts
   # wall-clock time nearly in half without skipping a single player route.
