@@ -3,6 +3,19 @@
   "repository": "Smarter-Poker/commander-shared",
   "base": "6c8e98c1b4bd8de9b632b0ab21cad1f00bd2ab68",
   "files": {
+    "components/commander/admin/ArenaLedger.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/analytics/AnalyticsDashboard.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/home-games/EventCard.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/home-games/GroupCard.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/home-games/RsvpForm.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/home-games/RSVPManager.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/leaderboards/LeaderboardDisplay.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/modals/MustMoveModal.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/player/VenueCard.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/promotions/PromotionBuilder.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/shared/CommanderLayout.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/staff/GameGrid.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "components/commander/staff/TableStatus.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "lib/commander/tierConfig.js": "c303d080f514760dc4468885b6c666ea3457ea26"
   }
 }

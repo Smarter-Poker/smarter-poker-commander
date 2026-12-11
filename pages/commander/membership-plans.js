@@ -906,7 +906,7 @@ export default function MembershipPlansPage() {
                   <input
                     type="text"
                     required
-                    placeholder="vip"
+                    placeholder="VIP"
                     value={createForm.tier}
                     onChange={(e) => setCreateForm((f) => ({ ...f, tier: e.target.value }))}
                   />

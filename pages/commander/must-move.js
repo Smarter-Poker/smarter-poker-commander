@@ -954,7 +954,7 @@ export default function MustMoveManager() {
                   No Must-Move Games Active
                 </p>
                 <p style={{ color: '#9FB3C8', fontSize: 13, margin: 0 }}>
-                  Open two tables with the same game and stakes to manage feeder seats here.
+                  Open Two Tables With The Same Game And Stakes To Manage Feeder Seats Here.
                 </p>
                 <Link href="/commander/open-game" className="inline-flex mt-4 rounded-lg bg-[#0C55C0] px-4 py-3 text-white font-semibold">Open Cash Game</Link>
               </div>

@@ -19,8 +19,7 @@
  *    a text that is ALSO used in such a position anywhere is never rewritten;
  *  - console/logger text and errors thrown inside API routes;
  *  - search-engine metadata (<SEOHead description>, <meta content>);
- *  - prose longer than 12 words (the help paragraphs in
- *    pages/commander/docs/*); their headings, steps and labels are covered;
+ *  - long ambiguous strings outside definite visible UI positions;
  *  - files with no UI text (NOT_UI_FILES in the scanner).
  * scripts/ci/title-case-allowlist.json names each remaining stored value that
  * reads like a label, with the reason. It is not a place for real labels.
@@ -55,6 +54,13 @@ describe('the scanner tells UI text from machine text', () => {
       'Failed to save', 'Search players by name', 'Close menu', 'No tables yet',
       'Delete this table?', 'Player name required', 'Seat player', 'Total buy-ins',
     ]) expect(texts, t).toContain(t);
+  });
+
+  it('checks lowercase controls and visible help prose of any length', () => {
+    expect(texts).toContain('room details');
+    expect(texts).toContain('retry');
+    expect(texts).toContain('read these instructions before closing this table so the next operator can safely resume the shift.');
+    expect(texts).not.toContain('STAFF-1996-abc123');
   });
 
   it('ignores compared, stored, logged and metadata text', () => {

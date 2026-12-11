@@ -90,7 +90,7 @@ export default function RSVPManager({
           <span className="text-white font-medium">
             {confirmed} / {capacity}
             {spotsLeft > 0 && (
-              <span className="text-[#86DAFF] ml-2">({spotsLeft} spots left)</span>
+              <span className="text-[#86DAFF] ml-2">({spotsLeft} Spots Left)</span>
             )}
             {spotsLeft <= 0 && (
               <span className="text-[#EF4444] ml-2">(Full)</span>
@@ -167,7 +167,7 @@ export default function RSVPManager({
                             {config.label}
                           </span>
                           {guestCount > 0 && (
-                            <span className="text-xs text-[#9FB3C8]">+{guestCount} guest(s)</span>
+                            <span className="text-xs text-[#9FB3C8]">+{guestCount} Guest(s)</span>
                           )}
                         </div>
                         {rsvp.message && (

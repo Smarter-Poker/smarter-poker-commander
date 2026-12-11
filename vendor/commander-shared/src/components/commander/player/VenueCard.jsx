@@ -94,7 +94,7 @@ export default function VenueCard({ venue, games = [], waitlistCounts = {} }) {
 
       {venue.distance_mi && (
         <div className="mt-4 text-xs text-[#9FB3C8] font-bold uppercase tracking-[0.2em]">
-          {venue.distance_mi} miles away
+          {venue.distance_mi} Miles Away
         </div>
       )}
     </Link>

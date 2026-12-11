@@ -111,7 +111,7 @@ export default function TabletFloorToolsBar({
       <div className="flex flex-wrap items-center gap-2">
         <span
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#1E293B] text-[#38BDF8] border border-[#38BDF8]/30"
-          title="USB/Bluetooth RFID, NFC & Barcode wedge reader active"
+          title="USB/Bluetooth RFID, NFC & Barcode Wedge Reader Active"
         >
           <CreditCard className="w-3.5 h-3.5" />
           RFID / Card Wedge Ready
