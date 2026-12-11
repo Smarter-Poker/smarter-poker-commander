@@ -25,6 +25,11 @@ import { parseDateKey } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
+import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
+import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
+import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
+import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -34,16 +39,16 @@ const TvTakeoverOverlay = dynamic(
 const PROMO_TYPE_STYLES = {
   high_hand: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'HIGH HAND' },
   bad_beat: { bg: 'from-red-900/40 to-red-700/20', accent: '#EF4444', label: 'BAD BEAT JACKPOT' },
-  splash_pot: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#1981EC', label: 'SPLASH POT' },
+  splash_pot: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#5AA9FF', label: 'SPLASH POT' },
   happy_hour: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'HAPPY HOUR' },
   new_player: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#5AA9FF', label: 'NEW PLAYER BONUS' },
   referral: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#38BDF8', label: 'REFERRAL BONUS' },
   loyalty: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'LOYALTY REWARD' },
   drawing: { bg: 'from-sky-900/40 to-blue-800/20', accent: '#38BDF8', label: 'DRAWING' },
   tournament_bonus: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#5AA9FF', label: 'TOURNAMENT BONUS' },
-  cash_back: { bg: 'from-blue-900/40 to-sky-800/20', accent: '#3B82F6', label: 'CASH BACK' },
+  cash_back: { bg: 'from-blue-900/40 to-sky-800/20', accent: '#6FA8FF', label: 'CASH BACK' },
   custom: { bg: 'from-slate-900/60 to-slate-800/30', accent: '#86DAFF', label: 'PROMOTION' },
-  default: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#1981EC', label: 'PROMOTION' },
+  default: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#5AA9FF', label: 'PROMOTION' },
 };
 
 export default function PromotionsDisplay() {
@@ -62,7 +67,9 @@ export default function PromotionsDisplay() {
   const [now, setNow] = useClientNow();
   const [venueId, setVenueId] = useState(null);
   useWakeLock();
-  useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
+  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
+  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const [publicProfile, setPublicProfile] = useState(null);
 
   useEffect(() => {
     try {
@@ -114,8 +121,12 @@ export default function PromotionsDisplay() {
       }
 
       const handFeed = hhRes?.ok ? readDisplayHighHand(await hhRes.json().catch(() => null)) : null;
-      setHighHand(handFeed?.current ?? null);
-      setRecentHighHands(handFeed?.recent ?? []);
+      // A failed read keeps the last good high hand on the TV.
+      if (handFeed) {
+        setHighHand(handFeed.current ?? null);
+        setRecentHighHands(handFeed.recent ?? []);
+      }
+      if (promotionsReady && jackpotsReady && handFeed) markGood();
       if (!promotionsReady && !jackpotsReady && !handFeed) {
         setFetchError('Live Promotions Feed Unavailable. Reconnecting.');
       } else if (!handFeed) {
@@ -134,7 +145,30 @@ export default function PromotionsDisplay() {
       setLoading(false);
     }
     setNow(new Date());
-  }, [venueId, setNow]);
+  }, [venueId, setNow, markGood]);
+
+  // The "Scan For Promotions" QR follows the waitlist TV's rule: only a venue
+  // whose public profile is this room gets a QR to its smarter.poker page.
+  useEffect(() => {
+    setPublicProfile(null);
+    if (!venueId) return undefined;
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const res = await commanderFetch('/api/commander/settings', { signal: controller.signal });
+        const json = res.ok ? await res.json().catch(() => null) : null;
+        if (controller.signal.aborted || !json) return;
+        const profile = apiData(json)?.venue_profile;
+        setPublicProfile(json.success && profile?.id != null && String(profile.id) === String(venueId) ? profile : null);
+      } catch { /* keep the last answer until the next read */ }
+    };
+    load();
+    const timer = setInterval(load, 5 * 60 * 1000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [venueId]);
+  const publicMode = usePublicWaitlistAccess(venueId ? String(venueId) : '', publicProfile);
+  const promotionsQrTarget = venueId && publicMode !== 'desk'
+    ? `https://smarter.poker/hub/venues/${encodeURIComponent(venueId)}` : '';
 
   const activeJackpot = useMemo(() => {
     if (jackpots.length === 0) return null;
@@ -298,7 +332,7 @@ export default function PromotionsDisplay() {
       >
         {/* CLUB BRANDING HEADER */}
         <div style={{
-          background: 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)',
+          background: 'linear-gradient(135deg, #0C55C0 0%, #083A86 100%)',
           padding: '14px 32px',
           display: 'flex',
           alignItems: 'center',
@@ -326,7 +360,7 @@ export default function PromotionsDisplay() {
               <h1 style={{ fontSize: 28, fontWeight: 900, color: '#fff', margin: 0, fontFamily: "var(--font-orbitron), sans-serif", letterSpacing: '2px', textTransform: 'uppercase' }}>
                 {clubName || 'Poker Room'}
               </h1>
-              <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.8)', margin: '2px 0 0', fontWeight: 700, letterSpacing: '3px', textTransform: 'uppercase' }}>
+              <p style={{ fontSize: 18, color: '#F2F7FF', margin: '2px 0 0', fontWeight: 700, letterSpacing: '3px', textTransform: 'uppercase' }}>
                 PROMOTIONS &amp; HIGH HANDS
               </p>
             </div>
@@ -335,13 +369,13 @@ export default function PromotionsDisplay() {
           {/* Progressive Bad Beat Jackpot Pill */}
           {!highHandOnly && badBeatPromo && (
             <div style={{
-              background: 'rgba(239, 68, 68, 0.2)',
+              background: '#3A1420',
               border: '2px solid rgba(239, 68, 68, 0.7)',
               borderRadius: 14,
               padding: '8px 20px',
               textAlign: 'center',
             }}>
-              <div style={{ fontSize: 11, fontWeight: 800, color: '#F2F7FF', letterSpacing: 2, textTransform: 'uppercase' }}>
+              <div style={{ fontSize: 18, fontWeight: 800, color: '#F2F7FF', letterSpacing: 2, textTransform: 'uppercase' }}>
                 BAD BEAT JACKPOT
               </div>
               <div style={{ fontSize: 28, fontWeight: 900, color: '#FFFFFF', lineHeight: 1.1 }}>
@@ -354,15 +388,16 @@ export default function PromotionsDisplay() {
             <p style={{ fontSize: 38, fontWeight: 700, color: '#fff', margin: 0, fontFamily: "var(--font-orbitron), monospace", letterSpacing: '2px', fontVariantNumeric: 'tabular-nums' }}>
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
             </p>
-            <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.75)', margin: 0, fontWeight: 500, letterSpacing: '1px' }}>
+            <p style={{ fontSize: 18, color: '#F2F7FF', margin: 0, fontWeight: 600, letterSpacing: '1px' }}>
               {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })}
             </p>
           </div>
         </div>
 
-        {fetchError && (
-          <div className="bg-[#EF4444]/15 border-b border-[#EF4444]/40 px-6 py-2 flex items-center justify-center gap-2 text-sm font-semibold text-white">
-            <AlertTriangle className="w-4 h-4 text-[#EF4444]" /> {fetchError}
+        {/* After the first good board a failed refresh keeps the slides and shows the freshness note instead. */}
+        {fetchError && !boardLoaded && (
+          <div className="bg-[#3A1420] border-b border-[#EF4444]/40 px-6 py-2 flex items-center justify-center gap-2 text-lg font-semibold text-white">
+            <AlertTriangle className="w-5 h-5 text-[#EF4444]" /> {fetchError}
           </div>
         )}
 
@@ -376,7 +411,7 @@ export default function PromotionsDisplay() {
             <div className="text-center">
               <Sparkles className="w-16 h-16 text-white/20 mx-auto mb-4" />
               <p className="text-3xl sm:text-5xl font-bold text-[#BDD0E2] mb-3">{highHandOnly ? 'No Qualifying High Hand' : 'No Active Promotions'}</p>
-              <p className="text-xl text-white/15">Check Back Soon!</p>
+              <p className="text-xl text-[#BDD0E2]">Check Back Soon!</p>
             </div>
           ) : currentSlide?.kind === 'high_hand' ? (
             <div
@@ -384,7 +419,7 @@ export default function PromotionsDisplay() {
               className="slide-in w-full cmd-tv-panel cmd-tv-panel--hero rounded-3xl text-center pulse-glow"
               style={{ padding: '40px 56px', maxWidth: '100%' }}
             >
-              <div className="inline-flex items-center gap-3 px-8 py-3 rounded-full mb-5" style={{ backgroundColor: 'rgba(34, 211, 238, 0.18)', border: '2px solid rgba(34, 211, 238, 0.55)' }}>
+              <div className="inline-flex items-center gap-3 px-8 py-3 rounded-full mb-5" style={{ backgroundColor: '#0A1829', border: '2px solid rgba(34, 211, 238, 0.55)' }}>
                 <Trophy size={24} color="#22D3EE" />
                 <p className="text-lg font-extrabold tracking-[0.25em] uppercase text-[#22D3EE] m-0">
                   CURRENT HIGH HAND LEADER
@@ -506,18 +541,26 @@ export default function PromotionsDisplay() {
           <DealerTicker
             accentColor="#22D3EE"
             bgColor="rgba(0,0,0,0.95)"
-            fontSize={18}
+            fontSize={22}
             borderColor="rgba(255,255,255,0.15)"
             speed={44}
             showBorder={true}
           />
         </div>
 
-        {/* Branding */}
-        <footer className="shrink-0 border-t border-[#445E77] px-4 py-2 text-right text-xs text-[#9FB3C8]">
-          Powered By Smarter.Poker
+        {/* Branding and the room's public page */}
+        <footer aria-label="Promotions Display Footer" className="shrink-0 border-t border-[#445E77] bg-[#040D18] px-4 py-2 flex items-center justify-between gap-6 text-lg text-[#BDD0E2]">
+          <span>Powered By Smarter.Poker</span>
+          {promotionsQrTarget && (
+            <a href={promotionsQrTarget} onClick={e => e.stopPropagation()} className="inline-flex items-center gap-4 text-2xl font-bold text-[#86DAFF] no-underline">
+              <span>Scan For Promotions</span>
+              <WaitlistQr target={promotionsQrTarget} />
+            </a>
+          )}
         </footer>
       </div>
+      <TvStaleNote label={staleLabel} />
+      <TvDimOverlay config={deviceConfig} />
       <TvTakeoverOverlay venueId={venueId} />
     </>
   );

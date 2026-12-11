@@ -58,6 +58,8 @@ export function installVersionSkewRecovery({ currentVersion, pollIntervalMs = 5 
   const checkServerVersion = async () => {
     if (!currentVersion || currentVersion === 'local' || currentVersion === 'dev') return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    // Room TVs reload at a quiet moment through useTvAutoReload (tvScreen.js).
+    if (window.__commanderTvReloadOwner > 0) return;
     try {
       // ALWAYS use `/api/commander/health` (NOT bare `/api/health`) so proxied
       // sessions on `smarter.poker/commander/*` hit Commander rather than
