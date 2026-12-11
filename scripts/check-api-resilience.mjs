@@ -111,14 +111,6 @@ async function visit(ctx, route, mode) {
   }
   if (mode === 'empty-array') {
     try {
-      // An owner with no public club page receives a delayed reminder on the
-      // dashboard. It can appear while Playwright is checking the Back button.
-      if (route === '/commander/dashboard') {
-        const reminder = page.getByRole('dialog', { name: 'Create Your Club Page', exact: true });
-        await page.addLocatorHandler(reminder, async () => {
-          await reminder.getByRole('button', { name: 'Remind Me Later', exact: true }).click();
-        });
-      }
       const back = page.getByRole('button', { name: 'Go Back', exact: true }).filter({ visible: true }).first();
       await back.click({ timeout: 5000 });
       await page.waitForURL(ORIGIN + '/commander/dashboard?card=tournaments', { timeout: 5000 });
@@ -143,7 +135,8 @@ async function main() {
     const ctx = await browser.newContext({ viewport: answer.viewport || { width: 1280, height: 900 } });
     await ctx.addInitScript(() => {
       localStorage.setItem('commander_staff', JSON.stringify({ id: 'probe', user_id: 'probe', venue_id: 1, role: 'owner', expires_at: new Date(Date.now() + 5e8).toISOString(), venue_name: 'Probe Club' }));
-      localStorage.setItem('commander_subscription', JSON.stringify({ tier: 'enterprise', status: 'active' }));
+      // A newly activated club keeps the unrelated marketing reminder out of the Back test.
+      localStorage.setItem('commander_subscription', JSON.stringify({ tier: 'enterprise', status: 'active', created_at: new Date().toISOString() }));
       localStorage.setItem('commander_venue_id', '1');
       localStorage.setItem('commander_security_gate', 'off');
       const user = { id: 'probe', email: 'probe@example.com', aud: 'authenticated', role: 'authenticated', user_metadata: {} };
