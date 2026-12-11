@@ -1,0 +1,66 @@
+# Club Commander CODEOWNERS - the sensitive-path register (2026-12-11).
+#
+# NO OWNERS ARE ASSIGNED, deliberately, the same as World Hub and Club Arena
+# (2026-11-11): automatic review requests emailed the owner on every pull
+# request and merge, and the main ruleset requires no code owner review. An
+# owner may be added where a real review requirement exists.
+#
+# What this file DOES do: every path below is a sensitive path for
+# scripts/ci/check-sensitive-paths-reviewed.mjs (step "sensitive-paths-reviewed"
+# in the required `build` job of ci.yml). A pull request that touches one must
+# carry a filled "Security review:" section in its body naming what was
+# checked. tests/integrity/supply-chain-and-sensitive-paths.test.mjs keeps
+# every entry pointing at something that exists.
+
+# Database: migrations change the shared production database.
+/supabase/migrations/
+
+# Auth: the one auth authority, the one staff-session mint (CLAUDE.md 3.3, 3.6),
+# the edge gate, the login probe and the SSO exchange.
+/middleware.ts
+/src/lib/commander/auth.js
+/src/lib/commander/staffSession.js
+/src/lib/commander/adminAuth.js
+/src/lib/commander/clientAuth.js
+/src/lib/commander/serviceRoleKey.js
+/src/lib/commander/staffPinRules.js
+/src/lib/commander/pinGuessBudget.js
+/src/lib/auth/
+/src/lib/serverAuth.js
+/src/lib/supabaseServerClient.js
+/src/lib/supabaseKeys.js
+/src/lib/probe/
+/vendor/commander-shared/src/lib/commander/staffSession.js
+/pages/api/auth/
+/pages/api/staff-session/
+/pages/api/internal/
+
+# Money: cashier, cage, escrow, billing, subscriptions, payouts, the Arena ledger.
+/pages/api/cashier/
+/pages/api/cashier.js
+/pages/api/escrow/
+/pages/api/billing/
+/pages/api/arena-ledger.js
+/pages/api/create-subscription.js
+/pages/api/manage-subscription.js
+/pages/api/setup-stripe-products.js
+/src/lib/commander/cageVault.js
+/src/lib/commander/cashierMirror.js
+/src/lib/commander/dualCustody.js
+/src/lib/commander/payoutPayments.js
+/src/lib/commander/payoutRounding.js
+/src/lib/commander/tournamentMoney.js
+/src/lib/commander/tournamentRefunds.js
+/src/lib/commander/billingRelay.js
+/src/lib/commander/billingState.js
+
+# Response headers and deployment.
+/next.config.js
+/vercel.json
+
+# Supply chain and these guardrails: workflows, the lockfile, this register.
+/.github/
+/package-lock.json
+/scripts/ci/check-actions-pinned.mjs
+/scripts/ci/check-lockfile-integrity.mjs
+/scripts/ci/check-sensitive-paths-reviewed.mjs

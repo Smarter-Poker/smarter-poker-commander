@@ -90,10 +90,10 @@ jobs:
     # the probe never ran and the run ended "cancelled" (run 46126200298).
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 25
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
       - name: Wait for the production deploy to settle (push trigger only)
@@ -127,7 +127,7 @@ jobs:
 
       - name: File or refresh the incident issue
         if: steps.probe.outcome == 'failure'
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           REPORT: ${{ steps.probe.outputs.report }}
           INCIDENT_KIND: ${{ steps.probe.outputs.incident_kind }}
@@ -168,7 +168,7 @@ jobs:
 
       - name: Close the incident issue when green again
         if: steps.probe.outcome == 'success'
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           REGISTRAR_RECOVERY_VERIFIED: ${{ steps.probe.outputs.registrar_recovery_verified }}
         with:
@@ -210,10 +210,10 @@ jobs:
     # Other probe failures/unknown registrar evidence still run independent browser checks.
     if: always() && needs.probe.outputs.credentials_blocked != 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 25
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
       - name: Install
@@ -277,7 +277,7 @@ jobs:
           echo "### Staff header census: PASSED ($(ls test-results/staff-headers | wc -l) pages, screenshots in the staff-header-screenshots artifact)" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload staff page screenshots
         if: ${{ !cancelled() && steps.staff_headers.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: staff-header-screenshots
           path: test-results/staff-headers/
@@ -285,7 +285,7 @@ jobs:
           retention-days: 14
       - name: Upload staff traces on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: login-bridge-e2e-staff-traces
           path: test-results/
@@ -303,10 +303,10 @@ jobs:
     needs: probe
     if: always() && needs.probe.outputs.credentials_blocked != 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 25
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
       - name: Install
@@ -339,7 +339,7 @@ jobs:
       # census uploads its screenshots before the next spec starts.
       - name: Check out the World Hub player page list
         if: ${{ !cancelled() }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: Smarter-Poker/Smarter-Poker-World-Hub
           ref: main
@@ -379,7 +379,7 @@ jobs:
           echo "### Player page census: PASSED. ${line} ($(ls test-results/player-pages | wc -l) screenshots in the player-page-screenshots artifact)" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload player page screenshots
         if: ${{ !cancelled() && steps.player_pages.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: player-page-screenshots
           path: test-results/player-pages/
@@ -411,7 +411,7 @@ jobs:
           echo "### Business date: PASSED. ${line}" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload traces on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: login-bridge-e2e-traces
           path: test-results/

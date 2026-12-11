@@ -49,7 +49,8 @@ describe('staff header census', () => {
 
   it('uploads the screenshots', () => {
     const upload = e2e.slice(e2e.indexOf('Upload staff page screenshots'));
-    expect(upload).toMatch(/actions\/upload-artifact@v4/);
+    // Pinned to a commit SHA with its release named (2026-12-11, check-actions-pinned.mjs).
+    expect(upload).toMatch(/actions\/upload-artifact@[0-9a-f]{40} # v4\./);
     expect(upload).toMatch(/path: test-results\/staff-headers\//);
   });
 
