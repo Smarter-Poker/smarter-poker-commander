@@ -15,6 +15,7 @@ import { resolveHighHandIntervalStart, periodWinner, isPaidHighHand } from '../.
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { normalizeHandRank, comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { highHandPeriodState, intervalMinutesOf } from '../../../src/lib/commander/highHandPeriod';
 import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
 
 export { normalizeHandRank, comparableHandScore };
@@ -196,6 +197,13 @@ async function listHighHands(req, res, staff) {
     const enrichedList = (data || []).map(named);
     const enrichedCurrent = named(currentHigh);
 
+    // Period end, evaluated on read (highHandPeriod.js). An ended period is
+    // reported Ready To Award with its winner; it is not paid here.
+    const period = await readPeriodState(getSupabase(), {
+      venueId: resolvedVenueId, promotionId: promotion_id || null, timeZone, intervalStart, hands: verifiedToday || [],
+    });
+    if (period && period.winner) period.winner = named(period.winner);
+
     return res.status(200).json({
       success: true,
       high_hands: enrichedList,
@@ -203,6 +211,7 @@ async function listHighHands(req, res, staff) {
       interval_start: intervalStart,
       period_awarded: Boolean(paidWinner),
       period_winner: named(paidWinner),
+      period,
       total: count ?? enrichedList.length,
       limit,
       offset,
@@ -212,6 +221,7 @@ async function listHighHands(req, res, staff) {
         interval_start: intervalStart,
         period_awarded: Boolean(paidWinner),
         period_winner: named(paidWinner),
+        period,
         total: count ?? enrichedList.length,
       },
     });
@@ -221,6 +231,36 @@ async function listHighHands(req, res, staff) {
       success: false,
       error: 'Failed To Load High Hands',
     });
+  }
+}
+
+/**
+ * The running period's end and, once it has ended, whether it is ready to
+ * award. Reads the High Hand promotion; a failed read leaves the board
+ * loading without it (period: null).
+ */
+export async function readPeriodState(supabase, { venueId, promotionId, timeZone, intervalStart, hands, now = new Date() }) {
+  try {
+    let q = supabase.from('commander_promotions')
+      .select('id, name, promotion_type, status, prize_value, start_time, end_time, settings')
+      .eq('venue_id', venueId)
+      .limit(1);
+    q = promotionId ? q.eq('id', promotionId) : q.eq('promotion_type', 'high_hand').eq('status', 'active');
+    const { data, error } = await q;
+    if (error) throw error;
+    const promo = Array.isArray(data) ? data[0] : data;
+    if (!promo) return null;
+    const state = highHandPeriodState({ promo, now, timeZone, intervalStart, hands });
+    const settings = promo.settings && typeof promo.settings === 'object' ? promo.settings : {};
+    return {
+      ...state,
+      promotion_id: promo.id,
+      interval_minutes: intervalMinutesOf(promo),
+      prize_pool: Number(promo.prize_value || 0) + Number(settings.current_rollover || 0),
+    };
+  } catch (err) {
+    console.warn('[high-hands] period state failed:', err?.message || err);
+    return null;
   }
 }
 

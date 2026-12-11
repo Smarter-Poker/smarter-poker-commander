@@ -70,6 +70,11 @@ export const PROMOTION_ACTIONS = Object.freeze({
   // The pool ledger posts through guardManager (owner, manager, admin).
   'jackpot.ledger_post': { roles: OWNER_MANAGER_ADMIN, reason: 'Manager Role Required To Post Entries' },
 
+  // Promotions Now panel (read only; each action still has its own rule).
+  'promotions.now': { roles: ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier', 'brush'], reason: 'Promotions Now Is Not Available For Your Role' },
+  // Promotion results on the Analytics tab.
+  'promotions.results': { roles: OWNER_MANAGER_ADMIN, reason: 'An Owner Or Manager Reads Promotion Results' },
+
   // Ledger and daily report for the cage.
   'ledger.view': { roles: ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier'], reason: 'The Promotions Ledger Is Not Available For Your Role' },
 

@@ -19,6 +19,7 @@ import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
+import { announceBigWin } from '../../../src/lib/commander/bigWinTakeover';
 
 let _supabase = null;
 function getSupabase() {
@@ -346,9 +347,23 @@ async function updateHighHand(req, res, id, staff) {
         console.warn('[high-hands/id] social auto-post warning:', spErr?.message || spErr);
       }
 
+      // A period winner (Close Period And Award Winner) is shown on the room
+      // TVs (bigWinTakeover.js; per room, on by default). A plain Mark Paid
+      // of one hand is not a period winner and is not announced.
+      const tvTakeover = req.body?.close_period
+        ? await announceBigWin(req, getSupabase(), {
+          venueId: existing.venue_id,
+          kind: 'high_hand',
+          winnerName: enriched.player_name || existing.player_name || '',
+          amount: Number.isFinite(finalPrize) ? finalPrize : 0,
+          detail: enriched.hand_description || '',
+        })
+        : null;
+
       return res.status(200).json({
         success: true,
         high_hand: enriched,
+        tv_takeover: tvTakeover,
         award: createdAward,
         social_post: socialPost,
         cage_recorded: cagePayout.recorded || cagePayout.duplicate,
