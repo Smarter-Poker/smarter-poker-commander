@@ -23,7 +23,7 @@ jobs:
   #             first-load budget, the login-bridge probe, entry recovery and
   #             the ZAP scan (the old `build` job minus the steps below);
   #   postgres  the recorded room opening PostgreSQL invariants;
-  #   browser   four shards, each building this commit and running its share
+  #   browser   six shards, each building this commit and running its share
   #             of the Playwright specs (--shard) and of the API resilience
   #             routes (RESILIENCE_SHARD);
   #   build     the required check: waits for all three (if: always()) and
@@ -274,17 +274,17 @@ jobs:
 
   # Browser shards: each builds this commit (the same command and env as
   # verify's Build step), starts it on :3199 with the same session secret the
-  # probe uses, and runs shard N of 4 of both browser suites. Together the four
+  # probe uses, and runs shard N of 6 of both browser suites. Together the six
   # shards run every spec and every route; fail-fast is off so every shard
   # reports.
   browser:
-    name: browser (${{ matrix.shard }}/4)
+    name: browser (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -320,7 +320,7 @@ jobs:
         run: |
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
           if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the Cobalt dashboard check"; exit 1; fi
-          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-director-operations.spec.ts tests/e2e/tournament-operations-review.spec.ts tests/e2e/tournament-setup.spec.ts tests/e2e/tournament-clock-screen.spec.ts tests/e2e/tournament-schedule.spec.ts tests/e2e/member-directory.spec.ts tests/e2e/commander-forms.spec.ts tests/e2e/commander-metrics.spec.ts tests/e2e/reports-systems-lane-a.spec.ts tests/e2e/reports-systems-lane-b.spec.ts tests/e2e/reports-systems-lane-c.spec.ts tests/e2e/reports-systems-lane-d.spec.ts tests/e2e/reports-systems-lane-e.spec.ts tests/e2e/reports-systems-lane-f.spec.ts --project=chromium --reporter=line --shard=${{ matrix.shard }}/4
+          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-director-operations.spec.ts tests/e2e/tournament-operations-review.spec.ts tests/e2e/tournament-setup.spec.ts tests/e2e/tournament-clock-screen.spec.ts tests/e2e/tournament-schedule.spec.ts tests/e2e/member-directory.spec.ts tests/e2e/commander-forms.spec.ts tests/e2e/commander-metrics.spec.ts tests/e2e/reports-systems-lane-a.spec.ts tests/e2e/reports-systems-lane-b.spec.ts tests/e2e/reports-systems-lane-c.spec.ts tests/e2e/reports-systems-lane-d.spec.ts tests/e2e/reports-systems-lane-e.spec.ts tests/e2e/reports-systems-lane-f.spec.ts --project=chromium --reporter=line --shard=${{ matrix.shard }}/6
       # 2026-11-28: no staff page white-screens on a bad API answer. The same
       # `next start` build (started in this shard above) opens every
       # route in the header registry with every /api answer replaced by an
@@ -333,7 +333,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           COMMANDER_ORIGIN: http://127.0.0.1:3199
-          RESILIENCE_SHARD: ${{ matrix.shard }}/4
+          RESILIENCE_SHARD: ${{ matrix.shard }}/6
         run: |
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
           if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the API resilience check"; exit 1; fi

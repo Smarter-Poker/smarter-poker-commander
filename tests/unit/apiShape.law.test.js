@@ -114,7 +114,7 @@ describe('CI opens every page against bad answers', () => {
     const ci = read('.github/workflows/ci.yml');
     const browser = ci.slice(ci.indexOf('\n  browser:'), ci.indexOf('\n  build:'));
     expect(browser).toMatch(/- name: Build\n\s+run: npm run build/);
-    expect(browser).toMatch(/- name: Every staff page survives a bad API answer[\s\S]*?RESILIENCE_SHARD: \$\{\{ matrix\.shard \}\}\/4[\s\S]*?node scripts\/check-api-resilience\.mjs/);
+    expect(browser).toMatch(/- name: Every staff page survives a bad API answer[\s\S]*?RESILIENCE_SHARD: \$\{\{ matrix\.shard \}\}\/\d+[\s\S]*?node scripts\/check-api-resilience\.mjs/);
     expect(ci).toMatch(/- name: Every staff page survives a bad API answer[\s\S]*?node scripts\/check-api-resilience\.mjs/);
     expect(ci).not.toMatch(/Every staff page survives a bad API answer[\s\S]{0,200}continue-on-error/);
     const script = read('scripts/check-api-resilience.mjs');

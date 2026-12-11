@@ -3,7 +3,7 @@
  *
  * Branch protection on main requires one check, `build`. The browser suites
  * (Playwright specs and the API resilience pass) took 13 of the old single
- * job's 16-19 minutes, one after the other. They now run as four shards beside
+ * job's 16-19 minutes, one after the other. They now run as six shards beside
  * `verify` and `postgres`, and `build` is a gate job that needs all of them.
  * These laws keep the gate honest: it must need every other job, always run,
  * fail on anything but success, and the shards must cover every spec and
