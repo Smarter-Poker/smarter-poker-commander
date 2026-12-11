@@ -135,8 +135,8 @@ describe('B-24 a flight merge claims the tables the Day 2 field sits at', () => 
   });
 
   it('both merge paths claim and report the tables', () => {
-    expect(src.match(/await claimDay2Tables\(/g).length).toBe(2);
-    expect(src.match(/tables_claimed: tableClaim\.claimed/g).length).toBe(2);
+    expect(src.match(/await commitDay2Seating\(/g).length).toBe(2);
+    expect(src.match(/tables_claimed: seating\.claimed/g).length).toBe(2);
   });
 });
 
