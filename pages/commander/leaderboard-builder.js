@@ -72,6 +72,10 @@ const BUILDER_STEPS = [
     body: 'Hours, Sessions, High Hand, And Tournament Boards Auto-Calculate Directly From Live Venue Records.',
     target: '[data-tour="lb-info"]',
   },
+  {
+    title: 'When A Player Stops Qualifying',
+    body: 'Auto-Calculate Removes A Row It Wrote Itself When That Player No Longer Meets The Board Rules. Rows You Added Or Adjusted By Hand Are Never Removed, And Rows From Before December 11, 2026 Stay Until You Remove Them.',
+  },
 ];
 
 function extractError(json, fallback) {
@@ -476,7 +480,8 @@ export default function LeaderboardBuilder() {
         return;
       }
       const updated = json?.entries_updated ?? apiData(json).entries_updated ?? 0;
-      flash('success', `Calculated ${updated} Qualifying Entries`);
+      const removed = Number(json?.entries_removed ?? apiData(json).entries_removed ?? 0) || 0;
+      flash('success', `Calculated ${updated} Qualifying Entries${removed > 0 ? `, Removed ${removed} No Longer Qualifying` : ''}`);
       broadcastChange('leaderboards');
       fetchBoards();
       fetchEntries(boardId);

@@ -1,5 +1,5 @@
 /**
- * Start Stream API
+ * Mark Table Live API (records a status row only; Commander sends no video)
  * POST /api/commander/streaming/:tableId/start
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
@@ -35,7 +35,7 @@ export default async function handler(req, res) {
     // 2026-12-10 route audit: any staff session could start, stop or
     // reconfigure a table stream (hole-card display included). The Streaming
     // screen is open to owner, manager, dual rate and floor only.
-    if (denyUnlessRole(res, _staff, SUPERVISOR_ROLES, 'Starting A Stream')) return;
+    if (denyUnlessRole(res, _staff, SUPERVISOR_ROLES, 'Marking A Table Live')) return;
 
     if (req.method !== 'POST') {
       return res.status(405).json({
@@ -95,7 +95,7 @@ export default async function handler(req, res) {
       if (existing) {
         return res.status(400).json({
           success: false,
-          error: { code: 'ALREADY_STREAMING', message: 'Table Is Already Streaming' }
+          error: { code: 'ALREADY_STREAMING', message: 'Table Is Already Marked Live' }
         });
       }
 
@@ -196,7 +196,7 @@ export default async function handler(req, res) {
       console.warn('Start stream error:', error);
       return res.status(500).json({
         success: false,
-        error: { code: 'SERVER_ERROR', message: 'Failed To Start Stream' }
+        error: { code: 'SERVER_ERROR', message: 'Failed To Mark Table Live' }
       });
     }
   } catch (err) {

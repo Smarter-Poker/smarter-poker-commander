@@ -114,7 +114,15 @@ const EXTENDED_CONFIG_KEYS = [
   'owner_email_reports_enabled',
   'owner_report_emails',
   'scheduled_reports',
+  // Needs Attention alert switches; a switch never saved is ON.
+  'floor_alert_push_due',
+  'floor_alert_tablets',
+  'floor_alert_clocks',
+  // Urgent floor call phone alerts (src/lib/commander/floorCallAlerts.js); ON unless saved off.
+  'urgent_call_phone_alerts',
 ];
+
+const FLOOR_ALERT_KEYS = new Set(['floor_alert_push_due', 'floor_alert_tablets', 'floor_alert_clocks', 'urgent_call_phone_alerts']);
 
 function isTwilioConfigured() {
   return Boolean(
@@ -295,6 +303,10 @@ function hydrateExtendedSettings(row) {
     tv_takeover: ext.tv_takeover && typeof ext.tv_takeover === 'object' ? ext.tv_takeover : null,
     sponsor_slides: Array.isArray(ext.sponsor_slides) ? ext.sponsor_slides : [],
     owner_email_reports_enabled: ext.owner_email_reports_enabled !== false,
+    floor_alert_push_due: ext.floor_alert_push_due !== false,
+    floor_alert_tablets: ext.floor_alert_tablets !== false,
+    floor_alert_clocks: ext.floor_alert_clocks !== false,
+    urgent_call_phone_alerts: ext.urgent_call_phone_alerts !== false,
     owner_report_emails: Array.isArray(ext.owner_report_emails) ? ext.owner_report_emails : [],
     scheduled_reports: normalizeScheduledReports(ext.scheduled_reports),
     email_configured: emailConfigured(),
@@ -584,6 +596,10 @@ export default async function handler(req, res) {
                 .map((t) => String(t || '').trim().slice(0, 40))
                 .filter((t) => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()))
                 .slice(0, 30);
+              continue;
+            }
+            if (FLOOR_ALERT_KEYS.has(extKey)) {
+              nextTcConfig[extKey] = updates[extKey] !== false;
               continue;
             }
             if (extKey === 'owner_email_reports_enabled') {
