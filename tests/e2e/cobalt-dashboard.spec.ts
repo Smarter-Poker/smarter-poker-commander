@@ -853,7 +853,11 @@ test('switching venues updates tier locks and hides the prior room closing time 
   });
   await expect(venueHeading(page)).toHaveText('Switched Home Game');
   await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Revenue Report (Upgrade Required)', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Revenue Report (Upgrade Required)', exact: true }).click();
+  const upgrade = page.getByRole('dialog', { name: 'Upgrade Required', exact: true });
+  await expect(upgrade).toContainText('Revenue Report Requires The Charity Plan At $199/month');
+  await upgrade.getByRole('button', { name: 'Maybe Later' }).click();
+  await expect(dialog).toBeVisible();
 
   await page.evaluate(() => {
     const staff = JSON.parse(localStorage.getItem('commander_staff')!);
