@@ -448,7 +448,9 @@ describe('Waitlist-driven suggestions', () => {
   it('Tables and Open Cash Game show the suggestions and the per-table must-move action without next/link', () => {
     const tables = readFileSync(join(ROOT, 'pages/commander/tables.js'), 'utf8');
     expect(tables).not.toMatch(/from 'next\/link'/);
-    expect(tables).toContain("import('../../src/components/commander/floor/FloorSuggestions')");
+    // Suggestions load after first paint through TablesAddons (one loader shared with the deep links).
+    expect(tables).toContain("import('../../src/components/commander/tables/TablesAddons')");
+    expect(readFileSync(join(ROOT, 'src/components/commander/tables/TablesAddons.jsx'), 'utf8')).toContain("import FloorSuggestions from '../floor/FloorSuggestions'");
     expect(tables).toContain("router.push(`/commander/must-move?gameId=${game.id}`)");
     expect(tables).toContain("moveGames.includes(game.id)");
     expect(tables).toContain("router.push('/commander/must-move')");

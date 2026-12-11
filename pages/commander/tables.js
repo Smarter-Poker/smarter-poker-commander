@@ -33,9 +33,8 @@ const AddTableModal = dynamic(() => import('../../src/components/commander/table
 const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
-const FloorSuggestions = dynamic(() => import('../../src/components/commander/floor/FloorSuggestions'), { ssr: false });
-// Opens a seat and focuses its clearing control for Needs Attention links; after first paint.
-const TablesDeepLink = dynamic(() => import('../../src/components/commander/tables/TablesDeepLink'), { ssr: false });
+// Suggestions and Needs Attention deep links, after first paint (one loader for both).
+const TablesAddons = dynamic(() => import('../../src/components/commander/tables/TablesAddons'), { ssr: false });
 const TableRuleTagsDrawer = dynamic(() => import('../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
@@ -613,8 +612,7 @@ export default function CommanderTablesPage() {
                 venueId={venueId}
               />
             )}
-            <FloorSuggestions venueId={venueId} games={games} onMoveGames={setMoveGames} />
-            <TablesDeepLink tables={tables} openSeat={setSeatDrawer} />
+            <TablesAddons venueId={venueId} games={games} onMoveGames={setMoveGames} tables={tables} openSeat={setSeatDrawer} />
             {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
             {showDemandAdvisor && venueId && (
               <div style={{ marginBottom: 16 }}>

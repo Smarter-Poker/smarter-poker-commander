@@ -9,8 +9,11 @@ const deepLink = readFileSync('src/components/commander/tables/TablesDeepLink.js
 
 describe('Tables deep links from Needs Attention', () => {
   it('Tables renders the deferred deep-link handler with its seat opener', () => {
-    expect(tables).toMatch(/const TablesDeepLink = dynamic\(\(\) => import\('..\/..\/src\/components\/commander\/tables\/TablesDeepLink'\), \{ ssr: false \}\)/);
-    expect(tables).toContain('<TablesDeepLink tables={tables} openSeat={setSeatDrawer} />');
+    expect(tables).toMatch(/const TablesAddons = dynamic\(\(\) => import\('..\/..\/src\/components\/commander\/tables\/TablesAddons'\), \{ ssr: false \}\)/);
+    expect(tables).toContain('tables={tables} openSeat={setSeatDrawer} />');
+    const addons = readFileSync('src/components/commander/tables/TablesAddons.jsx', 'utf8');
+    expect(addons).toContain('<TablesDeepLink tables={tables} openSeat={openSeat} />');
+    expect(addons).toContain('<FloorSuggestions venueId={venueId} games={games} onMoveGames={onMoveGames} />');
     expect(tables).not.toContain("from '../../src/lib/commander/useFocusParam'");
   });
 
