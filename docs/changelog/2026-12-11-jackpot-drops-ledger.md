@@ -1,7 +1,8 @@
 # 2026-12-11 Progressive jackpot money rows (lane wt-jackpot)
 
-Branch `claude/jackpot-drops-ledger`, based on `claude/promotions-operations`
-(PR #389, not merged when this lane started).
+Branch `claude/jackpot-drops-ledger`. Started on `claude/promotions-operations`
+(PR #389 was not merged then); #389 merged during the lane and main was merged
+in, so the PR diff is against main only.
 
 ## What was wrong or missing
 
