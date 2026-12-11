@@ -17,7 +17,7 @@ import {
   reportRangeStartISO,
   zonedParts,
 } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -30,14 +30,14 @@ function getSupabase() {
   return _supabase;
 }
 
-function getDateRange(range, customStart, customEnd, timeZone) {
-  const now = new Date();
+// Windows follow the venue's business day, rollover hour included (2026-12-11).
+export function getDateRange(range, customStart, customEnd, timeZone, rolloverHour = 0, now = new Date()) {
   if (range === 'custom' && isDateKey(customStart)) {
-    const s = businessDayRange(customStart, timeZone);
-    const e = isDateKey(customEnd) ? businessDayRange(customEnd, timeZone) : null;
+    const s = businessDayRange(customStart, timeZone, rolloverHour);
+    const e = isDateKey(customEnd) ? businessDayRange(customEnd, timeZone, rolloverHour) : null;
     return { start: s.start, end: e ? e.end : now.toISOString() };
   }
-  return { start: reportRangeStartISO(range, timeZone, now), end: now.toISOString() };
+  return { start: reportRangeStartISO(range, timeZone, now, rolloverHour), end: now.toISOString() };
 }
 
 function safeMax(arr) {
@@ -78,8 +78,8 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Enter A Valid Start And End Date' });
     }
 
-    const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
-    const { start, end } = getDateRange(range, customStart, customEnd, timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
+    const { start, end } = getDateRange(range, customStart, customEnd, timeZone, rolloverHour);
 
     const { data: entries, error } = await readWaitlistPages(() => getSupabase()
       .from('commander_waitlist')
