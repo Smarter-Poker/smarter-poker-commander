@@ -2488,6 +2488,14 @@
       ],
       "sourceMigration": "20261211000100_commander_floor_operations.sql"
     },
+    "commander_floor_close_cash": {
+      "params": ["p_game", "p_settings", "p_venue"],
+      "sourceMigration": "20261211022100_commander_safe_cash_close.sql"
+    },
+    "commander_floor_dealer": {
+      "params": ["p_change", "p_key", "p_venue"],
+      "sourceMigration": "20261211022000_commander_floor_staff_transitions.sql"
+    },
     "commander_floor_move": {
       "params": [
         "p_key",
@@ -2503,6 +2511,10 @@
         "p_venue"
       ],
       "sourceMigration": "20261211000100_commander_floor_operations.sql"
+    },
+    "commander_floor_promote": {
+      "params": ["p_change", "p_key", "p_venue"],
+      "sourceMigration": "20261211022000_commander_floor_staff_transitions.sql"
     },
     "commander_floor_push": {
       "params": [
@@ -2853,5 +2865,5 @@
       ]
     }
   },
-  "rpcCount": 57
+  "rpcCount": 60
 }

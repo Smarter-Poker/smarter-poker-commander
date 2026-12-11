@@ -297,6 +297,37 @@ describe('P0-26 & P0-27: Must-Move Status API (upsert instead of insert + GET ne
     expect(group.main.player_count).toBe(1);
   });
 
+  it('offers only verified source players and excludes destination seats with active sessions', async () => {
+    const { default: handler } = await import('../../pages/api/games/must-move-status.js');
+    const game = { game_type: 'nlh', stakes: '1/2', status: 'running', max_players: 3 };
+    mockState.tables.commander_games = () => ({ data: [
+      { ...game, id: 'main', table_id: 'a' }, { ...game, id: 'feeder', table_id: 'b', is_must_move: true, parent_game_id: 'main' },
+    ] });
+    mockState.tables.commander_tables = () => ({ data: [{ id: 'a', table_number: 1 }, { id: 'b', table_number: 2 }] });
+    mockState.tables.commander_seats = () => ({ data: [1, 2, 3].map(n => ({
+      game_id: 'feeder', id: 'seat' + n, seat_number: n, player_name: 'Player ' + n, status: 'occupied',
+    })) });
+    mockState.tables.commander_table_seats = () => ({ data: [{ table_number: 2, seat_number: 1, status: 'reserved' }] });
+    mockState.tables.commander_table_sessions = () => ({ data: [
+      { id: 's1', table_number: 1, seat_number: 1 }, { id: 's2', table_number: 2, seat_number: 2, player_name: 'Someone Else' },
+    ] });
+    const res = mockRes();
+    await handler({ method: 'GET', query: { venue_id: '100' }, headers: {} }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.move_alerts).toMatchObject([{ from_seat: 3, suggested_seat: 2, open_seats: [2, 3] }]);
+    expect(res.body.data.must_move_groups[0].main.player_count).toBe(1);
+  });
+
+  it('commits main promotion and feeder reassignment in one transaction', async () => {
+    const { default: handler } = await import('../../pages/api/games/must-move-status.js');
+    const change = { new_main_game_id: 'new-main', old_main_game_id: 'old-main' };
+    const res = mockRes();
+    await handler({ method: 'POST', query: {}, headers: {}, body: { ...change, action: 'promote_main' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(mockSupabaseClient.rpc).toHaveBeenCalledWith('commander_floor_promote', expect.objectContaining({ p_change: change }));
+    expect(mockState.ops).toEqual([]);
+  });
+
   it('sends the reviewed player and destination to the atomic move with a stable request ID', async () => {
     const { default: handler } = await import('../../pages/api/games/must-move-status.js');
     const key = '10000000-0000-4000-8000-000000000001';

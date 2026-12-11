@@ -11,7 +11,7 @@ create table commander_tables(id uuid primary key, venue_id int, table_number in
   tournament_id uuid,game_type text,stakes text,assigned_at timestamptz,assigned_by uuid);
 create table commander_games(id uuid primary key default gen_random_uuid(),venue_id int, table_id uuid,game_type text,stakes text,
   max_players int,min_buyin int,max_buyin int,parent_game_id uuid,is_must_move boolean,settings jsonb,current_players int,
-  status text,started_at timestamptz,closed_at timestamptz,
+  status text,created_at timestamptz default now(),started_at timestamptz,closed_at timestamptz,
   constraint commander_games_game_type_check check (game_type in ('nlh','plo','plo5','mixed','limit','stud','razz','other')));
 create table commander_seats(id uuid primary key default gen_random_uuid(),game_id uuid,seat_number int check(seat_number between 1 and 10),
   player_id uuid,player_name text,status text,buyin_amount int,seated_at timestamptz,session_id uuid,created_at timestamptz default now(),away_since timestamptz,

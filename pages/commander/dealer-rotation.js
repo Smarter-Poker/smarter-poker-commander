@@ -422,16 +422,21 @@ export default function DealerRotation() {
     if (actionLoading) return;
     setActionLoading(lockKey);
     try {
+      const body = { venue_id: venueId, dealer_id: dealerId || undefined, table_id: tableId || undefined,
+        action: action || undefined, ...extraPayload };
+      if (action !== 'push_string') {
+        body.expected_rotation = getActiveRotation(dealerId)?.id || null;
+        if (tableId) {
+          const table = tables.find(row => row.id === tableId);
+          body.expected_target_rotation = rotations.find(row => (row.table_id || row.commander_tables?.id) === tableId ||
+            (table && String(row.table_number ?? row.commander_tables?.table_number) === String(table.table_number)))?.id || null;
+        }
+        const dealer = dealers.find(row => String(row.id) === String(dealerId));
+        if (dealer) body.expected_status = dealer.current_status ?? null;
+        body.request_id = floorOperationKey(venueId, 'dealer', body);
+      }
       const res = await commanderFetch('/api/commander/dealers/rotations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          dealer_id: dealerId || undefined,
-          table_id: tableId || undefined,
-          action: action || undefined,
-          ...extraPayload,
-        }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -439,7 +444,7 @@ export default function DealerRotation() {
         setToast({ type: 'error', text: msg });
         return;
       }
-      if (action === 'push_string') finishFloorOperation(venueId, 'push');
+      finishFloorOperation(venueId, action === 'push_string' ? 'push' : 'dealer');
       setPushTarget(null);
       setAssignTarget(null);
       await fetchData();

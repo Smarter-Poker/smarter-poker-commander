@@ -323,53 +323,29 @@ describe('pages/api/dealers/rotations.js', () => {
     expect(res.headers['cache-control']).toBe('private, no-store');
   });
 
-  it('P0-44: POST action:"push" ends displaced dealer active rotation on destination table & returns table_number', async () => {
+  it('P0-44: sends a single atomic assignment that includes the destination and dealer', async () => {
     const { default: handler } = await import('../../pages/api/dealers/rotations.js');
-    const rotationUpdates = [];
-
-    mockState.fromImpl = (table) => {
-      if (table === 'commander_dealers') {
-        return makeV2Builder({ data: { id: 'd-1', name: 'Alice' }, error: null });
-      }
-      if (table === 'commander_tables') {
-        return makeV2Builder({ data: { id: 'tbl-uuid-7', table_number: 7 }, error: null });
-      }
-      if (table === 'commander_dealer_rotations') {
-        return makeV2Builder((calls) => {
-          if (calls.some(c => c[0] === 'update')) {
-            rotationUpdates.push(calls);
-            return { data: [], error: null };
-          }
-          if (calls.some(c => c[0] === 'insert')) {
-            const payload = calls.find(c => c[0] === 'insert')[1];
-            return { data: { id: 'rot-new', ...payload }, error: null };
-          }
-          return { data: [], error: null };
-        });
-      }
-      return makeV2Builder({ data: [], error: null });
-    };
-
-    const { req, res } = mockReqRes({
-      method: 'POST',
-      body: { venue_id: 42, dealer_id: 'd-1', table_id: 'tbl-uuid-7', action: 'push' },
-    });
-
+    const assignment = { id: 'rot-new', table_number: 7 };
+    mockState.rpc = vi.fn(async () => ({ data: { assignment, message: 'Alice Pushed To Table 7' }, error: null }));
+    mockState.fromImpl = () => { throw new Error('A direct rotation write would bypass atomic rollback'); };
+    const { req, res } = mockReqRes({ method: 'POST', body: {
+      venue_id: 42, dealer_id: 'd-1', table_id: 'tbl-uuid-7', action: 'push', expected_rotation: 'old', expected_status: 'dealing',
+    } });
     await handler(req, res);
     expect(res.statusCode).toBe(201);
-    expect(res.body.success).toBe(true);
-    // Must end old rotation for pushed dealer AND displaced dealer at table_id / table_number
-    const endedByTableId = rotationUpdates.some(calls =>
-      calls.some(c => c[0] === 'eq' && c[1] === 'table_id' && c[2] === 'tbl-uuid-7')
-    );
-    const endedByDealerId = rotationUpdates.some(calls =>
-      calls.some(c => c[0] === 'eq' && c[1] === 'dealer_id' && c[2] === 'd-1')
-    );
-    expect(endedByDealerId).toBe(true);
-    expect(endedByTableId).toBe(true);
-    // Message must show human table number, never raw UUID
-    expect(res.body.data.message).toBe('Alice Pushed To Table 7');
-    expect(res.body.data.message).not.toContain('tbl-uuid-7');
+    expect(res.body.data.assignment).toEqual(assignment);
+    expect(mockState.rpc).toHaveBeenCalledWith('commander_floor_dealer', expect.objectContaining({
+      p_venue: 42, p_change: { action: 'push', dealer_id: 'd-1', table_id: 'tbl-uuid-7', expected_rotation: 'old', expected_status: 'dealing' },
+    }));
+  });
+
+  it('returns a conflict when a pushed-off dealer changed after preview', async () => {
+    const { default: handler } = await import('../../pages/api/dealers/rotations.js');
+    mockState.rpc = vi.fn(async () => ({ error: { code: 'P0409', message: 'The dealer assignment changed.' } }));
+    const { req, res } = mockReqRes({ method: 'POST', body: { venue_id: 42, dealer_id: 'd-1', action: 'push' } });
+    await handler(req, res);
+    expect(res.statusCode).toBe(409);
+    expect(res.body.success).toBe(false);
   });
 
   it('P1-24: POST action:"push_string" shifts active dealers forward, sends last dealer to Break, brings longest-resting dealer onto T1', async () => {
