@@ -117,7 +117,7 @@ body.cmd-sd {
   border-radius: 50%;
   background: #06101b;
 }
-.cmd-sd-header__copy { position: relative; min-width: 0; padding-right: 38px; }
+.cmd-sd-header__copy { position: relative; min-width: 0; padding-right: 38px; container-type: inline-size; }
 .cmd-sd-header__parent {
   margin: 0 0 3px;
   color: #b4dff4;
@@ -138,19 +138,31 @@ body.cmd-sd {
   font-family: Arial, sans-serif;
   font-weight: 700;
   font-style: italic;
-  font-size: clamp(1.85rem, 4.5vw, 3.85rem);
+  --cmd-title-size: clamp(1.85rem, 4.5vw, 3.85rem);
+  font-size: var(--cmd-title-size);
   line-height: 1.02;
   letter-spacing: -.03em;
   overflow-wrap: anywhere;
   text-shadow: none;
   filter: drop-shadow(0 1px 0 #7d92a8) drop-shadow(0 2px 0 #20354a) drop-shadow(1px 4px 2px #000);
 }
+/* Title fit (2026-12-11): a long page name steps down until it fits the copy
+   column on one line, so every masthead keeps one height at 360-430px.
+   --cmd-title-em is the title's measured width in em (headerTitleFit.js);
+   96cqi is 96% of the copy column. Never below 1.05rem: past that it wraps,
+   it is never truncated. Desktop columns are wide, so the normal size wins.
+   Pinned by tests/unit/headerTitleFit.law.test.js. */
+@supports (width: 1cqi) {
+  .cmd-sd-header .cmd-sd-header__title {
+    font-size: max(1.05rem, min(var(--cmd-title-size), calc(96cqi / var(--cmd-title-em, 0.01))));
+  }
+}
 @media (max-width: 600px) {
   .cmd-sd-header.cmd-sd-header { --seal-size: clamp(49px, 14vw, 75px); gap: 10px; padding: 13px 12px; }
   .cmd-sd-header__scene {
     width: calc(58% - var(--cmd-header-rim));
   }
-  .cmd-sd-header .cmd-sd-header__title { font-size: clamp(1.7rem, 7vw, 2.55rem); }
+  .cmd-sd-header .cmd-sd-header__title { --cmd-title-size: clamp(1.7rem, 7vw, 2.55rem); }
   .cmd-sd-header__copy { padding-right: 49px; }
 }
 
