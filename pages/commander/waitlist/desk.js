@@ -304,7 +304,10 @@ export default function WaitlistDesk() {
   }, [router]);
 
   const saveCustomization = async (newCustom) => {
-    setCustom(newCustom);
+    if (!club.current()) {
+      setToast({ type: 'error', text: CLUB_CHANGED });
+      return false;
+    }
     try {
       const res = await commanderFetch('/api/commander/settings', {
         method: 'PUT',
@@ -314,10 +317,14 @@ export default function WaitlistDesk() {
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
         setToast({ type: 'error', text: extractApiError(json, 'Failed To Save Customization') });
+        return false;
       }
+      setCustom(newCustom);
+      return true;
     } catch (err) {
       console.warn('Failed to save customization:', err);
       setToast({ type: 'error', text: 'Failed To Save Customization. Please Try Again.' });
+      return false;
     }
   };
 
@@ -333,6 +340,7 @@ export default function WaitlistDesk() {
       reader.onerror = () => reject(new Error('Failed To Read Image File'));
       reader.readAsDataURL(file);
     });
+    if (!club.current()) return { ok: false, error: CLUB_CHANGED };
     const res = await commanderFetch('/api/commander/settings/logo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -516,6 +524,7 @@ export default function WaitlistDesk() {
 
   // ── ACTION HANDLERS (All parse JSON BEFORE checking !res.ok) ─────
   const handleCall = async (entry) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (actionLock) return;
     setActionLock(entry.id);
     setCallLoading(entry.id);
@@ -564,6 +573,7 @@ export default function WaitlistDesk() {
   handleCallRef.current = handleCall;
 
   const retryText = async (entry) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     const delivery = entry.call_delivery;
     if (actionLock || !delivery?.retryable || !delivery.retry_key) return;
     setActionLock(entry.id);
@@ -591,6 +601,7 @@ export default function WaitlistDesk() {
   };
 
   const handleHoldExtend = async (entry, extraMinutes = 5) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (actionLock || !entry.call_expires_at) return;
     setActionLock(entry.id);
     try {
@@ -617,6 +628,7 @@ export default function WaitlistDesk() {
   };
 
   const handleNoShow = async (entry) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (actionLock) return;
     setActionLock(entry.id);
     setSelectedPlayer(null);
@@ -643,12 +655,14 @@ export default function WaitlistDesk() {
   };
 
   const handleUndoNoShow = async (entry) => {
-    if (!entry?.id) return;
+    if (!entry?.id || actionLock) return;
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
+    setActionLock(entry.id);
     try {
       const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'waiting' })
+        body: JSON.stringify({ status: 'waiting', expected_status: 'passed' })
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success) {
@@ -656,9 +670,16 @@ export default function WaitlistDesk() {
         setToast({ type: 'success', text: `${titleCase(entry.player_name)} Restored To Waitlist` });
         await fetchData();
         broadcastChange('waitlist');
+      } else {
+        showBanner('none', extractApiError(json, 'Could Not Restore Player'));
+        await fetchData();
       }
     } catch (err) {
       console.warn('Undo no-show error:', err);
+      showBanner('none', 'Restore Unconfirmed. Refresh The Waitlist.');
+      await fetchData();
+    } finally {
+      setActionLock(null);
     }
   };
 
@@ -743,6 +764,7 @@ export default function WaitlistDesk() {
   };
 
   const handlePass = async (entry) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (actionLock) return;
     setActionLock(entry.id);
     setSelectedPlayer(null);
@@ -774,6 +796,7 @@ export default function WaitlistDesk() {
   };
 
   const handleRemove = async (entry) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (actionLock) return;
     setActionLock(entry.id);
     setSelectedPlayer(null);
@@ -794,13 +817,18 @@ export default function WaitlistDesk() {
         label: `Removed ${titleCase(entry.player_name)} From ${String(entry.game_type || 'Waitlist').toUpperCase()} ${entry.stakes || ''}`.trim(),
         detail: 'Tap Undo Within 15s To Restore To Waitlist',
         onUndo: async () => {
+          if (!club.current()) { setToast({ type: 'error', text: CLUB_CHANGED }); return false; }
           // The remove is a soft remove, so Undo puts the SAME row back:
           // original join time and place in line, not a new entry at the back.
           const restore = await resilientWrite(
             `/api/commander/waitlist/${entry.id}`,
-            { method: 'PATCH', body: { status: 'waiting' } },
+            { method: 'PATCH', body: { status: 'waiting', expected_status: 'removed' } },
             { actionType: 'waitlist_update', label: `Restore ${entry.player_name}` }
           );
+          if (restore.queuedOffline) {
+            setToast({ type: 'info', text: 'Restore Queued For Reconnection' });
+            return false;
+          }
           if (restore.ok) {
             await fetchData();
             broadcastChange('waitlist');
@@ -821,6 +849,7 @@ export default function WaitlistDesk() {
   };
 
   const handleCheckIn = async (entry) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (actionLock) return;
     setActionLock(entry.id);
     try {
@@ -853,6 +882,7 @@ export default function WaitlistDesk() {
     (resolveEntrySource(a) === 'table_change') === (resolveEntrySource(b) === 'table_change');
 
   const handleReorder = async (entry, direction, listInColumn) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (actionLock || !entry?.id) return;
     if (Array.isArray(listInColumn) && direction !== 'top') {
       const idx = listInColumn.findIndex(e => e.id === entry.id);
@@ -887,6 +917,7 @@ export default function WaitlistDesk() {
   };
 
   const handleAddWalkIn = async (playerData, attempts) => {
+    if (!club.current()) return attempts.map(({ label, id }) => ({ label, id, status: 'Failed', error: CLUB_CHANGED }));
     const results = await Promise.all(attempts.map(async ({ label, id }) => {
       const { gameType, stakes } = parseGameLabel(label);
       try {
@@ -920,6 +951,7 @@ export default function WaitlistDesk() {
 
   // ── RENAME GAME (P0-6: updates BOTH waitlist rows AND custom.gameTypes, surfacing any PATCH failure) ──
   const handleRenameGame = async () => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (!editGame) return;
     const { oldLabel, gameType, stakes } = editGame;
     const newGameType = (gameType || '').trim().toUpperCase();
@@ -947,8 +979,8 @@ export default function WaitlistDesk() {
           body: JSON.stringify({ game_type: newGameType, stakes: newStakes })
         }).then(async r => {
           const j = await r.json().catch(() => ({}));
-          return { ok: r.ok && j.success !== false, error: extractApiError(j, `Failed (${r.status})`) };
-        })
+          return { ok: r.ok && j.success === true, error: extractApiError(j, `Failed (${r.status})`) };
+        }).catch(() => ({ ok: false, error: 'Update Unconfirmed' }))
       ));
 
       const failedRenames = renameResults.filter(r => !r.ok);
@@ -965,7 +997,7 @@ export default function WaitlistDesk() {
       if (Array.isArray(custom.gameTypes) && custom.gameTypes.length > 0) {
         const replaced = custom.gameTypes.map(lbl => lbl === oldLabel ? newLabel : lbl);
         const deduped = [...new Set(replaced)];
-        await saveCustomization({ ...custom, gameTypes: deduped });
+        if (!await saveCustomization({ ...custom, gameTypes: deduped })) { await fetchData(); return; }
       }
 
       setEditGame(null);
@@ -986,22 +1018,26 @@ export default function WaitlistDesk() {
     if (!gt || !st) return;
     const label = `${gt} ${st}`;
 
-    const updatedGameTypes = [...new Set([...(custom.gameTypes || []), label])];
-    await saveCustomization({ ...custom, gameTypes: updatedGameTypes });
+    if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
+    const tableNumber = Number(tn);
+    if (tn && (!Number.isSafeInteger(tableNumber) || tableNumber < 1)) {
+      return setToast({ type: 'error', text: 'Enter A Positive Whole Table Number' });
+    }
+    const gameTypes = custom.gameTypes || [];
+    if (!gameTypes.includes(label) && !await saveCustomization({ ...custom, gameTypes: [...gameTypes, label] })) return;
 
     if (tn) {
       try {
-        const staffData = getStaffData();
-        const tableNumInt = parseInt(tn, 10);
-        let existingTable = tables.find(t => Number(t.table_number) === tableNumInt);
+        if (!club.current()) throw new Error(CLUB_CHANGED);
+        let existingTable = tables.find(t => Number(t.table_number) === tableNumber);
 
         if (!existingTable) {
           const tRes = await commanderFetch('/api/commander/tables', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              venue_id: staffData?.venue_id,
-              table_number: tableNumInt || tn,
+              venue_id: venueId,
+              table_number: tableNumber,
               table_name: `Table ${tn}`,
               game_type: gt,
               stakes: st
@@ -1012,29 +1048,31 @@ export default function WaitlistDesk() {
             const tPayload = apiData(tJson);
             existingTable = tPayload.table || tPayload;
           } else {
-            setToast({ type: 'error', text: extractApiError(tJson, `Could Not Create Table ${tn}`) });
+            throw new Error(extractApiError(tJson, `Could Not Create Table ${tn}`));
           }
         }
 
-        if (existingTable?.id) {
-          const gRes = await commanderFetch('/api/commander/games', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              venue_id: staffData?.venue_id,
-              table_id: existingTable.id,
-              game_type: gt.toLowerCase(),
-              stakes: st,
-              max_players: existingTable.max_seats || 9
-            })
-          });
-          const gJson = await gRes.json().catch(() => ({}));
-          if (!gRes.ok || !gJson.success) {
-            setToast({ type: 'error', text: extractApiError(gJson, `Table ${tn} Linked To Board`) });
-          }
+        if (!existingTable?.id) throw new Error('Table Creation Unconfirmed');
+        if (!club.current()) throw new Error(CLUB_CHANGED);
+        const gRes = await commanderFetch('/api/commander/games', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            venue_id: venueId,
+            table_id: existingTable.id,
+            game_type: gt.toLowerCase(),
+            stakes: st,
+            max_players: existingTable.max_seats || 9
+          })
+        });
+        const gJson = await gRes.json().catch(() => ({}));
+        if (!gRes.ok || !gJson.success) {
+          throw new Error(extractApiError(gJson, `Could Not Start Game On Table ${tn}`));
         }
       } catch (err) {
-        console.warn('Add Game table error:', err);
+        setToast({ type: 'error', text: `List Saved · ${err.message || 'Table Setup Unconfirmed'}` });
+        await fetchData();
+        return;
       }
     }
 
@@ -1043,6 +1081,7 @@ export default function WaitlistDesk() {
     setNewGameStakes('');
     setNewGameTable('');
     setShowAddGame(false);
+    showBanner('sent', tn ? `${label} Started At Table ${tn}` : `${label} Added To Board`);
     broadcastChange('waitlist');
     broadcastChange('tables');
   };
@@ -1052,6 +1091,7 @@ export default function WaitlistDesk() {
     requestConfirm(
       `Remove "${gameLabel}" And All Active Waitlist Entries For This Game?`,
       async () => {
+        if (!club.current()) return showBanner('none', CLUB_CHANGED);
         try {
           const { gameType, stakes } = parseGameLabel(gameLabel);
           const entriesToDelete = waitlists.filter(w =>
@@ -1059,15 +1099,21 @@ export default function WaitlistDesk() {
             normStakes(w.stakes) === normStakes(stakes) &&
             (w.status === 'waiting' || w.status === 'called')
           );
-          await Promise.all(entriesToDelete.map(entry =>
+          const removals = await Promise.allSettled(entriesToDelete.map(entry =>
             commanderFetch(`/api/commander/waitlist/${entry.id}`, { method: 'DELETE' })
               .then(async r => {
                 const j = await r.json().catch(() => ({}));
                 if (!r.ok || !j.success) throw new Error(extractApiError(j, 'Delete Failed'));
               })
           ));
+          const failed = removals.filter(result => result.status === 'rejected');
+          if (failed.length) {
+            setToast({ type: 'error', text: `Could Not Remove ${failed.length} Of ${removals.length} Entries` });
+            await fetchData();
+            return;
+          }
           const updatedGameTypes = (custom.gameTypes || []).filter(g => g !== gameLabel);
-          await saveCustomization({ ...custom, gameTypes: updatedGameTypes });
+          if (!await saveCustomization({ ...custom, gameTypes: updatedGameTypes })) { await fetchData(); return; }
           setEditGame(null);
           await fetchData();
           broadcastChange('waitlist');
@@ -1083,6 +1129,7 @@ export default function WaitlistDesk() {
 
   // ── MOVE MUST-MOVE PLAYER FROM DESK ──
   const handleMoveMustMove = async (mmGame, targetGame) => {
+    if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (moveLoading || !mmGame || !targetGame) return;
     const player = mmGame.seats?.[0];
     const targetSeat = targetGame.open_seats?.[0];
@@ -1411,6 +1458,7 @@ export default function WaitlistDesk() {
             {smsStatus.undoEntry && (
               <button
                 type="button"
+                disabled={Boolean(actionLock)}
                 onClick={() => handleUndoNoShow(smsStatus.undoEntry)}
                 style={{
                   padding: '4px 10px', borderRadius: '5px', background: '#0C55C0', color: '#FFFFFF',
@@ -1802,7 +1850,7 @@ export default function WaitlistDesk() {
           />
         )}
         {showHistory && (
-          <WaitlistHistoryDrawer
+          <WaitlistHistoryDrawer isCurrentClub={club.current}
             isOpen={showHistory}
             onClose={() => setShowHistory(false)}
             venueId={venueId}
@@ -1856,7 +1904,13 @@ export default function WaitlistDesk() {
             onAddGame={handleAddGame}
             onCloseAddGame={() => setShowAddGame(false)}
             showSettings={showSettings}
-            onSaveSettings={(newCustom) => { initialCustomRef.current = null; saveCustomization(newCustom); setShowSettings(false); }}
+            onSaveSettings={async newCustom => {
+              if (await saveCustomization(newCustom)) {
+                initialCustomRef.current = null;
+                setShowSettings(false);
+                showBanner('sent', 'Desk Settings Saved');
+              }
+            }}
             onCloseSettings={() => { initialCustomRef.current = null; setShowSettings(false); }}
             onUpdateCustom={setCustom}
             onUploadLogo={handleUploadDeskLogo}

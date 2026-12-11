@@ -21,6 +21,7 @@ import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
 import { expireRemoteHolds, loadRemoteHoldMinutes } from '../../../src/lib/commander/remoteHold';
 import { WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
+import { readWaitlistPages } from '../../../src/lib/commander/readWaitlistPages';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -40,6 +41,13 @@ const supabaseAnon = createClient(
 );
 
 const MAX_MULTI_GAME_BATCH = 5;
+
+// SQLSTATE from the admission trigger after it rechecks the committed queue.
+const ADMISSION_CONFLICTS = {
+    PWL02: { code: 'WAITLIST_FULL', message: WAITLIST_FULL_MESSAGE },
+    PWL03: { code: 'GAME_UNAVAILABLE', message: 'This Game Is Not Accepting Mobile Joins. Please See The Desk.' },
+};
+const DATABASE_ERROR = { code: 'DATABASE_ERROR', message: 'Failed To Join Waitlist' };
 
 export function normalizePublicJoinGames(body = {}) {
     const rawGames = Array.isArray(body.games) ? body.games : null;
@@ -246,23 +254,19 @@ export default async function handler(req, res) {
                   continue;
               }
 
-              const { data: sameGameRows, error: sameGameErr } = await getSupabase()
+              const { data: sameGameRows, error: sameGameErr } = await readWaitlistPages(() => getSupabase()
                   .from('commander_waitlist')
-                  .select('position, stakes')
+                  .select('id, position, stakes')
                   .eq('venue_id', venue_id)
                   .ilike('game_type', game_type)
-                  .in('status', ['waiting', 'called']);
-
-              let normNextPos = 1;
+                  .in('status', ['waiting', 'called']));
               if (sameGameErr) {
-                  console.warn('Public waitlist position scan warning:', sameGameErr?.message || sameGameErr);
-              } else {
-                  const matchedList = (sameGameRows || []).filter(r => normalizeStakes(r.stakes) === normTargetStakes);
-                  if (matchedList.length > 0) {
-                      normNextPos = Math.max(...matchedList.map(r => Number(r.position) || 0)) + 1;
-                  }
+                  console.warn('Public waitlist position scan failed:', sameGameErr?.message || sameGameErr);
+                  failedGames.push({ game_type, stakes, code: DATABASE_ERROR.code });
+                  continue;
               }
-              const position = normNextPos;
+              const position = sameGameRows.reduce((max, row) =>
+                  normalizeStakes(row.stakes) === normTargetStakes ? Math.max(max, Number(row.position) || 0) : max, 0) + 1;
               const estimated_wait_minutes = estimateWaitMinutes(
                   position,
                   await venueMinutesPerPosition(getSupabase(), venue_id, { gameType: game_type })
@@ -297,15 +301,14 @@ export default async function handler(req, res) {
                   .select()
                   .maybeSingle();
 
+              if (insertError?.code === 'PWL01') {
+                  skippedDuplicates.push({ game_type, stakes });
+                  continue;
+              }
               if (insertError || !insertedEntry?.id) {
-                  console.warn('Public waitlist join insert error:', insertError);
-                  if (requestedGames.length === 1) {
-                      return res.status(500).json({
-                          success: false,
-                          error: { code: 'DATABASE_ERROR', message: 'Failed To Join Waitlist' }
-                      });
-                  }
-                  failedGames.push({ game_type, stakes, code: 'DATABASE_ERROR' });
+                  const conflict = ADMISSION_CONFLICTS[insertError?.code];
+                  if (!conflict) console.warn('Public waitlist join insert error:', insertError);
+                  failedGames.push({ game_type, stakes, code: (conflict ?? DATABASE_ERROR).code });
                   continue;
               }
               joinedEntries.push({
@@ -316,9 +319,13 @@ export default async function handler(req, res) {
           }
 
           if (joinedEntries.length === 0 && failedGames.length) {
-              return res.status(500).json({
+              const code = failedGames[0].code;
+              const conflict = failedGames.every(game => game.code === code)
+                  ? Object.values(ADMISSION_CONFLICTS).find(error => error.code === code)
+                  : null;
+              return res.status(conflict ? 409 : 500).json({
                   success: false, data: { failed_games: failedGames, skipped_duplicates: skippedDuplicates },
-                  error: { code: 'DATABASE_ERROR', message: 'Failed To Join Waitlist' }
+                  error: conflict ?? DATABASE_ERROR
               });
           }
           if (joinedEntries.length === 0) {

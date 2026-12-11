@@ -243,8 +243,35 @@ export default function TableTabletsPage() {
     const shotClockVoiceFired = useRef(false);
     // Call Floor state
     const [callFloorSending, setCallFloorSending] = useState(false);
-    const [callFloorSent, setCallFloorSent] = useState(false);
+    const [callFloorStatus, setCallFloorStatus] = useState(null);
     const [callFloorId, setCallFloorId] = useState(null);
+    // A dispatcher may claim or close this call from a different screen.
+    const syncCall = useCallback(async signal => {
+        if (!venueId || !callFloorId) return;
+        try {
+            const json = await commanderFetchJSON(`/api/commander/floor-calls?id=${encodeURIComponent(callFloorId)}&venue_id=${encodeURIComponent(venueId)}&status=pending,acknowledged,en_route,resolved,cancelled`, { signal });
+            if (signal?.aborted || !json.success || !Array.isArray(json.data)) return;
+            const call = asArray(json.data).find(row => String(row.id) === String(callFloorId));
+            if (!call || ['resolved', 'cancelled'].includes(call.status)) {
+                setCallFloorStatus(null);
+                setCallFloorId(null);
+            } else {
+                setCallFloorStatus(call.status);
+            }
+        } catch (err) {
+            if (!signal?.aborted) console.warn('[table-tablets] floor call status unavailable', err?.message);
+        }
+    }, [venueId, callFloorId]);
+
+    useEffect(() => {
+        if (!callFloorId) return;
+        const controller = new AbortController();
+        const refresh = () => { if (!document.hidden) syncCall(controller.signal); };
+        refresh();
+        const poll = setInterval(refresh, 15000);
+        return () => { controller.abort(); clearInterval(poll); };
+    }, [callFloorId, syncCall]);
+
     // Tournament Clock overlay - SAFEGUARD: lockedTournamentId is the ONLY source
     // for the iframe URL. It is captured at button-click time and validated as a UUID.
     // This ensures the clock display can NEVER show a different tournament.
@@ -314,7 +341,7 @@ export default function TableTabletsPage() {
             setLockedTournamentId(null);
             prevTableNumRef.current = null;
             // Full reset when closing fullscreen
-            setCallFloorSent(false);
+            setCallFloorStatus(null);
             setCallFloorId(null);
             if (callClockRef.current) { clearInterval(callClockRef.current); callClockRef.current = null; }
             setCallClockSeconds(null);
@@ -333,7 +360,7 @@ export default function TableTabletsPage() {
             // Only reset interactive state when SWITCHING tables (not during data refresh)
             const currentNum = fullscreenTable.table_number || fullscreenTable.number;
             if (prevTableNumRef.current !== null && prevTableNumRef.current !== currentNum) {
-                setCallFloorSent(false);
+                setCallFloorStatus(null);
                 setCallFloorId(null);
                 if (callClockRef.current) { clearInterval(callClockRef.current); callClockRef.current = null; }
                 setCallClockSeconds(null);
@@ -1961,7 +1988,8 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                         {/* ── #SMARTERDESIGN Table Captain Dealer Quick-Action Tray (zero 404 PNGs) ── */}
                         {(() => {
                             const n = fullscreenTable.table_number || fullscreenTable.number;
-                            const isA = callFloorSent;
+                            const isA = Boolean(callFloorId);
+                            const pickedUp = ['acknowledged', 'en_route'].includes(callFloorStatus);
                             const clockActive = callClockSeconds !== null;
                             const clockDanger = clockActive && callClockSeconds <= 10;
                             const trayBtnBase = {
@@ -1982,7 +2010,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                         {/* Call / Cancel Floor */}
                                         <button
                                             type="button"
-                                            disabled={callFloorSending}
+                                            disabled={callFloorSending || pickedUp}
                                             onClick={!isA ? async () => {
                                                 haptic('heavy');
                                                 setCallFloorSending(true);
@@ -1993,8 +2021,10 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                         body: JSON.stringify({ venue_id: venueId, table_number: n, table_name: fullscreenTable.table_name || `Table ${n}` })
                                                     });
                                                     const j = await parseApiResponse(r);
-                                                    if (j.success) {
-                                                        setCallFloorSent(true);
+                                                    if (j.success && prevTableNumRef.current !== n) {
+                                                        broadcastChange('floor_calls');
+                                                    } else if (j.success) {
+                                                        setCallFloorStatus(apiData(j).status || 'pending');
                                                         setCallFloorId(apiData(j).id || null);
                                                         setToast({ type: 'success', text: `Floor Called - Table ${n}` });
                                                         broadcastChange('floor_calls');
@@ -2007,11 +2037,6 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                 setCallFloorSending(false);
                                             } : async () => {
                                                 haptic();
-                                                if (!callFloorId) {
-                                                    setCallFloorSent(false);
-                                                    setToast({ type: 'success', text: 'Floor Call Cleared' });
-                                                    return;
-                                                }
                                                 try {
                                                     const r = await commanderFetch('/api/commander/floor-call', {
                                                         method: 'POST',
@@ -2019,10 +2044,12 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                         body: JSON.stringify({ action: 'cancel', call_id: callFloorId, venue_id: venueId })
                                                     });
                                                     const j = await parseApiResponse(r);
-                                                    if (j.success) {
+                                                    if (j.success && prevTableNumRef.current !== n) {
+                                                        broadcastChange('floor_calls');
+                                                    } else if (j.success) {
                                                         setToast({ type: 'success', text: 'Floor Call Cancelled' });
                                                         broadcastChange('floor_calls');
-                                                        setCallFloorSent(false);
+                                                        setCallFloorStatus(null);
                                                         setCallFloorId(null);
                                                     } else {
                                                         setToast({ type: 'error', text: j.error || 'Cancel Failed' });
@@ -2039,7 +2066,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                 opacity: callFloorSending ? 0.5 : 1
                                             }}
                                         >
-                                            <Bell size={18} /> {isA ? 'Cancel Floor' : 'Call Floor'}
+                                            <Bell size={18} /> {pickedUp ? (callFloorStatus === 'en_route' ? 'Floor En Route' : 'Floor Claimed') : isA ? 'Cancel Floor' : 'Call Floor'}
                                         </button>
 
                                         {/* Chip Runner */}
