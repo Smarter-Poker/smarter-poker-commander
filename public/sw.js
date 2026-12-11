@@ -102,11 +102,15 @@ const OFFLINE_HTML = `<!DOCTYPE html>
     <div class="badge"><span class="dot" aria-hidden="true"></span><span>Offline Recovery Mode</span></div>
     <h1>Connection Lost — Retrying Automatically...</h1>
     <p>Poker Room Network Connection Was Interrupted. This Screen Will Reload Automatically As Soon As Connectivity Returns.</p>
-    <button type="button" onclick="window.location.reload()">Retry Connection Now</button>
+    <button type="button" id="retry-connection">Retry Connection Now</button>
     <div class="note">Club Commander Poker Room Operations</div>
   </main>
   <script>
     (function () {
+      // Wired here, not with an inline onclick: the smarter.poker policy this
+      // app runs under refuses inline handler attributes (script-src-attr 'none').
+      var retry = document.getElementById('retry-connection');
+      if (retry) retry.addEventListener('click', function () { window.location.reload(); });
       window.addEventListener('online', function () {
         window.location.reload();
       });

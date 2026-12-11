@@ -333,6 +333,10 @@ describe('Wave B — PWA Service Worker & Offline Status Pill', () => {
     expect(sw).toContain('#040D18');
     expect(sw).toContain('#0A1829');
     expect(sw).toContain('Connection Lost');
+    // No inline handler attribute (2026-12-10): the smarter.poker policy refuses
+    // them (script-src-attr 'none'); the retry button is wired by the script.
+    expect(sw).not.toMatch(/\son[a-z]+="/);
+    expect(sw).toContain("document.getElementById('retry-connection')");
   });
 
   it('pages/_app.js registers /sw.js', () => {
