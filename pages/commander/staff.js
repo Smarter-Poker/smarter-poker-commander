@@ -315,7 +315,7 @@ export default function CommanderStaffPage() {
           <div class="badge-name">${safeName}</div>
           <div class="badge-role">${safeRole}</div>
           <div class="badge-qr">
-            <img src="${qrImageUrl}" alt="QR Code" onload="window.print();" />
+            <img id="badge-qr-image" src="${qrImageUrl}" alt="QR Code" />
           </div>
           <div class="badge-code">${safeQrText}</div>
         </div>
@@ -323,6 +323,17 @@ export default function CommanderStaffPage() {
       </html>
     `);
     printWindow.document.close();
+    // The print window inherits this page's Content-Security-Policy, which
+    // allows no inline event handlers (script-src-attr 'none'), so the "print
+    // once the QR has loaded" hook is attached from here rather than written
+    // into the markup as onload="...".
+    const qrImage = printWindow.document.getElementById('badge-qr-image');
+    const printOnce = () => printWindow.print();
+    if (qrImage && !qrImage.complete) {
+      qrImage.addEventListener('load', printOnce, { once: true });
+    } else {
+      printOnce();
+    }
   }
 
   async function handleAddStaff(staffData) {
