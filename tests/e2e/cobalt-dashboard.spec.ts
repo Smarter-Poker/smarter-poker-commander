@@ -114,6 +114,9 @@ const QUICK_ACTIONS: readonly Feature[] = [
   ['Shift Handoff', '/commander/shift-handoff'],
 ];
 
+// Every Needs Attention feed empty: the combined /floor/attention answer.
+const FLOOR_ATTENTION_EMPTY = { calls: { rows: [] }, dealers: { rows: [] }, moves: { rows: [] }, tablets: { rows: [] }, clocks: { rows: [] } };
+
 // Deliberately different from the design mockup's 19 / 96 / 11 / 10 values.
 const API_FIXTURES: Record<string, unknown> = {
   '/tables': { tables: [
@@ -195,6 +198,9 @@ const test = base.extend<{ staffRole: string; staffUserId: string | null; staffT
           ? { success: true, data: [], pages: [] }
           : key === '/my-commander-accounts'
           ? { clubs: [{ venue_id: 990001, venue: { name: 'Cobalt Fixture Room' } }], staff_venues: [] }
+          // Needs Attention reads one combined endpoint whose feeds sit at the top level.
+          : key === '/floor/attention'
+          ? { success: true, feeds: FLOOR_ATTENTION_EMPTY, generated_at: new Date().toISOString() }
           : { success: true, ok: true, data: key === '/settings'
             ? { ...(API_FIXTURES[key] as Record<string, unknown>), venue_profile: venueProfile }
             : API_FIXTURES[key] ?? {} };
@@ -1154,10 +1160,15 @@ test('floor layers retain raised controls when selected on phone and desktop', a
 });
 
 test('floor bookmark opens actionable alerts and distinguishes an unavailable feed', async ({ page, dashboard }) => {
-  await page.route('**/api/commander/floor-calls?**', route => route.fulfill({ json: {
-    success: true, data: [{ id: 'call-12', table_number: 12, priority: 'urgent', reason: 'dealer_relief', status: 'pending' }],
+  // One combined read: an urgent unclaimed call, and the dealer feed unavailable.
+  await page.route('**/api/commander/floor/attention?**', route => route.fulfill({ json: {
+    success: true,
+    feeds: {
+      ...FLOOR_ATTENTION_EMPTY,
+      calls: { rows: [{ href: '/commander/floor-calls?callId=call-12', label: 'Table 12 · Urgent Dealer Relief', detail: 'Unclaimed · 2 min', rank: 0 }] },
+      dealers: { unavailable: true },
+    },
   } }));
-  await page.route('**/api/commander/dealers/push-string?**', route => route.fulfill({ status: 503, json: { success: false } }));
   await dashboard.open('/commander/dashboard?card=floor');
   const alerts = page.getByRole('region', { name: 'Needs Attention' });
   await expect(alerts.getByRole('link').first()).toHaveCSS('box-shadow', /inset.*0px 2px 2px/);
