@@ -9,6 +9,7 @@ import '../styles/smarterdesign.css';
 import '../styles/commander-smarterdesign.css';
 import '../styles/commander-staff-relief.css';
 import '../styles/commander-device-materials.css';
+import '../styles/commander-print.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
 import { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';

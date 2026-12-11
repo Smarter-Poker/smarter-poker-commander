@@ -29,7 +29,8 @@
  *     device outputs listed in pages/_app.js (DEVICE_OUTPUT_ROUTES), no
  *     navigation bar. Non-GET API calls are aborted on these loads.
  * After every visited route: exactly one Smarter.Poker global header.
- * Every visited route saves a full-page screenshot to
+ * Every visited route saves a full-page screenshot, taken once its content
+ * has loaded (bounded wait, see waitForContent), to
  * test-results/staff-headers/ (uploaded by the workflow as an artifact).
  *
  * Without the secrets the whole spec skips and says so. Never navigate to
@@ -255,6 +256,48 @@ async function expectWholeHeaderScene(masthead: Locator, label: string) {
   await expectRaisedEdge(masthead, label + ': raised bezel and lower shadow');
 }
 
+/*
+ * Content settles before the capture (2026-12-11). The census used to
+ * screenshot pages that were still showing their loading spinners. Before
+ * each page capture it now waits, briefly and with a bound, for the network
+ * to go quiet and for every visible spinner, aria-busy region and "Loading..."
+ * line to clear. An empty room passes as soon as its empty state shows,
+ * because an empty state is not a spinner. A page that is still loading when
+ * the bound runs out is captured anyway and named in an annotation: this wait
+ * decides when to take the picture, never whether the page passes, so it
+ * cannot fail the census. A total budget keeps the 85-route census inside its
+ * time limit even if many pages poll continuously.
+ */
+const SETTLE_NETWORK_MS = 5_000;
+const SETTLE_SPINNER_MS = 10_000;
+const SETTLE_BUDGET_MS = 6 * 60_000;
+let settleSpentMs = 0;
+
+async function waitForContent(page: Page, path: string, info: { annotations: { type: string; description?: string }[] }) {
+  if (settleSpentMs >= SETTLE_BUDGET_MS) return;
+  const started = Date.now();
+  await page.waitForLoadState('networkidle', { timeout: SETTLE_NETWORK_MS }).catch(() => {});
+  const settled = await page.waitForFunction(() => {
+    const shown = (el: Element) => {
+      const r = (el as HTMLElement).getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return false;
+      const s = getComputedStyle(el as HTMLElement);
+      return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) !== 0;
+    };
+    const busy = [...document.querySelectorAll('[aria-busy="true"], .animate-spin')].some(shown);
+    if (busy) return false;
+    const main = document.querySelector('main') || document.body;
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const text = (n.textContent || '').trim();
+      if (/^Loading\b.*(\.\.\.|\u2026)$/i.test(text) && n.parentElement && shown(n.parentElement)) return false;
+    }
+    return true;
+  }, null, { timeout: SETTLE_SPINNER_MS, polling: 250 }).then(() => true, () => false);
+  settleSpentMs += Date.now() - started;
+  if (!settled) info.annotations.push({ type: 'still-loading', description: `${path}: captured while a loading indicator still showed after ${SETTLE_SPINNER_MS / 1000}s` });
+}
+
 async function verifyMemberReturn(page: Page, path: string, width: number) {
   // Read only the venue label; keep the signed staff session in the browser.
   const venue = await page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff') || '{}').venue_name);
@@ -363,6 +406,7 @@ test.describe('signed-in staff pages', () => {
           if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
           expect.soft(errors, `${path}: uncaught page errors`).toEqual([]);
           await expectRaisedEdge(page.locator('.cmd-sd-header'), path + ': page masthead bevel and lower shadow');
+          await waitForContent(page, path, info);
           await page.screenshot({ path: shotFile(path), fullPage: true });
           unlockedVisited += 1;
           visited += 1;
@@ -405,6 +449,7 @@ test.describe('signed-in staff pages', () => {
           await expect.soft(page.getByText(/Application error/i), `${path}: Next.js application error`).toHaveCount(0);
           if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
           expect.soft(errors, `${path}: uncaught page errors`).toEqual([]);
+          await waitForContent(page, path, info);
           await page.screenshot({ path: shotFile(path), fullPage: true });
           gatedVisited += 1;
           visited += 1;
@@ -585,8 +630,9 @@ test.describe('signed-in staff pages', () => {
           errors = [];
           await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
           await page.goto(path, { waitUntil: 'domcontentloaded' });
-          await page.waitForTimeout(1500);
           const where = `${path} at ${width}`;
+          await page.waitForTimeout(1000);
+          await waitForContent(page, where, info);
           const bar = page.locator('[data-cobalt-global-header]');
           const navigation = bar.locator('button[aria-label="Open Menu"]');
           if (device) {

@@ -90,7 +90,7 @@ export default function TaxCompliance() {
     event_date: '',
     gross_amount: '',
     buy_in: '0',
-    withholding_required: false,
+    tin_status: '',
     notes: '',
   });
 
@@ -323,7 +323,7 @@ export default function TaxCompliance() {
           event_date: newEvent.event_date || today,
           gross_amount: parseFloat(newEvent.gross_amount),
           buy_in: parseFloat(newEvent.buy_in || '0'),
-          withholding_required: newEvent.withholding_required,
+          tin_status: newEvent.tin_status || null,
           notes: newEvent.notes.trim(),
         }),
       });
@@ -345,7 +345,7 @@ export default function TaxCompliance() {
         event_date: today || '',
         gross_amount: '',
         buy_in: '0',
-        withholding_required: false,
+        tin_status: '',
         notes: '',
       });
       // A year switch reloads through the year effect; a second read for the
@@ -919,7 +919,7 @@ export default function TaxCompliance() {
                   )}
                   {auditPackReceipt.truncated && (
                     <span className="text-[#FCA5A5] font-semibold">
-                      Incomplete: A Source Reached 5,000 Rows. Export A Shorter Window.
+                      Incomplete: A Source Passed 250,000 Rows. Export A Shorter Window.
                     </span>
                   )}
                   <span className="text-[#BDD0E2]">
@@ -1058,32 +1058,37 @@ export default function TaxCompliance() {
                           </div>
                         </div>
 
-                        {/* Backup Withholding Row */}
-                        <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] flex flex-wrap items-center justify-between gap-2">
+                        {/* Taxpayer ID Row (2026-12-11): the answer at the window decides backup withholding */}
+                        <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] space-y-2" data-tin-status={evt.tin_status || 'unrecorded'}>
                           <div>
-                            <p className="text-xs font-semibold text-white">24% Federal Backup Withholding (Missing TIN Only)</p>
+                            <p className="text-xs font-semibold text-white">Taxpayer ID</p>
                             <p className="text-xs text-[#93A9C0]">
-                              {evt.withholding_required
-                                ? `Withholding Applied: ${formatMoney(evt.withholding_amount)}`
-                                : 'No Backup Withholding Applied (TIN Furnished At Window)'}
+                              {evt.tin_status === 'on_file' && 'Furnished At The Window. No Backup Withholding.'}
+                              {evt.tin_status === 'refused' && `Refused. 24% Backup Withholding: ${formatMoney(evt.withholding_amount)}`}
+                              {!evt.tin_status && 'Not Recorded Yet. Ask The Winner Before Generating The W-2G.'}
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            disabled={updatingId === evt.id}
-                            onClick={() => handlePatchEvent(
-                              evt.id,
-                              { withholding_required: !evt.withholding_required },
-                              !evt.withholding_required ? '24% Backup Withholding Enabled' : 'Backup Withholding Cleared'
-                            )}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                              evt.withholding_required
-                                ? 'bg-[#EF4444]/20 text-[#EF4444] border border-[#EF4444]/40'
-                                : 'bg-[#132A42] text-[#BDD0E2] border border-[#5A7590]'
-                            }`}
-                          >
-                            {evt.withholding_required ? 'Remove Backup Withholding' : 'Apply 24% Backup Withholding'}
-                          </button>
+                          <div role="group" aria-label="Taxpayer ID" className="flex flex-wrap gap-2">
+                            {[
+                              { value: 'on_file', label: 'Furnished', toast: 'Taxpayer ID Recorded As Furnished' },
+                              { value: 'refused', label: 'Refused', toast: 'Taxpayer ID Refused: 24% Backup Withholding Applied' },
+                            ].map((opt) => (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                aria-pressed={evt.tin_status === opt.value}
+                                disabled={updatingId === evt.id || evt.w2g_generated}
+                                onClick={() => handlePatchEvent(evt.id, { tin_status: opt.value }, opt.toast)}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                                  evt.tin_status === opt.value
+                                    ? (opt.value === 'refused' ? 'bg-[#EF4444]/20 text-[#EF4444] border-[#EF4444]/40' : 'bg-[#0C55C0] text-white border-[#5AA9FF]')
+                                    : 'bg-[#132A42] text-[#BDD0E2] border-[#5A7590]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
                         </div>
 
                         {/* Compliance Notes Editor */}
@@ -1113,7 +1118,8 @@ export default function TaxCompliance() {
                             <button
                               type="button"
                               onClick={() => handleGenerate(evt.id)}
-                              disabled={generating === evt.id}
+                              disabled={generating === evt.id || !evt.tin_status}
+                              title={!evt.tin_status ? 'Record The Taxpayer ID First' : undefined}
                               className="flex-1 min-w-[180px] bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-60"
                             >
                               {generating === evt.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
@@ -1190,9 +1196,13 @@ export default function TaxCompliance() {
                   <input type="number" step="0.01" min="0" value={newEvent.buy_in} onChange={(e) => setNewEvent({ ...newEvent, buy_in: e.target.value })} placeholder="0.00" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
                 </label>
               </div>
-              <label className="flex items-center gap-2 text-xs text-[#BDD0E2] pt-1">
-                <input type="checkbox" checked={newEvent.withholding_required} onChange={(e) => setNewEvent({ ...newEvent, withholding_required: e.target.checked })} />
-                <span>Apply 24% Backup Federal Withholding (No TIN Furnished)</span>
+              <label className="block text-xs text-[#BDD0E2] space-y-1">
+                <span>Taxpayer ID At The Window</span>
+                <select value={newEvent.tin_status} onChange={(e) => setNewEvent({ ...newEvent, tin_status: e.target.value })} className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white">
+                  <option value="">Not Recorded Yet</option>
+                  <option value="on_file">Furnished (On File)</option>
+                  <option value="refused">Refused: 24% Backup Withholding</option>
+                </select>
               </label>
               <label className="block text-xs text-[#BDD0E2] space-y-1">
                 <span>Notes</span>
