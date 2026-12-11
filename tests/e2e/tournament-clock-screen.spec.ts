@@ -15,7 +15,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic screen fixtures require a local server.');
   const device = { device_id: 'rail-tv', device_type: 'tv', device_name: 'Rail TV', venue_id: 990001, display_mode: 'clock', clock_tournament_id: a, reported_screen: 'clock', reported_tournament_id: b as string | null, reported_at: new Date().toISOString(), is_online: true, last_heartbeat: new Date().toISOString() };
   const observedEvents: string[] = [];
-  const state = { offline: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null };
+  const state = { offline: false, feedUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null };
   const writes: string[] = [];
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.addInitScript(({ origin, publicScreen }) => {
@@ -36,6 +36,9 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       if (req.method() !== 'GET') writes.push(path);
       if (path === '/tournaments') data = { tournaments: events };
       if (path === '/clock-presets') data = [{ id: 'navy', name: 'Navy', is_default: true, theme: { text: '#86DAFF' }, display_options: {} }];
+      if (state.feedUnavailable && (path === '/displays' || path === '/displays/status')) {
+        return route.fulfill({status:503, headers, json:{success:false}});
+      }
       if (path === '/displays') data = { displays: [device] };
       if (path === '/displays/status') data = [device];
       if (path === '/settings') data = { venue_profile: { id: 990001, name: 'Screen Test Room' } };
@@ -98,8 +101,21 @@ test('a paired TV reports the rendered event and recovers pause, resume and brea
   const { device, state, writes, observedEvents } = await screens(context, baseURL);
   await page.goto('/commander/displays?filter=clock');
   const card = page.getByRole('region', {name:'Paired Clock Screens'});
-  await expect(card.getByText(/Assigned Event Is Unconfirmed/)).toBeVisible();
+  await expect(card.getByText(/TV Is Showing A Different Event/)).toBeVisible();
   await expect(card.getByText(/Last Reported Screen: Night Flight/)).toBeVisible();
+  const reportedAt = device.reported_at;
+  device.reported_at = new Date(Date.now() - 130000).toISOString();
+  await page.reload();
+  await expect(card.getByText(/Screen Report Is Stale/)).toBeVisible();
+  state.feedUnavailable = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(card.getByRole('alert')).toContainText('Screen Status Unavailable');
+  await expect(card.getByText(/Last Successful Update/)).toBeVisible();
+  await expect(card.getByText(/Event Could Not Be Verified/)).toBeVisible();
+  state.feedUnavailable = false;
+  device.reported_at = reportedAt;
+  await card.getByRole('button', {name:'Retry Status'}).click();
+  await expect(card.getByText(/TV Is Showing A Different Event/)).toBeVisible();
   await card.getByLabel('Assigned Event For Rail TV').selectOption(b);
   await expect.poll(() => device.clock_tournament_id).toBe(b);
   const tv = await context.newPage();
@@ -111,7 +127,13 @@ test('a paired TV reports the rendered event and recovers pause, resume and brea
   await expect(card.getByText(/Showing Assigned Event/)).toBeVisible();
   state.offline = true;
   await context.setOffline(true);
-  await expect(tv.getByText(/Connection Interrupted/)).toBeVisible();
+  await expect(tv.getByText(/Connection Interrupted.*Last Confirmed/)).toBeVisible();
+  const countdown = tv.getByRole('timer', {name:'Tournament Countdown'});
+  await expect(countdown).toHaveText('1:45');
+  // Advance the kiosk clock while disconnected. A live extrapolation would now be 1:40.
+  await tv.clock.install();
+  await tv.clock.fastForward(5000);
+  await expect(countdown).toHaveText('1:45');
   Object.assign(state, {status:'paused',seconds:43,level:2});
   state.offline = false;
   await context.setOffline(false);
@@ -147,4 +169,21 @@ test('an unauthenticated wall clock renders the assigned public preset from the 
   await expect(timer).toHaveText('0:43');
   await expect(timer).toHaveCSS('color','rgb(134, 218, 255)');
   expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
+});
+
+test('reload during a clock service outage recovers only the last confirmed event', async ({page,context,baseURL}) => {
+  const {state} = await screens(context, baseURL);
+  const path = (eventId:string) => '/commander/tournaments/' + eventId + '/clock-display';
+  await page.goto(path(b));
+  await expect(page.getByText('Night Flight',{exact:true})).toBeVisible();
+  state.offline = true;
+  await page.reload();
+  await expect(page.getByText(/Night Flight · Last Confirmed/)).toBeVisible();
+  await expect(page.getByRole('timer',{name:'Last Confirmed Countdown'})).toHaveText('1:45');
+  await page.goto(path(a));
+  await expect(page.getByText('Clock Display Unavailable')).toBeVisible();
+  await expect(page.getByText(/Night Flight/)).toHaveCount(0);
+  state.offline = false;
+  await page.getByRole('button', {name:'Try Again'}).click();
+  await expect(page.getByText('Thursday Open',{exact:true})).toBeVisible();
 });
