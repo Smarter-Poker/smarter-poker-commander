@@ -32,6 +32,7 @@ function createChain(tableName) {
     delete: () => { ops.action = 'delete'; return chain; },
     is: (col, val) => { ops.filters.push(['is', col, val]); return chain; },
     eq: (col, val) => { ops.filters.push(['eq', col, val]); return chain; },
+    neq: (col, val) => { ops.filters.push(['neq', col, val]); return chain; },
     ilike: (col, val) => { ops.filters.push(['ilike', col, val]); return chain; },
     in: (col, val) => { ops.filters.push(['in', col, val]); return chain; },
     or: (val) => { ops.filters.push(['or', val]); return chain; },
@@ -68,6 +69,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
       mockState.queries.push({ rpc: name, args });
       if (name === 'commander_floor_allocate') return { data: { updated: [mockState.tables['commander_tables:update']] } };
       if (mockState.failOn.rpc) return { error: mockState.failOn.rpc };
+      if (name === 'commander_clear_owned_cash_table') return { data: mockState.tables.cashCleanup ?? true };
       return { data: { game: mockState.tables['commander_games:insert'] } };
     },
     auth: { getUser: async () => ({ data: { user: null } }) },
@@ -395,6 +397,63 @@ describe('pages/api/games/[id].js & balance.js — Auth & multi-tenant enforceme
     const crossDelete = makeRes();
     await handler(makeReq({ method: 'DELETE', query: { id: 'game-other' } }), crossDelete);
     expect(crossDelete.statusCode).toBe(403);
+  });
+
+  it.each(['PATCH', 'DELETE'])('uses only the ownership-checked physical table cleanup on %s close', async (method) => {
+    const { default: handler } = await import('../../pages/api/games/[id].js');
+    mockState.tables.commander_games = { id: 'game-1', venue_id: 'venue-1', status: 'running', table_id: 'table-1' };
+    mockState.tables['commander_games:update'] = ({ payload }) => ({ ...mockState.tables.commander_games, ...payload });
+    mockState.tables.cashCleanup = false; // The physical table was already released or assigned to a newer owner.
+
+    const res = makeRes();
+    await handler(makeReq({ method, query: { id: 'game-1' }, body: { status: 'closed' } }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(mockState.queries.filter(query => query.rpc)).toEqual([{
+      rpc: 'commander_clear_owned_cash_table',
+      args: { p_venue_id: 'venue-1', p_table_id: 'table-1', p_game_id: 'game-1', p_closed_at: expect.any(String) },
+    }]);
+    expect(mockState.queries).toContainEqual(expect.objectContaining({
+      table: 'commander_seats', action: 'update', filters: [['eq', 'game_id', 'game-1']],
+    }));
+    expect(mockState.queries.some(query => [
+      'commander_table_sessions', 'commander_table_seats', 'commander_tables',
+    ].includes(query.table))).toBe(false);
+  });
+
+  it('reports a failed physical table cleanup on close', async () => {
+    const { default: handler } = await import('../../pages/api/games/[id].js');
+    mockState.tables.commander_games = { id: 'game-1', venue_id: 'venue-1', status: 'running', table_id: 'table-1' };
+    mockState.tables['commander_games:update'] = ({ payload }) => ({ ...mockState.tables.commander_games, ...payload });
+    mockState.failOn.rpc = { message: 'cleanup unavailable' };
+
+    const res = makeRes();
+    await handler(makeReq({ method: 'DELETE', query: { id: 'game-1' } }), res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body.success).toBe(false);
+  });
+
+  it('retries failed game-seat cleanup without changing the original close time', async () => {
+    const { default: handler } = await import('../../pages/api/games/[id].js');
+    const time = '2026-12-10T04:10:00.000Z';
+    mockState.tables.commander_games = { id: 'game-1', venue_id: 'venue-1', status: 'closed', table_id: 'table-1', closed_at: time };
+    mockState.failOn['commander_seats:update'] = 'write failed';
+    const request = makeReq({ method: 'DELETE', query: { id: 'game-1' } });
+
+    const blocked = makeRes();
+    await handler(request, blocked);
+    expect(blocked.statusCode).toBe(500);
+    expect(mockState.queries.filter(query => query.rpc)).toEqual([]);
+
+    delete mockState.failOn['commander_seats:update'];
+    const retried = makeRes();
+    await handler(request, retried);
+    expect(retried.statusCode).toBe(200);
+    expect(mockState.queries.filter(query => query.rpc)).toEqual([expect.objectContaining({
+      args: expect.objectContaining({ p_closed_at: time }),
+    })]);
+    expect(mockState.queries.some(query => query.table === 'commander_games' && query.action === 'update')).toBe(false);
   });
 
   it('allows PIN staff on /api/games/[id]/balance, enforces venue ownership, and normalizes stakes', async () => {
