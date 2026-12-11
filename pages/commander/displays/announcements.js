@@ -109,7 +109,9 @@ export default function AnnouncementsDisplay() {
   // Display state
   const [announcements, setAnnouncements] = useState([]);
   const [allAnnouncements, setAllAnnouncements] = useState([]);
-  const [roomOpen, setRoomOpen] = useState(true);
+  const [roomOpen, setRoomOpen] = useState(null);
+  const [feedState, setFeedState] = useState('loading');
+  const [manageError, setManageError] = useState(false);
   const [now, setNow] = useClientNow();
   const [currentPage, setCurrentPage] = useState(0);
   const [chimeEnabled, setChimeEnabled] = useState(false);
@@ -162,6 +164,7 @@ export default function AnnouncementsDisplay() {
         const raw = asArray(json.data).length > 0 ? asArray(json.data) : asArray(apiData(json).announcements);
         const sorted = sortAnnouncementsByPriority(raw);
         setAnnouncements(sorted);
+        setFeedState('ready');
 
         // Trigger urgent chime for genuinely new urgent announcements
         const urgentIds = sorted.filter(a => a.priority === 'urgent' && a.id).map(a => a.id);
@@ -173,9 +176,9 @@ export default function AnnouncementsDisplay() {
           urgentIds.forEach(id => seenUrgentIdsRef.current.add(id));
           if (hasNewUrgent && chimeEnabled) playUrgentChime();
         }
-      }
+      } else if (!signal?.aborted) setFeedState('error');
     } catch (err) {
-      if (err?.name !== 'AbortError') console.warn('[displays/announcements]', err);
+      if (err?.name !== 'AbortError' && !signal?.aborted) setFeedState('error');
     }
 
     try {
@@ -184,7 +187,7 @@ export default function AnnouncementsDisplay() {
         const sj = await settingsRes.json().catch(() => null);
         if (sj?.success) {
           const sd = apiData(sj);
-          setRoomOpen(sd.room_open ?? true);
+          setRoomOpen(sd.room_open ?? null);
         }
       }
     } catch { /* non-fatal */ }
@@ -201,9 +204,10 @@ export default function AnnouncementsDisplay() {
       if (json?.success) {
         const raw = asArray(json.data).length > 0 ? asArray(json.data) : asArray(apiData(json).announcements);
         setAllAnnouncements(sortAnnouncementsByPriority(raw));
-      }
+        setManageError(false);
+      } else if (!signal?.aborted) setManageError(true);
     } catch (err) {
-      if (err?.name !== 'AbortError') console.warn('[displays/announcements]', err);
+      if (err?.name !== 'AbortError' && !signal?.aborted) setManageError(true);
     }
   }, [venueId]);
 
@@ -262,7 +266,7 @@ export default function AnnouncementsDisplay() {
     };
   }, [venueId, fetchData, fetchAllAnnouncements]);
 
-  useCommanderSync(venueId, () => fetchData(), { entities: ['settings'] });
+  useCommanderSync(venueId, () => { fetchData(); if (showPanelRef.current) fetchAllAnnouncements(); }, { entities: ['settings', 'announcements'] });
 
   // Auto-rotate display pages
   const perPage = 4;
@@ -347,7 +351,7 @@ export default function AnnouncementsDisplay() {
       setToast({ type: 'success', text: editingAnnouncement ? 'Announcement Updated' : 'Announcement Published' });
       fetchData();
       fetchAllAnnouncements();
-      broadcastChange('settings');
+      broadcastChange('announcements');
     } catch (err) {
       setToast({ type: 'error', text: err?.message || 'Failed To Save Announcement' });
     } finally {
@@ -360,14 +364,14 @@ export default function AnnouncementsDisplay() {
       try {
         const res = await commanderFetch(`/api/commander/announcements?id=${id}`, { method: 'DELETE' });
         const json = await res.json().catch(() => null);
-        if (!res.ok || json?.success === false) {
+        if (!res.ok || json?.success !== true) {
           setToast({ type: 'error', text: extractError(json, `Delete Failed (${res.status})`) });
           return;
         }
         setToast({ type: 'success', text: 'Announcement Deleted' });
         fetchData();
         fetchAllAnnouncements();
-        broadcastChange('settings');
+        broadcastChange('announcements');
       } catch {
         setToast({ type: 'error', text: 'Action Failed. Check Your Connection And Try Again.' });
       }
@@ -388,14 +392,15 @@ export default function AnnouncementsDisplay() {
   };
 
   const goFullscreen = () => {
-    if (showPanel || showForm) return;
+    if (isPreview || isManageQuery || showPanel || showForm) return;
     try {
       const p = document.documentElement?.requestFullscreen?.();
       if (p && typeof p.catch === 'function') p.catch(() => {});
     } catch { /* ignore */ }
   };
 
-  const pageAnnouncements = announcements.slice(currentPage * perPage, (currentPage + 1) * perPage);
+  const activePage = Math.min(currentPage, totalPages - 1);
+  const pageAnnouncements = announcements.slice(activePage * perPage, (activePage + 1) * perPage);
   const useChrome = isPreview || isManageQuery;
 
   const content = (
@@ -412,6 +417,18 @@ export default function AnnouncementsDisplay() {
         .announcement-card { animation: fadeIn 0.4s ease-out forwards; }
         @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
         .mgmt-panel { animation: slideIn 0.3s ease-out; }
+        .announcement-card { min-width: 0; overflow-wrap: anywhere; }
+        @media (max-width: 760px) {
+          .announcements-bar { padding: 12px 16px !important; flex-wrap: wrap; gap: 12px; }
+          .announcements-title { flex-wrap: wrap; }
+          .announcements-area { padding: 12px !important; }
+          .announcement-card { padding: 14px !important; flex-wrap: wrap; }
+          .announcements-body[data-managing="true"] .announcements-area { display: none !important; }
+          .announcements-body[data-managing="true"] .mgmt-panel { width: 100% !important; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .announcement-card, .urgent-pulse, .mgmt-panel { animation: none; }
+        }
       `} />
 
       <div
@@ -428,23 +445,23 @@ export default function AnnouncementsDisplay() {
         }}
       >
         {/* HEADER BAR */}
-        <div style={{
+        <div className="announcements-bar" style={{
           padding: '16px 32px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           background: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+          <div className="announcements-title" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
             <Megaphone size={26} style={{ color: '#1981EC' }} />
             <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', margin: 0, color: '#F2F7FF' }}>
               Announcements
             </h1>
-            <span style={{
+            {roomOpen !== null && <span style={{
               padding: '4px 14px', borderRadius: 20, fontSize: 12, fontWeight: 700, letterSpacing: 1,
               background: roomOpen ? 'rgba(90, 169, 255,0.2)' : 'rgba(239,68,68,0.2)',
               color: roomOpen ? '#5AA9FF' : '#EF4444',
               border: `1px solid ${roomOpen ? 'rgba(90, 169, 255,0.35)' : 'rgba(239,68,68,0.35)'}`,
             }}>
               {roomOpen ? 'ROOM OPEN' : 'ROOM CLOSED'}
-            </span>
+            </span>}
             {announcements.length > 0 && (
               <span style={{ padding: '4px 12px', borderRadius: 20, background: '#132A42', fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
                 {announcements.length} Active
@@ -478,6 +495,7 @@ export default function AnnouncementsDisplay() {
                 </button>
                 <button
                   onClick={(e) => { e.stopPropagation(); setShowPanel(v => !v); }}
+                  aria-expanded={showPanel}
                   style={{
                     padding: '10px 18px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer',
                     background: showPanel ? '#1981EC' : '#132A42', color: showPanel ? '#fff' : '#BDD0E2',
@@ -492,15 +510,16 @@ export default function AnnouncementsDisplay() {
         </div>
 
         {/* MAIN CONTENT */}
-        <div style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
+        <div className="announcements-body" data-managing={showPanel && !isTvOnly} style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
           {/* DISPLAY AREA */}
-          <div style={{ flex: 1, padding: 32, overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="announcements-area" style={{ flex: 1, minWidth: 0, padding: 24, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {feedState === 'error' && <p role="status">Live Announcements Unavailable. Reconnecting.</p>}
             {announcements.length === 0 ? (
               <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <div style={{ textAlign: 'center' }}>
                   <Megaphone size={64} style={{ color: '#2A4560', marginBottom: 16 }} />
                   <p style={{ fontSize: 30, fontWeight: 800, color: '#BDD0E2', margin: '0 0 8px' }}>
-                    No Active Announcements
+                    {feedState === 'ready' ? 'No Active Announcements' : feedState === 'loading' ? 'Loading Announcements' : 'Waiting For The Live Feed'}
                   </p>
                   {!isTvOnly && (
                     <>
@@ -612,11 +631,12 @@ export default function AnnouncementsDisplay() {
               className="mgmt-panel"
               onClick={(e) => e.stopPropagation()}
               style={{
-                width: 400, background: '#0A1829', borderLeft: '1px solid #2A4560',
+                width: 'min(400px, 100%)', background: '#0A1829', borderLeft: '1px solid #2A4560',
                 display: 'flex', flexDirection: 'column', overflow: 'hidden',
               }}
             >
               <div style={{ padding: '16px 20px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                {manageError && <span role="status">Could Not Refresh</span>}
                 <h3 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
                   Manage Announcements
                 </h3>

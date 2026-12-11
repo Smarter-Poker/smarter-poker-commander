@@ -1,3 +1,4 @@
+import { leaderboardDateError } from '../../../src/lib/commander/leaderboardDateRange';
 /**
  * Leaderboards API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 5
@@ -135,6 +136,9 @@ async function createLeaderboard(req, res, staff) {
         error: 'Name, Type, Start Date, And End Date Are Required',
       });
     }
+
+    const dateError = leaderboardDateError(start_date, end_date);
+    if (dateError) return res.status(400).json({ success: false, error: dateError });
 
     const parsedMinHours = min_hours !== undefined && min_hours !== null && min_hours !== '' ? Number(min_hours) : null;
     const parsedMinSessions = min_sessions !== undefined && min_sessions !== null && min_sessions !== '' ? parseInt(min_sessions, 10) : null;

@@ -23,6 +23,7 @@ import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import DisplayWallArtwork from '../../src/components/commander/dashboard/DisplayWallArtwork';
 import styles from '../../src/components/commander/dashboard/CobaltDashboard.module.css';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
@@ -196,15 +197,15 @@ export const CARDS = [
     features: [
       { label: 'TV Displays', href: '/commander/displays', art: 'displays' },
       { label: 'Comps', href: '/commander/comps', art: 'comps' },
-      { label: 'Display: Announcements', href: '/commander/displays/announcements', art: 'displays-announcements' },
-      { label: 'Display: Promotions', href: '/commander/displays/promotions', art: 'displays-promotions' },
-      { label: 'Display: Leaderboard', href: '/commander/displays/leaderboard', art: 'displays-leaderboard' },
+      { label: 'Display: Announcements', href: '/commander/displays/announcements?manage=1', art: 'displays-announcements' },
+      { label: 'Display: Promotions', href: '/commander/displays/promotions?preview=1', art: 'displays-promotions' },
       { label: 'Leaderboard Builder', href: '/commander/leaderboard-builder', art: 'leaderboard-builder' },
-      { label: 'Display: Combined', href: '/commander/displays/combined', art: 'displays-combined' },
+      { label: 'Display: Leaderboard', href: '/commander/displays/leaderboard?preview=1', art: 'displays-leaderboard' },
+      { label: 'Display: Combined', href: '/commander/displays/combined?preview=1', art: 'displays-combined' },
       { label: 'Streaming', href: '/commander/streaming', art: 'streaming' },
       { label: 'Notifications', href: '/commander/notifications', art: 'notifications' },
       { label: 'Promotions', href: '/commander/promotions', art: 'promotions' },
-      { label: 'Display: Dealers', href: '/commander/displays/dealers', art: 'displays-dealers' },
+      { label: 'Dealer Rotation', href: '/commander/displays/dealers?preview=1', art: 'displays-dealers' },
       { label: 'High Hands', href: '/commander/high-hands', art: 'high-hands' },
     ] },
   {
@@ -552,7 +553,7 @@ export default function CommanderDashboard() {
                 return (
                   <section key={card.id} id={`dashboard-${card.id}`} className={`${styles.card} ${activeCard === card.id ? styles.target : ''}`} aria-labelledby={`dashboard-${card.id}-title`} data-room-card={card.id}>
                     <button type="button" className={styles.cardCover} aria-label={`Open ${card.title} Tools`} onClick={() => openTools(card.id)}>
-                      {card.id === 'waitlist' ? <VenueDeskArtwork venueId={activeVenueId} venueName={resolvedVenueName} assetPrefix={ASSET_PREFIX} className={styles.artwork} artRevision="venue-20261209" /> : <picture className={styles.artwork}><source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp?v=venue-20261209 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp?v=venue-20261209 960w`} sizes="(min-width: 1600px) 500px, (min-width: 1100px) 31vw, (min-width: 768px) 47vw, (max-width: 359px) 94vw, 47vw" /><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp?v=venue-20261209`} alt="" width="960" height="400" loading={index < 2 ? 'eager' : 'lazy'} decoding="async" /></picture>}
+                      {card.id === 'displays' ? <DisplayWallArtwork assetPrefix={ASSET_PREFIX} className={styles.artwork} /> : card.id === 'waitlist' ? <VenueDeskArtwork venueId={activeVenueId} venueName={resolvedVenueName} assetPrefix={ASSET_PREFIX} className={styles.artwork} artRevision="venue-20261209" /> : <picture className={styles.artwork}><source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp?v=venue-20261209 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp?v=venue-20261209 960w`} sizes="(min-width: 1600px) 500px, (min-width: 1100px) 31vw, (min-width: 768px) 47vw, (max-width: 359px) 94vw, 47vw" /><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp?v=venue-20261209`} alt="" width="960" height="400" loading={index < 2 ? 'eager' : 'lazy'} decoding="async" /></picture>}
                       <h3 id={`dashboard-${card.id}-title`} className={styles.cardTitle} data-room-card-title="">{card.title}</h3>
                     </button>
                     <div className={styles.featurePreview}>{featured.map(feature => renderFeature(feature))}</div>

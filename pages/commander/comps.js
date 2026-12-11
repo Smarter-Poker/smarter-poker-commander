@@ -359,7 +359,7 @@ export default function CompSystem() {
 
       const res = await commanderFetch(`/api/commander/comps/balances?${params.toString()}`);
       const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
+      if (!res.ok || json?.success !== true) {
         setLoadError(extractError(json, `Failed To Load Comp Data (${res.status})`));
         return;
       }

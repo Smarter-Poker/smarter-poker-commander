@@ -36,9 +36,19 @@ export function buildScreenUrl(screen, deviceId, venueId, tournamentId) {
   const params = new URLSearchParams();
   if (deviceId) params.set('device_id', String(deviceId));
   if (venueId) params.set('venue_id', String(venueId));
+  if (slug === 'high_hand') params.set('screen', 'high_hand');
   if (slug === 'clock' && !tournamentId) params.set('layout', 'clock');
   const qs = params.toString();
   return qs ? `${basePath}?${qs}` : basePath;
+}
+
+export function nextRotationScreen(playlist, currentScreen) {
+  if (!playlist) return null;
+  const screens = playlist.split(',');
+  const current = String(currentScreen || '').toLowerCase();
+  const index = screens.indexOf(current);
+  const next = screens[(index + 1) % screens.length];
+  return next === current ? null : next;
 }
 
 export default function useDisplayHeartbeat({
@@ -106,8 +116,7 @@ export default function useDisplayHeartbeat({
         const wrongEvent = mode === 'clock' && display.clock_tournament_id && display.clock_tournament_id !== tournamentId;
         if (mode && mode !== 'rotation' && currentScreen && (mode !== currentScreen || wrongEvent)) {
           const target = buildScreenUrl(mode, deviceId, venueId || display.venue_id, display.clock_tournament_id);
-          const currentPath = router.pathname || '';
-          if (target && (wrongEvent || !target.startsWith(currentPath))) {
+          if (target) {
             router.replace(target).catch(() => {});
           }
         }
@@ -124,30 +133,25 @@ export default function useDisplayHeartbeat({
     };
   }, [disabled, deviceId, venueId, currentScreen, tournamentId, screenReady, isPreview, router]);
 
-  // Remote rotation playlist cycling when display_mode === 'rotation'
+  const rotationMode = String(deviceConfig?.display_mode || '').toLowerCase();
+  const playlist = asArray(deviceConfig?.rotation_screens)
+    .map(s => String(s || '').trim().toLowerCase())
+    .filter(s => Boolean(SCREEN_TO_PATH[s])).join(',');
+  const intervalSec = Math.min(300, Math.max(10, Number(deviceConfig?.rotation_interval) || 30));
+  const rotationVenue = venueId || deviceConfig?.venue_id;
+  const rotationTournament = deviceConfig?.clock_tournament_id;
+
+  // Identical config readbacks must not restart the countdown every 45 seconds.
   useEffect(() => {
-    if (disabled || isPreview || !deviceId || !deviceConfig) return undefined;
-    if (String(deviceConfig.display_mode || '').toLowerCase() !== 'rotation') return undefined;
-
-    const screens = asArray(deviceConfig.rotation_screens)
-      .map(s => String(s || '').trim().toLowerCase())
-      .filter(s => Boolean(SCREEN_TO_PATH[s]));
-    if (screens.length < 2) return undefined;
-
-    const intervalSec = Math.min(300, Math.max(10, Number(deviceConfig.rotation_interval) || 30));
-    const currentIdx = Math.max(0, screens.indexOf(String(currentScreen || '').toLowerCase()));
-    const nextScreen = screens[(currentIdx + 1) % screens.length];
-    if (!nextScreen || nextScreen === String(currentScreen || '').toLowerCase()) return undefined;
-
+    if (disabled || isPreview || !deviceId || rotationMode !== 'rotation') return undefined;
+    const nextScreen = nextRotationScreen(playlist, currentScreen);
+    if (!nextScreen) return undefined;
     const timer = setTimeout(() => {
-      const target = buildScreenUrl(nextScreen, deviceId, venueId || deviceConfig.venue_id, deviceConfig.clock_tournament_id);
-      if (target) {
-        router.replace(target).catch(() => {});
-      }
+      const target = buildScreenUrl(nextScreen, deviceId, rotationVenue, rotationTournament);
+      if (target) router.replace(target).catch(() => {});
     }, intervalSec * 1000);
-
     return () => clearTimeout(timer);
-  }, [disabled, isPreview, deviceId, deviceConfig, currentScreen, venueId, router]);
+  }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, currentScreen, rotationVenue, rotationTournament, router]);
 
   return { deviceId, deviceConfig };
 }

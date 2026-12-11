@@ -227,7 +227,7 @@ export default function DisplayManagement() {
   };
 
   const handleTakeoverBlast = async ({ kind, headline, subtext = '', amount = '', duration_seconds = 15 }) => {
-    if (!venueId) return;
+    if (!venueId || takeoverBusy) return false;
     setTakeoverBusy(kind);
     try {
       const res = await commanderFetch('/api/commander/displays/takeover', {
@@ -251,12 +251,14 @@ export default function DisplayManagement() {
         setActiveTakeover(td.active_takeover || null);
         broadcastChange('displays');
         setToast({ type: 'success', text: `Room-Wide Takeover Sent: ${headline}` });
+        return true;
       }
     } catch {
       setToast({ type: 'error', text: 'Network Error Sending TV Takeover' });
     } finally {
       setTakeoverBusy(null);
     }
+    return false;
   };
 
   const handleCustomAlertSubmit = async (e) => {
@@ -266,13 +268,14 @@ export default function DisplayManagement() {
       setToast({ type: 'error', text: 'Enter A Headline For The Custom Alert' });
       return;
     }
-    await handleTakeoverBlast({
+    const sent = await handleTakeoverBlast({
       kind: 'announcement',
       headline: cleanHeadline,
       amount: customAlert.amount.trim(),
       subtext: customAlert.subtext.trim(),
       duration_seconds: Number(customAlert.duration_seconds) || 15,
     });
+    if (!sent) return;
     setShowCustomAlert(false);
     setCustomAlert({ headline: '', amount: '', subtext: '', duration_seconds: 15 });
   };
@@ -326,7 +329,7 @@ export default function DisplayManagement() {
 
   const handlePairDevice = async (e) => {
     e.preventDefault();
-    if (!venueId) return;
+    if (!venueId || pairSubmitting) return;
     const cleanId = pairDraft.device_id.trim() || `tv-${venueId}-${Date.now().toString(36).slice(-4)}`;
     const cleanName = pairDraft.device_name.trim() || `Room TV ${devices.length + 1}`;
     setPairSubmitting(true);
@@ -348,7 +351,7 @@ export default function DisplayManagement() {
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractError(json, 'Failed To Pair TV Device') });
       } else {
-        setToast({ type: 'success', text: `${cleanName} Paired Successfully` });
+        setToast({ type: 'success', text: `${cleanName} Registered. Copy Its Device Link And Open It On The TV.` });
         setShowPairForm(false);
         setPairDraft({
           device_name: '',
@@ -432,7 +435,7 @@ export default function DisplayManagement() {
   const onlineCount = devices.filter(d => d.is_online).length;
 
   return (
-    <CommanderLayout title={clockOnly ? 'Tournament Clocks' : 'Displays'} backHref="/commander/dashboard?card=displays">
+    <CommanderLayout title={clockOnly ? 'Tournament Clocks' : 'TV Displays'} backHref="/commander/dashboard?card=displays">
       <SEOHead
         title="Commander - Displays Hub"
         description="Club Commander Poker Room Management Tool."
@@ -442,11 +445,24 @@ export default function DisplayManagement() {
 
         <PageBar
           title={clockOnly ? "Tournament Clocks" : "Display Management"}
-          summary="Configure TV Displays For Wireless HDMI. Copy URL Copies The Clean Fullscreen TV URL; Preview Opens With Staff Controls."
+          summary="Choose A Screen, Preview It, Or Copy Its TV Link. Pair A Device To Control It Remotely."
           steps={DISPLAY_STEPS}
           className="px-4 pt-2 pb-1"
         />
 
+        {!clockOnly && <nav aria-label="TV Display Sections" className="mx-4 mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            ['Connected Devices', '#display-devices', 'Pair TVs And Set Playlists'],
+            ['Room Screens', '#display-boards', 'Waitlist, Announcements And More'],
+            ['Tournament Clocks', '#display-clocks', 'Find A Clock By Event'],
+            ['Combined Screens', '#display-combined', 'Show Multiple Boards Together'],
+          ].map(([label, href, description]) => (
+            <a key={href} href={href} className="rounded-xl border border-[#445E77] bg-[#0A1829] px-4 py-3 focus-visible:outline focus-visible:outline-[#86DAFF]">
+              <span className="block font-bold text-[#F2F7FF]">{label}</span>
+              <span className="block text-xs text-[#BDD0E2]">{description}</span>
+            </a>
+          ))}
+        </nav>}
         {toast && (
           <div className="px-4 pb-3">
             <div className={`rounded-xl px-4 py-3 text-sm font-semibold border ${
@@ -462,7 +478,8 @@ export default function DisplayManagement() {
         {!clockOnly && <>
         {/* Room-Wide TV Takeover & Fleet Control */}
         <div className="px-4 pb-4">
-          <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
+          <details className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
+            <summary className="cursor-pointer font-bold text-[#F2F7FF]">Room-Wide TV Controls {activeTakeover?.id && <span className="text-[#86DAFF]">· Takeover Active</span>}</summary>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-lg bg-[#132A42] border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
@@ -552,10 +569,11 @@ export default function DisplayManagement() {
               >
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+                    <label htmlFor="display-alert-headline" className="block text-xs font-semibold text-[#BDD0E2] mb-1">
                       Alert Headline
                     </label>
                     <input
+                      id="display-alert-headline"
                       type="text"
                       maxLength={120}
                       value={customAlert.headline}
@@ -647,13 +665,13 @@ export default function DisplayManagement() {
                 {takeoverBusy === 'reload_all' ? 'Reloading Displays...' : 'Remote Reload All Displays'}
               </button>
             </div>
-          </div>
+          </details>
         </div>
 
         {/* Connected TVs & Devices — Table Captain Device Pairing & Remote Playlist Manager */}
         <div className="px-4 pb-4">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <div className="flex items-center gap-2">
+          <div id="display-devices" className="scroll-mt-24 flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
                 Connected TVs &amp; Devices
               </h2>
@@ -737,6 +755,7 @@ export default function DisplayManagement() {
                           key={opt.value}
                           type="button"
                           onClick={() => togglePairScreen(opt.value)}
+                          aria-pressed={active}
                           className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
                             active
                               ? 'bg-[#0C55C0] border-[#1981EC] text-white'
@@ -770,7 +789,11 @@ export default function DisplayManagement() {
             </form>
           )}
 
-          {devices.length === 0 ? (
+          {loading && devices.length === 0 ? (
+            <p role="status" className="text-sm text-[#BDD0E2]">Loading Devices</p>
+          ) : screenFeed.unavailable && devices.length === 0 ? (
+            <p role="status" className="text-sm text-[#BDD0E2]">Device Status Unavailable. Use Refresh To Try Again.</p>
+          ) : devices.length === 0 ? (
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <Sliders className="w-5 h-5 text-[#86DAFF] shrink-0" />
@@ -782,9 +805,13 @@ export default function DisplayManagement() {
             </div>
           ) : (
             <div className="space-y-2">
+              {screenFeed.unavailable && <p role="status" className="text-sm text-[#BDD0E2]">Device Status Unavailable. Showing Last Known Status.</p>}
               {devices.map(dev => {
-                const isBusy = updatingDeviceId === dev.device_id;
+                const isBusy = Boolean(updatingDeviceId);
+                const isTv = ['tv', 'monitor', 'projector'].includes(dev.device_type);
                 const screens = asArray(dev.rotation_screens);
+                const mode = dev.display_mode || 'rotation';
+                const devicePath = isTv && buildScreenUrl(mode === 'rotation' ? (screens[0] || 'waitlist') : mode, dev.device_id, venueId, dev.clock_tournament_id);
                 return (
                   <div key={dev.device_id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -804,7 +831,8 @@ export default function DisplayManagement() {
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {devicePath && <button type="button" className="px-3 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF]" onClick={() => copyUrl(getBaseUrl() + devicePath)} aria-label={`Copy Device Link For ${dev.device_name || dev.device_id}`}>Copy Device Link</button>}
                         <select
                           aria-label={`Assign Display Mode For ${dev.device_name || dev.device_id}`}
                           value={dev.display_mode || 'rotation'}
@@ -847,6 +875,7 @@ export default function DisplayManagement() {
                               key={opt.value}
                               disabled={isBusy}
                               onClick={() => toggleDeviceScreen(dev, opt.value)}
+                              aria-pressed={on}
                               className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
                                 on
                                   ? 'bg-[#0C55C0]/30 border-[#1981EC] text-[#86DAFF]'
@@ -867,7 +896,7 @@ export default function DisplayManagement() {
         </div>
 
         {/* Waitlist Display */}
-        <div className="px-4 pb-3" data-tour="dsp-first">
+        <div id="display-boards" className="scroll-mt-24 px-4 pb-3" data-tour="dsp-first">
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
             Waitlist Display
           </h2>
@@ -924,7 +953,7 @@ export default function DisplayManagement() {
           </section>
         )}
         {/* Tournament Clock Displays */}
-        <div className="px-4 pb-3">
+        <div id="display-clocks" className="scroll-mt-24 px-4 pb-3">
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
             Tournament Clocks
           </h2>
@@ -1130,7 +1159,7 @@ export default function DisplayManagement() {
         )}
 
         {/* Combined Displays */}
-        <div className="px-4 pb-6">
+        <div id="display-combined" className="scroll-mt-24 px-4 pb-6">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
               Combined Split-Screen Displays
@@ -1265,12 +1294,13 @@ function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy
       </div>
 
       {/* Actions */}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <button
+          type="button"
           onClick={() => onOpen(path)}
           title="Launch Clean Fullscreen TV Display"
           className="flex-1 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 active:opacity-90"
-          style={{ backgroundColor: color, color: color === '#22D3EE' ? '#040D18' : '#FFFFFF' }}
+          style={{ backgroundColor: '#0C55C0', color: '#FFFFFF' }}
         >
           <ExternalLink className="w-4 h-4" /> Open Display
         </button>

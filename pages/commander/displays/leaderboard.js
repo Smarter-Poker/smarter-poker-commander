@@ -493,8 +493,8 @@ export default function LeaderboardDisplay() {
         style={{ height: isPreview ? 'calc(100vh - 56px)' : 'var(--commander-public-viewport, 100vh)' }}
       >
         {/* HEADER */}
-        <div className="bg-gradient-to-r from-[#0C55C0] to-[#3B82F6] px-8 py-4 flex items-center justify-between flex-shrink-0 gap-4">
-          <div className="min-w-0 flex-1">
+        <div className="bg-gradient-to-r from-[#0C55C0] to-[#3B82F6] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between flex-shrink-0 gap-3">
+          <div className="min-w-[min(100%,12rem)] flex-1">
             <div className="flex items-center gap-3">
               <Trophy className="w-8 h-8 text-[#86DAFF] shrink-0" />
               <h1 className="text-3xl font-extrabold truncate">{board?.title || 'Leaderboard'}</h1>
@@ -507,11 +507,12 @@ export default function LeaderboardDisplay() {
             </p>
           </div>
 
-          <div className="flex items-center gap-4 flex-shrink-0">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
             <div className="flex items-center gap-1 bg-[#040D18]/35 p-1 rounded-lg border border-white/15" onClick={e => e.stopPropagation()}>
               <button
                 type="button"
                 onClick={() => setDisplayMode('standard')}
+                aria-pressed={displayMode === 'standard'}
                 className={`px-3 py-1 rounded-md text-xs font-bold transition-colors ${displayMode === 'standard' ? 'bg-[#FFFFFF] text-[#0C55C0]' : 'text-white/80 hover:text-[#FFFFFF]'}`}
               >
                 Room Boards
@@ -519,6 +520,7 @@ export default function LeaderboardDisplay() {
               <button
                 type="button"
                 onClick={() => setDisplayMode('poy')}
+                aria-pressed={displayMode === 'poy'}
                 className={`px-3 py-1 rounded-md text-xs font-bold transition-colors ${displayMode === 'poy' ? 'bg-[#22D3EE] text-[#040D18]' : 'text-white/80 hover:text-[#FFFFFF]'}`}
               >
                 POY Standings
@@ -538,7 +540,7 @@ export default function LeaderboardDisplay() {
               </div>
             )}
             <div className="text-right">
-              <p className="text-3xl font-mono font-bold tabular-nums">
+              <p className="text-xl sm:text-3xl font-mono font-bold tabular-nums whitespace-nowrap">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
               </p>
               {boards.length > 1 && (

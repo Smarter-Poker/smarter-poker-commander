@@ -13,6 +13,7 @@ import {
   Clock, DollarSign, Tv, Download, Search, Calendar, AlertTriangle, RotateCcw,
   Spade, Heart, Diamond, Club, ShieldCheck, Vault, ChevronDown, ChevronUp
 } from 'lucide-react';
+import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
@@ -459,7 +460,7 @@ export default function HighHands() {
         setLoadError(null);
         const hhData = apiData(hhJson);
         const list = asArray(hhJson.high_hands).length > 0 ? asArray(hhJson.high_hands) : asArray(hhData.high_hands);
-        const cur = hhJson.current_high || hhData.current_high || null;
+        const cur = readDisplayHighHand(hhJson)?.current ?? null;
         setHighHands(list);
         setCurrentHigh(cur);
         const awarded = Boolean(hhJson.period_awarded ?? hhData.period_awarded);
@@ -1106,12 +1107,13 @@ export default function HighHands() {
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
         <PageBar
           title="High Hands"
-          summary="Track Live High-Hand Intervals, Verify Qualifying Hands With The 52-Card Evaluator, Log Payouts, And Trigger Rollovers."
+          summary="Record A Hand, Verify It, And Review The Current Period Before Paying A Winner."
           status={`${todayHands.length} Today`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <a
-            href="/commander/displays/promotions"
+            href="/commander/displays/promotions?preview=1&screen=high_hand"
+            aria-label="Preview High Hand Display"
             target="_blank"
             rel="noopener noreferrer"
             className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white ml-auto"
@@ -1142,7 +1144,7 @@ export default function HighHands() {
             className="px-3.5 min-h-[44px] rounded-lg bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
           >
             <Plus className="w-4 h-4" />
-            Record
+            Record Hand
           </button>
         </PageBar>
 
