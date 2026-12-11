@@ -203,6 +203,43 @@ function lateRegCloseDate(blindStructure, currentLevelIdx, remainingSeconds, lat
   return new Date(Date.now() + secs * 1000);
 }
 
+// Render the broadcast at TV dimensions, then fit the full board into its preview.
+const MIRROR_WIDTH = 1280;
+const MIRROR_HEIGHT = 720;
+
+function ClockMirror({ tournamentId, isFullscreen, toggleFullscreen }) {
+  const container = useRef(null);
+  useEffect(() => {
+    if (isFullscreen) return;
+    const node = container.current;
+    const fit = () => node.style.setProperty('--mirror-scale',
+      String(Math.min(node.clientWidth / MIRROR_WIDTH, node.clientHeight / MIRROR_HEIGHT)));
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [isFullscreen]);
+
+  return (
+    <div ref={container} className={`w-full bg-black relative overflow-hidden ${isFullscreen ? 'flex-1' : 'aspect-[16/9] max-h-[50vh]'}`}>
+      <iframe
+        src={`/commander/tournaments/${tournamentId}/clock-display?preview=1&muted=1`}
+        className="absolute border-0 pointer-events-none"
+        title="Clock Mirror"
+        style={isFullscreen ? { inset: 0, width: '100%', height: '100%' } : {
+          top: '50%', left: '50%', width: MIRROR_WIDTH, height: MIRROR_HEIGHT, maxWidth: 'none',
+          transform: 'translate(-50%, -50%) scale(var(--mirror-scale, 0))',
+        }}
+      />
+      {isFullscreen && (
+        <button onClick={toggleFullscreen} aria-label="Exit Fullscreen" className="absolute top-4 right-4 z-50 p-3 bg-black/50 hover:bg-black/80 rounded-full backdrop-blur">
+          <Minimize className="w-6 h-6 text-white" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function TDClock() {
 
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-clock'); }, []);
@@ -972,20 +1009,7 @@ export default function TDClock() {
           </PageBar>
         )}
 
-        {/* Main Clock Mirror */}
-        <div className={`w-full bg-black relative ${isFullscreen ? 'flex-1' : 'aspect-[16/9] min-h-[250px] max-h-[50vh]'}`}>
-          <iframe
-            src={`/commander/tournaments/${tournamentId}/clock-display?preview=1&muted=1`}
-            className="absolute inset-0 w-full h-full border-0 pointer-events-none"
-            title="Clock Mirror"
-            style={{ pointerEvents: 'none' }}
-          />
-          {isFullscreen && (
-            <button onClick={toggleFullscreen} className="absolute top-4 right-4 z-50 p-3 bg-black/50 hover:bg-black/80 rounded-full backdrop-blur">
-              <Minimize className="w-6 h-6 text-white" />
-            </button>
-          )}
-        </div>
+        <ClockMirror tournamentId={tournamentId} isFullscreen={isFullscreen} toggleFullscreen={toggleFullscreen} />
 
         {/* Controls Section */}
         {!isFullscreen && (
