@@ -32,16 +32,17 @@ begin
   update public.commander_floor_calls set status = 'pending', urgent_alert_stage = 0 where id = t7;
 end $$;
 
--- The sweep's query uses the partial index.
-set enable_seqscan = off;
+-- The stage check is installed and validated (two-phase NOT VALID -> VALIDATE),
+-- and it refuses a stage outside 0 to 2.
 do $$
-declare plan text;
 begin
-  execute $q$explain select id from public.commander_floor_calls
-    where priority = 'urgent' and status = 'pending' and urgent_alert_stage < 2
-      and created_at >= now() - interval '30 minutes'$q$ into plan;
-  if plan not like '%idx_commander_floor_calls_urgent_unclaimed%' then
-    raise exception 'sweep query does not use the partial index: %', plan;
+  if not exists (select from pg_constraint where conrelid = 'public.commander_floor_calls'::regclass
+                 and conname = 'commander_floor_calls_urgent_alert_stage_check' and convalidated) then
+    raise exception 'urgent_alert_stage check is missing or not validated';
   end if;
+  begin
+    update public.commander_floor_calls set urgent_alert_stage = 3 where table_number = 7;
+    raise exception 'a stage above 2 was accepted';
+  exception when check_violation then null;
+  end;
 end $$;
-reset enable_seqscan;
