@@ -41,7 +41,8 @@ export default function SdSwatchPicker({ label, value, onChange, size = 28, swat
               style={{
                 width: 44, height: 44, minWidth: 44, padding: 0, margin: 0,
                 display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                background: 'transparent', border: 'none', cursor: 'pointer',
+                // The circle owns the material; its larger touch target stays clear.
+                background: 'transparent', border: 'none', borderRadius: '50%', boxShadow: 'none', cursor: 'pointer',
               }}
             >
               <span
@@ -49,8 +50,8 @@ export default function SdSwatchPicker({ label, value, onChange, size = 28, swat
                 style={{
                   width: size, height: size, borderRadius: '50%', background: s.hex,
                   boxShadow: on
-                    ? '0 0 0 2px #040D18, 0 0 0 4px #86DAFF'
-                    : 'inset 0 0 0 1px rgba(242, 247, 255, 0.28)',
+                    ? 'var(--sd-key-depth), 0 0 0 2px #040D18, 0 0 0 4px #86DAFF'
+                    : 'var(--sd-key-depth)',
                 }}
               />
             </button>

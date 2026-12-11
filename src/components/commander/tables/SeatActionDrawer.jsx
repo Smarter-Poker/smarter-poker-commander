@@ -828,7 +828,7 @@ export default function SeatActionDrawer({
                   border: '2px solid #22D3EE',
                   borderRadius: 12,
                   padding: 12,
-                  boxShadow: '0 0 20px rgba(34, 211, 238, 0.25)',
+                  boxShadow: 'var(--sd-panel-depth), 0 0 20px rgba(34, 211, 238, 0.25)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
@@ -909,7 +909,7 @@ export default function SeatActionDrawer({
                 border: '1px solid #5AA9FF60',
                 borderRadius: 12,
                 padding: 12,
-                boxShadow: '0 0 16px rgba(90, 169, 255, 0.12)',
+                boxShadow: 'var(--sd-panel-depth), 0 0 16px rgba(90, 169, 255, 0.12)',
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                   <span style={{ fontSize: 13, fontWeight: 800, color: '#5AA9FF', display: 'flex', alignItems: 'center', gap: 6 }}>

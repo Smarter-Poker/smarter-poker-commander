@@ -20,7 +20,7 @@ function makeBtn(c) {
     background: `linear-gradient(180deg, ${lighten(c.cardBgColor, 8)}, ${c.cardBgColor})`,
     border: `2px solid ${c.accentColor}`, borderRadius: '6px', color: c.accentColor,
     fontSize: '14px', fontWeight: 700, cursor: 'pointer',
-    boxShadow: `0 2px 8px ${c.accentColor}33`,
+    boxShadow: `var(--sd-key-depth), 0 2px 8px ${c.accentColor}33`,
     textTransform: 'uppercase', letterSpacing: '0.4px',
   };
 }
