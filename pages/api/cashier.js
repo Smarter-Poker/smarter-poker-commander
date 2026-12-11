@@ -14,6 +14,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
+import { readSnapshotRows } from '../../src/lib/commander/cageReport';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
@@ -281,25 +282,23 @@ async function handleGet(req, res, staff) {
       if (!day) return res.status(400).json({ success: false, error: 'Invalid Business Date' });
     }
 
-    // Fetch full matching window (up to 5000 rows) BEFORE applying page limit so
-    // daily drawer reconciliation summary and chip_fill/table_credit type filters are never truncated.
-    let query = getSupabase()
-      .from('commander_cash_transactions')
-      .select('*')
-      .eq('venue_id', venue_id)
-      .order('created_at', { ascending: false })
-      .limit(5000);
+    // Read every matching row for reconciliation before applying the display limit.
+    const data = await readSnapshotRows(() => {
+      let query = getSupabase()
+        .from('commander_cash_transactions')
+        .select('*')
+        .eq('venue_id', venue_id)
+        .order('created_at', { ascending: false });
 
-    if (table_number) query = query.eq('table_number', parseInt(table_number, 10));
-    if (session_id) query = query.eq('session_id', session_id);
-    if (type && type !== 'chip_fill' && type !== 'table_credit' && type !== 'cash_out' && type !== 'add_on') {
-      query = query.eq('type', type);
-    }
-    if (player_name) query = query.eq('player_name', player_name);
-    if (day) query = query.gte('created_at', day.start).lt('created_at', day.end);
-
-    const { data, error } = await query;
-    if (error) throw error;
+      if (table_number) query = query.eq('table_number', parseInt(table_number, 10));
+      if (session_id) query = query.eq('session_id', session_id);
+      if (type && type !== 'chip_fill' && type !== 'table_credit' && type !== 'cash_out' && type !== 'add_on') {
+        query = query.eq('type', type);
+      }
+      if (player_name) query = query.eq('player_name', player_name);
+      if (day) query = query.gte('created_at', day.start).lt('created_at', day.end);
+      return query;
+    });
 
     let allTransactions = (data || []).map(normalizeRow);
     if (type) {

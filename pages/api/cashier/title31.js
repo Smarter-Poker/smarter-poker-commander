@@ -16,6 +16,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const WATCH_THRESHOLD = 2000;
@@ -101,20 +102,14 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Invalid Business Date Range' });
     }
 
-    const { data: txRows, error } = await getSupabase()
+    const txRows = await readSnapshotRows(() => getSupabase()
       .from('commander_cash_transactions')
       .select('id, session_id, player_name, type, amount, payment_method, notes, voided_at, created_at')
       .eq('venue_id', venue_id)
       .is('voided_at', null)
       .gte('created_at', bounds.start)
       .lt('created_at', bounds.end)
-      .order('created_at', { ascending: false })
-      .limit(5000);
-
-    if (error) {
-      console.warn('Title 31 query error:', error);
-      return res.status(500).json({ success: false, error: 'Failed To Load Title 31 Ledger' });
-    }
+      .order('created_at', { ascending: false }));
 
     const byPlayer = new Map();
 
