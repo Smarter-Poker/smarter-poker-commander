@@ -595,7 +595,6 @@ export default function FloorCalls() {
         {/* ── Header Bar ───────────────────────────────── */}
         <div data-page-bar="" style={{ background: '#040D18', borderBottom: '1px solid #2A4560', padding: '8px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <div role="status">
-            <h1 className="sr-only">Floor Calls</h1>
             <p style={{ fontSize: 13, fontWeight: 700, color: '#BDD0E2', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
               <Bell size={18} color={pendingCount > 0 ? '#EF4444' : '#86DAFF'} aria-hidden="true" />
               {loading ? 'Loading Calls' : loadError ? 'Queue Unavailable' : pendingCount > 0 ? (

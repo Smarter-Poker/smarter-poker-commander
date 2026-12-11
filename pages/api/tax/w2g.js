@@ -28,7 +28,11 @@ function getSupabase() {
   return _supabase;
 }
 
-const FEDERAL_WITHHOLDING_RATE = 0.24;
+import { BACKUP_WITHHOLDING_RATE, backupWithholdingAmount, backupWithholdingRequired, normalizeTinStatus } from '../../../src/lib/commander/w2gRules';
+
+// 24% backup withholding (no TIN furnished): on the full winnings for a poker
+// tournament, net of any wager otherwise (src/lib/commander/w2gRules.js).
+const FEDERAL_WITHHOLDING_RATE = BACKUP_WITHHOLDING_RATE;
 const YEAR_EVENT_CAP = 5000;
 const ALLOWED_EVENT_TYPES = [
   'tournament_win',
@@ -126,6 +130,7 @@ async function listTaxEvents(req, res, staff) {
         id, venue_id, player_id, event_type, event_date,
         gross_amount, buy_in, net_amount,
         withholding_required, withholding_amount, withholding_rate,
+        tin_status, tin_status_at,
         w2g_generated, w2g_document_url,
         player_acknowledged, acknowledged_at,
         notes, created_at
@@ -310,6 +315,7 @@ async function createManualTaxEvent(req, res, staff) {
     gross_amount,
     buy_in = 0,
     withholding_required = false,
+    tin_status,
     notes = '',
   } = req.body || {};
 
@@ -331,8 +337,14 @@ async function createManualTaxEvent(req, res, staff) {
     ? String(event_date)
     : businessDateKey(new Date(), timeZone);
   const net = roundMoney(Math.max(0, gross - wager));
-  const withhold = Boolean(withholding_required);
-  const withholdAmt = withhold ? roundMoney(net * FEDERAL_WITHHOLDING_RATE) : 0;
+  // 2026-12-11: the recorded TIN answer decides backup withholding. A request
+  // without one keeps the old manual switch, so older screens still work.
+  const tinStatus = tin_status === undefined ? null : normalizeTinStatus(tin_status);
+  if (tin_status !== undefined && tin_status !== null && !tinStatus) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Taxpayer ID Status Must Be On File Or Refused' } });
+  }
+  const withhold = tinStatus ? backupWithholdingRequired(tinStatus) : Boolean(withholding_required);
+  const withholdAmt = withhold ? backupWithholdingAmount(safeType, gross, net) : 0;
 
   const trimmedNotes = String(notes || '').trim();
   const taggedNotes = !player_id && player_name
@@ -353,6 +365,9 @@ async function createManualTaxEvent(req, res, staff) {
         withholding_required: withhold,
         withholding_rate: withhold ? FEDERAL_WITHHOLDING_RATE : null,
         withholding_amount: withhold ? withholdAmt : 0,
+        tin_status: tinStatus,
+        tin_status_at: tinStatus ? new Date().toISOString() : null,
+        tin_status_by: tinStatus ? (staff.id || null) : null,
         w2g_generated: false,
         notes: taggedNotes,
       })
@@ -399,6 +414,15 @@ async function generateW2G(req, res, staff) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tax Event Not Found' } });
     }
     if (denyCrossVenue(res, staff, event, 'Tax Event')) return;
+
+    // A W-2G needs the winner's TIN, or backup withholding when it was refused.
+    // Until the window records which, the form is not generated (2026-12-11).
+    if (!normalizeTinStatus(event.tin_status)) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TIN_STATUS_REQUIRED', message: 'Record Whether The Winner Furnished A Taxpayer ID Before Generating The W-2G' },
+      });
+    }
 
     let playerName = extractNotePlayerName(event.notes) || 'Unknown Player';
     if (event.player_id) {
@@ -464,7 +488,7 @@ async function generateW2G(req, res, staff) {
       ? (parseFloat(event.withholding_rate) || FEDERAL_WITHHOLDING_RATE)
       : 0;
     const withholdingAmount = withholdingRequired
-      ? roundMoney(netWinnings * withholdingRate)
+      ? roundMoney((event.event_type === 'tournament_win' || !event.event_type ? grossAmount : netWinnings) * withholdingRate)
       : 0;
 
     const wagerLabel = wagerTypeLabel(event.event_type);
@@ -520,7 +544,7 @@ async function generateW2G(req, res, staff) {
 }
 
 async function updateTaxEvent(req, res, staff) {
-  const { tax_event_id, notes, player_acknowledged, withholding_required } = req.body || {};
+  const { tax_event_id, notes, player_acknowledged, withholding_required, tin_status } = req.body || {};
 
   if (!tax_event_id) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Tax Event ID Is Required' } });
@@ -533,7 +557,7 @@ async function updateTaxEvent(req, res, staff) {
   try {
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_tax_events')
-      .select('id, venue_id, player_id, gross_amount, buy_in, net_amount, notes')
+      .select('id, venue_id, player_id, event_type, gross_amount, buy_in, net_amount, notes, w2g_generated')
       .eq('id', tax_event_id)
       .maybeSingle();
 
@@ -556,14 +580,36 @@ async function updateTaxEvent(req, res, staff) {
       updates.player_acknowledged = Boolean(player_acknowledged);
       updates.acknowledged_at = player_acknowledged ? new Date().toISOString() : null;
     }
-    if (withholding_required !== undefined) {
+    if (tin_status !== undefined) {
+      const nextStatus = tin_status === null ? null : normalizeTinStatus(tin_status);
+      if (tin_status !== null && !nextStatus) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Taxpayer ID Status Must Be On File Or Refused' } });
+      }
+      if (existing.w2g_generated) {
+        return res.status(409).json({ success: false, error: { code: 'W2G_ALREADY_GENERATED', message: 'The W-2G Was Already Generated. Record A Correction Instead.' } });
+      }
+      const net = Number.isFinite(parseFloat(existing.net_amount))
+        ? parseFloat(existing.net_amount)
+        : roundMoney((parseFloat(existing.gross_amount) || 0) - (parseFloat(existing.buy_in) || 0));
+      const withhold = backupWithholdingRequired(nextStatus);
+      updates.tin_status = nextStatus;
+      updates.tin_status_at = nextStatus ? new Date().toISOString() : null;
+      updates.tin_status_by = nextStatus ? (staff.id || null) : null;
+      updates.withholding_required = withhold;
+      updates.withholding_rate = withhold ? FEDERAL_WITHHOLDING_RATE : null;
+      updates.withholding_amount = withhold
+        ? backupWithholdingAmount(existing.event_type, parseFloat(existing.gross_amount) || 0, net)
+        : 0;
+    } else if (withholding_required !== undefined) {
       const withhold = Boolean(withholding_required);
       const net = Number.isFinite(parseFloat(existing.net_amount))
         ? parseFloat(existing.net_amount)
         : roundMoney((parseFloat(existing.gross_amount) || 0) - (parseFloat(existing.buy_in) || 0));
       updates.withholding_required = withhold;
       updates.withholding_rate = withhold ? FEDERAL_WITHHOLDING_RATE : null;
-      updates.withholding_amount = withhold ? roundMoney(net * FEDERAL_WITHHOLDING_RATE) : 0;
+      updates.withholding_amount = withhold
+        ? backupWithholdingAmount(existing.event_type, parseFloat(existing.gross_amount) || 0, net)
+        : 0;
     }
 
     const { data: event, error } = await getSupabase()
