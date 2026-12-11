@@ -32,7 +32,11 @@ describe('B-27 one identity for every player (accounts, members, walk-ins)', () 
   it('the Leaderboard Builder stores rows on player_key, not the profiles-only player_id', () => {
     const src = read('pages/api/leaderboards/[id]/entries.js');
     expect(src).not.toMatch(/onConflict: 'leaderboard_id,player_id'/);
-    expect(src.match(/onConflict: 'leaderboard_id,player_key'/g).length).toBeGreaterThanOrEqual(3);
+    // Manual add and Auto-Calculate upsert on player_key; the +10 / -10 adjust
+    // is a compare-and-set since 2026-12-11 (insert on player_key, update by id).
+    expect(src.match(/onConflict: 'leaderboard_id,player_key'/g).length).toBeGreaterThanOrEqual(2);
+    expect(src).toContain(".eq('player_key', who.player_key)");
+    expect(src).toMatch(/\.insert\(\{\s*leaderboard_id: leaderboardId,\s*player_key: who\.player_key,/);
     // tournament points no longer skip entries without a platform account
     expect(src).not.toMatch(/if \(!entry\.player_id\) return;/);
     expect(src).toMatch(/entryIdentity\(entry\)/);

@@ -708,7 +708,7 @@ export default function TDResults() {
         <CommanderLayout title="Final Results" backHref={backHref}>
             <SEOHead title="TD Final Results" noindex={true} />
             <InlineStyle css={PRINT_CSS} />
-            <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] pb-24 print-root">
+            <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans pb-24 print-root">
 
                 {/* Header */}
                 <PageBar

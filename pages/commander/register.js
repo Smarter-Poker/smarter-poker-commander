@@ -642,7 +642,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#040D18] font-['Inter']">
+    <div className="min-h-screen bg-[#040D18] font-sans">
       <Head>
         <title>{headerTitle}</title>
         <meta name="description" content="Club Commander Poker Room Management Tool." />

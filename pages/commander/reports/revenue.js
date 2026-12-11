@@ -279,7 +279,7 @@ export default function RevenueReport() {
         description="Club Commander Poker Room Revenue Report."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Revenue Report"
           summary="Total House Revenue Broken Down By Time Billing, Memberships, Tournament Fees, Payment Methods, And Comps. Choose A Preset Period Or Custom Dates, Then Export CSV Or Print."
