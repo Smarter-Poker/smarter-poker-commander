@@ -731,7 +731,7 @@ export default function ResponsibleGaming() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Responsible Gaming"
           summary="Player Protection And Compliance. Verify Exclusion And Spending Limit Status Before Seating; Self-Excluded Players Must Not Be Allowed To Play."

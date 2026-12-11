@@ -399,7 +399,7 @@ export default function TournamentLeaderboards() {
                 description="Club Commander Poker Room Management Tool."
                 noindex={true}
             />
-            <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] pb-16">
+            <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans pb-16">
 
                 <PageBar
                     title="Tournament Leaderboards"

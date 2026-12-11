@@ -312,7 +312,7 @@ export default function PilotVenuesPage() {
         noindex={true}
       />
 
-      <div className="cmd-page min-h-screen font-['Inter']">
+      <div className="cmd-page min-h-screen font-sans">
         <h1 className="sr-only">Pilot Venues</h1>
 
         {/* Controls Bar */}

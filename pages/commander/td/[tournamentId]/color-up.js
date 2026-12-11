@@ -794,7 +794,7 @@ ${raceOrder.map(r => `<tr>
         noindex={true}
       />
 
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-24 font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-24 font-sans">
 
         {/* ===== HEADER (P0-19 accurate summary) ===== */}
         <PageBar

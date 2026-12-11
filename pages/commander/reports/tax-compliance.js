@@ -652,7 +652,7 @@ export default function TaxCompliance() {
         description="Club Commander IRS Form W-2G And Annual 1096 Compliance Console."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Tax Compliance / W-2G"
           summary="Manage Form W-2G Events And Manual Jackpots. Configure Your Payer EIN And Address, Generate Or Reprint Forms, Record Player Acknowledgment, And Export Annual 1096 CSV Reports."

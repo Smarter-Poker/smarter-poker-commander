@@ -489,7 +489,7 @@ export default function LeaderboardDisplay() {
 
       <div
         onClick={goFS}
-        className="bg-black text-white font-['Inter'] select-none flex flex-col"
+        className="bg-black text-white font-sans select-none flex flex-col"
         style={{ height: isPreview ? 'calc(100vh - 56px)' : 'var(--commander-public-viewport, 100vh)' }}
       >
         {/* HEADER */}
