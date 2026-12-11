@@ -52,6 +52,7 @@ import { entryBountyWinnings, hasBounties } from '../../../../src/lib/commander/
 import { assessEntryW2G } from '../../../../src/lib/commander/taxEvents';
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
@@ -213,12 +214,10 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     bounties_collected, registered_at, eliminated_at, metadata,
     profiles (id, display_name)`;
 
-  const entriesQuery = (columns) => getSupabase()
+  const entriesQuery = (columns) => readTournamentRows(options => getSupabase()
     .from('commander_tournament_entries')
-    .select(columns)
-    .eq('tournament_id', tournamentId)
-    .order('registered_at', { ascending: true })
-    .limit(5000);
+    .select(columns, options)
+    .eq('tournament_id', tournamentId));
 
   // bounty_value / bounty_winnings / is_reentry arrived in later migrations;
   // fall back so a deploy that lands first still reconciles.
@@ -234,7 +233,8 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     return { status: 500, error: { code: 'DB_ERROR', message: 'Failed To Read The Entries' } };
   }
 
-  const allEntries = entries || [];
+  const allEntries = entries.sort((left, right) => String(left.registered_at ?? '\uffff')
+    .localeCompare(String(right.registered_at ?? '\uffff')));
   const live = allEntries.filter(e => !CANCELLED_STATUSES.includes(e.status));
   const cancelled = allEntries.filter(e => CANCELLED_STATUSES.includes(e.status));
   const entryById = new Map(allEntries.map(e => [String(e.id), e]));
@@ -267,7 +267,11 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const paidPlaces = payoutTable.rows.filter(r => Number(r.amount) > 0).length;
 
   // ── Cash transactions ────────────────────────────────────────────────────
-  const { transactions, sweepError } = await loadTransactions(tournament, tournamentId, entryById);
+  const { transactions, error: drawerError } = await loadTransactions(tournament, tournamentId, entryById);
+  if (drawerError) {
+    console.warn('[reconciliation] drawer read failed:', drawerError.message || drawerError);
+    return { status: 500, error: { code: 'DB_ERROR', message: 'Failed To Read The Complete Tournament Cash Drawer' } };
+  }
 
   const inRows = transactions.filter(t => MONEY_IN_TYPES.includes(t.type));
   const outRows = transactions.filter(t => MONEY_OUT_TYPES.includes(t.type));
@@ -317,11 +321,6 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     discrepancies.push({ code, severity, message, ...(extra || {}) });
   };
 
-  if (sweepError) {
-    add('DRAWER_SWEEP_FAILED', 'warning',
-      'The Venue Cash Drawer Could Not Be Swept For Unlinked Rebuy And Add-On Rows. Actual Cash In May Be Understated.');
-  }
-
   // The three slices must reconstruct the gross charge exactly. If they do not,
   // a price is configured so the bounty exceeds the buy-in and the shared
   // helper is clamping it, which would silently hide money.
@@ -364,22 +363,32 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   // alone mis-attributed money whenever one player held two entries (a re-entry
   // that also cashed) or two players shared a normalized name.
   const outByEntryId = new Map();
-  const outByName = new Map();
-  for (const t of outRows) {
-    if (t.entry_id && entryById.has(String(t.entry_id))) {
-      const id = String(t.entry_id);
-      outByEntryId.set(id, (outByEntryId.get(id) || 0) + t.amount);
-      continue;
+  const payoutEntriesByName = new Map();
+  for (const entry of live) {
+    if (!(Number(entry.payout_amount) > 0)) continue;
+    for (const key of entryNameKeys(entry)) {
+      if (!payoutEntriesByName.has(key)) payoutEntriesByName.set(key, new Set());
+      payoutEntriesByName.get(key).add(String(entry.id));
     }
-    const key = normName(t.player_name);
-    if (!key) continue;
-    outByName.set(key, (outByName.get(key) || 0) + t.amount);
+  }
+  for (const t of outRows) {
+    let id = t.entry_id ? String(t.entry_id) : null;
+    if (!id) {
+      const candidates = payoutEntriesByName.get(normName(t.player_name));
+      if (candidates?.size > 1) {
+        add('CASH_OUT_ENTRY_AMBIGUOUS', 'error',
+          `Multiple Tournament Entries Match A Cash-Out For ${t.player_name}. Review The Drawer Record Against The Entry Ticket.`,
+          { transaction_id: t.id, player_name: t.player_name, amount: money(t.amount) });
+      }
+      if (candidates?.size !== 1) continue;
+      [id] = candidates;
+    }
+    if (entryById.has(id)) outByEntryId.set(id, (outByEntryId.get(id) || 0) + t.amount);
   }
   for (const e of live) {
     const owed = Number(e.payout_amount) || 0;
     if (owed <= 0 || !isPaidOut(e)) continue;
-    const paid = (outByEntryId.get(String(e.id)) || 0) +
-      entryNameKeys(e).reduce((s, key) => Math.max(s, outByName.get(key) || 0), 0);
+    const paid = outByEntryId.get(String(e.id)) || 0;
     if (paid + VARIANCE_EPSILON < owed) {
       add('PAID_ENTRY_NO_CASH_TX', 'error',
         `${nameOf(e)} Is Marked Paid For ${owed.toLocaleString()} But Only ${paid.toLocaleString()} Was Recorded Leaving The Drawer.`,
@@ -495,7 +504,8 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
 
   const balanced = Math.abs(overShort) <= VARIANCE_EPSILON &&
     Math.abs(cashInVariance) <= VARIANCE_EPSILON &&
-    Math.abs(cashOutVariance) <= VARIANCE_EPSILON;
+    Math.abs(cashOutVariance) <= VARIANCE_EPSILON &&
+    !discrepancies.some(item => item.code === 'CASH_OUT_ENTRY_AMBIGUOUS');
 
   return {
     data: {
@@ -635,7 +645,12 @@ function summarize(rows) {
  */
 async function loadTransactions(tournament, tournamentId, entryById) {
   const seen = new Map();
-  let sweepError = false;
+  const columns = 'id, type, amount, payment_method, player_name, notes, created_at, voided_at';
+  const drawer = options => getSupabase()
+    .from('commander_cash_transactions')
+    .select(columns, options)
+    .is('voided_at', null)
+    .neq('type', 'void');
 
   const shape = (row, linkedBy) => {
     const notes = String(row.notes || '');
@@ -661,20 +676,11 @@ async function loadTransactions(tournament, tournamentId, entryById) {
     };
   };
 
-  const { data: linked, error: linkedErr } = await getSupabase()
-    .from('commander_cash_transactions')
-    .select('id, type, amount, payment_method, player_name, notes, created_at, voided_at')
-    .eq('tournament_id', tournamentId)
-    .is('voided_at', null)
-    .neq('type', 'void')
-    .order('created_at', { ascending: true })
-    .limit(2000);
+  const { data: linked, error: linkedErr } = await readTournamentRows(options => drawer(options)
+    .eq('tournament_id', tournamentId));
 
-  if (linkedErr) {
-    console.warn('[reconciliation] linked transaction read failed:', linkedErr.message || linkedErr);
-    sweepError = true;
-  }
-  for (const row of (linked || [])) seen.set(String(row.id), shape(row, 'tournament_id'));
+  if (linkedErr) return { error: linkedErr };
+  for (const row of linked) seen.set(String(row.id), shape(row, 'tournament_id'));
 
   // Pass 2: the notes sweep. Bounded by the venue and by the event window so a
   // busy room's whole ledger is never pulled into a single report.
@@ -690,34 +696,20 @@ async function loadTransactions(tournament, tournamentId, entryById) {
       ? new Date(end.getTime() + 12 * 3600 * 1000).toISOString()
       : null;
 
-    const sweep = async (pattern) => {
-      let q = getSupabase()
-        .from('commander_cash_transactions')
-        .select('id, type, amount, payment_method, player_name, notes, created_at, voided_at')
+    const sweep = (pattern) => readTournamentRows(options => {
+      let query = drawer(options)
         .eq('venue_id', tournament.venue_id)
         .is('tournament_id', null)
-        .is('voided_at', null)
-        .neq('type', 'void')
-        .ilike('notes', pattern)
-        .order('created_at', { ascending: true })
-        .limit(2000);
-      if (from) q = q.gte('created_at', from);
-      if (to) q = q.lte('created_at', to);
-      const { data, error } = await q;
-      if (error) {
-        console.warn('[reconciliation] drawer sweep failed:', error.message || error);
-        sweepError = true;
-        return [];
-      }
-      return data || [];
-    };
+        .ilike('notes', pattern);
+      if (from) query = query.gte('created_at', from);
+      if (to) query = query.lte('created_at', to);
+      return query;
+    });
 
-    const swept = [
-      ...(await sweep('Tournament Rebuy:%')),
-      ...(await sweep('Tournament Add-on:%'))
-    ];
+    const [rebuys, addons] = await Promise.all([sweep('Tournament Rebuy:%'), sweep('Tournament Add-on:%')]);
+    if (rebuys.error || addons.error) return { error: rebuys.error || addons.error };
 
-    for (const row of swept) {
+    for (const row of [...rebuys.data, ...addons.data]) {
       if (seen.has(String(row.id))) continue;
       const shaped = shape(row, 'notes');
       // Only claim it when the entry id in the notes really is one of ours.
@@ -727,5 +719,8 @@ async function loadTransactions(tournament, tournamentId, entryById) {
     }
   }
 
-  return { transactions: [...seen.values()], sweepError };
+  return {
+    transactions: [...seen.values()].sort((left, right) => String(left.created_at ?? '\uffff')
+      .localeCompare(String(right.created_at ?? '\uffff')))
+  };
 }

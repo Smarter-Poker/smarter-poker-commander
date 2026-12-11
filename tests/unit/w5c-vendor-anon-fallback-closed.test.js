@@ -96,6 +96,16 @@ describe('legitimate: with the service key present behaviour is unchanged', () =
     expect(built).toEqual([SERVICE, 'explicit-key']);
   });
 
+  it('does not start table consolidation on the last registration level after a break', async () => {
+    const tournament = { id: 't-1', venue_id: 1, status: 'running', current_level: 2,
+      blind_structure: [{ level: 1 }, { is_break: true }, { level: 2 }, { level: 3 }],
+      late_registration_levels: 2, rebuy_end_level: 0, settings: {} };
+    expect(await autoBreak.checkAndExecuteAutoBreak('t-1', tournament)).toBeNull();
+    expect(built).toEqual([]);
+    await autoBreak.checkAndExecuteAutoBreak('t-1', { ...tournament, current_level: 3 });
+    expect(built).toEqual([SERVICE]);
+  });
+
   it('getUserScopedClient still builds the caller-token client on the anon key (not a fallback)', () => {
     bridge.getUserScopedClient('caller-token');
     expect(built).toEqual([ANON]);

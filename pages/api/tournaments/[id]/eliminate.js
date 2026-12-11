@@ -28,6 +28,7 @@ import { applyKnockoutBounty } from '../../../../src/lib/commander/tournamentBou
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
+import { isWithinConfiguredRegistrationWindow } from '../../../../src/lib/parseBlindStructure';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 
@@ -525,8 +526,7 @@ export default async function handler(req, res) {
       // table-consolidation logic runs.
       let promotedAlternate = null;
       if (freshTournament && freshTournament.status === 'running' &&
-          freshTournament.late_registration_levels != null &&
-          ((freshTournament.current_level || 0) + 1) <= freshTournament.late_registration_levels) {
+          isWithinConfiguredRegistrationWindow(freshTournament)) {
         try {
           promotedAlternate = await promoteNextAlternate(getSupabase(), freshTournament);
           if (promotedAlternate) {
