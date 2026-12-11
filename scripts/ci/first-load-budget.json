@@ -1,13 +1,13 @@
 {
-  "_comment": "First Load JS (kB, gzip, as `next build` prints it) of the busiest staff screens after the 2026-11-28 speed change (docs/changelog/2026-11-28-staff-screens-speed.md). scripts/check-first-load-budget.mjs fails CI above budget + 5%. Lower a number when a route gets smaller; raise one only with the reason in a changelog. Raised 2026-12-08 by exactly the per-route cost of the Next 14.2.35 -> 16.5.1 security upgrade, measured on identical application source (Next's own main runtime chunk went from 38.9 to 44.3 kB gzip): docs/changelog/2026-12-08-zap-next-16-upgrade.md. /commander/tables raised 0.3 on 2026-12-11 by the measured 0.26 kB of the masthead title fit, which ships with the header on every staff page and found tables 0.13 kB under its limit: docs/changelog/2026-12-11-masthead-title-fit.md. Raised a further 1.0 the same day because the two-factor step-up check in commanderFetch (#367) plus the title fit left tables within 0.1 kB of its limit, so any page change failed main: docs/changelog/2026-12-11-tables-first-load-budget.md.",
+  "_comment": "First Load JS (kB, gzip, as `next build` prints it) of the busiest staff screens after the 2026-11-28 speed change (docs/changelog/2026-11-28-staff-screens-speed.md). scripts/check-first-load-budget.mjs fails CI above budget + 5%. Lower a number when a route gets smaller; raise one only with the reason in a changelog. Raised 2026-12-08 by exactly the per-route cost of the Next 14.2.35 -> 16.5.1 security upgrade, measured on identical application source (Next's own main runtime chunk went from 38.9 to 44.3 kB gzip): docs/changelog/2026-12-08-zap-next-16-upgrade.md. /commander/tables raised 0.3 on 2026-12-11 by the measured 0.26 kB of the masthead title fit, which ships with the header on every staff page and found tables 0.13 kB under its limit: docs/changelog/2026-12-11-masthead-title-fit.md. Raised a further 1.0 the same day because the two-factor step-up check in commanderFetch (#367) plus the title fit left tables within 0.1 kB of its limit, so any page change failed main: docs/changelog/2026-12-11-tables-first-load-budget.md. Lowered 2026-12-11 (Lane H) to bank the savings while keeping 3 kB under each limit: waitlist/desk 193.2 -> 192.5 and cashier 205.5 -> 203.2 (the offline write queue loads on demand), waitlist/status/[id] 181.5 -> 176.8 (the member card QR helper no longer pulls in the cashier helpers), dashboard 197.5 -> 197.4 (the TV wall card art loads after first paint): docs/changelog/2026-12-11-lane-h-device-a11y-weight.md.",
   "budgets": {
     "/commander/tables": 199.5,
-    "/commander/waitlist/desk": 193.2,
-    "/commander/cashier": 205.5,
-    "/commander/dashboard": 197.5,
+    "/commander/waitlist/desk": 192.5,
+    "/commander/cashier": 203.2,
+    "/commander/dashboard": 197.4,
     "/commander/login": 168.1,
     "/commander/system-info": 209.5,
     "/commander/tablet/[tableNumber]": 199.7,
-    "/commander/waitlist/status/[id]": 181.5
+    "/commander/waitlist/status/[id]": 176.8
   }
 }

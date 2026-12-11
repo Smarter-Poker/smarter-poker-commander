@@ -71,3 +71,14 @@
     box-shadow: var(--sd-key-depth);
   }
 }
+
+/* Touch targets (2026-12-11, tests/e2e/staff-accessibility.spec.ts). On a
+   phone every key in a page bar or toolbar is at least 44x44 CSS px, the
+   minimum a thumb hits reliably (WCAG 2.5.5, Apple HIG). Larger keys keep
+   their size; only the floor is raised, so wide layouts do not change. */
+@media screen and (max-width: 767px) {
+  .cmd-sd :is(.cmd-page-bar, [data-page-bar]) :is(button, a[href], [role="button"], [role="tab"], summary) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

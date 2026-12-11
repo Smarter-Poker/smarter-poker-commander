@@ -20,7 +20,7 @@
 .header :is(a, button, summary):focus-visible { outline: 2px solid #40c7ff; outline-offset: -2px; }
 .bottomNav { position: fixed; right: 0; bottom: 0; left: 0; z-index: 60; display: grid; grid-template-columns: repeat(var(--cobalt-nav-columns, 4), minmax(0, 1fr)); gap: 5px; padding: 8px max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); border-top: 1px solid #1e3e57; background: #060e17f7; backdrop-filter: blur(12px); }
 .bottomNav .bottomLink { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; min-height: 52px; padding: 6px; border: 0; border-image: none; border-radius: 7px; background: transparent; color: #d3e4f1; text-decoration: none; font: 600 11px/1.3 system-ui, sans-serif; cursor: pointer; }
-.bottomNav .bottomLink[aria-current="page"] { border-image: none; background: #007fe3; color: #fff; }
+.bottomNav .bottomLink[aria-current="page"] { border-image: none; background: #2d53d3; color: #fff; } /* white on #2d53d3 is 6.4:1; #007fe3 was 4.1:1 at 11px (axe, 2026-12-11) */
 .bottomNav .bottomLink:focus-visible { outline: 2px solid #65d6ff; outline-offset: -2px; }
 @media (min-width: 768px) { .bottomNav { display: none; } .inner { min-height: 68px; gap: 12px; padding-inline: 24px; } .brand { font-size: 24px; } .product { font-size: 11px; } .header .desktopUtility { display: inline-flex; } .header .iconButton { width: 40px; } .accountMenu { display: none; } }
 @media (min-width: 1100px) { .navigation { display: flex; } .brand { flex-direction: row; align-items: center; gap: 20px; } .product { padding-left: 20px; margin: 0; border-left: 1px solid #244059; font-size: 12px; line-height: 28px; } }

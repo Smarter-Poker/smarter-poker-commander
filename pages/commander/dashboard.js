@@ -23,7 +23,6 @@ import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import DisplayWallArtwork from '../../src/components/commander/dashboard/DisplayWallArtwork';
 import styles from '../../src/components/commander/dashboard/CobaltDashboard.module.css';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
@@ -33,6 +32,13 @@ import { scopedVenueName, venueKey } from '../../src/lib/commander/venueDisplayN
 const VenueDeskArtwork = dynamic(() => import('../../src/components/commander/dashboard/DashboardLive').then(module => module.VenueDeskArtwork), {
   ssr: false,
   loading: () => <picture className={styles.artwork}><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/waitlist-480.webp?v=venue-20261209`} alt="" width="960" height="400" /></picture>,
+});
+
+// The TV wall card's drawn screens arrive after first paint (2026-12-11, first
+// load headroom); until then the card shows the same wall photo, same size.
+const DisplayWallArtwork = dynamic(() => import('../../src/components/commander/dashboard/DisplayWallArtwork'), {
+  ssr: false,
+  loading: () => <div className={styles.artwork} aria-hidden="true" data-display-wall=""><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/displays-960.webp`} width="960" height="400" alt="" loading="lazy" decoding="async" draggable={false} /></div>,
 });
 
 const DashboardPulseBar = dynamic(
