@@ -7,11 +7,16 @@
       inset -1px -1px 2px #031124, 0 1px 0 #547695, 0 2px 1px #020913, 0 3px 5px #000a;
   }
 
-  /* Keep the solid face of a capture target distinct from its dashed outline. */
+  /* Camera and scanner actions use the same continuous rim as other keys.
+     File drop labels retain their dashed affordance. */
   body.cmd-sd:has([data-staff-workspace]) :is([role="dialog"], dialog[open]) .border-dashed:is(button, label) {
     background-image: var(--sd-control);
     box-shadow: var(--sd-key-depth);
     border-color: #6e90ad;
+  }
+  body.cmd-sd:has([data-staff-workspace]) :is([role="dialog"], dialog[open]) button.border-dashed {
+    border-style: solid;
+    border-width: 1px;
   }
   .cmd-sd[data-staff-workspace] [data-power-host] > button,
   body.cmd-sd:has([data-staff-workspace]) .cmd-tutorial-panel button[aria-label] {
