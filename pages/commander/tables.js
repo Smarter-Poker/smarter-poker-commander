@@ -11,7 +11,6 @@ import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { Plus, Table2, Loader2, Bell, Search, Lock } from 'lucide-react';
-import LoadError from '../../src/components/commander/shared/LoadError';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -19,7 +18,6 @@ import TestDataFilter from '../../src/components/commander/shared/TestDataFilter
 import { tableMatchesTestFilter } from '../../src/lib/commander/testDataFilter';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
-import { breakTableThenClose } from '../../src/lib/commander/breakTable';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -28,6 +26,7 @@ import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatS
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { tableDisplayName } from '../../src/lib/commander/tableLabel';
 
+const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'));
 const Pagination = dynamic(() => import('../../src/components/commander/shared/Pagination'), { ssr: false });
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
 const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
@@ -336,15 +335,20 @@ export default function CommanderTablesPage() {
         setActionLoading(false);
       }
     };
-    await breakTableThenClose({
-      fetcher: commanderFetch,
-      gameId,
-      tableNumber: selectedTable?.table_number ?? '',
-      confirm: requestConfirm,
-      close: closeIt,
-      onError: (text) => setToast({ type: 'error', text }),
-      closeConfirmMessage: 'Close This Game?',
-    });
+    try {
+      const { breakTableThenClose } = await import('../../src/lib/commander/breakTable');
+      await breakTableThenClose({
+        fetcher: commanderFetch,
+        gameId,
+        tableNumber: selectedTable?.table_number ?? '',
+        confirm: requestConfirm,
+        close: closeIt,
+        onError: (text) => setToast({ type: 'error', text }),
+        closeConfirmMessage: 'Close This Game?',
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Open The Table Close Workflow. Please Try Again.' });
+    }
   };
 
   const handleSetStatus = async (status) => {
