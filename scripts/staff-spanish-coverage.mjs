@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+/**
+ * SPANISH COVERAGE FOR STAFF SCREENS (2026-12-11)
+ *
+ * Staff screens are translated in place (src/lib/commander/staffTranslate.js):
+ * a visible string turns Spanish only if the dictionary
+ * (src/lib/commander/i18n/staff-es.json) has an entry for it. A string added
+ * to a page without an entry silently stays English on a Spanish device.
+ *
+ * This reads the source of the listed screens with the same parser and the
+ * same "is this on screen?" rules as the Title Case scanner
+ * (scripts/title-case-scan.mjs) and lists every visible string the translator
+ * would leave in English. tests/unit/staffSpanishCoverage.law.test.js fails
+ * on any such string for the files in SPANISH_COVERED_FILES.
+ *
+ * How the translator sees a string decides how it is checked:
+ *  - JSX text with values inside ("Showing {n} Of {total}") is separate text
+ *    nodes in the page, so each piece is checked on its own.
+ *  - A template string (`Download ${name}`) reaches the page as one string,
+ *    so it needs a template entry ("Download {{1}}") in the dictionary.
+ *
+ * Usage:
+ *   node scripts/staff-spanish-coverage.mjs            list missing entries
+ *   node scripts/staff-spanish-coverage.mjs --json     the same, as JSON
+ *   node scripts/staff-spanish-coverage.mjs [files...] other files
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { ROOT, astUnits, looksLikeCode, wordCount } from './title-case-scan.mjs';
+import { translateString, splitCore } from '../src/lib/commander/staffTranslate.js';
+
+/** The screens (and the components only they render) whose every visible string must have Spanish. */
+export const SPANISH_COVERED_FILES = [
+  'pages/commander/settings.js',
+  'pages/commander/exports.js',
+  'pages/commander/downloads.js',
+  'pages/commander/reputation.js',
+  'src/components/commander/settings/PlanBillingPanel.jsx',
+  'src/components/commander/members/VenueRewards.jsx',
+];
+
+/**
+ * Visible text that is the same in Spanish and so has no entry: product and
+ * brand names, file formats and units. Keep this short; a sentence never
+ * belongs here.
+ */
+export const SAME_IN_SPANISH = new Set([
+  'Club Commander', 'Smarter.Poker', 'Club Arena', 'CSV', 'JSON', 'PDF', 'QuickBooks', 'Xero',
+  'Hendon Mob', 'macOS', 'Windows', 'Linux', 'iPad', 'iPhone', 'Android', 'Twilio', 'Stripe',
+  'NLH', 'PLO', 'PIN', 'SMS', 'URL', 'ID', 'OK', 'Email', 'Logo', 'Online', 'Total', 'Plan',
+  'Premium', 'Club', 'Pro', 'Enterprise', 'Starter', 'Venmo', 'Zelle', 'Apple', 'Google',
+  'Commander', "No Limit Hold'em", 'Pot Limit Omaha', 'Omaha Hi-Lo', "Limit Hold'em",
+]);
+
+const ENTITIES = { '&amp;': '&', '&apos;': "'", '&quot;': '"', '&lt;': '<', '&gt;': '>', '&nbsp;': ' ', '&middot;': '·', '&rsquo;': '’', '&hellip;': '…', '&mdash;': '—', '&ndash;': '–' };
+const decode = (s) => String(s).replace(/&[a-z]+;|&#(\d+);/g, (m, n) => (n ? String.fromCharCode(Number(n)) : (ENTITIES[m] ?? m)));
+const unescapeJs = (s) => String(s).replace(/\\(u\{?[0-9a-fA-F]+\}?|.)/g, (m, c) => {
+  if (c[0] === 'u') return String.fromCodePoint(parseInt(c.replace(/[u{}]/g, ''), 16));
+  return { n: '\n', t: '\t', r: '' }[c] ?? c;
+});
+const tidy = (s) => s.replace(/\s+/g, ' ').trim();
+
+/** True when the translator has nothing to do with this text (no words, a value, a code). */
+export function needsNoEntry(text) {
+  const t = tidy(text);
+  if (!/[A-Za-z]{2}/.test(t)) return true;
+  if (SAME_IN_SPANISH.has(t)) return true;
+  if (/^https?:\/\/|^\/[\w/[\]-]*$|^[\w.+-]+@[\w-]+\.[\w.]+$/.test(t)) return true; // url, path, email
+  if (/^[A-Z0-9_]+$/.test(t) && t.length <= 6) return true; // acronym
+  return false;
+}
+
+/** The template key for a template string: `Download ${name}` -> "Download {{1}}". */
+export function templateKey(pieces) {
+  let i = 0;
+  return tidy(pieces.map((p, n) => (n === 0 ? p : `{{${(i += 1)}}}${p}`)).join(''));
+}
+
+/** A value that is a count or an amount: the translator carries a number at either end of a phrase. */
+const NUMERIC_EXPR = /(\.length|count|total|num|size|rows|qty|pct|percent|toFixed|toLocaleString|Number\(|formatCurrency|formatMoney|fmt|minutes|hours|days|\bn\b|\bi \+ 1\b|rank|position|version)/i;
+/** An element id, a CSS state or a stored value: never shown as words. */
+const ID_LIKE = /^[a-z][a-z0-9]*(?:[-_][a-z0-9{}]+)*$|^[a-z][a-z0-9]*-[\w{}-]*$/;
+
+/** Visible strings of one file: [{ file, line, text, template, numeric }] */
+export function visibleStrings(rel) {
+  const code = readFileSync(join(ROOT, rel), 'utf8');
+  const out = [];
+  for (const u of astUnits(code, false)) {
+    if (u.ctx === 'machine' || u.ctx === 'log') continue;
+    const joined = tidy(u.pieces.join(' '));
+    if (u.ctx === 'other') {
+      // a plain variable or a return: only text shaped like a Title Case label counts
+      if (!/^[^A-Za-z]*[A-Z]/.test(joined) || (wordCount(joined) < 2 && !/^[A-Z][a-z]{2,}$/.test(joined)) || looksLikeCode(joined)) continue;
+      if (!/^(?:[^a-z\s]\S*|of|or|and|a|an|to|in|on|for|the|at|by)(?:\s+(?:[^a-z\s]\S*|of|or|and|a|an|to|in|on|for|the|at|by))*$/.test(joined)) continue;
+    }
+    if (looksLikeCode(joined) && u.ctx !== 'ui') continue;
+    const isTemplateLiteral = u.pieces.length > 1 && !u.visibleCopy;
+    if (isTemplateLiteral) {
+      const exprs = u.ranges.slice(0, -1).map((r, i) => code.slice(r[1], u.ranges[i + 1][0]));
+      const text = templateKey(u.pieces.map(unescapeJs));
+      if (ID_LIKE.test(text)) continue;
+      if (/[A-Za-z]{2}/.test(text.replace(/\{\{\d+\}\}/g, ''))) {
+        out.push({ file: rel, line: u.line, text, template: true, numeric: exprs.every((e) => NUMERIC_EXPR.test(e)) });
+      }
+      continue;
+    }
+    for (const piece of u.pieces) {
+      const raw = u.value !== undefined && u.pieces.length === 1 ? u.value : (u.visibleCopy ? decode(piece) : unescapeJs(piece));
+      const text = tidy(raw);
+      if (text && !ID_LIKE.test(text)) out.push({ file: rel, line: u.line, text, template: false });
+    }
+  }
+  return out;
+}
+
+/** True when the translator turns this template's string into Spanish. */
+export function templateCovered(s, dict) {
+  const { core } = splitCore(s.text);
+  if (typeof dict[core] === 'string' && dict[core]) return true;
+  if (!/[A-Za-z]{2}/.test(core.replace(/\{\{\d+\}\}/g, ''))) return true;
+  // a count at the start or end ("{{1}} Rows", "Table {{1}}") is carried by the translator
+  if (s.numeric && /^(?:\$?\{\{\d+\}\}[\s:]*)?[^{}]+?(?:[\s:(#-]*\{\{\d+\}\}\)?)?$/.test(core)) {
+    return translateString(core.replace(/\{\{\d+\}\}/g, '7'), dict) != null;
+  }
+  return false;
+}
+
+/** Strings the translator would leave English: [{ file, line, text, template }] */
+export function missingSpanish(dict, files = SPANISH_COVERED_FILES) {
+  const missing = [];
+  const seen = new Set();
+  for (const rel of files) {
+    for (const s of visibleStrings(rel)) {
+      if (s.template) {
+        if (templateCovered(s, dict)) continue;
+      } else if (needsNoEntry(s.text) || translateString(s.text, dict) != null) {
+        continue;
+      }
+      const key = `${s.text}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      missing.push(s);
+    }
+  }
+  return missing;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+  const args = process.argv.slice(2);
+  const json = args.includes('--json');
+  const files = args.filter((a) => !a.startsWith('--'));
+  const dict = JSON.parse(readFileSync(join(ROOT, 'src/lib/commander/i18n/staff-es.json'), 'utf8'));
+  const missing = missingSpanish(dict, files.length ? files : SPANISH_COVERED_FILES);
+  if (json) console.log(JSON.stringify(missing, null, 2));
+  else {
+    for (const m of missing) console.log(`${m.file}:${m.line}  ${m.template ? '[template] ' : ''}${m.text}`);
+    console.log(`\n${missing.length} visible string(s) with no Spanish entry.`);
+  }
+  process.exit(missing.length ? 1 : 0);
+}

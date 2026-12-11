@@ -618,7 +618,7 @@ export default function PlayerReputation() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
         <PageBar
           title="Player Reputation"
           summary="Rate Members On Reliability, Sportsmanship, Etiquette, And Communication. Reviews Stay Inside Your Room And Can Only Be Logged By A Manager Or Owner."
@@ -915,7 +915,7 @@ export default function PlayerReputation() {
             <span className="flex-1">{toast.text}</span>
           </div>
         )}
-      </div>
+      </main>
     </CommanderLayout>
   );
 }

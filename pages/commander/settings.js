@@ -446,6 +446,23 @@ export default function CommanderSettingsPage() {
     return () => window.removeEventListener('hashchange', fromAddress);
   }, []);
 
+  // Tabs keyboard (WAI-ARIA tabs): one Tab stop for the whole row; the arrow
+  // keys, Home and End move between tabs and open the one they land on. The
+  // rail is a column on a desktop and a row on a phone, so both arrow axes work.
+  function onTabListKeyDown(e) {
+    const ids = visibleTabs.map((t) => t.id);
+    const at = ids.indexOf(currentTab.id);
+    let next = null;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = ids[(at + 1) % ids.length];
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = ids[(at - 1 + ids.length) % ids.length];
+    else if (e.key === 'Home') next = ids[0];
+    else if (e.key === 'End') next = ids[ids.length - 1];
+    if (!next) return;
+    e.preventDefault();
+    selectTab(next);
+    try { document.getElementById(`settings-tab-${next}`)?.focus(); } catch { /* ignore */ }
+  }
+
   function selectTab(id) {
     setActiveTab(id);
     try { window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${id}`); } catch { /* ignore */ }
@@ -872,7 +889,7 @@ export default function CommanderSettingsPage() {
             </div>
 <div className={s.layout}>
 <nav aria-label="Settings Sections" className={s.rail}>
-  <div role="tablist" aria-label="Settings Sections" className={s.tabs}>
+  <div role="tablist" aria-label="Settings Sections" className={s.tabs} onKeyDown={onTabListKeyDown}>
     {visibleTabs.map((tab) => (
       <button
         key={tab.id}
@@ -881,6 +898,7 @@ export default function CommanderSettingsPage() {
         id={`settings-tab-${tab.id}`}
         aria-selected={currentTab.id === tab.id}
         aria-controls={`settings-panel-${tab.id}`}
+        tabIndex={currentTab.id === tab.id ? 0 : -1}
         onClick={() => selectTab(tab.id)}
         className={`cmd-btn-secondary ${s.tab}`}
       >
@@ -1046,8 +1064,9 @@ export default function CommanderSettingsPage() {
               <div className="p-4 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs text-[#BDD0E2] mb-1">Room Name</label>
+                    <label htmlFor="venue-name" className="block text-xs text-[#BDD0E2] mb-1">Room Name</label>
                     <input
+                      id="venue-name"
                       type="text"
                       value={venueProfile.name}
                       onChange={(e) => handleProfileChange('name', e.target.value)}
@@ -1059,8 +1078,9 @@ export default function CommanderSettingsPage() {
                     {validation.name && <p className={s.fieldError}>{validation.name.text}</p>}
                   </div>
                   <div>
-                    <label className="block text-xs text-[#BDD0E2] mb-1">Room Phone</label>
+                    <label htmlFor="venue-phone" className="block text-xs text-[#BDD0E2] mb-1">Room Phone</label>
                     <input
+                      id="venue-phone"
                       type="tel"
                       value={venueProfile.phone}
                       onChange={(e) => handleProfileChange('phone', e.target.value)}
@@ -1070,8 +1090,9 @@ export default function CommanderSettingsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-[#BDD0E2] mb-1">Street Address</label>
+                    <label htmlFor="venue-address" className="block text-xs text-[#BDD0E2] mb-1">Street Address</label>
                     <input
+                      id="venue-address"
                       type="text"
                       value={venueProfile.address}
                       onChange={(e) => handleProfileChange('address', e.target.value)}
@@ -1124,8 +1145,9 @@ export default function CommanderSettingsPage() {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs text-[#BDD0E2] mb-1">Website</label>
+                    <label htmlFor="venue-website" className="block text-xs text-[#BDD0E2] mb-1">Website</label>
                     <input
+                      id="venue-website"
                       type="url"
                       value={venueProfile.website}
                       onChange={(e) => handleProfileChange('website', e.target.value)}
@@ -1137,8 +1159,9 @@ export default function CommanderSettingsPage() {
                     {validation.website && <p className={s.fieldError}>{validation.website.text}</p>}
                   </div>
                 <div>
-                  <label className="block text-xs text-[#BDD0E2] mb-1">Operating Hours</label>
+                  <label htmlFor="venue-hours" className="block text-xs text-[#BDD0E2] mb-1">Operating Hours</label>
                   <input
+                      id="venue-hours"
                     type="text"
                     value={venueProfile.hours}
                     onChange={(e) => handleProfileChange('hours', e.target.value)}
@@ -1247,8 +1270,9 @@ export default function CommanderSettingsPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs text-[#BDD0E2] mb-1">House Rules Summary</label>
+                  <label htmlFor="venue-house-rules" className="block text-xs text-[#BDD0E2] mb-1">House Rules Summary</label>
                   <textarea
+                      id="venue-house-rules"
                     rows={3}
                     value={settings.house_rules}
                     onChange={(e) => handleChange('house_rules', e.target.value)}
@@ -1276,10 +1300,12 @@ export default function CommanderSettingsPage() {
               <div className="divide-y divide-[#445E77]">
                 <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <p className="font-medium text-white">Venue Time Zone</p>
-                    <p className="text-sm text-[#BDD0E2]">Used For Business Dates, Reports, And Close-Day Cutoffs</p>
+                    <p className="font-medium text-white" id="venue-timezone-label">Venue Time Zone</p>
+                    <p className="text-sm text-[#BDD0E2]" id="venue-timezone-hint">Used For Business Dates, Reports, And Close-Day Cutoffs</p>
                   </div>
                   <select
+                    aria-labelledby="venue-timezone-label"
+                    aria-describedby="venue-timezone-hint"
                     value={venueProfile.timezone}
                     onChange={(e) => handleProfileChange('timezone', e.target.value)}
                     disabled={controlsDisabled}
@@ -1314,11 +1340,13 @@ export default function CommanderSettingsPage() {
 
                 <div className="p-4 flex items-center justify-between gap-4">
                   <div>
-                    <p className="font-medium text-white">Hard-Stop Time</p>
-                    <p className="text-sm text-[#BDD0E2]">Local Time When Overnight Hard-Stop Triggers</p>
+                    <p className="font-medium text-white" id="hard-stop-time-label">Hard-Stop Time</p>
+                    <p className="text-sm text-[#BDD0E2]" id="hard-stop-time-hint">Local Time When Overnight Hard-Stop Triggers</p>
                   </div>
                   <input
                     type="time"
+                    aria-labelledby="hard-stop-time-label"
+                    aria-describedby="hard-stop-time-hint"
                     value={settings.hard_stop_time}
                     onChange={(e) => handleChange('hard_stop_time', e.target.value)}
                     disabled={controlsDisabled || !settings.hard_stop_enabled}
@@ -1413,8 +1441,9 @@ export default function CommanderSettingsPage() {
                 />
                 <div className="p-4 space-y-3">
                   <div>
-                    <label className="block text-xs text-[#BDD0E2] mb-1">Seat Call SMS Template</label>
+                    <label htmlFor="sms-seat-call-template" className="block text-xs text-[#BDD0E2] mb-1">Seat Call SMS Template</label>
                     <textarea
+                      id="sms-seat-call-template"
                       rows={3}
                       maxLength={480}
                       value={settings.sms_seat_call_template}
@@ -1424,8 +1453,9 @@ export default function CommanderSettingsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-[#BDD0E2] mb-1">Call Timeout SMS Template</label>
+                    <label htmlFor="sms-timeout-template" className="block text-xs text-[#BDD0E2] mb-1">Call Timeout SMS Template</label>
                     <textarea
+                      id="sms-timeout-template"
                       rows={3}
                       maxLength={480}
                       value={settings.sms_timeout_template}
@@ -1734,8 +1764,9 @@ export default function CommanderSettingsPage() {
                       {settings.game_rate_overrides.map((ovr, idx) => (
                         <div key={ovr.id} className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end bg-[#040D18] p-3 rounded-lg border border-[#445E77]">
                           <div>
-                            <label className="text-xs text-[#BDD0E2] block mb-1">Game</label>
+                            <label htmlFor={`ovr-game-${idx}`} className="text-xs text-[#BDD0E2] block mb-1">Game</label>
                             <select
+                              id={`ovr-game-${idx}`}
                               value={gameCode(ovr.game)}
                               disabled={controlsDisabled}
                               aria-label="Override Game"
@@ -1752,8 +1783,9 @@ export default function CommanderSettingsPage() {
                             </select>
                           </div>
                           <div>
-                            <label className="text-xs text-[#BDD0E2] block mb-1">Stakes</label>
+                            <label htmlFor={`ovr-stakes-${idx}`} className="text-xs text-[#BDD0E2] block mb-1">Stakes</label>
                             <input
+                              id={`ovr-stakes-${idx}`}
                               type="text"
                               value={ovr.stakes}
                               disabled={controlsDisabled}
@@ -1766,8 +1798,9 @@ export default function CommanderSettingsPage() {
                             />
                           </div>
                           <div>
-                            <label className="text-xs text-[#BDD0E2] block mb-1">Time $/Hr</label>
+                            <label htmlFor={`ovr-time-${idx}`} className="text-xs text-[#BDD0E2] block mb-1">Time $/Hr</label>
                             <input
+                              id={`ovr-time-${idx}`}
                               type="number"
                               min={0}
                               max={500}
@@ -1782,8 +1815,9 @@ export default function CommanderSettingsPage() {
                             />
                           </div>
                           <div>
-                            <label className="text-xs text-[#BDD0E2] block mb-1">Comp $/Hr</label>
+                            <label htmlFor={`ovr-comp-${idx}`} className="text-xs text-[#BDD0E2] block mb-1">Comp $/Hr</label>
                             <input
+                              id={`ovr-comp-${idx}`}
                               type="number"
                               min={0}
                               max={100}
@@ -1864,6 +1898,7 @@ export default function CommanderSettingsPage() {
                           type="text"
                           value={pkg.name}
                           placeholder={`Package ${idx + 1}`}
+                          aria-label={`Package ${idx + 1} Name`}
                           onChange={(e) => {
                             const pkgs = [...settings.bulk_time_packages];
                             pkgs[idx] = { ...pkgs[idx], name: e.target.value };
@@ -1887,8 +1922,9 @@ export default function CommanderSettingsPage() {
                       </div>
                       <div className="grid grid-cols-3 gap-2">
                         <div>
-                          <label className="text-xs text-[#BDD0E2] block mb-1">Hours</label>
+                          <label htmlFor={`pkg-hours-${idx}`} className="text-xs text-[#BDD0E2] block mb-1">Hours</label>
                           <input
+                            id={`pkg-hours-${idx}`}
                             type="number"
                             value={pkg.hours}
                             min={1}
@@ -1904,8 +1940,9 @@ export default function CommanderSettingsPage() {
                           />
                         </div>
                         <div>
-                          <label className="text-xs text-[#BDD0E2] block mb-1">Price ($)</label>
+                          <label htmlFor={`pkg-price-${idx}`} className="text-xs text-[#BDD0E2] block mb-1">Price ($)</label>
                           <input
+                            id={`pkg-price-${idx}`}
                             type="number"
                             value={pkg.price}
                             min={0}
@@ -1922,7 +1959,7 @@ export default function CommanderSettingsPage() {
                           />
                         </div>
                         <div>
-                          <label className="text-xs text-[#BDD0E2] block mb-1">Per Hour</label>
+                          <p className="text-xs text-[#BDD0E2] block mb-1">Per Hour</p>
                           <div className="px-2 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-sm text-center font-mono">
                             <span
                               className={
