@@ -21,4 +21,4 @@ for installed in "$chain" "$purge"; do
 done
 "${psql[@]}" -f tests/fixtures/audit-chain-proof.sql
 PG_BIN="$pg" PSQL_SOCKET="$scratch" node tests/fixtures/audit-chain-races.mjs
-printf '%s\n' 'Passed audit chain backfill, inserts, tamper and gap detection, time zones, grants, concurrent writers and the expired export purge.'
+printf '%s\n' 'Passed sealed history with no audit row changed, inserts, tamper and gap detection, time zones, grants, concurrent writers and the expired export purge.'

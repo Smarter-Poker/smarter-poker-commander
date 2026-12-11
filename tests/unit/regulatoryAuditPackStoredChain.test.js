@@ -77,7 +77,7 @@ describe('regulatory audit pack', () => {
     expect(pack.chain_valid).toBe(true);
     expect(pack.chain_head_hash).toBe(H3);
     expect(pack.chain_checked_count).toBe(3);
-    expect(pack.chain_window).toEqual({ first_sequence: 2, last_sequence: 3, anchor_hash: H1 });
+    expect(pack.chain_window).toEqual({ first_sequence: 2, last_sequence: 3, anchor_hash: H1, sealed_history_rows: 0, venue_sealed_history_rows: 0 });
     expect(pack.audit_chain.map((e) => [e.chain_seq, e.previous_hash, e.entry_hash])).toEqual([[2, H1, H2], [3, H2, H3]]);
     expect(pack.chain_break).toBeNull();
     expect(res.headers['x-audit-chain-head']).toBe(H3);
@@ -107,9 +107,22 @@ describe('regulatory audit pack', () => {
     expect(res.body.success).toBe(false);
   });
 
-  it('refuses the pack when a row in the window carries no link', async () => {
-    build([row(2, H1, H2, '2026-12-02T15:00:00Z'), { ...row(3, H2, H3, '2026-12-03T15:00:00Z'), chain_seq: null, entry_hash: null }]);
+  it('exports rows from before the chain as sealed history, valid only when the database says so', async () => {
+    build([
+      { ...row(9, null, null, '2026-12-01T15:00:00Z'), chain_seq: null, prev_hash: null, entry_hash: null },
+      row(2, H1, H2, '2026-12-02T15:00:00Z'),
+      row(3, H2, H3, '2026-12-03T15:00:00Z'),
+    ]);
+    verify.answer = { data: [{ valid: true, checked: 3, head_seq: 3, head_hash: H3, broken_seq: null, broken_id: null, reason: null, historical_rows: 40, historical_sealed: true }], error: null };
     const res = await call({});
-    expect(res.statusCode).toBe(503);
+    expect(res.statusCode).toBe(200);
+    const pack = res.body.data;
+    expect(pack.audit_chain.map((e) => e.chain_status)).toEqual(['sealed-history', 'linked', 'linked']);
+    expect(pack.chain_window).toEqual({ first_sequence: 2, last_sequence: 3, anchor_hash: H1, sealed_history_rows: 1, venue_sealed_history_rows: 40 });
+    verify.answer = { data: [{ valid: false, checked: 0, head_seq: null, head_hash: null, broken_seq: 1, broken_id: 'g', reason: 'History Before The Chain Was Changed', historical_rows: 40, historical_sealed: false }], error: null };
+    const csv = await call({ format: 'csv' });
+    expect(csv.body).toContain('# Audit Chain Integrity Verified: FALSE');
+    expect(csv.body).toContain('History Before The Chain Was Changed');
+    expect(csv.body).toContain('# Rows Written Before The Chain (Sealed By Link 1): 1');
   });
 });

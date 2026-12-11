@@ -11,6 +11,9 @@
  * The pack exports each row's stored chain_seq / prev_hash / entry_hash and
  * reports the database's own walk of the venue's whole chain
  * (commander_verify_audit_chain), naming the first link that does not hold.
+ * Rows written before the chain existed carry no link; they are sealed by the
+ * venue's first link (audit_chain_genesis: their count and digest), which the
+ * same function checks, and are exported marked as sealed history.
  * It used to build a chain at export time over whatever it read, which proved
  * only that the export agreed with itself. If the chain cannot be verified the
  * pack is refused rather than issued unverified.
@@ -75,6 +78,9 @@ function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, chainBrea
   lines.push(`# Audit Chain Integrity Verified: ${chainValid ? 'TRUE' : 'FALSE'}`);
   if (chainBreak) {
     lines.push(`# Audit Chain Break: Link ${chainBreak.sequence ?? '?'} (${chainBreak.audit_log_id || 'Unknown Row'}): ${chainBreak.reason}`);
+  }
+  if (windowChain && windowChain.sealed_history_rows > 0) {
+    lines.push(`# Rows Written Before The Chain (Sealed By Link 1): ${windowChain.sealed_history_rows}`);
   }
   if (windowChain && windowChain.first_sequence !== null) {
     lines.push(`# Audit Chain Links In This Window: ${windowChain.first_sequence} To ${windowChain.last_sequence} (Anchor ${windowChain.anchor_hash})`);
@@ -233,7 +239,8 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .gte('created_at', startIso)
         .lt('created_at', endIso)
-        .order('chain_seq', { ascending: true })
+        .order('chain_seq', { ascending: true, nullsFirst: true })
+        .order('created_at', { ascending: true })
         .limit(5000),
       supabase
         .from('commander_tax_events')
@@ -283,12 +290,14 @@ export default async function handler(req, res) {
       console.error('[reports/regulatory-audit-pack] chain verification failed:', verifyErr?.message || verifyErr || 'no result');
       return res.status(503).json({ success: false, error: 'Audit Chain Could Not Be Verified. Try Again Shortly.' });
     }
-    const unchained = safeAuditLogs.find((row) => row.chain_seq === null || row.chain_seq === undefined || !row.entry_hash);
-    if (unchained) {
-      console.error('[reports/regulatory-audit-pack] audit row without a chain link:', unchained.id);
-      return res.status(503).json({ success: false, error: 'Audit Chain Could Not Be Verified. Try Again Shortly.' });
-    }
-    const auditChain = safeAuditLogs.map((row) => ({ ...row, previous_hash: row.prev_hash }));
+    // A row without a link predates the chain; its integrity is the venue seal
+    // the database just checked (historical_sealed), never assumed here.
+    const auditChain = safeAuditLogs.map((row) => ({
+      ...row,
+      previous_hash: row.prev_hash,
+      chain_status: row.chain_seq === null || row.chain_seq === undefined ? 'sealed-history' : 'linked',
+    }));
+    const linked = auditChain.filter((row) => row.chain_status === 'linked');
     const chainResult = {
       entries: auditChain,
       head_hash: verification.head_hash || 'GENESIS',
@@ -300,9 +309,11 @@ export default async function handler(req, res) {
       reason: verification.reason || 'Chain Did Not Verify',
     };
     const windowChain = {
-      first_sequence: auditChain.length ? auditChain[0].chain_seq : null,
-      last_sequence: auditChain.length ? auditChain[auditChain.length - 1].chain_seq : null,
-      anchor_hash: auditChain.length ? auditChain[0].prev_hash : null,
+      first_sequence: linked.length ? linked[0].chain_seq : null,
+      last_sequence: linked.length ? linked[linked.length - 1].chain_seq : null,
+      anchor_hash: linked.length ? linked[0].prev_hash : null,
+      sealed_history_rows: auditChain.length - linked.length,
+      venue_sealed_history_rows: Number(verification.historical_rows) || 0,
     };
 
     const w2gFiledCount = safeTaxEvents.filter((e) => Boolean(e.w2g_generated)).length;

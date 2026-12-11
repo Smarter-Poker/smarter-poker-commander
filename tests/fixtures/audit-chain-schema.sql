@@ -8,7 +8,8 @@ create table public.ca_audit_erasure_log (erased_by text, source_table text, ope
 
 create table public.commander_audit_logs (
   id uuid primary key default gen_random_uuid(),
-  venue_id integer, user_id uuid, staff_id uuid, actor_type text, actor_name text,
+  venue_id integer, user_id uuid,
+  staff_id uuid references public.commander_staff(id) on delete set null, actor_type text, actor_name text,
   action text, action_category text, target_type text, target_id text, target_name text,
   changes jsonb, metadata jsonb default '{}'::jsonb, ip_address inet, user_agent text,
   request_id text, status text default 'success', error_message text,
@@ -29,6 +30,11 @@ create function public.fn_ca_audit_append_only() returns trigger language plpgsq
 declare v_erasure text := nullif(current_setting('app.audit_erasure', true), '');
 begin
   if TG_OP = 'TRUNCATE' then raise exception 'TRUNCATE forbidden' using errcode = 'P0403'; end if;
+  -- A foreign-key cascade or SET NULL from deleting the referenced row (as in production).
+  if pg_trigger_depth() > 1 then
+    if TG_OP = 'DELETE' then return OLD; end if;
+    return NEW;
+  end if;
   if v_erasure is not null then
     insert into public.ca_audit_erasure_log values (v_erasure, TG_TABLE_NAME, TG_OP, to_jsonb(OLD));
     if TG_OP = 'DELETE' then return OLD; end if;
