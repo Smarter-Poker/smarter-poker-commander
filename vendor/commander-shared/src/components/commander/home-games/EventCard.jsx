@@ -146,12 +146,12 @@ export default function EventCard({
           </span>
           {event.rsvp_maybe > 0 && (
             <span className="text-[#22D3EE]">
-              +{event.rsvp_maybe} maybe
+              +{event.rsvp_maybe} Maybe
             </span>
           )}
           {event.waitlist_count > 0 && (
             <span className="text-[#9FB3C8]">
-              {event.waitlist_count} waitlist
+              {event.waitlist_count} Waitlist
             </span>
           )}
         </div>
@@ -210,7 +210,7 @@ export function EventListItem({ event, onClick }) {
         </h4>
         <p className="text-sm text-[#9FB3C8]">
           {event.game_type?.toUpperCase()} {event.stakes && `• ${event.stakes}`}
-          {' • '}{event.rsvp_yes}/{event.max_players} going
+          {' • '}{event.rsvp_yes}/{event.max_players} Going
         </p>
       </div>
       {event.my_rsvp && (

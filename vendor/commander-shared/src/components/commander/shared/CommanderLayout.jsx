@@ -1345,8 +1345,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
                 Upgrade Required
               </h2>
               <p style={{ margin: '0 0 20px', fontSize: 14, color: '#999', textAlign: 'center', lineHeight: 1.5, fontFamily: 'Inter, sans-serif' }}>
-                <strong style={{ color: '#22D3EE' }}>{showUpgradeModal.label}</strong> requires the{' '}
-                <strong style={{ color: '#22D3EE' }}>{showUpgradeModal.upgradeTierName}</strong> plan
+                <strong style={{ color: '#22D3EE' }}>{showUpgradeModal.label}</strong> Requires The{' '}
+                <strong style={{ color: '#22D3EE' }}>{showUpgradeModal.upgradeTierName}</strong> Plan
                 {showUpgradeModal.upgradePrice && <> (${showUpgradeModal.upgradePrice}/mo)</>}.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

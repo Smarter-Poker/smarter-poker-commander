@@ -52,7 +52,7 @@ export default function GroupCard({
       <div className="flex flex-wrap gap-3 text-sm text-[#9FB3C8]">
         <span className="flex items-center gap-1">
           <Users className="w-4 h-4" />
-          {group.member_count} member{group.member_count !== 1 ? 's' : ''}
+          {group.member_count} Member{group.member_count !== 1 ? 's' : ''}
         </span>
 
         {(group.city || group.state) && (
@@ -126,7 +126,7 @@ export function GroupCardCompact({ group, onClick }) {
           {group.is_private && <Lock className="w-3 h-3 text-[#9FB3C8]" />}
         </div>
         <p className="text-sm text-[#9FB3C8]">
-          {group.member_count} members
+          {group.member_count} Members
           {group.city && ` • ${group.city}`}
         </p>
       </div>

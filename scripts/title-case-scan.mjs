@@ -25,10 +25,8 @@
  * the scanned files is never rewritten: renaming one side of a comparison
  * is how a toast fix becomes a broken filter.
  *
- * Scope limit, on purpose: a text of more than MAX_WORDS words is prose
- * (help paragraphs in pages/commander/docs/*), not a label, and is left as
- * sentences. Headings, steps, list labels and callout titles in those pages
- * are short and are covered.
+ * Definite visible UI copy includes short labels and long help prose.
+ * Length and sentence-shape heuristics only apply to ambiguous strings.
  *
  * pages/api/** is scanned only for the `error` / `message` values a route
  * returns, which the staff UI shows verbatim in toasts and banners. SMS and
@@ -372,7 +370,7 @@ function astUnits(code, isApi) {
       const parent = chain[1];
       if (parent && parent.type === 'JSXAttribute') {
         // attribute string: raw text between quotes, no escapes in JSX
-        units.push({ pieces: [node.value], afterExpr: [false], ranges: [[node.range[0] + 1, node.range[1] - 1]], ctx: classify(chain, isApi), line: node.loc.start.line, raw: code.slice(node.range[0] + 1, node.range[1] - 1) === node.value });
+        units.push({ pieces: [node.value], afterExpr: [false], ranges: [[node.range[0] + 1, node.range[1] - 1]], ctx: classify(chain, isApi), visibleCopy: UI_ATTRS.has(attrName(parent)) && parent.name.name !== 'status', line: node.loc.start.line, raw: code.slice(node.range[0] + 1, node.range[1] - 1) === node.value });
         return;
       }
       const inner = code.slice(node.range[0] + 1, node.range[1] - 1);
@@ -394,14 +392,14 @@ function astUnits(code, isApi) {
       const flush = () => { if (run && run.pieces.length) units.push(run); run = null; };
       for (const c of node.children) {
         if (c.type === 'JSXText') {
-          if (!run) run = { pieces: [], afterExpr: [], ranges: [], ctx: classify([c, ...chain], isApi), line: c.loc.start.line, raw: true, prevExpr: false };
+          if (!run) run = { pieces: [], afterExpr: [], ranges: [], ctx: classify([c, ...chain], isApi), line: c.loc.start.line, raw: true, visibleCopy: true, prevExpr: false };
           run.pieces.push(c.value);
           run.afterExpr.push(run.prevExpr);
           run.ranges.push([c.range[0], c.range[1]]);
           run.prevExpr = false;
         } else if (c.type === 'JSXExpressionContainer' && c.expression.type !== 'JSXEmptyExpression') {
           if (run) run.prevExpr = true;
-          else run = { pieces: [], afterExpr: [], ranges: [], ctx: classify([c, ...chain], isApi), line: c.loc.start.line, raw: true, prevExpr: true, leadExpr: true };
+          else run = { pieces: [], afterExpr: [], ranges: [], ctx: classify([c, ...chain], isApi), line: c.loc.start.line, raw: true, visibleCopy: true, prevExpr: true, leadExpr: true };
         } else {
           flush();
         }
@@ -434,10 +432,12 @@ export function scanFile(abs, rel) {
     // A text that opens with a value ("{n} players", `${m}m ago`) is a label
     // too, but only in a certain UI position: elsewhere a template that opens
     // with ${...} is as likely a class list or a path.
+    const definiteCopy = u.ctx === 'ui' && u.visibleCopy;
     const opensWithValue = u.ctx === 'ui' && Boolean(u.leadExpr);
-    if (!STARTS_SENTENCE.test(text) && !(opensWithValue && /^[^A-Za-z]*[a-z]/.test(text.replace(/^[^A-Za-z]*/, (m) => m) ))) continue;
+    if (!definiteCopy && !STARTS_SENTENCE.test(text) && !(opensWithValue && /^[^A-Za-z]*[a-z]/.test(text))) continue;
     const wc = wordCount(text);
-    if (wc < (opensWithValue ? 1 : 2) || wc > MAX_WORDS) continue;
+    if (wc < (opensWithValue || definiteCopy ? 1 : 2) || (!definiteCopy && wc > MAX_WORDS)) continue;
+    if (/^[a-z]$/i.test(text) || /^[A-Z]+-\d+-[A-Za-z0-9]+$/.test(text)) continue;
     if (looksLikeCode(u.pieces.join(' '))) continue;
     // escape sequences inside a JS string literal are left untouched
     const plans = planPieces(u.pieces, u.afterExpr);

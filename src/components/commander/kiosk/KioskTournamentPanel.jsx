@@ -95,7 +95,7 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
           </div>
         </div>
         <p className="text-xs text-[#BDD0E2]">
-          Present this confirmation code at the Poker Cage to complete buy-in and receive your seat assignment card.
+          Present This Confirmation Code At The Poker Cage To Complete Buy-In And Receive Your Seat Assignment Card.
         </p>
         <button
           type="button"
@@ -138,7 +138,7 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
         </div>
       ) : tournaments.length === 0 ? (
         <div className="py-10 text-center text-sm text-[#BDD0E2]">
-          No tournaments are currently open for kiosk registration. Please check with the Poker Desk.
+          No Tournaments Are Currently Open For Kiosk Registration. Please Check With The Poker Desk.
         </div>
       ) : !selected ? (
         <div className="space-y-3">
