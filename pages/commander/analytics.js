@@ -283,7 +283,7 @@ function StatCard({ title, value, subtitle, change, icon: Icon, color = '#1981EC
         </div>
       </div>
       <p className="text-2xl font-bold text-white">{value}</p>
-      <p className="text-sm text-[#BDD0E2]">{title}</p>
+      <p className="text-2xl text-[#BDD0E2]">{title}</p>
       {subtitle && <p className="text-xs text-[#93A9C0] mt-0.5">{subtitle}</p>}
     </div>
   );

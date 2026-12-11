@@ -713,3 +713,128 @@ test('a seat confirmation keeps the original club and stops a stale submit befor
   await expect(page.getByText('Your Active Club Or Staff Account Changed. Reload Before Confirming.')).toBeVisible();
   expect(state.writes).toEqual([]);
 });
+
+test('a delayed phone refresh cannot overwrite the confirmed extension', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.clock.install({ time: new Date('2026-12-10T21:00:00Z') });
+  const oldDeadline = '2026-12-10T21:04:00Z';
+  const extendedDeadline = '2026-12-10T21:19:00Z';
+  let extended = false;
+  let reads = 0;
+  let releaseDelayed!: () => void;
+  const delayed = new Promise<void>(resolve => { releaseDelayed = resolve; });
+  await page.route('**/api/commander/waitlist/refresh-race', async route => {
+    const data = { id: 'refresh-race', venue_id: venueId, status: 'called', player_name: 'Alex', game_type: 'NLH', stakes: '1/2',
+      call_expires_at: extended ? extendedDeadline : oldDeadline, arrival_extension_used: extended, venue_time_zone: 'America/Chicago' };
+    if (++reads === 2) await delayed;
+    await route.fulfill({ json: { success: true, data } });
+  });
+  await page.route('**/api/commander/waitlist/checkin', route => {
+    extended = true;
+    return route.fulfill({ json: { success: true, data: { call_expires_at: extendedDeadline } } });
+  });
+  await page.goto('/commander/waitlist/status/refresh-race?k=fixture');
+  await expect(page.locator('time[datetime="' + oldDeadline + '"]')).toBeVisible();
+  await page.clock.fastForward(15_000);
+  await expect.poll(() => reads).toBe(2);
+  await page.getByRole('button', { name: 'On My Way (+15m)' }).click();
+  await expect(page.getByRole('button', { name: 'Extension Used' })).toBeDisabled();
+  const staleResponse = page.waitForResponse(response => response.url().endsWith('/waitlist/refresh-race'));
+  releaseDelayed();
+  await staleResponse;
+  await page.clock.runFor(150);
+  await expect(page.locator('time[datetime="' + extendedDeadline + '"]')).toBeVisible();
+  await expect(page.locator('time[datetime="' + oldDeadline + '"]')).toHaveCount(0);
+});
+
+test('TV waits for a complete current read and requests every active entry', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.clock.install({ time: new Date('2026-12-10T21:00:00Z') });
+  let reads = 0;
+  let releaseDelayed!: () => void;
+  const delayed = new Promise<void>(resolve => { releaseDelayed = resolve; });
+  await page.route('**/api/commander/waitlist?**', async route => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('include_all_active')).toBe('1');
+    expect(url.searchParams.get('include_call_tables')).toBe('1');
+    const read = ++reads;
+    if (read === 2) await delayed;
+    const count = read === 1 ? 1 : read === 2 ? 2 : 3;
+    await route.fulfill({ json: { success: true, data: Array.from({ length: count }, (_, index) =>
+      entry('row-' + index, 'Player ' + index, games[0], index + 1)) } });
+  });
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const header = page.getByRole('status', { name: 'Seat Calls' });
+  await expect(header).toContainText(/1\s+Waiting/);
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => reads).toBe(2);
+  await page.clock.fastForward(30_000);
+  await expect(header).toContainText(/3\s+Waiting/);
+  const staleResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/waitlist'));
+  releaseDelayed();
+  await staleResponse;
+  await page.clock.runFor(150);
+  await expect(header).toContainText(/3\s+Waiting/);
+});
+
+test('a blank or inverted metrics range clears earlier results', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  let requests = 0;
+  let holdRefresh = false;
+  let releaseRefresh!: () => void;
+  const pending = new Promise<void>(resolve => { releaseRefresh = resolve; });
+  await page.route('**/api/commander/reports/waitlist-metrics?**', async route => {
+    requests++;
+    if (holdRefresh) await pending;
+    return route.fulfill({ json: { success: true, data: { summary: { total_entries: 0 } } } });
+  });
+  await page.route('**/api/commander/staff/verify-pin', route => route.fulfill({
+    json: { success: true, data: { staff: { role: 'owner' } } },
+  }));
+  await page.goto('/commander/reports/waitlist-metrics?start=2026-12-04&end=2026-12-10');
+  await page.getByPlaceholder('• • • •').fill('1234');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await expect(page.getByText('No Waitlist Entries For This Period')).toBeVisible();
+  await page.getByRole('button', { name: 'Custom', exact: true }).click();
+  await expect(page.getByText('No Waitlist Entries For This Period')).toBeVisible();
+  holdRefresh = true;
+  const refresh = page.waitForRequest(request => request.url().includes('/reports/waitlist-metrics?'));
+  await page.getByRole('button', { name: 'Refresh Waitlist Metrics' }).click();
+  await refresh;
+  const count = requests;
+  await page.getByLabel('End Date').fill('');
+  await expect(page.getByText('Enter A Valid Start And End Date')).toBeVisible();
+  await expect(page.getByText('No Waitlist Entries For This Period')).toHaveCount(0);
+  await page.getByLabel('End Date').fill('2000-01-01');
+  await expect(page.getByText('Enter A Valid Start And End Date')).toBeVisible();
+  const lateResponse = page.waitForResponse(response => response.url().includes('/reports/waitlist-metrics?'));
+  holdRefresh = false;
+  releaseRefresh();
+  await (await lateResponse).finished();
+  await expect(page.getByText('Enter A Valid Start And End Date')).toBeVisible();
+  await expect(page.getByText('No Waitlist Entries For This Period')).toHaveCount(0);
+  expect(requests).toBe(count);
+  await page.getByLabel('End Date').fill(await page.getByLabel('Start Date').inputValue());
+  await expect(page.getByText('No Waitlist Entries For This Period')).toBeVisible();
+  expect(requests).toBeGreaterThan(count);
+});
+
+test('the TV masks cached names after a settings failure and clears them on access loss', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL, [entry('guest', 'Alex Example', games[0], 1)]);
+  await page.clock.install();
+  let blocked = false;
+  await page.route('**/api/commander/settings', route => route.fulfill(blocked
+    ? { status: 503, json: { success: false } }
+    : { json: { success: true, data: { venue_profile: { id: venueId }, show_player_names_on_display: true } } }));
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  await expect(page.getByText('Alex Example', { exact: true })).toBeVisible();
+  blocked = true;
+  await page.clock.fastForward(30_000);
+  await page.getByRole('button', { name: 'Previous Page' }).click();
+  await expect(page.getByText('Alex E.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Alex Example', { exact: true })).toHaveCount(0);
+  await page.route('**/api/commander/waitlist?**', route => route.fulfill({ status: 403, json: { success: false } }));
+  await page.clock.fastForward(30_000);
+  await expect(page.getByRole('alert').filter({ hasText: 'Waitlist Access Unavailable' })).toBeVisible();
+  await expect(page.getByText('Alex E.', { exact: true })).toHaveCount(0);
+});

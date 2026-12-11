@@ -1919,7 +1919,7 @@ function StatCard({ label, value, color }) {
   return (
     <div className="cmd-metric-card bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
       <p className="text-lg font-bold" style={{ color }}>{value}</p>
-      <p className="text-xs text-[#BDD0E2] mt-0.5">{label}</p>
+      <p className="text-lg text-[#BDD0E2] mt-0.5">{label}</p>
     </div>
   );
 }

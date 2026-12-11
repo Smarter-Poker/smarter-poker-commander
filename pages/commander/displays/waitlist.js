@@ -100,6 +100,7 @@ export default function WaitlistDisplay() {
   const [announcements, setAnnouncements] = useState([]);
   const [promotions, setPromotions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const latestBoardRequest = useRef(0);
   const [fetchError, setFetchError] = useState('');
   const [venueName, setVenueName] = useState('');
   const [venueId, setVenueId] = useState(null);
@@ -165,22 +166,26 @@ export default function WaitlistDisplay() {
       if (signal?.aborted || request !== latestSettingsRequest.current) return;
       const profile = apiData(json).venue_profile;
       setPublicProfile(json?.success ? profile : null);
+      setShowNames(Boolean(json?.success && String(profile?.id) === String(venueId)
+        && apiData(json).show_player_names_on_display !== false));
       if (json?.success && apiData(json).desk_customization) {
         setCustom(prev => ({ ...prev, ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS) }));
       }
       if (json?.success) {
-        // Settings: Show Player Names On Display, Auto Refresh Interval (D-8).
-        setShowNames(apiData(json).show_player_names_on_display !== false);
         setRefreshMs(displayRefreshMs(apiData(json).auto_refresh_interval));
       }
     } catch {
-      if (!signal?.aborted && request === latestSettingsRequest.current) setPublicProfile(null);
+      if (!signal?.aborted && request === latestSettingsRequest.current) {
+        setPublicProfile(null);
+        setShowNames(false);
+      }
     }
   }, [venueId]);
 
   useEffect(() => {
     const controller = new AbortController();
     setPublicProfile(null);
+    setShowNames(false);
     fetchSettings(controller.signal);
     const settingsInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -195,22 +200,35 @@ export default function WaitlistDisplay() {
       setLoading(false);
       return;
     }
+    const request = ++latestBoardRequest.current;
+    const isCurrent = () => !signal?.aborted && request === latestBoardRequest.current;
     const opts = signal ? { signal } : {};
     try {
       const [tabRes, wlRes, hhRes, promoRes, bbjRes, announcementRes] = await Promise.all([
         commanderFetch(`/api/commander/tables?venue_id=${vid}`, opts).catch(() => null),
-        commanderFetch(`/api/commander/waitlist?venue_id=${vid}&include_call_tables=1`, opts).catch(() => null),
+        commanderFetch(`/api/commander/waitlist?venue_id=${vid}&include_call_tables=1&include_all_active=1`, opts).catch(() => null),
         commanderFetch(`/api/commander/high-hands?venue_id=${vid}&limit=5`, opts).catch(() => null),
         commanderFetch(`/api/commander/promotions?venue_id=${vid}&status=active`, opts).catch(() => null),
         commanderFetch(`/api/commander/promotions?venue_id=${vid}&resource=jackpots`, opts).catch(() => null),
         commanderFetch(`/api/commander/announcements?venue_id=${vid}`, opts).catch(() => null),
       ]);
 
+      const [tabJson, wlJson, hhJson, promoJson, bbjJson, announcementJson] = await Promise.all(
+        [tabRes, wlRes, hhRes, promoRes, bbjRes, announcementRes]
+          .map(response => response?.ok ? response.json().catch(() => null) : null)
+      );
+      if (!isCurrent()) return;
+      if ([401, 403].includes(wlRes?.status)) {
+        setWaitlists([]);
+        setTables([]);
+        setLastSuccessAt(null);
+        setFetchError('Waitlist Access Unavailable');
+        return;
+      }
       let tablesOk = false;
       let waitlistOk = false;
 
       if (tabRes?.ok) {
-        const tabJson = await tabRes.json().catch(() => null);
         if (tabJson?.success) {
           const d = apiData(tabJson);
           setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tabJson.data));
@@ -219,7 +237,6 @@ export default function WaitlistDisplay() {
       }
 
       if (wlRes?.ok) {
-        const wlJson = await wlRes.json().catch(() => null);
         if (wlJson?.success) {
           const d = apiData(wlJson);
           const entries = asArray(d.waitlist).length > 0
@@ -233,7 +250,6 @@ export default function WaitlistDisplay() {
       }
 
       if (hhRes?.ok) {
-        const hhJson = await hhRes.json().catch(() => null);
         const current = hhJson?.current_high || apiData(hhJson).current_high || null;
         if (hhJson && (Object.hasOwn(hhJson, 'current_high') || Object.hasOwn(apiData(hhJson), 'current_high'))) {
           setHighHand(current);
@@ -245,7 +261,6 @@ export default function WaitlistDisplay() {
 
       let resolvedBbj = null;
       if (bbjRes?.ok) {
-        const bbjJson = await bbjRes.json().catch(() => null);
         const bd = apiData(bbjJson);
         const jackpots = asArray(bd.jackpots).length > 0 ? asArray(bd.jackpots) : asArray(bbjJson?.jackpots);
         const activeJackpot = jackpots.find(j => j && (j.status === 'active' || !j.status) && Number(j.current_amount) > 0) || jackpots[0];
@@ -259,7 +274,6 @@ export default function WaitlistDisplay() {
       }
 
       if (promoRes?.ok) {
-        const promoJson = await promoRes.json().catch(() => null);
         const d = apiData(promoJson);
         const promos = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(promoJson?.data);
         setPromotions(promos);
@@ -268,8 +282,7 @@ export default function WaitlistDisplay() {
 
       setBadBeatJackpot(resolvedBbj);
       if (announcementRes?.ok) {
-        const json = await announcementRes.json().catch(() => null);
-        if (json?.success) setAnnouncements(asArray(json.data));
+        if (announcementJson?.success) setAnnouncements(asArray(announcementJson.data));
       }
 
       if (!tablesOk || !waitlistOk) {
@@ -279,12 +292,12 @@ export default function WaitlistDisplay() {
         setFetchError('');
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (isCurrent() && err?.name !== 'AbortError') {
         console.warn('[displays/waitlist]', err);
         setFetchError('Reconnecting To The Live Waitlist');
       }
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [venueId]);
 
@@ -296,7 +309,7 @@ export default function WaitlistDisplay() {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchData(controller.signal);
     }, refreshMs);
-    return () => { controller.abort(); clearInterval(interval); };
+    return () => { latestBoardRequest.current++; controller.abort(); clearInterval(interval); };
   }, [venueId, fetchData, refreshMs]);
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games', 'settings', 'announcements', 'promotions', 'high_hands'] });

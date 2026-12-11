@@ -259,6 +259,27 @@ describe('personal waitlist next steps', () => {
     clearVenueTimeZoneCache();
   });
 
+  it('agrees on queue position beyond the row cap with mixed stakes and expired holds', async () => {
+    const { default: mine } = await import('../../pages/api/waitlist/my');
+    const target = row('fresh');
+    Object.assign(target, { id: 'z-target', player_id: 'user-overdue', position: 2000 });
+    const otherStakes = Array.from({ length: 1001 }, (_, i) => ({
+      ...row('walkin'), id: `other-${String(i).padStart(4, '0')}`, stakes: '2/5', position: i + 3,
+    }));
+    harness.db.tables.commander_waitlist = [row('overdue'), ...otherStakes, row('walkin'), target];
+    row('walkin').stakes = '$1 / $3';
+    // Emulate the default PostgREST row cap when the caller supplies no limit.
+    const from = harness.db.client.from;
+    harness.db.client.from = table => {
+      const q = from(table);
+      if (table === 'commander_waitlist') q.limit(1000);
+      return q;
+    };
+    const phone = await call(entry, { query: { id: target.id } });
+    const account = await call(mine, { headers: { authorization: 'Bearer token-overdue' } });
+    expect([phone.body.queue_position, account.body.data.entries[0]?.position]).toEqual([2, 2]);
+  });
+
   it('returns status capabilities only for the authenticated account’s active entries', async () => {
     const { default: mine } = await import('../../pages/api/waitlist/my');
     const { verifyWaitlistSelfToken } = await import('../../src/lib/commander/auth');
