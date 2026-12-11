@@ -1569,9 +1569,9 @@ test('cashier membership retries the same receipt intent after a lost response a
   const member = { id: '11111111-1111-4111-8111-111111111111', name: 'Membership Fixture Player' };
   const plan = { id: '22222222-2222-4222-8222-222222222222', name: 'Fixture Week Pass', tier: 'weekly', price_weekly: 25, is_active: true };
   const requests: { key: string | undefined; body: Record<string, unknown> }[] = [];
-  const legacy: string[] = [];
+  const legacyWrites: string[] = [];
   await page.route(/\/api\/commander\/cashier(?:\?|$)/, async route => {
-    if (route.request().method() !== 'GET') legacy.push(route.request().method());
+    if (route.request().method() !== 'GET') legacyWrites.push(route.request().method());
     await route.fulfill({ json: { success: true, data: [], summary: {} } });
   });
   await page.route(/\/api\/commander\/members\/search\?/, route => route.fulfill({ json: { success: true, data: [member] } }));
@@ -1592,7 +1592,13 @@ test('cashier membership retries the same receipt intent after a lost response a
     } });
   });
   await page.route(/\/api\/commander\/members\/11111111-1111-4111-8111-111111111111(?:\?|$)/, async route => {
-    legacy.push(route.request().method());
+    // Cashier may independently refresh the selected card after the ledger
+    // loads. Only a write here would reintroduce split settlement.
+    if (route.request().method() === 'GET') {
+      await route.fulfill({ json: { success: true, data: { member } } });
+      return;
+    }
+    legacyWrites.push(route.request().method());
     await route.fulfill({ status: 500, json: { success: false } });
   });
 
@@ -1616,8 +1622,8 @@ test('cashier membership retries the same receipt intent after a lost response a
   expect(requests[0].key).toMatch(/^membership_/);
   expect(requests[1]).toEqual(requests[0]);
   expect(requests[1].body).toMatchObject({ member_id: member.id, plan_id: plan.id, amount: 25 });
-  expect(legacy).toEqual([]);
   await expect(page.getByText('Membership Updated', { exact: true }).first()).toBeVisible();
+  expect(legacyWrites).toEqual([]);
 });
 
 test('daily summary uses the full business-day ledger and labels shift cash movement', async ({ page, dashboard }) => {
