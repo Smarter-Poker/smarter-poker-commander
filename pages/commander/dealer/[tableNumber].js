@@ -1493,7 +1493,7 @@ export default function DealerTablet() {
             ? `Next ${Number(nb.small_blind || 0).toLocaleString()} / ${Number(nb.big_blind || 0).toLocaleString()}${nb.ante ? `, Ante ${Number(nb.ante).toLocaleString()}` : ''}`
             : null;
           return (
-            <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-2.5 flex-shrink-0">
+            <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-4 py-2.5 flex-shrink-0">
               <div className="flex items-center gap-2 mb-2">
                 <Trophy className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
                 <p className="text-sm font-bold text-[#22D3EE] truncate flex-1">{tournamentMode.name}</p>
@@ -1541,7 +1541,7 @@ export default function DealerTablet() {
           const allTablesComplete = Boolean(h4hState?.all_tables_complete);
           const roundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
           return (
-            <div className="bg-[#0A1829] border-b-2 border-[#22D3EE]/50 px-4 py-3 flex-shrink-0 space-y-2">
+            <div className="cmd-device-band bg-[#0A1829] border-b-2 border-[#22D3EE]/50 px-4 py-3 flex-shrink-0 space-y-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
                   <Hand className="w-5 h-5 text-[#22D3EE]" />

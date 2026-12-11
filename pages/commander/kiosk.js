@@ -1517,23 +1517,23 @@ export default function MembershipKiosk() {
             }}
           >
             <div
+              className="cmd-device-sheet cmd-device-form-sheet"
               onClick={e => e.stopPropagation()}
               style={{
-                background: '#0A1829', border: '2px solid rgba(34,211,238,0.4)',
+                border: '1px solid #4b6983',
                 borderRadius: '20px', padding: '28px 22px', maxWidth: '460px',
                 width: '100%', textAlign: 'center', position: 'relative',
-                maxHeight: '92vh', overflowY: 'auto',
-                boxShadow: '0 0 40px rgba(34,211,238,0.15)'
+                scrollPaddingBlock: '1rem'
               }}
             >
               <button
                 type="button"
                 aria-label="Close"
                 onClick={() => setShowNewMemberPopup(false)}
+                className="cmd-device-close"
                 style={{
                   position: 'absolute', top: '16px', right: '16px',
-                  background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)',
-                  borderRadius: '50%', width: '40px', height: '40px',
+                  borderRadius: '50%',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                   cursor: 'pointer', color: '#BDD0E2'
                 }}

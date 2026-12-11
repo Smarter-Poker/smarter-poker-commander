@@ -66,6 +66,18 @@ describe('#SMARTERDESIGN image headers', () => {
     expect(missing, `pages with no #SMARTERDESIGN header entry:\n  ${missing.join('\n  ')}`).toEqual([]);
   });
 
+  it('resolves destination seals and preserves the approved Members and Cashier seals', () => {
+    for (const entry of Object.values(PAGE_HEADERS)) {
+      for (const name of [entry.toolSeal, ...Object.values(entry.toolSealByTitle || {})].filter(Boolean)) {
+        expect(existsSync(join(ROOT, 'public/images/commander/poker-tools', name + '.webp')), name).toBe(true);
+      }
+    }
+    expect(PAGE_HEADERS['/commander/table-assignments'].toolSeal).toBe('table-assignments');
+    expect(PAGE_HEADERS['/commander/displays'].toolSealByTitle['Tournament Clocks']).toBe('displays-filter-clock');
+    expect(PAGE_HEADERS['/commander/leagues'].toolSealByTitle['Free Rolls']).toBe('leagues-tab-freerolls');
+    for (const route of ['members', 'cashier']) expect(PAGE_HEADERS['/commander/' + route].toolSeal).toBeUndefined();
+  });
+
   it('every entry names a real page and has both artwork files', () => {
     const all = new Set(pagesUnder('pages/commander').map(route));
     for (const [r, entry] of Object.entries(PAGE_HEADERS)) {

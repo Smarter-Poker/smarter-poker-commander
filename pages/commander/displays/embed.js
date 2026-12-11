@@ -304,7 +304,7 @@ export default function PublicEmbedDisplayPage() {
 
               {/* Live Cash Games & Waitlist Counts */}
               <section aria-label="Live Cash Games And Waitlist" className="bg-[#0D192E] border border-[#1E3A5F] rounded-2xl overflow-hidden">
-                <div className="px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center justify-between">
+                <div className="cmd-device-band px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Users className="w-4 h-4 text-[#86DAFF]" />
                     <h2 className="text-sm font-extrabold text-[#F2F7FF] uppercase tracking-wider">
@@ -373,7 +373,7 @@ export default function PublicEmbedDisplayPage() {
 
               {/* Upcoming & Running Tournaments */}
               <section aria-label="Upcoming Tournaments" className="bg-[#0D192E] border border-[#1E3A5F] rounded-2xl overflow-hidden">
-                <div className="px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center justify-between">
+                <div className="cmd-device-band px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Trophy className="w-4 h-4 text-[#22D3EE]" />
                     <h2 className="text-sm font-extrabold text-[#F2F7FF] uppercase tracking-wider">

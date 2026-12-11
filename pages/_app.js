@@ -7,6 +7,7 @@ import '../styles/globals.css';
 import '../styles/single-field-focus.css';
 import '../styles/smarterdesign.css';
 import '../styles/commander-smarterdesign.css';
+import '../styles/commander-device-materials.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
 import { useEffect } from 'react';
 import dynamic from 'next/dynamic';

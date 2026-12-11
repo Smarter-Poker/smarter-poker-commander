@@ -213,7 +213,7 @@ export default function SeatingDisplay() {
       <div className="h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] select-none flex flex-col">
 
         {/* Header */}
-        <div className="bg-[#0C55C0] px-6 py-3 flex items-center justify-between gap-4 flex-shrink-0">
+        <div className="cmd-device-band bg-[#0C55C0] px-6 py-3 flex items-center justify-between gap-4 flex-shrink-0">
           <div className="min-w-0">
             <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament'} - Seating Chart</h1>
             <p className="text-sm text-[#E0F2FE]">
@@ -414,7 +414,7 @@ export default function SeatingDisplay() {
         />
 
         {/* Footer */}
-        <div className="border-t border-[#445E77]/60 px-6 py-2 flex items-center justify-between flex-shrink-0 bg-[#0A1829]">
+        <div className="cmd-device-band border-t border-[#445E77]/60 px-6 py-2 flex items-center justify-between flex-shrink-0 bg-[#0A1829]">
           <p className="text-sm text-[#BDD0E2]">Find Your Name Above For Your Table And Seat Assignment</p>
           <p className="text-[#9FB3C8] text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>

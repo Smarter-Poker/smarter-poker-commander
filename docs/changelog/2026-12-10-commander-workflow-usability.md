@@ -11,3 +11,5 @@ Member and plan forms protect unsaved input and suppress repeated saves. Create 
 Browser coverage includes short phone forms, large text and values, profile return, menu timing, and software previews of receipts, dealer break confirmations and equipment rentals.
 
 Table Assignments uses a dimensional felt table, a numbered rail, and a segmented occupancy display. Seat-level identities remain in Manage Seats. Shared satin panels, rows, and toolbars now use material textures sampled from the approved reference.
+
+The staff masthead reuses destination artwork where it clarifies the page. Standalone kiosk, floor, tournament, and customer display surfaces share satin lighting while keeping QR codes, broadcast transparency, and thermal print layouts functional.

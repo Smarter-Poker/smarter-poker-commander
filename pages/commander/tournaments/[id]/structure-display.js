@@ -216,7 +216,7 @@ export default function StructureDisplay() {
       <div className="structure-root h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] select-none flex flex-col">
 
         {/* Header */}
-        <div className="bg-[#0C55C0] px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0">
+        <div className="cmd-device-band bg-[#0C55C0] px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament Structure'}</h1>
@@ -411,7 +411,7 @@ export default function StructureDisplay() {
         </div>
 
         {/* Footer */}
-        <div className="border-t border-[#445E77]/60 px-6 py-3 flex items-center justify-between flex-shrink-0 bg-[#0A1829]">
+        <div className="cmd-device-band border-t border-[#445E77]/60 px-6 py-3 flex items-center justify-between flex-shrink-0 bg-[#0A1829]">
           <div className="flex gap-6 text-sm text-[#BDD0E2] flex-wrap">
             {tournament?.allows_rebuys && <span>Rebuys Thru Level {tournament.rebuy_end_level}</span>}
             {tournament?.allows_addon && <span>Add-On Available At Break</span>}

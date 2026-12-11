@@ -838,3 +838,23 @@ test('the TV masks cached names after a settings failure and clears them on acce
   await expect(page.getByRole('alert').filter({ hasText: 'Waitlist Access Unavailable' })).toBeVisible();
   await expect(page.getByText('Alex E.', { exact: true })).toHaveCount(0);
 });
+
+test('standalone kiosk signup keeps its satin form scrollable at phone keyboard height', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/commander/kiosk');
+  await page.getByRole('button', { name: 'New Member' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New Player Sign-Up' });
+  const sheet = dialog.locator('.cmd-device-form-sheet');
+  await expect(sheet).toBeVisible();
+  await expect(sheet).not.toHaveCSS('box-shadow', 'none');
+  await page.setViewportSize({ width: 320, height: 420 });
+  expect(await sheet.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await dialog.getByLabel('Email (Optional)').scrollIntoViewIfNeeded();
+  await expect(dialog.getByLabel('Email (Optional)')).toBeInViewport();
+  const close = dialog.getByRole('button', { name: 'Close' });
+  expect((await bounds(close)).width).toBeGreaterThanOrEqual(44);
+  await close.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New Member' })).toBeVisible();
+});

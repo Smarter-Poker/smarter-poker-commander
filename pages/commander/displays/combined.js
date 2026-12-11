@@ -360,7 +360,7 @@ export default function CombinedDisplay() {
         className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col`}
       >
         {/* Branded Header */}
-        <div className="bg-[#0C55C0] px-5 py-2.5 flex items-center justify-between flex-shrink-0">
+        <div className="cmd-device-band bg-[#0C55C0] px-5 py-2.5 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             {clubLogoUrl && (
               <img src={clubLogoUrl} alt={clubName || 'Club Logo'} className="w-7 h-7 rounded-md object-cover bg-white/10" />

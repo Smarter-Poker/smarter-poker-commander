@@ -270,7 +270,7 @@ export default function DealerRotationDisplay() {
 
         {/* "Up Next" Dealer Push Order Queue Strip */}
         {(nextIncomingDealer || dealing.length > 0) && (
-          <div className="bg-[#0A1829] border-b border-[#445E77]/60 px-8 py-3 flex items-center gap-3 overflow-x-auto flex-shrink-0">
+          <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77]/60 px-8 py-3 flex items-center gap-3 overflow-x-auto flex-shrink-0">
             <span className="text-xs font-extrabold uppercase tracking-widest text-[#22D3EE] shrink-0">
               Up Next Push String:
             </span>

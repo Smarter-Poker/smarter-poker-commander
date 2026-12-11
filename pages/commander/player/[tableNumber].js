@@ -581,7 +581,7 @@ export default function PlayerTableDisplay() {
         </div>
 
         {/* Dealer + High Hand + Player Service Bar */}
-        <div className="bg-[#0A1829] border-b border-[#445E77] px-5 py-2.5 flex items-center justify-between gap-4 flex-shrink-0">
+        <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-5 py-2.5 flex items-center justify-between gap-4 flex-shrink-0">
           <div className="flex items-center gap-4 min-w-0">
             <div className="flex items-center gap-2.5">
               <div className={`w-9 h-9 rounded-full flex items-center justify-center border-2 ${dealer ? 'bg-[#31A24C]/20 border-[#31A24C]/60 text-[#31A24C]' : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'} font-bold text-sm`}>

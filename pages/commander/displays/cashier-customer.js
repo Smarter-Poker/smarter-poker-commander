@@ -282,7 +282,7 @@ export default function CashierCustomerDisplay() {
         className="min-h-screen h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col overflow-hidden select-none"
       >
         {/* Top Header Bar */}
-        <header className="bg-[#0A1829] border-b border-[#2A4560] px-8 py-4 flex items-center justify-between gap-4 shrink-0">
+        <header className="cmd-device-band bg-[#0A1829] border-b border-[#2A4560] px-8 py-4 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-4 min-w-0">
             <div className="w-12 h-12 rounded-2xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center shrink-0">
               <Receipt className="w-6 h-6 text-[#22D3EE]" />
@@ -355,7 +355,7 @@ export default function CashierCustomerDisplay() {
             /* Live Itemized Cage Snapshot */
             <div className="w-full max-w-4xl bg-[#0A1829] border border-[#2A4560] rounded-3xl overflow-hidden shadow-2xl flex flex-col">
               {/* Transaction Header */}
-              <div className="px-8 py-6 bg-[#132A42] border-b border-[#2A4560] flex flex-wrap items-center justify-between gap-4">
+              <div className="cmd-device-band px-8 py-6 bg-[#132A42] border-b border-[#2A4560] flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-widest text-[#86DAFF] mb-1">
                     {snapshot.title}
@@ -449,7 +449,7 @@ export default function CashierCustomerDisplay() {
 
               {/* Total Bar */}
               {snapshot.total && (
-                <div className="px-8 py-6 bg-[#132A42] border-t border-[#2A4560] flex items-center justify-between gap-4">
+                <div className="cmd-device-band px-8 py-6 bg-[#132A42] border-t border-[#2A4560] flex items-center justify-between gap-4">
                   <span className="text-xl font-bold uppercase tracking-wider text-[#BDD0E2]">
                     Total Amount
                   </span>
@@ -463,7 +463,7 @@ export default function CashierCustomerDisplay() {
         </main>
 
         {/* Footer Bar */}
-        <footer className="bg-[#0A1829] border-t border-[#2A4560] px-8 py-3 flex items-center justify-between shrink-0">
+        <footer className="cmd-device-band bg-[#0A1829] border-t border-[#2A4560] px-8 py-3 flex items-center justify-between shrink-0">
           <p className="text-sm text-[#9FB3C8]">
             Please Verify Your Receipt Before Leaving The Cage
           </p>

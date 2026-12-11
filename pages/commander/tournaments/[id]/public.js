@@ -591,7 +591,7 @@ export default function TournamentPublic() {
         {!isCompleted && topTenStacks.length > 0 && (
           <div className="px-4 mt-3">
             <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl overflow-hidden">
-              <div className="px-4 py-3 border-b border-[#2A4560] flex items-center justify-between bg-[#132A42]/50">
+              <div className="cmd-device-band px-4 py-3 border-b border-[#2A4560] flex items-center justify-between bg-[#132A42]/50">
                 <div className="flex items-center gap-2">
                   <Trophy className="w-4 h-4 text-[#22D3EE]" />
                   <h2 className="text-sm font-bold text-[#F2F7FF]">Live Top Chip Counts</h2>

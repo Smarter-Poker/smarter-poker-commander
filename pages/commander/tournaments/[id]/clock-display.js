@@ -2042,7 +2042,7 @@ const S = {
     position: 'relative', padding: '0', overflow: 'hidden',
   },
   statCell: {
-    flex: 1, background: 'rgba(255,255,255,0.06)', border: '2px solid rgba(255,255,255,0.15)',
+    flex: 1, backgroundColor: 'rgba(255,255,255,0.06)', backgroundImage: 'var(--sd-grain)', boxShadow: 'inset 0 1px 0 #ffffff26', border: '2px solid rgba(255,255,255,0.15)',
     display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
     padding: '4px 8px', textAlign: 'center',
   },
@@ -2058,7 +2058,7 @@ const S = {
     background: 'rgba(0,0,0,0.25)', border: '2px solid rgba(255,255,255,0.15)',
     width: '100%', textAlign: 'center', padding: '8px 16px',
   },
-  blindsLabel: { fontSize: 26, fontWeight: 600, opacity: 0.6 },
+  blindsLabel: { fontSize: 26, fontWeight: 600, opacity: 0.88 },
   blindsValue: { fontSize: 48, fontWeight: 800, lineHeight: 1.15 },
   blindsAnte: { fontSize: 32, fontWeight: 700 },
   nextRound: {
