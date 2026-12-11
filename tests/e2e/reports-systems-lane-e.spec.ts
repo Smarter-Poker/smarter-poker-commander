@@ -22,7 +22,7 @@ const job = (id: string, export_type: string, over: Record<string, unknown> = {}
 });
 const EXPORTS = [
   job('job-ready', 'players'),
-  job('job-capped', 'cashier_ledger', { row_count: 10000, file_size: 2400000, date_from: '2026-01-01', date_to: '2026-12-11' }),
+  job('job-capped', 'cashier_ledger', { row_count: 250000, row_limit_reached: true, file_size: 60000000, date_from: '2026-01-01', date_to: '2026-12-11' }),
   job('job-empty', 'promotions', { row_count: 0, file_size: 0 }),
   job('job-expired', 'tax_w2g', { format: 'json', row_count: 12, created_at: iso(-9), expires_at: iso(-2), date_from: '2026-11-01', date_to: '2026-11-30' }),
   job('job-failed', 'audit_logs', { status: 'failed', row_count: null, file_size: null, error_message: 'Fixture Table Timed Out' }),
@@ -241,8 +241,8 @@ test('recent exports show what each file can still do', async ({ page, baseURL }
   await expect(recent.locator('[data-export-row]')).toHaveCount(6);
 
   const capped = recent.locator('[data-export-row]').filter({ hasText: 'Cashier Ledger' });
-  await expect(capped).toContainText('10,000 Rows');
-  await expect(capped).toContainText('Row Limit Reached (10,000). Export A Shorter Date Range To Get The Rest.');
+  await expect(capped).toContainText('250,000 Rows');
+  await expect(capped).toContainText('Row Limit Reached (250,000). Export A Shorter Date Range To Get The Rest.');
   await expect(capped).toContainText('Jan 1, 2026 To Dec 11, 2026');
 
   const empty = recent.locator('[data-export-row="empty"]');

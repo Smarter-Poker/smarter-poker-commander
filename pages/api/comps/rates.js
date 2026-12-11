@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { canDo } from '../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -23,7 +24,6 @@ function getSupabase() {
   return _supabase;
 }
 
-const MANAGER_ROLES = ['owner', 'manager', 'dualrate'];
 const VALID_RATE_TYPES = ['hourly', 'session', 'tournament', 'tier', 'bonus'];
 
 async function resolveManagerStaff(req, terminalStaff) {
@@ -44,7 +44,7 @@ async function resolveManagerStaff(req, terminalStaff) {
 }
 
 function assertManagerWrite(staff, res) {
-  if (!staff || !staff.role || !MANAGER_ROLES.includes(staff.role)) {
+  if (!staff || !staff.role || !canDo(staff, 'comp.rates')) {
     res.status(403).json({
       success: false,
       error: 'Manager, Owner, Or Dual Rate Role Required To Manage Comp Rates',

@@ -126,6 +126,11 @@ export function effectiveVenueSettings(row) {
     sms_seat_call_template: String(tc.sms_seat_call_template || '').trim() || DEFAULT_SMS_SEAT_CALL_TEMPLATE,
     sms_timeout_template: String(tc.sms_timeout_template || '').trim() || DEFAULT_SMS_TIMEOUT_TEMPLATE,
     call_timeout_minutes: num(r.call_timeout_minutes, d.call_timeout_minutes),
+    // Needs Attention alert switches (Settings, Waitlist & Floor). ON unless saved off.
+    floor_alert_push_due: tc.floor_alert_push_due !== false,
+    floor_alert_tablets: tc.floor_alert_tablets !== false,
+    floor_alert_clocks: tc.floor_alert_clocks !== false,
+    urgent_call_phone_alerts: tc.urgent_call_phone_alerts !== false,
   };
 }
 

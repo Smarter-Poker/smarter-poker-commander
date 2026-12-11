@@ -3,10 +3,12 @@
  * GET /api/commander/cashier/title31?venue_id=...&date=...
  *
  * Aggregates non-voided cash-in and cash-out totals per player for a venue
- * business day and flags FinCEN Title 31 thresholds:
- *   - CTR >= $10,000
- *   - MTL >= $3,000
- *   - Watch >= $2,000
+ * business day and flags FinCEN Title 31 thresholds, each side on its own
+ * (31 CFR 1021.313: cash in and cash out are aggregated separately):
+ *   - CTR: cash in or cash out of more than $10,000 (31 CFR 1021.311)
+ *   - MTL: a side at or above $3,000
+ *   - Watch: a side at or above $2,000
+ * 2026-12-11: CTR was ">= $10,000" on in + out combined; corrected.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -19,9 +21,11 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
+import { TITLE31_MTL_THRESHOLD, TITLE31_CTR_THRESHOLD } from '../../../src/lib/commander/complianceGuard';
+
 const WATCH_THRESHOLD = 2000;
-const MTL_THRESHOLD = 3000;
-const CTR_THRESHOLD = 10000;
+const MTL_THRESHOLD = TITLE31_MTL_THRESHOLD;
+const CTR_THRESHOLD = TITLE31_CTR_THRESHOLD;
 
 let _supabase = null;
 function getSupabase() {
@@ -51,16 +55,9 @@ function classifyCashTxType(tx) {
 function classifyTitle31Tier(cashIn, cashOut) {
   const inAmt = roundMoney(cashIn);
   const outAmt = roundMoney(cashOut);
-  const total = roundMoney(inAmt + outAmt);
-  if (inAmt >= CTR_THRESHOLD || outAmt >= CTR_THRESHOLD || total >= CTR_THRESHOLD) {
-    return 'ctr';
-  }
-  if (inAmt >= MTL_THRESHOLD || outAmt >= MTL_THRESHOLD || total >= MTL_THRESHOLD) {
-    return 'mtl';
-  }
-  if (inAmt >= WATCH_THRESHOLD || outAmt >= WATCH_THRESHOLD || total >= WATCH_THRESHOLD) {
-    return 'watch';
-  }
+  if (inAmt > CTR_THRESHOLD || outAmt > CTR_THRESHOLD) return 'ctr';
+  if (inAmt >= MTL_THRESHOLD || outAmt >= MTL_THRESHOLD) return 'mtl';
+  if (inAmt >= WATCH_THRESHOLD || outAmt >= WATCH_THRESHOLD) return 'watch';
   return 'standard';
 }
 

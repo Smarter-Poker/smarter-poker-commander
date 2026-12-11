@@ -1,5 +1,5 @@
 /**
- * Stop Stream API
+ * Mark Table Off Air API (records only; the video itself runs in OBS or vMix)
  * POST /api/commander/streaming/:tableId/stop
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
@@ -35,7 +35,7 @@ export default async function handler(req, res) {
     // 2026-12-10 route audit: any staff session could start, stop or
     // reconfigure a table stream (hole-card display included). The Streaming
     // screen is open to owner, manager, dual rate and floor only.
-    if (denyUnlessRole(res, _staff, SUPERVISOR_ROLES, 'Stopping A Stream')) return;
+    if (denyUnlessRole(res, _staff, SUPERVISOR_ROLES, 'Marking A Table Off Air')) return;
 
     if (req.method !== 'POST') {
       return res.status(405).json({
@@ -96,7 +96,7 @@ export default async function handler(req, res) {
       if (!stream) {
         return res.status(404).json({
           success: false,
-          error: { code: 'NOT_FOUND', message: 'No Active Stream Found' }
+          error: { code: 'NOT_FOUND', message: 'Table Is Not Marked Live' }
         });
       }
 
@@ -108,7 +108,7 @@ export default async function handler(req, res) {
       console.warn('Stop stream error:', error);
       return res.status(500).json({
         success: false,
-        error: { code: 'SERVER_ERROR', message: 'Failed To Stop Stream' }
+        error: { code: 'SERVER_ERROR', message: 'Failed To Mark Table Off Air' }
       });
     }
   } catch (err) {
