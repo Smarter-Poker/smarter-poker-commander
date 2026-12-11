@@ -155,10 +155,11 @@ type DashboardHarness = {
   open: (path?: string, options?: { waitForPulse?: boolean }) => Promise<void>;
   updateProfile: (profile: unknown) => Promise<void>;
 };
-const test = base.extend<{ staffRole: string; staffUserId: string | null; dashboard: DashboardHarness }>({
+const test = base.extend<{ staffRole: string; staffUserId: string | null; staffTier: string; dashboard: DashboardHarness }>({
   staffRole: ['owner', { option: true }],
   staffUserId: [null, { option: true }],
-  dashboard: async ({ page, context, baseURL, staffRole, staffUserId }, use) => {
+  staffTier: ['enterprise', { option: true }],
+  dashboard: async ({ page, context, baseURL, staffRole, staffUserId, staffTier }, use) => {
     const origin = localOrigin(baseURL);
     const localUrl = new URL(origin);
     let venueProfile: unknown = { id: 990001, name: 'Cobalt Verified Room' };
@@ -224,7 +225,7 @@ const test = base.extend<{ staffRole: string; staffUserId: string | null; dashbo
     });
 
     await page.clock.setFixedTime(new Date('2026-12-09T18:00:00Z'));
-    await context.addInitScript(({ role, userId, fixtureOrigin }) => {
+    await context.addInitScript(({ role, userId, tier, fixtureOrigin }) => {
       if (window.location.origin !== fixtureOrigin) return;
       if (sessionStorage.getItem('isolated-signed-out-entry')) return;
       const now = Date.now();
@@ -237,7 +238,7 @@ const test = base.extend<{ staffRole: string; staffUserId: string | null; dashbo
         session_ts: now, expires_at: new Date(now + 7 * 864e5).toISOString(),
       }));
       localStorage.setItem('commander_subscription', JSON.stringify({
-        venue_id: 990001, tier: 'enterprise', status: 'active', created_at: new Date(now).toISOString(),
+        venue_id: 990001, tier, status: 'active', created_at: new Date(now).toISOString(),
       }));
       localStorage.setItem('commander_venue', JSON.stringify({
         id: 990001, name: 'Cobalt Fixture Room', timezone: 'America/Chicago',
@@ -246,7 +247,7 @@ const test = base.extend<{ staffRole: string; staffUserId: string | null; dashbo
         venue_id: 990001, time_zone: 'America/Chicago',
       }));
       sessionStorage.removeItem('commander_explicit_logout');
-    }, { role: staffRole, userId: staffUserId, fixtureOrigin: origin });
+    }, { role: staffRole, userId: staffUserId, tier: staffTier, fixtureOrigin: origin });
 
     await use({
       updateProfile: async profile => {
@@ -1588,6 +1589,58 @@ test('members, CSV, tournaments and live tables honor the test data selector', a
   await page.getByLabel('Filter Test Data').selectOption('hide');
   await expect(page.getByText(/Regular Table/).first()).toBeVisible();
   await expect(page.getByText(/Fixture Table/)).toHaveCount(0);
+});
+
+test.describe('Home Game Employee Maintenance', () => {
+  test.use({ staffTier: 'home_game' });
+
+  test('a PIN-verified owner can open Employee Maintenance and add and edit a staff member', async ({ page, dashboard }) => {
+    const fixtureId = '11111111-1111-4111-8111-111111111111';
+    let employee = { id: fixtureId, display_name: 'Fixture Employee', role: 'dealer', is_active: true };
+    let added = false;
+    await page.route('**/api/commander/staff/verify-pin', async route => {
+      expect(route.request().postDataJSON()).toMatchObject({ venue_id: 990001, pin_code: '5148' });
+      await route.fulfill({ json: { success: true, data: { valid: true, staff: { id: 'local-fixture-owner', role: 'owner', venue_id: 990001 } } } });
+    });
+    await page.route('**/api/commander/staff/venue/990001?*', route =>
+      route.fulfill({ json: { success: true, data: { staff: added ? [employee] : [] } } }));
+    await page.route('**/api/commander/staff', async route => {
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().postDataJSON()).toMatchObject({ venue_id: 990001, display_name: employee.display_name, role: 'dealer' });
+      added = true;
+      await route.fulfill({ status: 201, json: { success: true, data: { staff: employee } } });
+    });
+    await page.route('**/api/commander/staff/' + fixtureId, async route => {
+      expect(route.request().method()).toBe('PATCH');
+      expect(route.request().postDataJSON()).toMatchObject({ display_name: 'Updated Fixture Employee' });
+      employee = { ...employee, display_name: 'Updated Fixture Employee' };
+      await route.fulfill({ json: { success: true, data: { staff: employee } } });
+    });
+
+    await dashboard.open();
+    await roomTrigger(page, 'Staff & Operations').click();
+    const tools = roomDialog(page, 'Staff & Operations');
+    await expect(tools.getByRole('button', { name: 'Staff Schedule (Upgrade Required)', exact: true })).toBeVisible();
+    await tools.getByRole('button', { name: 'Employee Maintenance', exact: true }).click({ timeout: 10_000 });
+    await expect(page).toHaveURL(/\/commander\/staff$/);
+    await expect(page.getByRole('heading', { name: 'Access Restricted' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add Staff', exact: true })).toHaveCount(0);
+    await page.getByPlaceholder('• • • •').fill('5148');
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await page.getByRole('button', { name: 'Add Staff', exact: true }).click({ timeout: 10_000 });
+    const add = page.getByRole('dialog', { name: 'Add Employee' });
+    await add.getByPlaceholder('e.g., John Smith').fill(employee.display_name);
+    await add.getByRole('button', { name: 'Dealer', exact: true }).click();
+    await add.getByPlaceholder('Enter 4-Digit PIN').fill('4062');
+    await add.getByRole('button', { name: 'Add Staff', exact: true }).click();
+    await expect(page.getByText('Fixture Employee', { exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit Staff Member', exact: true }).click();
+    const edit = page.getByRole('dialog', { name: 'Edit Staff' });
+    await edit.getByPlaceholder('e.g., John Smith').fill('Updated Fixture Employee');
+    await edit.getByRole('button', { name: 'Save Changes', exact: true }).click();
+    await expect(page.getByText('Updated Fixture Employee', { exact: true })).toBeVisible();
+  });
 });
 
 test.describe('shared Smarter.Poker header', () => {

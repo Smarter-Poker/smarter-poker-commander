@@ -87,6 +87,7 @@ export const TIERS = {
             tables: true,
             qr_code: true,
             settings: true,
+            staff_management: true,
             // Operations - charity + club only
             floor_map: false,
             floor_calls: false,
@@ -129,6 +130,7 @@ export const TIERS = {
             tables: true,
             qr_code: true,
             settings: true,
+            staff_management: true,
             // Operations - charity + club
             floor_map: true,
             floor_calls: true,
@@ -171,6 +173,7 @@ export const TIERS = {
             tables: true,
             qr_code: true,
             settings: true,
+            staff_management: true,
             // Operations - charity + club
             floor_map: true,
             floor_calls: true,
@@ -236,7 +239,7 @@ export const NAV_ROUTE_FEATURES = {
     '/commander/table-vibes': 'tables',
 
     // ── STAFF & OPERATIONS CARD ──
-    '/commander/staff': 'staff_schedule',               // charity+
+    '/commander/staff': 'staff_management',             // all plans
     '/commander/poker-room': 'staff_schedule',          // charity+
     '/commander/schedule': 'staff_schedule',             // charity+
     '/commander/shift-handoff': 'staff_schedule',        // charity+
