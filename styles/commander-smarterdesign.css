@@ -10,11 +10,12 @@
 
   /* Light strikes the top lip; the lower face rolls into navy and a cast shadow. */
   --sd-grain: url("./materials/satin-weave.webp");
-  --sd-navy: var(--sd-grain), radial-gradient(ellipse at 18% -20%, #456e99b0, transparent 62%), radial-gradient(ellipse at 100% 115%, #1b3f6550, transparent 58%), linear-gradient(150deg, #19314a 0%, #10253b 39%, #071626 74%, #040f1d);
+  --sd-navy: var(--sd-grain), radial-gradient(ellipse at 16% -32%, #638bb5a6, transparent 61%), radial-gradient(ellipse at 85% 115%, #234c7138, transparent 56%), linear-gradient(154deg, #1e3854, #11263c 36%, #071627 72%, #030d19);
   --sd-control: linear-gradient(105deg, #6999c321, transparent 48%, #010a133b), linear-gradient(178deg, #6188ac 0%, #294866 7%, #192e46 29%, #0a192c 55%, #050e1b 80%, #10243b 95%, #284967);
   --sd-cobalt: linear-gradient(115deg, #269bff24, transparent 40%, #00123c28), linear-gradient(178deg, #8bd5ff 0%, #168eff 7%, #0267f0 27%, #003cae 53%, #012063 82%, #073699 95%, #297bfa);
-  --sd-panel-depth: inset 0 1px 0 #b8d7f2bb, inset 1px 0 1px #5a7f9e99, inset -1px -1px 1px #020812, inset 0 -3px 5px #02091387, 0 2px 0 #010611, 0 5px 10px #0009;
-  --sd-key-depth: inset 0 1px 0 #cce5fee0, inset 1px 0 1px #7898b6aa, inset -1px -2px 2px #020914bb, 0 2px 0 #020711, 0 4px 7px #000b;
+  --sd-panel-depth: inset 0 1px 0 #c8e5f9b8, inset 1px 0 1px #7097b7a8, inset -1px -1px 1px #020812, inset 0 -3px 4px #010913a8, 0 2px 0 #020813, 0 5px 9px #000c;
+  --sd-key-depth: inset 0 1px 0 #cae7ffe0, inset 1px 0 1px #81a3bfaa, inset -1px -2px 2px #020914d4, 0 2px 0 #01050d, 0 4px 6px #000c;
+  --sd-row-depth: inset 0 1px 0 #a0c4e166, inset 0 -1px 0 #010814, 0 2px 2px #01060dc9;
   --sd-field-depth: inset 1px 3px 5px #01060de6, inset -1px -1px 2px #031124, 0 1px 0 #638bac, 0 2px 1px #020913, 0 3px 5px #0009;
   --sd-type: var(--font-rajdhani, 'Arial Narrow'), 'Arial Narrow', sans-serif;
 }
@@ -203,15 +204,46 @@ body.cmd-sd {
 }
 .cmd-sd .cmd-metric-label { color: #bdd0e2; }
 .cmd-sd .cmd-metric-value { color: #f2f7ff; }
-/* A surface inside a surface: hairline only (one frame per surface). */
+/* A nested panel has a quieter highlight than its outer frame. */
 .cmd-sd :is(.bg-\[\#0A1829\], .cmd-card) :is(.bg-\[\#0A1829\], .cmd-card):is(.border, .border-2, [class*="rounded"]) {
   border-image: none;
   border-width: 1px;
   border-color: var(--sd-line);
-  background-image: none;
+  background-image: var(--sd-grain), linear-gradient(155deg, #496e922d, transparent 43%, #020b176b);
 }
 /* Dividers and hairlines read as the steel line. */
 .cmd-sd :is(.border-\[\#445E77\]) { border-color: var(--sd-line); }
+
+/* Give staff controls a material even when the owning page supplies only
+   spacing or a semantic fill. Put transparent lighting over the author's
+   colour. The specific primary, secondary and selected treatments below
+   retain their own face. Do not paint navigation artwork or hit areas. */
+@media screen and (forced-colors: none) {
+  :is(.cmd-sd:where([data-staff-workspace]), .cmd-sd :where([role="dialog"], [aria-modal="true"])) :where(
+    button, [role="tab"], a[class*="rounded"], summary,
+    [role="button"][class*="rounded"][class*="border"],
+    span[role="button"][style*="border-radius:"][style*="background:"]
+  ):not(:where(
+    [data-cobalt-global-header] *, [data-artwork="approved-global-header"] *,
+    [aria-label="Mobile Commander Navigation"] *, .cmd-sd-header *,
+    [hidden], .sr-only, [aria-hidden="true"], [class*="backdrop"], [class*="scrim"],
+    .inset-0, [class*="rounded-full"], [role="switch"], [role="checkbox"],
+    [style*="background-image"], :has(> picture), :has(> img)
+  )) {
+    background-image: linear-gradient(172deg, #9cc7ef30, #405e8112 35%, #020a174d 83%, #2c4b6629);
+    box-shadow: var(--sd-key-depth);
+    border-radius: 6px;
+  }
+  :where([data-staff-workspace]) :where(section, article, fieldset, div):is(
+    [class*="rounded-lg"], [class*="rounded-xl"], [class*="rounded-2xl"]
+  ):where(.border, .border-2, [class*="bg-"]):not(:where(
+    [data-cobalt-global-header] *, [data-artwork="approved-global-header"] *,
+    [class*="backdrop"], .inset-0, [role="presentation"], [aria-hidden="true"]
+  )) {
+    background-image: var(--sd-grain), linear-gradient(155deg, #6083ac36, transparent 48%, #01091566);
+    box-shadow: var(--sd-panel-depth);
+  }
+}
 
 /* ── Primary actions: cobalt bevel ───────────────────────────────────── */
 .cmd-sd :is(button, a, [role="button"], label):is(.bg-\[\#0C55C0\], .bg-\[\#1981EC\]),
@@ -268,7 +300,7 @@ body.cmd-sd {
 .cmd-sd :is(input, select, textarea, .cmd-input):focus {
   outline: none;
   border-color: #86daff;
-  box-shadow: 0 0 0 2px #86daff55;
+  box-shadow: var(--sd-field-depth), 0 0 0 2px #86daff88;
 }
 .cmd-sd :is(input[type="checkbox"], input[type="radio"], input[type="range"]) { accent-color: #1981ec; }
 
@@ -295,13 +327,21 @@ body.cmd-sd {
 .cmd-sd .wl-desk :is(.wl-toolbar, .wl-tools, .wl-operations) { box-shadow: var(--sd-panel-depth); }
 .cmd-sd .wl-desk :is(.wl-toolbar, .wl-tools) button { box-shadow: var(--sd-key-depth); }
 .cmd-sd table thead { background-image: var(--sd-control); }
+.cmd-sd[data-staff-workspace] table thead th { box-shadow: var(--sd-row-depth); }
 .cmd-sd table tbody tr {
   background-image: var(--sd-grain), linear-gradient(99deg, #31557542, transparent 50%, #020b178a), url("./materials/satin-row.webp");
   background-size: auto, 100% 100%, 100% 100%;
 }
+.cmd-sd[data-staff-workspace] table {
+  border-collapse: separate;
+  border-spacing: 0 2px;
+}
+.cmd-sd[data-staff-workspace] table tbody tr {
+  box-shadow: var(--sd-row-depth);
+}
 .cmd-sd table tbody tr:hover { background-color: #203e58; }
 .cmd-sd table tbody td {
-  box-shadow: inset 0 1px 0 #88b3d54d, inset 0 -1px 0 #020914d9;
+  box-shadow: inset 0 1px 0 #a0c4e166, inset 0 -1px 0 #010814;
 }
 .cmd-sd table tbody td:first-child { border-radius: 7px 0 0 7px; }
 .cmd-sd table tbody td:last-child { border-radius: 0 7px 7px 0; }
@@ -311,7 +351,7 @@ body.cmd-sd {
   border-color: #354e66;
   box-shadow: var(--sd-panel-depth);
 }
-.cmd-sd .cmd-satin-table table { border-collapse: separate; border-spacing: 0 1px; }
+.cmd-sd .cmd-satin-table table { border-collapse: separate; border-spacing: 0 2px; }
 .cmd-sd .cmd-satin-table tbody td { color: #d4e1ee; }
 @media (min-width: 768px) {
   .cmd-sd .cmd-members [aria-label="Quick Member Filters"] button,

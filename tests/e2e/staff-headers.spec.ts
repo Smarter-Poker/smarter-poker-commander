@@ -33,7 +33,7 @@
  *   STAFF_HEADERS_FAKE_SESSION=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3311 CI=1 \
  *     npx playwright test tests/e2e/staff-headers.spec.ts --project=chromium
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Locator } from '@playwright/test';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PAGE_HEADERS } from '../../src/components/commander/shared/pageHeaders.js';
@@ -112,6 +112,13 @@ async function signIn(page: Page) {
       }));
       localStorage.setItem('commander_subscription', JSON.stringify({ tier: 'enterprise', status: 'active' }));
     });
+    const clubPagePrompt = page.getByRole('dialog', { name: 'Create Your Club Page' });
+    await page.addLocatorHandler(clubPagePrompt, async () => {
+      await expectRaisedEdge(clubPagePrompt, 'club page reminder frame');
+      const dismiss = clubPagePrompt.getByRole('button', { name: 'Remind Me Later' });
+      await expectRaisedEdge(dismiss, 'club page reminder dismissal');
+      await dismiss.click();
+    });
     await page.goto('/api/health');
     return;
   }
@@ -161,6 +168,19 @@ function concretePath(route: string, ids: Record<string, string | null>): string
 }
 
 const shotFile = (path: string) => join(SHOTS, `${path.replace(/^\//, '').replace(/[^a-zA-Z0-9-]+/g, '_')}.png`);
+
+/** A haze or inset-only outline is not the raised edge seen on Members. */
+async function expectRaisedEdge(surface: Locator, label: string) {
+  await expect.poll(() => surface.evaluate(element => {
+    const shadows = getComputedStyle(element).boxShadow
+      .replace(/rgba?\([^)]*\)/g, '').split(',').map(shadow => ({
+        inset: shadow.includes('inset'),
+        y: Number.parseFloat(shadow.replace('inset', '').trim().split(/\s+/)[1]),
+      }));
+    return shadows.some(s => s.inset && s.y >= 1)
+      && shadows.some(s => !s.inset && s.y >= 2);
+  }), { message: label }).toBe(true);
+}
 
 async function verifyMemberReturn(page: Page, path: string, width: number) {
   // Read only the venue label; keep the signed staff session in the browser.
@@ -269,6 +289,7 @@ test.describe('signed-in staff pages', () => {
           await expect.soft(page.getByText(/Application error/i), `${path}: Next.js application error`).toHaveCount(0);
           if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
           expect.soft(errors, `${path}: uncaught page errors`).toEqual([]);
+          await expectRaisedEdge(page.locator('.cmd-sd-header'), path + ': page masthead bevel and lower shadow');
           await page.screenshot({ path: shotFile(path), fullPage: true });
           unlockedVisited += 1;
           visited += 1;
@@ -353,7 +374,7 @@ test.describe('signed-in staff pages', () => {
           await expect(drawer).toBeVisible();
           await expect(drawer).toHaveCSS('box-shadow', /inset/);
           const picker = drawer.getByRole('button', { name: 'Change Accounts' });
-          await expect(picker).toHaveCSS('box-shadow', /inset/);
+          await expectRaisedEdge(picker, path + ': loaded menu control depth');
           await expect(picker).toBeEnabled();
           const menuReady = await page.evaluate(() => performance.now());
           await picker.click();
@@ -399,6 +420,11 @@ test.describe('signed-in staff pages', () => {
               await expect(populated.first()).toBeVisible();
             }
             await page.evaluate(() => document.fonts.ready);
+            if (members && !FAKE) {
+              const row = page.locator(width < 768 ? 'div:has(> .cmd-member-identity):visible' : '.cmd-satin-table tbody tr:visible').first();
+              await expect(row).toBeVisible();
+              await expectRaisedEdge(row, path + ': visible member row depth');
+            }
             await page.screenshot({ path: shotFile(path + '-page-' + width) });
             await trigger.click();
             const title = page.getByRole('heading', { name: members ? 'New Club Member' : 'Add Custom Membership Plan' });
@@ -430,7 +456,8 @@ test.describe('signed-in staff pages', () => {
           const sheet = page.locator('.cmd-tutorial-panel[role="dialog"]');
           await expect(sheet.getByRole('button', { name: 'Got It', exact: true })).toBeVisible();
           await expect(sheet).toHaveCSS('border-image-source', 'none');
-          await expect(sheet).toHaveCSS('box-shadow', /inset/);
+          await expectRaisedEdge(sheet, path + ': help sheet depth');
+          await expectRaisedEdge(sheet.getByRole('button', { name: 'Got It', exact: true }), path + ': help control depth');
           await page.screenshot({ path: shotFile(path + '-help') });
           await page.keyboard.press('Escape');
           await expect(sheet).toBeHidden();

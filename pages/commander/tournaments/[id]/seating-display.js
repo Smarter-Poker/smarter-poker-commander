@@ -246,6 +246,7 @@ export default function SeatingDisplay() {
                   type="button"
                   key={m.key}
                   onClick={() => setViewMode(m.key)}
+                  aria-pressed={viewMode === m.key}
                   className={`px-3 py-1.5 text-xs font-bold transition-colors ${
                     viewMode === m.key ? 'bg-[#1981EC] text-white' : 'text-[#BDD0E2] hover:text-white'
                   }`}

@@ -306,7 +306,7 @@
   border: 1px solid #8c9da8;
   border-radius: 5px;
   background: linear-gradient(158deg, #142c40, #091722 62%);
-  box-shadow: inset 0 2px 5px #020914, inset 0 -1px 0 #54718a;
+  box-shadow: var(--sd-field-depth);
   color: #f1f6fa;
   font-family: inherit;
   font-size: 16px;
@@ -321,7 +321,7 @@
 
 .shell input.input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):focus {
   border-color: #82f1ff;
-  box-shadow: 0 0 0 2px #82f1ff33;
+  box-shadow: var(--sd-field-depth), 0 0 0 2px #82f1ff88;
 }
 
 .passwordField {

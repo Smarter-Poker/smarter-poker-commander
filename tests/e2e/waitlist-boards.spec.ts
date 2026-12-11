@@ -1200,3 +1200,46 @@ for (const width of [390, 1440]) {
     await expect(timer).toHaveCSS('box-shadow', /inset/);
   });
 }
+
+for (const width of [390, 1440]) {
+  test(`standalone marketing, tablet and display controls have raised edges at ${width}px`, async ({ page, context, baseURL }) => {
+    await room(page, context, baseURL);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    async function expectRelief(surface: Locator) {
+      await expect(surface).toBeVisible();
+      await expect(surface).toHaveCSS('box-shadow', /inset/);
+      await expect(surface).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [1-9][\d.]*px [\d.]+px [\d.]+px(?:,|$)/);
+    }
+
+    await page.goto('/commander');
+    await expectRelief(page.locator('#pricing .cmd-device-sheet').first());
+    await page.getByRole('button', { name: 'Interactive Walkthrough' }).click();
+    const walkthrough = page.getByRole('dialog', { name: 'Club Commander Interactive Walkthrough' });
+    await expectRelief(walkthrough);
+    await expectRelief(walkthrough.getByRole('button', { pressed: true }).first());
+    await walkthrough.getByRole('button', { name: 'Close Demo' }).click();
+
+    await page.goto('/commander/tablet/1');
+    await expectRelief(page.getByRole('button', { name: 'QR Table Concierge' }));
+    const rules = await bounds(page.locator('.cmd-tablet-rule-tools'));
+    const actions = await bounds(page.locator('.cmd-tablet-action-tools'));
+    expect(rules.x + rules.width <= actions.x || rules.y + rules.height <= actions.y).toBe(true);
+    await page.goto('/commander/displays/announcements?manage=1');
+    const templates = page.locator('.mgmt-panel').getByRole('button', { name: 'Tournament Starting' });
+    await expectRelief(templates);
+    await expect.poll(async () => {
+      const box = await bounds(templates);
+      return box.x + box.width;
+    }).toBeLessThanOrEqual(width);
+    await templates.click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.goto('/commander/displays/leaderboard');
+    const poy = page.getByRole('button', { name: 'POY Standings' });
+    await expectRelief(poy);
+    await poy.click();
+    await expect(poy).toHaveAttribute('aria-pressed', 'true');
+    await page.goto('/commander/displays/stream-overlay');
+    await expect(page.locator('[data-commander-sd]')).toBeVisible();
+    await expect(page.locator('[data-standalone-material]')).toHaveCount(0);
+  });
+}

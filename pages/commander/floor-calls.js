@@ -1485,8 +1485,9 @@ export default function FloorCalls() {
                 <button
                   type="button"
                   onClick={handleResolve}
+                  className="cmd-btn-primary"
                   disabled={submitting}
-                  style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#5AA9FF', color: '#fff', fontSize: 14, fontWeight: 700, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                  style={{ flex: 1, padding: '12px 0', borderRadius: 10, color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
                 >
                   {submitting ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <CheckCircle2 size={16} />}
                   Resolve
