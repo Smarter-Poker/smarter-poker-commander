@@ -1,3 +1,7 @@
+// This app's own named Supabase secret key (SUPABASE_SECRET_KEY), when set,
+// replaces the shared legacy service key for the build; the running server
+// does the same in instrumentation.js (src/lib/supabaseSecretKey.cjs).
+require('./src/lib/supabaseSecretKey.cjs').installSupabaseSecretKey(process.env);
 const COMMANDER_ASSET_PREFIX =
   process.env.VERCEL_ENV === 'production' ? 'https://commander.smarter.poker' : '';
 

@@ -131,10 +131,13 @@ describe('Law 5: Zero raw template interpolation inside .or() in checkin/self.js
 });
 
 describe('Law 6: Cryptographic OTP in verify-sms.js & zero unverified JWT sub parsing in apiRateLimit.js', () => {
-  it('pages/api/commander/verify-sms.js uses crypto.randomInt, timingSafeEqual, expiry, and no fail-open bypass', () => {
+  it('pages/api/commander/verify-sms.js mints no weak code, uses timingSafeEqual, expiry, and no fail-open bypass', () => {
     const src = stripComments(read('pages/api/commander/verify-sms.js'));
     expect(src).not.toMatch(/\bMath\.random\s*\(/);
-    expect(src).toMatch(/crypto\.randomInt\s*\(\s*100000\s*,\s*1000000\s*\)/);
+    // 2026-12-11: Prelude makes the 6-digit code (code_size: 6); this route
+    // mints none of its own, so no local code can be short or predictable.
+    expect(src).toMatch(/code_size:\s*6/);
+    expect(src).not.toMatch(/crypto\.randomInt\s*\(/);
     expect(src).toMatch(/crypto\.timingSafeEqual\s*\(/);
     expect(src).not.toMatch(/bypassed:\s*true/);
     expect(src).not.toMatch(/SUPABASE_SERVICE_ROLE_KEY/);
