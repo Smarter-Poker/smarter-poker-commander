@@ -1086,12 +1086,6 @@ export default function ClockDisplay() {
     <>
       <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
 
-      {/* Framed preview (the Tournament Director's clock mirror): show the
-          clock, not a second copy of the site header on top of it. */}
-      {previewParam && (
-        <InlineStyle css={`.standalone-approved-header, [data-page-image-header] { display: none !important; }`} />
-      )}
-
       <InlineStyle css={`
         html, body { overflow: hidden !important; overscroll-behavior: none !important; }
         @keyframes payoutTickerScroll {
@@ -1991,7 +1985,7 @@ function StatCell({ label, value, text = '#FFFFFF' }) {
 const S = {
   loading: { minHeight: '100vh', background: '#0D192E', display: 'flex', alignItems: 'center', justifyContent: 'center' },
   container: {
-    height: '100vh', maxHeight: '100vh', fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", color: '#FFFFFF',
+    height: 'var(--commander-public-viewport, 100vh)', maxHeight: 'var(--commander-public-viewport, 100vh)', fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", color: '#FFFFFF',
     display: 'flex', flexDirection: 'column', userSelect: 'none', position: 'relative',
     overflow: 'hidden', transition: 'transform 0.5s ease', fontFeatureSettings: "'zero' 0",
     overscrollBehavior: 'none',

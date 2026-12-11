@@ -1315,12 +1315,6 @@ export default function MembershipKiosk() {
 
   return (
     <>
-      {/* Locked kiosk (open the kiosk with ?lock=1): the site header stays on
-          screen but cannot be tapped, so a player cannot leave the kiosk for
-          the menu, wallet or profile. */}
-      {kioskLocked && (
-        <InlineStyle css={`.standalone-approved-header, [data-page-image-header] { pointer-events: none !important; }`} />
-      )}
       {kioskLocked && unlockPrompt && (
         <div role="dialog" aria-modal="true" aria-label="Unlock Kiosk" className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
           <form

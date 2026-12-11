@@ -1092,6 +1092,40 @@ test('members, CSV, tournaments and live tables honor the test data selector', a
   await expect(page.getByText(/Fixture Table/)).toHaveCount(0);
 });
 
+test('one global Smarter.Poker header covers the dashboard, staff subpages and public screens safely', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const header = page.locator('[data-cobalt-global-header]');
+  await expect(header).toHaveCount(1);
+  await expect(header.getByText('Smarter.Poker', { exact: true })).toBeVisible();
+
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const path of ['/commander/cashier', '/commander/waitlist/desk', '/commander/reports/daily-summary', '/commander/displays/tables?preview=1']) {
+      await page.goto(path);
+      await expect(header).toHaveCount(1);
+      await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
+      await expect(header.getByRole('link', { name: 'My Profile', exact: true })).toBeVisible();
+      await expect(page.getByRole('navigation', { name: 'Mobile Commander Navigation' })).toHaveCount(0);
+      await header.getByRole('button', { name: 'Open Menu', exact: true }).click();
+      const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByRole('button', { name: 'Change Accounts' })).toBeVisible();
+      await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
+      await expect(drawer).toBeHidden();
+    }
+    for (const path of ['/commander/kiosk?lock=1', '/commander/displays/cashier-customer?venue_id=990001']) {
+      await page.goto(path);
+      await expect(header).toHaveCount(1);
+      await expect(header).toHaveAttribute('data-public-commander-header', '');
+      await expect(header.getByText('Smarter.Poker', { exact: true })).toBeVisible();
+      await expect(header.getByRole('button')).toHaveCount(0);
+      await expect(header.getByRole('link')).toHaveCount(0);
+    }
+  }
+  await page.goto('/commander/tournaments/example/clock-display?preview=1');
+  await expect(header).toHaveCount(0);
+});
+
 test('cashier full-screen forms carry the satin surface on phone and desktop', async ({ page, dashboard }) => {
   await dashboard.open();
   await page.goto('/commander/cashier');

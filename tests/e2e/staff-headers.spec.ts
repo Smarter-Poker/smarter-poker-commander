@@ -266,6 +266,10 @@ test.describe('signed-in staff pages', () => {
         });
       }
 
+      const globalHeader = page.locator('[data-cobalt-global-header]');
+      await expect.soft(globalHeader, `${path}: exactly one Smarter.Poker global header`).toHaveCount(1);
+      await expect.soft(globalHeader, `${path}: Smarter.Poker global header is visible`).toBeVisible();
+
       if (route === '/commander/members' || route === '/commander/waitlist/desk') {
         for (const width of [390, 1280]) {
           await page.setViewportSize({ width, height: 900 });

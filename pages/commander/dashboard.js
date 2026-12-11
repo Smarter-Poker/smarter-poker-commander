@@ -510,7 +510,7 @@ export default function CommanderDashboard() {
 
   return (
     <PageHeaderSlotContext.Provider value={noImageHeader}>
-      <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} renderGlobalHeader={props => <CobaltDashboardHeader {...props} availableCardIds={availableCardIds} />}>
+      <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} renderGlobalHeader={props => <CobaltDashboardHeader {...props} showDashboardNav availableCardIds={availableCardIds} />}>
         <SEOHead title="Commander Dashboard - Room Overview" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className={styles.dashboard} data-cobalt-dashboard="">
           <div className={styles.pageHeading} data-cobalt-page-header="">

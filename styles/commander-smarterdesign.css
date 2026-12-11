@@ -546,3 +546,16 @@ body.cmd-sd {
 .cmd-sd [data-page-image-header] ~ * > * > * > :is(.max-w-lg, .max-w-xl, .max-w-2xl, .max-w-3xl, [style*="max-width:600px"], [style*="max-width: 600px"], [style*="max-width:700px"], [style*="max-width: 700px"], [style*="max-width:800px"], [style*="max-width: 800px"]):is(.mx-auto, [style*="margin: 0px auto"], [style*="margin:0 auto"], [style*="margin: 0 auto"]):not(.fixed *):not([role="dialog"] *) {
   max-width: none !important;
 }
+
+
+/* Public room screens retain a full viewport below the shared brand bar. */
+.commander-public-screen {
+  --commander-public-viewport: calc(100dvh - 61px - env(safe-area-inset-top, 0px));
+}
+.commander-public-screen__content > .h-screen { height: var(--commander-public-viewport); }
+.commander-public-screen__content > .min-h-screen { min-height: var(--commander-public-viewport); }
+@media (min-width: 768px) {
+  .commander-public-screen {
+    --commander-public-viewport: calc(100dvh - 69px - env(safe-area-inset-top, 0px));
+  }
+}
