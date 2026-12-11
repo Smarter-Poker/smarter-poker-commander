@@ -16,6 +16,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const WATCH_THRESHOLD = 2000;
@@ -87,10 +88,14 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id }, 'Title 31 Compliance')) return;
 
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
-    const rawDate = req.query?.date ? String(req.query.date).trim() : '';
-    const businessDate = rawDate && isDateKey(rawDate)
-      ? rawDate
-      : businessDateKey(rawDate ? new Date(rawDate) : new Date(), timeZone, rolloverHour);
+    const suppliedDate = req.query?.date;
+    const rawDate = typeof suppliedDate === 'string' ? suppliedDate.trim() : '';
+    let businessDate = null;
+    if (suppliedDate === undefined || rawDate === 'today') businessDate = businessDateKey(new Date(), timeZone, rolloverHour);
+    else if (isDateKey(rawDate)) businessDate = rawDate;
+    else if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(rawDate) && isDateKey(rawDate.slice(0,10))) {
+      businessDate = businessDateKey(new Date(rawDate), timeZone, rolloverHour);
+    }
 
     if (!businessDate) {
       return res.status(400).json({ success: false, error: 'Invalid Business Date' });
@@ -101,20 +106,14 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Invalid Business Date Range' });
     }
 
-    const { data: txRows, error } = await getSupabase()
+    const txRows = await readSnapshotRows(() => getSupabase()
       .from('commander_cash_transactions')
       .select('id, session_id, player_name, type, amount, payment_method, notes, voided_at, created_at')
       .eq('venue_id', venue_id)
       .is('voided_at', null)
       .gte('created_at', bounds.start)
       .lt('created_at', bounds.end)
-      .order('created_at', { ascending: false })
-      .limit(5000);
-
-    if (error) {
-      console.warn('Title 31 query error:', error);
-      return res.status(500).json({ success: false, error: 'Failed To Load Title 31 Ledger' });
-    }
+      .order('created_at', { ascending: false }));
 
     const byPlayer = new Map();
 

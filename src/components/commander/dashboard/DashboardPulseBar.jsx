@@ -107,7 +107,7 @@ export default function DashboardPulseBar({
         safeGet(`/api/commander/waitlist?venue_id=${venueId}`),
         safeGet(`/api/commander/floor-calls?venue_id=${venueId}`),
         safeGet(`/api/commander/tournaments?venue_id=${venueId}`),
-        safeGet(`/api/commander/cashier?venue_id=${venueId}`),
+        safeGet(`/api/commander/cashier?venue_id=${venueId}&date=today&limit=1`),
         safeGet('/api/commander/incidents?status=open'),
         safeGet(`/api/commander/shift-handoff?venue_id=${venueId}&status=pending`),
         safeGet(`/api/commander/settings?venue_id=${venueId}`),
