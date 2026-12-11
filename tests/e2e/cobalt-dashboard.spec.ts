@@ -1774,8 +1774,22 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await page.route('**/api/commander/marketplace/equipment?limit=50', route => route.fulfill({ json: { success: true, data: {
       equipment: [{ id: 9, name: 'Sample Table', category: 'tables', available: true, daily_rate: 25 }],
     } } }));
+    await page.route('**/api/commander/marketplace/equipment?my_rentals=*', route => route.fulfill({ json: { success: true, data: {
+      rentals: [{ id: 12, equipment_name: 'Sample Table', status: 'confirmed' }],
+    } } }));
     await page.goto('/commander/marketplace');
-    await page.getByRole('button', { name: 'Equipment', exact: true }).click();
+    const views = page.getByRole('group', { name: 'Marketplace Views' });
+    const requests = views.getByRole('button', { name: /My Bookings & Rentals/ });
+    await expect(requests).toContainText('1');
+    for (const tab of [requests, views.getByRole('button', { name: 'Dealers' }), views.getByRole('button', { name: 'Equipment' })]) {
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-pressed', 'true');
+      expect(await views.getByRole('button').evaluateAll(buttons => buttons.every(button => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= 0 && bounds.right <= innerWidth;
+      }))).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    }
     await page.getByRole('button', { name: 'Request Rental' }).click();
     await expect(page.getByRole('heading', { name: 'Request Equipment Rental' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('staged-rental.png') });
