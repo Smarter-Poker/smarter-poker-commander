@@ -939,13 +939,12 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
               <button
                 type="button"
                 onClick={handleResolve}
+                className="cmd-btn-primary"
                 disabled={loading || !resolution.trim()}
                 style={{
                   width: '100%',
                   height: 44,
-                  background: '#5AA9FF',
                   color: '#FFFFFF',
-                  border: 'none',
                   borderRadius: 10,
                   fontSize: 14,
                   fontWeight: 700,

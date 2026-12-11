@@ -13,7 +13,7 @@ import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { ArrowRight, ChevronRight, CircleHelp, Info, Lock, ShieldAlert, Sparkles } from 'lucide-react';
+import { ArrowRight, ChevronRight, Info, Lock, ShieldAlert, Sparkles } from 'lucide-react';
 import PokerToolArtwork from '../../src/components/commander/dashboard/PokerToolArtwork';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
@@ -522,10 +522,16 @@ export default function CommanderDashboard() {
       <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} dashboardCardIds={availableCardIds} dashboardOpenTools={openTools}>
         <SEOHead title="Commander Dashboard - Room Overview" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className={styles.dashboard} data-cobalt-dashboard="">
-          <div className={styles.pageHeading} data-cobalt-page-header="">
-            <div><p>Club Commander</p><h1>{venueName}</h1></div>
-            <PageHelp title="Dashboard" inline Icon={CircleHelp} className={styles.help} summary="The Room At A Glance: Open Tables, Seated Players, The Waitlist And The Business Day. Open A Room Card To Access All Its Tools. Day Not Opened Means Games Are Running Before The Day Was Opened." />
-          </div>
+          <header className={`sd-masthead cmd-sd-header ${styles.pageHeading}`} data-cobalt-page-header="">
+            <img className="cmd-sd-header__scene" src={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.webp`}
+              srcSet={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene-640.webp 640w, ${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.webp 1080w`}
+              sizes="58vw" alt="" width="1080" height="500" fetchpriority="high" />
+            <span className="cmd-sd-header__seal" aria-hidden="true">
+              <img src={`${ASSET_PREFIX}/images/commander/poker-tools/poker-room.webp`} width="160" height="160" alt="" />
+            </span>
+            <div className="cmd-sd-header__copy"><div className="cmd-sd-header__parent">Club Commander</div><h1 className="cmd-sd-header__title">{venueName}</h1></div>
+            <PageHelp title="Dashboard" embedded summary="The Room At A Glance: Open Tables, Seated Players, The Waitlist And The Business Day. Open A Room Card To Access All Its Tools. Day Not Opened Means Games Are Running Before The Day Was Opened." />
+          </header>
           {!staff.venue_id && <div className={styles.onboarding} role="status"><Info size={17} aria-hidden="true" /><span>No Venue Assigned Yet. Complete Venue Setup To Unlock Live Floor Tools.</span><button type="button" onClick={() => router.push('/commander/onboarding')}>Set Up Venue</button></div>}
           <DashboardPulseBar
             key={activeVenueKey}

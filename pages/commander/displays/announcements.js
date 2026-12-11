@@ -428,9 +428,9 @@ export default function AnnouncementsDisplay() {
         }}
       >
         {/* HEADER BAR */}
-        <div style={{
-          padding: '16px 32px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          background: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
+        <div className="cmd-device-band cmd-announcement-heading" style={{
+          padding: '12px clamp(12px, 3vw, 32px)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+          backgroundColor: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
             <Megaphone size={26} style={{ color: '#1981EC' }} />
@@ -492,7 +492,7 @@ export default function AnnouncementsDisplay() {
         </div>
 
         {/* MAIN CONTENT */}
-        <div style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
+        <div className="cmd-announcement-body" style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
           {/* DISPLAY AREA */}
           <div style={{ flex: 1, padding: 32, overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: 16 }}>
             {announcements.length === 0 ? (
@@ -510,7 +510,7 @@ export default function AnnouncementsDisplay() {
                       <button
                         onClick={(e) => { e.stopPropagation(); setShowPanel(true); }}
                         style={{
-                          padding: '12px 24px', borderRadius: 10, background: '#1981EC', border: 'none',
+                          padding: '12px 24px', borderRadius: 10, backgroundColor: '#1981EC', border: 'none',
                           color: '#fff', cursor: 'pointer', fontSize: 14, fontWeight: 600,
                           display: 'inline-flex', alignItems: 'center', gap: 8,
                         }}
@@ -609,10 +609,10 @@ export default function AnnouncementsDisplay() {
           {/* MANAGEMENT PANEL (closed by default on TV launch) */}
           {showPanel && !isTvOnly && (
             <div
-              className="mgmt-panel"
+              className="mgmt-panel cmd-device-sheet"
               onClick={(e) => e.stopPropagation()}
               style={{
-                width: 400, background: '#0A1829', borderLeft: '1px solid #2A4560',
+                width: 'min(400px, 100%)', borderLeft: '1px solid #2A4560',
                 display: 'flex', flexDirection: 'column', overflow: 'hidden',
               }}
             >
@@ -624,20 +624,20 @@ export default function AnnouncementsDisplay() {
                   <button
                     onClick={() => { fetchAllAnnouncements(); fetchData(); }}
                     aria-label="Refresh Announcements"
-                    style={{ padding: 6, borderRadius: 8, background: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
+                    style={{ padding: 6, borderRadius: 8, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
                   >
                     <RefreshCw size={14} />
                   </button>
                   <button
                     onClick={openCreate}
-                    style={{ padding: '6px 14px', borderRadius: 8, background: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600 }}
+                    style={{ padding: '6px 14px', borderRadius: 8, backgroundColor: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600 }}
                   >
                     <Plus size={13} /> New
                   </button>
                   <button
                     onClick={() => setShowPanel(false)}
                     aria-label="Close Panel"
-                    style={{ padding: 6, borderRadius: 8, background: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
+                    style={{ padding: 6, borderRadius: 8, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
                   >
                     <X size={14} />
                   </button>
@@ -649,13 +649,13 @@ export default function AnnouncementsDisplay() {
                 <p style={{ fontSize: 12, fontWeight: 700, color: '#93A9C0', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 8px' }}>
                   Quick Templates
                 </p>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                   {TEMPLATES.map((tpl, i) => (
                     <button
                       key={i}
                       onClick={() => { applyTemplate(tpl); setShowForm(true); setEditingAnnouncement(null); }}
                       style={{
-                        padding: '8px 10px', borderRadius: 8, background: '#040D18', border: '1px solid #2A4560',
+                        padding: '8px 10px', borderRadius: 8, backgroundColor: '#040D18', border: '1px solid #2A4560',
                         color: '#F2F7FF', cursor: 'pointer', textAlign: 'left',
                         display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600,
                       }}
@@ -675,7 +675,7 @@ export default function AnnouncementsDisplay() {
                     <p style={{ fontSize: 13, color: '#93A9C0', margin: 0 }}>No Announcements Yet</p>
                     <button
                       onClick={openCreate}
-                      style={{ padding: '10px 20px', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}
+                      style={{ padding: '10px 20px', borderRadius: 10, backgroundColor: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}
                     >
                       <Plus size={14} /> Create First Announcement
                     </button>
@@ -685,7 +685,7 @@ export default function AnnouncementsDisplay() {
                     const pcfg = PRIORITY_CONFIG[a.priority] || PRIORITY_CONFIG.normal;
                     const isScheduled = a.starts_at && now && new Date(a.starts_at) > now;
                     return (
-                      <div key={a.id} style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12, borderLeft: `3px solid ${pcfg.color}` }}>
+                      <div key={a.id} style={{ backgroundColor: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12, borderLeft: `3px solid ${pcfg.color}` }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
                           <span style={{ fontSize: 12, fontWeight: 700, color: pcfg.color, textTransform: 'uppercase', letterSpacing: 0.5, padding: '2px 6px', borderRadius: 4, background: pcfg.bg }}>{pcfg.label}</span>
                           {isScheduled && (
@@ -704,7 +704,7 @@ export default function AnnouncementsDisplay() {
                         <div style={{ display: 'flex', gap: 6 }}>
                           <button
                             onClick={() => openEdit(a)}
-                            style={{ flex: 1, padding: '8px', borderRadius: 6, background: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
+                            style={{ flex: 1, padding: '8px', borderRadius: 6, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
                           >
                             <Edit3 size={12} /> Edit
                           </button>
@@ -728,7 +728,7 @@ export default function AnnouncementsDisplay() {
         <DealerTicker accentColor="#1981EC" bgColor="#0A1829" fontSize={16} borderColor="#2A4560" speed={60} showBorder={true} />
 
         {/* Bottom bar */}
-        <div style={{ borderTop: '1px solid #2A4560', padding: '10px 32px', background: '#0A1829', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+        <div className="cmd-device-band" style={{ borderTop: '1px solid #2A4560', padding: '10px 32px', backgroundColor: '#0A1829', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
           <p style={{ fontSize: 13, color: '#93A9C0', margin: 0 }}>See The Front Desk For Assistance</p>
           <p style={{ fontSize: 12, color: '#445E77', letterSpacing: 1.5, margin: 0 }}>Powered By Smarter.Poker</p>
         </div>
@@ -763,7 +763,7 @@ export default function AnnouncementsDisplay() {
                         <button
                           key={i}
                           onClick={() => applyTemplate(tpl)}
-                          style={{ padding: '10px 12px', borderRadius: 10, background: '#040D18', border: '1px solid #2A4560', color: '#F2F7FF', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 }}
+                          style={{ padding: '10px 12px', borderRadius: 10, backgroundColor: '#040D18', border: '1px solid #2A4560', color: '#F2F7FF', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 }}
                         >
                           {renderTypeIcon(tpl.type, (PRIORITY_CONFIG[tpl.priority] || PRIORITY_CONFIG.normal).color, 15)}
                           <span>{tpl.name}</span>
@@ -862,14 +862,14 @@ export default function AnnouncementsDisplay() {
             <div style={{ display: 'flex', gap: 10, padding: '16px 20px', borderTop: '1px solid #2A4560' }}>
               <button
                 onClick={() => { setShowForm(false); setEditingAnnouncement(null); }}
-                style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+                style={{ flex: 1, padding: '12px', borderRadius: 10, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
               >
                 Cancel
               </button>
               <button
                 onClick={saveAnnouncement}
                 disabled={saving}
-                style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: saving ? 0.6 : 1 }}
+                style={{ flex: 1, padding: '12px', borderRadius: 10, backgroundColor: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: saving ? 0.6 : 1 }}
               >
                 {saving ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} />}
                 {editingAnnouncement ? 'Save Changes' : (formData.starts_at ? 'Schedule' : 'Publish')}

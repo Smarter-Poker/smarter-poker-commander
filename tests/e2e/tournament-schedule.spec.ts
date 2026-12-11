@@ -75,7 +75,9 @@ test('director previews a recurring venue-time change and confirms it before the
   await expect(page).toHaveURL(/\/commander\/tournament-settings/);
   await page.goBack();
   await expect(page.getByLabel('Filter Test Data')).toHaveValue('only');
-  await page.getByRole('button', {name: 'Event Readiness',exact:true}).click();
+  const readinessControl = page.getByRole('button', {name: 'Event Readiness',exact:true});
+  await expect(readinessControl).toHaveCSS('box-shadow', /inset.*0px [2-9]px/);
+  await readinessControl.click();
   const readiness = page.getByRole('dialog', {name: 'Event Readiness'});
   await expect(readiness.getByText('8 Seats Across 1 Assigned Table')).toBeVisible();
   await expect(readiness.getByText('Wall TV · Online')).toBeVisible();

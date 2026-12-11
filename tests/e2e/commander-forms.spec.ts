@@ -51,6 +51,14 @@ test('Add Member protects drafts and sends one request from a short phone viewpo
   const open = page.getByRole('button', { name: 'Add Member', exact: true }).first();
   await open.click();
   const modal = page.getByRole('dialog', { name: 'New Club Member' });
+  for (const surface of [
+    modal.getByRole('button', { name: /Scan ID.*Camera/i }),
+    modal.getByPlaceholder('John', { exact: true }),
+  ]) {
+    const layers = await surface.evaluate(el => getComputedStyle(el).boxShadow.split(/,(?![^()]*\))/));
+    expect(layers.some(layer => layer.includes('inset') && layer.includes('0px 1px 0px'))).toBe(true);
+    expect(layers.some(layer => !layer.includes('inset') && /0px [2-9]px /.test(layer))).toBe(true);
+  }
   await modal.getByLabel('Close Add Member').click();
   await expect(modal).toHaveCount(0);
   await open.click();
