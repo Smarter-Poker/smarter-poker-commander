@@ -3,6 +3,14 @@
  * Reference: IMPLEMENTATION_PHASES.md - Phase 6
  * GET  /api/commander/exports - List export jobs (omits large base64 file_url blobs)
  * POST /api/commander/exports - Create & process export job
+ *
+ * 2026-12-11: the finished file is written to the private Storage bucket
+ * `commander-exports` at <venue_id>/<job_id>.<ext> (src/lib/commander/
+ * exportStorage.js) and the job keeps only that path in storage_path;
+ * file_url stays null. Sources are read 1,000 rows a page until done, up to
+ * 250,000 rows (EXPORT_ROW_LIMIT); a job that stops there is marked
+ * row_limit_reached and the Exports page says so. It used to read one request
+ * of 10,000 rows, which PostgREST cut to 1,000 without saying.
  */
 import { PLAYER_STATS_COLUMNS } from '../../../src/lib/commander/rewardPointsRetirement';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -16,6 +24,8 @@ import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages, sortRows, EXPORT_ROW_LIMIT } from '../../../src/lib/commander/pagedRead';
+import { uploadExportFile, purgeExpiredExportObjects } from '../../../src/lib/commander/exportStorage';
 
 let _supabase = null;
 function getSupabase() {
@@ -41,6 +51,7 @@ export const EXPORT_LIST_COLUMNS = [
   'row_count',
   'file_size',
   'progress',
+  'row_limit_reached',
   'error_message',
   'started_at',
   'completed_at',
@@ -68,7 +79,8 @@ const VALID_FORMATS = ['csv', 'json'];
 
 function decorateExportRow(row) {
   if (!row) return row;
-  const { file_url: _omitted, ...safe } = row;
+  // Neither the old base64 payload nor the Storage object path leaves the server.
+  const { file_url: _omitted, storage_path: _storagePath, ...safe } = row;
   return {
     ...safe,
     download_url: safe.status === 'completed' ? `/api/commander/exports/${safe.id}/download` : null,
@@ -233,6 +245,14 @@ async function createExport(req, res, staff) {
 
     await processExport(exportJob.id);
 
+    // Best effort: remove this room's expired export files now as well as on
+    // the hourly purge run. A failure here never fails the new export.
+    try {
+      await purgeExpiredExportObjects(getSupabase(), { venueId: venue_id, limit: 25 });
+    } catch (purgeErr) {
+      console.warn('[exports] expired file purge skipped:', purgeErr?.message || purgeErr);
+    }
+
     const { data: updatedJob, error: updatedJobErr } = await getSupabase()
       .from('commander_export_jobs')
       .select(EXPORT_LIST_COLUMNS)
@@ -292,6 +312,8 @@ async function processExport(exportId) {
       throw new Error(`Unsupported Export Type: ${job.export_type}`);
     }
 
+    // A fresh filtered query for each page (a Supabase builder runs once).
+    const buildSourceQuery = () => {
     let query;
     switch (job.export_type) {
       case 'players':
@@ -397,44 +419,53 @@ async function processExport(exportId) {
       default:
         throw new Error(`Unsupported Export Type: ${job.export_type}`);
     }
+    return query;
+    };
 
-    const { data: exportData, error } = await query
-      .order(orderColumn, { ascending: false })
-      .limit(10000);
-
-    if (error) throw error;
-
-    let data = Array.isArray(exportData) ? exportData : [];
+    const primary = await readAllPages(buildSourceQuery, { maxRows: EXPORT_ROW_LIMIT });
+    let data = sortRows(primary.rows, [[orderColumn, 'desc'], ['id', 'desc']]);
+    let rowLimitReached = primary.truncated;
 
     // Sessions are check-in sessions AND seat-time (time billing) sessions;
     // the export used to hold only check-ins (QA 2026-12-07).
     if (job.export_type === 'sessions') {
-      let tsQuery = sb
-        .from('commander_table_sessions')
-        .select('id, player_name, member_id, member_number, membership_tier, table_number, seat_number, status, started_at, ended_at, duration_minutes, rate_per_hour, total_charge, amount_paid, time_allocated_minutes, time_added_minutes, total_paused_minutes')
-        .eq('venue_id', job.venue_id)
-        .in('status', ['ended', 'expired', 'removed']);
-      if (job.date_from) tsQuery = tsQuery.gte('started_at', fromTs);
-      if (job.date_to) tsQuery = tsQuery.lte('started_at', toTs);
-      const { data: tableSessions, error: tsErr } = await tsQuery
-        .order('started_at', { ascending: false })
-        .limit(10000);
-      if (tsErr) throw tsErr;
-      data = mergeSessionExportRows(data, tableSessions || []);
+      const buildTableSessionQuery = () => {
+        let tsQuery = sb
+          .from('commander_table_sessions')
+          .select('id, player_name, member_id, member_number, membership_tier, table_number, seat_number, status, started_at, ended_at, duration_minutes, rate_per_hour, total_charge, amount_paid, time_allocated_minutes, time_added_minutes, total_paused_minutes')
+          .eq('venue_id', job.venue_id)
+          .in('status', ['ended', 'expired', 'removed']);
+        if (job.date_from) tsQuery = tsQuery.gte('started_at', fromTs);
+        if (job.date_to) tsQuery = tsQuery.lte('started_at', toTs);
+        return tsQuery;
+      };
+      const tableSessions = await readAllPages(buildTableSessionQuery, { maxRows: EXPORT_ROW_LIMIT });
+      data = mergeSessionExportRows(data, tableSessions.rows);
+      rowLimitReached = rowLimitReached || tableSessions.truncated;
+      if (data.length > EXPORT_ROW_LIMIT) {
+        data = data.slice(0, EXPORT_ROW_LIMIT);
+        rowLimitReached = true;
+      }
     }
 
     const isJson = job.format === 'json';
     const fileContent = isJson ? JSON.stringify(data, null, 2) : convertToCSV(data);
-    const mimeType = isJson ? 'application/json' : 'text/csv';
-    const fileUrl = `data:${mimeType};base64,${Buffer.from(fileContent, 'utf8').toString('base64')}`;
+    const fileBytes = Buffer.byteLength(fileContent, 'utf8');
+    // An empty export has nothing to store; the download route answers it
+    // with an empty file.
+    const storagePath = fileBytes > 0
+      ? await uploadExportFile(sb, { venueId: job.venue_id, jobId: job.id, format: job.format, content: fileContent })
+      : null;
 
     noteWrite(await sb
       .from('commander_export_jobs')
       .update({
         status: 'completed',
         completed_at: new Date().toISOString(),
-        file_url: fileUrl,
-        file_size: Buffer.byteLength(fileContent, 'utf8'),
+        file_url: null,
+        storage_path: storagePath,
+        row_limit_reached: rowLimitReached,
+        file_size: fileBytes,
         row_count: data.length,
         progress: 100,
         error_message: null,

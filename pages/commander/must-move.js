@@ -19,12 +19,14 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { useFocusParam } from '../../src/lib/commander/useFocusParam';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { apiData } from '../../src/lib/commander/apiShape';
+import { planMustMoveChain, describeChainStep, chainRequestSteps, diffChainPlans } from '../../src/lib/commander/mustMoveChain';
 
 const GAME_LABELS = {
   nlh: 'NLH', plo: 'PLO', plo5: 'PLO5', plo8: 'PLO8', o8: 'O8',
@@ -79,6 +81,9 @@ export default function MustMoveManager() {
   const [selectedPlayerByGame, setSelectedPlayerByGame] = useState({});
   // Per-unlinked-game chosen parent game_id for linking
   const [linkTargetByGame, setLinkTargetByGame] = useState({});
+  // Whole-chain preview: { groupKey, steps, notice: [Title Case lines of what changed] }
+  const [chainReview, setChainReview] = useState(null);
+  const [chainLoading, setChainLoading] = useState(false);
 
   // Hydration-safe live timer for elapsed seated minutes
   useEffect(() => {
@@ -124,6 +129,7 @@ export default function MustMoveManager() {
       if (payload && typeof payload === 'object') {
         setData(payload);
         setLoadError(null);
+        return payload;
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
@@ -306,16 +312,19 @@ export default function MustMoveManager() {
     if (moveLoading || !seatId) return;
     setMoveLoading(mustMoveGameId);
     try {
+      // One decline per tap: a double tap or a retry after a timeout reuses this ID.
+      const request_id = floorOperationKey(venueId, 'decline', { game_id: mustMoveGameId, seat_id: seatId, policy });
       const res = await commanderFetch(`/api/commander/games/${encodeURIComponent(mustMoveGameId)}/must-move-decline`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ seat_id: seatId, player_name: playerName, policy }),
+        body: JSON.stringify({ seat_id: seatId, player_name: playerName, policy, request_id }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
         setMessage({ type: 'error', text: extractApiError(json, `Failed To Record Decline (${res.status})`) });
         return;
       }
+      finishFloorOperation(venueId, 'decline');
       const nextCandidate = apiData(json)?.next_candidate;
       const nextName = nextCandidate?.player_name;
       setMessage({
@@ -336,12 +345,72 @@ export default function MustMoveManager() {
     }
   };
 
+  const groupPlan = (payload, groupKey) => {
+    const found = (Array.isArray(payload?.must_move_groups) ? payload.must_move_groups : []).find(g => g.key === groupKey);
+    return found ? planMustMoveChain(found) : [];
+  };
+
+  const reviewChain = (group) => {
+    setChainReview({ groupKey: group.key, steps: planMustMoveChain(group), notice: [] });
+  };
+
+  // A background refresh while the preview is open rebuilds it and says what changed.
+  useEffect(() => {
+    if (!chainReview || chainLoading || !data) return;
+    const fresh = groupPlan(data, chainReview.groupKey);
+    const changed = diffChainPlans(chainReview.steps, fresh);
+    if (changed.length) setChainReview({ groupKey: chainReview.groupKey, steps: fresh, notice: changed });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
+
+  // Run every reviewed move in order through the transactional move path.
+  const runChain = async () => {
+    if (!chainReview?.steps?.length || chainLoading) return;
+    const { groupKey, steps } = chainReview;
+    setChainLoading(true);
+    try {
+      const requestSteps = chainRequestSteps(steps);
+      const res = await commanderFetch('/api/commander/games/must-move-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'move_chain', group_key: groupKey, steps: requestSteps,
+          request_id: floorOperationKey(venueId, 'chain', { groupKey, steps: requestSteps }) }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        const fresh = await fetchData(undefined, true);
+        const reported = apiData(json).changes;
+        const changes = (Array.isArray(reported) ? reported : []).map(c => c?.message).filter(Boolean);
+        const rebuilt = fresh ? groupPlan(fresh, groupKey) : steps;
+        if (changes.length || res.status === 409) {
+          setChainReview({ groupKey, steps: rebuilt, notice: changes.length ? changes : diffChainPlans(steps, rebuilt) });
+        }
+        setMessage({ type: 'error', text: extractApiError(json, `Failed To Move The Chain (${res.status})`) });
+        broadcastChange('games');
+        return;
+      }
+      finishFloorOperation(venueId, 'chain');
+      setChainReview(null);
+      setMessage({ type: 'success', text: apiData(json)?.message || 'Chain Moved' });
+      await fetchData(undefined, true);
+      broadcastChange('games');
+      broadcastChange('tables');
+    } catch (err) {
+      console.warn(err);
+      setMessage({ type: 'error', text: 'Network Error Moving The Chain. Review It Again To Retry.' });
+    } finally {
+      setChainLoading(false);
+    }
+  };
+
   const groups = Array.isArray(data?.must_move_groups) ? data.must_move_groups : [];
   const containingGroup = groups.find(group => group.all?.some(game =>
     String(game.table_id) === router.query?.tableId || String(game.id) === router.query?.gameId));
   const orderedGroups = containingGroup ? [containingGroup, ...groups.filter(group => group !== containingGroup)] : groups;
   const singles = Array.isArray(data?.single_games) ? data.single_games : [];
   const moveAlerts = Array.isArray(data?.move_alerts) ? data.move_alerts : [];
+  // ?focus=move-<game id> lands on that move's review button (Needs Attention).
+  useFocusParam();
 
   return (
     <CommanderLayout title="Must-Move Games" backHref="/commander/dashboard?card=floor">
@@ -451,6 +520,7 @@ export default function MustMoveManager() {
                       </span>
                       <button
                         type="button"
+                        data-focus={`move-${alert.must_move_game_id}`}
                         disabled={moveLoading === alert.must_move_game_id}
                         onClick={() => reviewMove(alert.must_move_game_id, alert.target_game_id, alert.seat, alert.suggested_seat, alert.to_table)}
                         style={{
@@ -486,6 +556,8 @@ export default function MustMoveManager() {
               const unlinkedGames = Array.isArray(group.unlinked) ? group.unlinked : [];
               const mainGame = group.main || chain[0] || null;
               const gameLabel = `${GAME_LABELS[group.game_type] || String(group.game_type || '').toUpperCase()} ${group.stakes || ''}`.trim();
+              const chainPlan = planMustMoveChain(group);
+              const reviewing = chainReview?.groupKey === group.key ? chainReview : null;
 
               return (
                 <div
@@ -510,17 +582,94 @@ export default function MustMoveManager() {
                         {chain.length > 1 ? ` · Chain: ${[...chain].reverse().map(g => `T${g.table_number}`).join(' → ')}` : ''}
                       </div>
                     </div>
-                    {group.waitlist_count > 0 && (
-                      <div style={{
-                        display: 'flex', alignItems: 'center', gap: 5,
-                        padding: '5px 10px', borderRadius: 8,
-                        background: 'rgba(90,169,255,0.12)', border: '1px solid rgba(90,169,255,0.3)',
-                        color: '#93C5FD', fontSize: 12, fontWeight: 700
-                      }}>
-                        <List size={13} /> {group.waitlist_count} Waiting
-                      </div>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      {group.waitlist_count > 0 && (
+                        <div style={{
+                          display: 'flex', alignItems: 'center', gap: 5,
+                          padding: '5px 10px', borderRadius: 8,
+                          background: 'rgba(90,169,255,0.12)', border: '1px solid rgba(90,169,255,0.3)',
+                          color: '#93C5FD', fontSize: 12, fontWeight: 700
+                        }}>
+                          <List size={13} /> {group.waitlist_count} Waiting
+                        </div>
+                      )}
+                      {chainPlan.length > 0 && !reviewing && (
+                        <button
+                          type="button"
+                          onClick={() => reviewChain(group)}
+                          style={{
+                            minHeight: 44, padding: '0 14px', borderRadius: 8, background: '#0C55C0', color: '#FFFFFF',
+                            border: 'none', fontSize: 12, fontWeight: 800, cursor: 'pointer',
+                            display: 'inline-flex', alignItems: 'center', gap: 6
+                          }}
+                        >
+                          <ArrowRightLeft size={14} /> Review Whole Chain ({chainPlan.length} Move{chainPlan.length === 1 ? '' : 's'})
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {/* ── Whole-Chain Preview: Every Pending Move, In Order, Before Confirming ── */}
+                  {reviewing && (
+                    <section aria-label={`Whole Chain Preview For ${gameLabel}`} style={{
+                      padding: '14px 18px', borderBottom: '1px solid #2A4560', background: '#061220',
+                      display: 'flex', flexDirection: 'column', gap: 10
+                    }}>
+                      <div style={{ fontSize: 13, fontWeight: 800, color: '#86DAFF' }}>
+                        Whole Chain Preview: {reviewing.steps.length} Move{reviewing.steps.length === 1 ? '' : 's'} In Order
+                      </div>
+                      {reviewing.notice.length > 0 && (
+                        <div role="alert" style={{
+                          padding: '10px 12px', borderRadius: 10, background: 'rgba(239,68,68,0.12)',
+                          border: '1px solid rgba(239,68,68,0.35)', color: '#FCA5A5', fontSize: 12, fontWeight: 600
+                        }}>
+                          <div style={{ fontWeight: 800, marginBottom: 4 }}>Changed Since The Last Preview. Review The Updated Moves.</div>
+                          <ul style={{ margin: 0, paddingLeft: 18 }}>
+                            {reviewing.notice.map(line => <li key={line}>{line}</li>)}
+                          </ul>
+                        </div>
+                      )}
+                      {reviewing.steps.length > 0 ? (
+                        <ol style={{ margin: 0, paddingLeft: 22, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          {reviewing.steps.map(step => (
+                            <li key={step.seat_id} style={{ fontSize: 13, color: '#F2F7FF', fontWeight: 600 }}>
+                              {describeChainStep(step)}
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                        <div style={{ fontSize: 12, color: '#BDD0E2' }}>No Moves Are Pending In This Chain Now.</div>
+                      )}
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={runChain}
+                          disabled={chainLoading || reviewing.steps.length === 0}
+                          style={{
+                            minHeight: 44, padding: '0 16px', borderRadius: 8, border: 'none', fontSize: 13, fontWeight: 800,
+                            background: reviewing.steps.length ? '#1981EC' : '#132A42',
+                            color: reviewing.steps.length ? '#FFFFFF' : '#9FB3C8',
+                            cursor: reviewing.steps.length ? 'pointer' : 'not-allowed',
+                            display: 'inline-flex', alignItems: 'center', gap: 6, opacity: chainLoading ? 0.65 : 1
+                          }}
+                        >
+                          {chainLoading ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                          Confirm All {reviewing.steps.length} Move{reviewing.steps.length === 1 ? '' : 's'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setChainReview(null)}
+                          disabled={chainLoading}
+                          style={{
+                            minHeight: 44, padding: '0 16px', borderRadius: 8, background: '#132A42', color: '#BDD0E2',
+                            border: '1px solid #2A4560', fontSize: 13, fontWeight: 700, cursor: 'pointer'
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </section>
+                  )}
 
                   {/* ── Horizontal Linked Chain (Furthest Feeder Left → Main Right) ── */}
                   <div style={{

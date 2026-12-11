@@ -16,6 +16,7 @@ import { comparableHandScore } from '../../../../src/lib/commander/handScore';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { entryIdentity, profileKey, memberKey, parsePlayerKey } from '../../../../src/lib/commander/playerIdentity';
 import { aggregateHighHands } from '../../../../src/lib/commander/leaderboardHighHands';
+import { readAutoLedger, droppedAutoKeys, removableAutoRows, nextAutoLedger, AUTO_LEDGER_KEY } from '../../../../src/lib/commander/leaderboardAutoEntries';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../../src/lib/commander/promotionRoles';
 
@@ -739,14 +740,40 @@ async function calculateAllEntries(req, res, leaderboard) {
         .from('commander_leaderboard_entries')
         .upsert(entries, { onConflict: 'leaderboard_id,player_key' });
       if (error) throw error;
-
-      await updateRankings(leaderboard.id);
     }
 
-    // Record last_calculated_at in board settings
+    // Remove rows this calculation wrote before for players who no longer
+    // qualify, and only those (leaderboardAutoEntries.js): hand-added rows,
+    // rows edited by hand since, and rows from before the ledger stay.
+    const autoLedger = readAutoLedger(leaderboard.settings);
+    const dropped = droppedAutoKeys(autoLedger, entries.map(e => e.player_key));
+    let entriesRemoved = 0;
+    if (dropped.length > 0) {
+      const { data: storedRows, error: storedErr } = await getSupabase()
+        .from('commander_leaderboard_entries')
+        .select('id, player_key, last_updated')
+        .eq('leaderboard_id', leaderboard.id)
+        .in('player_key', dropped);
+      if (storedErr) throw storedErr;
+      for (const row of removableAutoRows(storedRows, autoLedger, dropped)) {
+        const { data: gone, error: delErr } = await getSupabase()
+          .from('commander_leaderboard_entries')
+          .delete()
+          .eq('id', row.id)
+          .eq('last_updated', row.last_updated)
+          .select('id');
+        if (delErr) throw delErr;
+        entriesRemoved += Array.isArray(gone) ? gone.length : 0;
+      }
+    }
+
+    if (entries.length > 0 || entriesRemoved > 0) await updateRankings(leaderboard.id);
+
+    // Record last_calculated_at and the Auto-Calculate ledger in board settings
     const nextSettings = {
       ...(leaderboard.settings && typeof leaderboard.settings === 'object' ? leaderboard.settings : {}),
       last_calculated_at: nowIso,
+      [AUTO_LEDGER_KEY]: nextAutoLedger(entries, nowIso),
     };
     noteWrite(await getSupabase()
       .from('commander_leaderboards')
@@ -757,9 +784,11 @@ async function calculateAllEntries(req, res, leaderboard) {
       success: true,
       message: 'Leaderboard Entries Calculated',
       entries_updated: entries.length,
+      entries_removed: entriesRemoved,
       last_calculated_at: nowIso,
       data: {
         entries_updated: entries.length,
+        entries_removed: entriesRemoved,
         last_calculated_at: nowIso,
       },
     });

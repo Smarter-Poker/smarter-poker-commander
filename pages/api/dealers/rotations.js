@@ -12,7 +12,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -70,7 +70,11 @@ async function getRotations(req, res) {
 
   const includeEnded = ['1', 'true'].includes(String(req.query.include_ended))
     || ['1', 'true'].includes(String(req.query.history));
-  const todayStart = businessDayStartISO(new Date(), await fetchVenueTimeZone(getSupabase(), venue_id));
+  // Rotation History covers the room's business day, which starts at its
+  // configured rollover hour, not at midnight: an 8 PM to 4 AM shift kept its
+  // pre-midnight rotations only until 12:00 AM before (2026-12-11).
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+  const todayStart = businessDayStartISO(new Date(), timeZone, rolloverHour);
 
   try {
     let rotations = [];
