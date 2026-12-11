@@ -48,6 +48,10 @@
   /* Compact membership and status pills keep the original category colour.
      Their face is shallower than the surrounding profile and search actions. */
   .cmd-sd[data-staff-workspace] .cmd-members :is(span, button).rounded-full,
+  .cmd-sd[data-staff-workspace] span[class*="rounded"][class*="px-"][class*="py-"][class*="text-"]:is(
+    [class*="bg-"], [class*="border"], [style*="background"]
+  ):not(:where(:empty, [data-cobalt-global-header] *, [data-artwork="approved-global-header"] *,
+    [aria-label="Mobile Commander Navigation"] *, .cmd-sd-header *)),
   .cmd-sd[data-staff-workspace] :is(button, [role="tab"]).rounded-full:is(.border, .border-2):not(:where(
     [data-artwork="approved-global-header"] *, [data-cobalt-global-header] *,
     [aria-label="Mobile Commander Navigation"] *, .cmd-sd-header *, :has(> img)
