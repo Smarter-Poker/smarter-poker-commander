@@ -81,6 +81,10 @@ test('Commander shares the dashboard bar and keeps the original menu owners', ()
   assert.match(appRoot, /<GlobalHeader publicScreen/);
   assert.match(dashboard, /dashboardCardIds=\{availableCardIds\}/);
   assert.doesNotMatch(dashboard, /import\([^)]*CobaltDashboardHeader/);
+  const liveProbe = read('.github/workflows/login-bridge-probe.yml');
+  for (const path of ['CommanderLayout.jsx', 'GlobalHeader.jsx', 'StandaloneGlobalHeader.jsx']) {
+    assert.ok(liveProbe.includes(`- 'src/components/commander/shared/${path}'`), `${path} triggers signed-in production header coverage`);
+  }
   assert.match(fallbackHeader, /<GlobalHeader profileAvatar=\{profileAvatar\} onOpenMenu=/);
   for (const source of [fallbackHeader, sharedLayout]) {
     assert.match(source, /useHeaderPortrait\(supabase\)/);
