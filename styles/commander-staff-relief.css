@@ -55,4 +55,15 @@
   .cmd-sd[data-staff-workspace] [data-power-host] kbd {
     box-shadow: var(--sd-row-depth);
   }
+  .cmd-sd[data-staff-workspace] .cmd-attention-row {
+    margin-block: 3px;
+    padding-inline: .65rem;
+    border-radius: 6px;
+    background-image: var(--sd-navy);
+    box-shadow: var(--sd-row-depth);
+  }
+  /* The seat's round puck is the painted part of the larger floor hit area. */
+  .cmd-sd[data-staff-workspace] .ca-seat[role="button"] > .ca-seat__avatar {
+    box-shadow: var(--sd-key-depth);
+  }
 }

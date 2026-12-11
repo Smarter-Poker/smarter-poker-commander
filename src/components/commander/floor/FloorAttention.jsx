@@ -50,7 +50,7 @@ export default function FloorAttention({ staff, tier, handoff = false }) {
   const current = result?.scope === scope && result.items;
   const rows = current ? current.flatMap(item => item.rows || []).sort((a, b) => a.rank - b.rank || (a.since || 0) - (b.since || 0)) : [];
   const missing = current ? current.flatMap(item => item.unavailable || []) : [];
-  const renderRow = row => <li key={row.href}><Link className="flex flex-wrap justify-between gap-2 py-3 text-sm" href={row.href}><strong>{row.label}</strong><span>{row.detail}</span></Link></li>;
+  const renderRow = row => <li key={row.href}><Link className="cmd-attention-row flex flex-wrap justify-between gap-2 py-3 text-sm" href={row.href}><strong>{row.label}</strong><span>{row.detail}</span></Link></li>;
   return <section className="sd-panel mb-4 p-4" aria-label={handoff ? 'Open Floor Work' : 'Needs Attention'}>
     <h3 className="font-bold">{handoff ? 'Open Floor Work' : 'Needs Attention'}</h3>
     {!current && <p role="status">Checking The Floor…</p>}

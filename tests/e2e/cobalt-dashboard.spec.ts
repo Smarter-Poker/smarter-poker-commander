@@ -1089,6 +1089,7 @@ test('floor bookmark opens actionable alerts and distinguishes an unavailable fe
   await page.route('**/api/commander/dealers/push-string?**', route => route.fulfill({ status: 503, json: { success: false } }));
   await dashboard.open('/commander/dashboard?card=floor');
   const alerts = page.getByRole('region', { name: 'Needs Attention' });
+  await expect(alerts.getByRole('link').first()).toHaveCSS('box-shadow', /inset.*0px 2px 2px/);
   await expect(alerts.getByRole('link', { name: /Table 12/ })).toHaveAttribute('href', '/commander/floor-calls?callId=call-12');
   await expect(alerts.getByText(/Dealer Coverage Unavailable/)).toBeVisible();
   await expect(alerts.getByText('No outstanding alerts.')).toHaveCount(0);
@@ -1178,6 +1179,7 @@ test('saved and discarded floor layouts across two staff contexts', async ({ pag
     await page.getByRole('button', { name: 'Unlock To Edit' }).click();
     await page.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
     await expect(page.locator('#floor-table-layout-table-7')).toHaveCSS('left', '40px');
+    await expect(page.locator('#floor-table-layout-table-7 [data-floor-table-face]')).toHaveCSS('box-shadow', /inset.*0px [2-9]px/);
     await page.getByRole('button', { name: 'Discard Edits' }).click();
     await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '200px');
     expect(writes).toBe(0);

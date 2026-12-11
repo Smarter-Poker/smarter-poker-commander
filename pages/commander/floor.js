@@ -966,11 +966,14 @@ export default function FloorMap() {
                   ? heatmapStyle.borderColor
                   : (hasCall ? '#EF4444' : isSelected ? '#86DAFF' : cfg.color);
                 const ovalBorderSuffix = (heatmapStyle.active || isActive || hasCall || isSelected) ? '' : '88';
-                const ovalBoxShadow = heatmapStyle.active
-                  ? (isDragging ? `0 8px 32px rgba(0,0,0,0.55), ${heatmapStyle.glow || 'none'}` : (heatmapStyle.glow || 'none'))
-                  : (hasCall
-                    ? '0 0 18px rgba(239,68,68,0.65)'
-                    : isDragging ? `0 8px 32px rgba(0,0,0,0.55), ${cfg.glow}` : cfg.glow);
+                const statusGlow = heatmapStyle.active
+                  ? heatmapStyle.glow
+                  : hasCall ? '0 0 18px rgba(239,68,68,0.65)' : cfg.glow;
+                const ovalBoxShadow = [
+                  'var(--sd-key-depth)',
+                  isDragging && (heatmapStyle.active || !hasCall) && '0 8px 32px rgba(0,0,0,0.55)',
+                  statusGlow,
+                ].filter(layer => layer && layer !== 'none').join(', ');
 
                 return (
                   <div
@@ -1034,6 +1037,7 @@ export default function FloorMap() {
 
                     {/* Table oval */}
                     <div
+                      data-floor-table-face=""
                       style={{
                         width: '100%', height: '100%',
                         borderRadius: '50%',
