@@ -1,0 +1,333 @@
+/* Club Commander Downloads (2026-12-11). Page-owned material on top of the
+   shared satin tokens in commander-smarterdesign.css. */
+
+.page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: .5rem clamp(8px, 2vw, 24px) 2.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+.side { display: grid; gap: 1rem; min-width: 0; }
+@media (min-width: 64rem) {
+  .page { grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); }
+  .wide { grid-column: 1 / -1; }
+}
+
+/* Hero: emblem, wordmark and the one download that fits this computer. */
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1rem, 3vw, 2rem);
+  padding: clamp(1.1rem, 3vw, 2rem);
+  border: 1px solid #46627d;
+  border-radius: 14px;
+  background-color: var(--sd-surface);
+  background-image:
+    radial-gradient(ellipse at 12% 45%, #1f6fd63d, transparent 46%),
+    var(--sd-navy);
+  box-shadow: var(--sd-panel-depth), 0 14px 30px #010813b3;
+}
+.hero::after {
+  content: "";
+  position: absolute;
+  inset: auto 6% 0 6%;
+  height: 2px;
+  z-index: -1;
+  background: linear-gradient(90deg, transparent, #3aa5ff, #9fe2ff, #3aa5ff, transparent);
+  box-shadow: 0 0 12px 1px #2b97ffb3;
+  opacity: .85;
+}
+
+/* Emblem: brushed chrome ring, cobalt light ring, glass well, approved art. */
+.emblem {
+  position: relative;
+  flex: none;
+  width: clamp(112px, 20vw, 184px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(from 212deg,
+    #f6fbff, #88a6c0 7%, #20364e 17%, #e3f0fb 29%, #6c8ba8 40%,
+    #0c1c2e 53%, #d0e5f6 66%, #40607f 79%, #13273c 90%, #f6fbff);
+  box-shadow:
+    inset 0 1px 1px #ffffffe6, inset 0 -3px 4px #010812cc,
+    0 2px 0 #01060f, 0 12px 22px #000000cc, 0 0 34px #1672e640;
+}
+.emblemSheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 78%, #ffffffd9 86%, transparent 94%);
+  -webkit-mask: radial-gradient(circle, transparent 60%, #000 61%);
+  mask: radial-gradient(circle, transparent 60%, #000 61%);
+  mix-blend-mode: screen;
+  animation: emblemSweep 7s linear infinite;
+}
+.emblemBezel {
+  position: absolute;
+  inset: 7.5%;
+  border-radius: 50%;
+  background: linear-gradient(160deg, #0b1d31, #02080f 60%, #10263d);
+  box-shadow: inset 0 3px 6px #000, inset 0 -1px 1px #7ea4c766, 0 0 0 1px #02070e;
+}
+.emblemLed {
+  position: absolute;
+  inset: 11%;
+  border-radius: 50%;
+  border: 2px solid #49b1ff;
+  box-shadow: 0 0 9px 1px #1e8fffd9, inset 0 0 9px 1px #1e8fff99;
+  animation: emblemPulse 3.6s ease-in-out infinite;
+}
+.emblemGlass {
+  position: absolute;
+  inset: 14.5%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 20%, #2f79d4, #0b2f60 44%, #030b17 84%);
+  box-shadow: inset 0 7px 14px #000000d9, inset 0 -2px 3px #5fa8ef59;
+}
+.emblemGlass > img {
+  width: 92%;
+  height: 92%;
+  object-fit: contain;
+  filter: drop-shadow(0 5px 6px #000000d9);
+}
+.emblemGlass::after {
+  content: "";
+  position: absolute;
+  inset: 3% 12% 54% 12%;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff47, transparent);
+  pointer-events: none;
+}
+@keyframes emblemSweep { to { transform: rotate(360deg); } }
+@keyframes emblemPulse { 50% { box-shadow: 0 0 16px 3px #3aa5ff, inset 0 0 12px 2px #1e8fffcc; } }
+
+.heroCopy { min-width: 0; display: grid; gap: .55rem; }
+.wordmark {
+  margin: 0;
+  width: fit-content;
+  max-width: 100%;
+  font-family: Arial, sans-serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: clamp(1.75rem, 4.6vw, 3.1rem);
+  line-height: 1.04;
+  letter-spacing: 0;
+  color: #f3f7fc;
+  background: linear-gradient(180deg, #fff 14%, #ecf3fb 46%, #9db2c8 72%, #f0f5fb 94%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 2px 1px #010812) drop-shadow(0 4px 7px #000000b3);
+}
+.edition {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  font-family: var(--sd-type);
+  font-weight: 700;
+  font-size: .92rem;
+  letter-spacing: .34em;
+  text-transform: uppercase;
+  color: #9fe2ff;
+  text-shadow: 0 0 9px #2b97ffcc;
+}
+.edition::before {
+  content: "";
+  width: 1.75rem;
+  height: 2px;
+  background: #49b1ff;
+  box-shadow: 0 0 8px #2b97ff;
+}
+.meta { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  min-height: 1.75rem;
+  padding: .15rem .65rem;
+  border: 1px solid #3b5773;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #14304b, #071627);
+  box-shadow: inset 0 1px 0 #a9cdea59, 0 1px 2px #000a;
+  color: #dbe8f5;
+  font-size: .78rem;
+  font-weight: 600;
+}
+.chipLive { border-color: #3d93e0; color: #bfe6ff; }
+
+/* The download well. */
+.well {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(1rem, 2.6vw, 1.5rem);
+  border: 1px solid #46627d;
+  border-radius: 14px;
+  background-color: var(--sd-surface);
+  background-image: var(--sd-navy);
+  box-shadow: var(--sd-panel-depth);
+}
+.segments { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.segment.segment {
+  min-height: 48px;
+  padding: .5rem .4rem;
+  border: 1px solid #46627d;
+  border-radius: 9px;
+  background-color: #0e2236;
+  background-image: var(--sd-control);
+  box-shadow: var(--sd-key-depth);
+  color: var(--sd-silver);
+  font-family: var(--sd-type);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+.segment[aria-pressed="true"] { color: #fff; background-image: var(--sd-cobalt); }
+
+.primary.primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .7rem;
+  width: 100%;
+  min-height: 64px;
+  padding: .8rem 1rem;
+  border: 1px solid #5d9be0;
+  border-radius: 12px;
+  background-color: #0c55c0;
+  background-image: var(--sd-cobalt);
+  background-clip: padding-box;
+  box-shadow: var(--sd-key-depth), 0 0 22px #1672e666;
+  color: #fff;
+  font-family: var(--sd-type);
+  font-size: clamp(1.1rem, 3.4vw, 1.45rem);
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-align: center;
+  text-decoration: none;
+}
+.primary:hover { filter: brightness(1.1); }
+.primary:active { filter: brightness(.9); }
+.secondary.secondary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 48px;
+  padding: .5rem .9rem;
+  border: 1px solid #46627d;
+  border-radius: 10px;
+  background-color: #0e2236;
+  background-image: var(--sd-control);
+  box-shadow: var(--sd-key-depth);
+  color: #f2f7ff;
+  font-family: var(--sd-type);
+  font-size: 1.02rem;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+.secondary.secondary:hover { border-color: #86daff; }
+.fileLine { margin: 0; color: var(--sd-silver); font-size: .85rem; text-align: center; overflow-wrap: anywhere; }
+
+.fold {
+  border: 1px solid #2f4962;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #0c2035, #06121f);
+  box-shadow: inset 0 1px 0 #7fa6c840, 0 2px 3px #000a;
+}
+.fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  min-height: 48px;
+  padding: .5rem .9rem;
+  cursor: pointer;
+  list-style: none;
+  color: #f2f7ff;
+  font-family: var(--sd-type);
+  font-size: 1rem;
+  font-weight: 700;
+}
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after {
+  content: "";
+  flex: none;
+  width: .55rem;
+  height: .55rem;
+  border-right: 2px solid #9fe2ff;
+  border-bottom: 2px solid #9fe2ff;
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform .15s ease;
+}
+.fold[open] > summary::after { transform: rotate(225deg) translateY(-2px); }
+.foldBody { padding: .2rem .9rem .9rem; display: grid; gap: .6rem; }
+
+.altRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem .9rem;
+  padding: .6rem .75rem;
+  border: 1px solid #2f4962;
+  border-radius: 9px;
+  background: #040d18;
+  box-shadow: var(--sd-field-depth);
+}
+.altLink { color: #9fe2ff; font-weight: 700; font-size: .92rem; text-decoration: none; }
+.altLink:hover { text-decoration: underline; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: #9fe2ff; overflow-wrap: anywhere; }
+
+/* Floor stations and tablet install. */
+.sectionTitle { margin: 0; color: #f2f7ff; font-size: 1.2rem; font-weight: 700; }
+.stationGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: .6rem; }
+.station {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: .3rem .8rem;
+  padding: .7rem;
+  border: 1px solid #3b5773;
+  border-radius: 11px;
+  background: linear-gradient(160deg, #1a3653, #0b1c30 42%, #050f1c);
+  box-shadow: var(--sd-key-depth);
+}
+.artWell {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 13px;
+  background: radial-gradient(circle at 35% 18%, #214b7a, #071627 62%, #020914);
+  box-shadow: inset 0 3px 6px #000000e6, inset 0 -1px 0 #7fa6c866, 0 1px 0 #6d93b680;
+}
+.artWell > img { width: 52px; height: 52px; object-fit: contain; filter: drop-shadow(0 3px 3px #000c); }
+.stationName { margin: 0; color: #fff; font-family: var(--sd-type); font-size: 1.08rem; font-weight: 700; line-height: 1.15; }
+.stationDesc { margin: 0; color: var(--sd-silver); font-size: .8rem; }
+.stationActions { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+
+@media (max-width: 30rem) {
+  .hero { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
+  .heroCopy { justify-items: center; }
+  .meta { justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .emblemSheen, .emblemLed { animation: none; }
+  .fold > summary::after { transition: none; }
+}
+@media (forced-colors: active) {
+  .wordmark { -webkit-text-fill-color: CanvasText; filter: none; }
+}

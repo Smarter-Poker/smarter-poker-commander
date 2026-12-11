@@ -12,7 +12,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Activity, Loader2, Shield, RefreshCw, Download, Printer,
-  Search, Clock, Users, Award
+  Search, Clock, Award
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import AuditLogViewer from '../../../src/components/commander/admin/AuditLogViewer';
@@ -66,6 +66,13 @@ function fmtSlaDuration(sec) {
   const mins = Math.floor(rounded / 60);
   const rem = rounded % 60;
   return rem > 0 ? `${mins} Min ${rem} Sec` : `${mins} Min`;
+}
+
+/** A percentage only when the API measured one; null means nothing to measure. */
+function fmtPct(value) {
+  if (value === null || value === undefined || value === '') return 'No Data';
+  const n = Number(value);
+  return Number.isFinite(n) ? `${n}%` : 'No Data';
 }
 
 const SLA_GRADE_STYLES = {
@@ -123,6 +130,7 @@ export default function StaffActivity() {
   const [slaWindowDays, setSlaWindowDays] = useState(30);
   const [slaLoading, setSlaLoading] = useState(false);
   const [slaError, setSlaError] = useState('');
+  const [slaUnavailable, setSlaUnavailable] = useState([]);
 
   useEffect(() => {
     try {
@@ -217,6 +225,11 @@ export default function StaffActivity() {
 
   const fetchShiftSummary = useCallback(async (signal) => {
     if (!venueId || !isDateKey(shiftStart) || !isDateKey(shiftEnd)) return;
+    if (shiftStart > shiftEnd) {
+      setShiftData(null);
+      setShiftError('Start Date Must Be On Or Before End Date');
+      return;
+    }
     setShiftLoading(true);
     try {
       const params = new URLSearchParams({
@@ -257,12 +270,14 @@ export default function StaffActivity() {
       if (apiFailed(res, json)) {
         setSlaScorecards([]);
         setSlaSummary(null);
+        setSlaUnavailable([]);
         setSlaError(apiError(res, json, 'Staff SLA Scorecards'));
         return;
       }
       const payload = apiData(json);
       setSlaScorecards(asArray(payload.scorecards));
       setSlaSummary(asObject(payload.summary));
+      setSlaUnavailable(asArray(payload.unavailable_sources).map(String));
       setSlaError('');
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -332,6 +347,21 @@ export default function StaffActivity() {
     fetchSlaScorecards();
   };
 
+  const slaCsvSection = () => ({
+    title: `Staff And Floor SLA Scorecards (${slaWindowDays} Days)`,
+    headers: ['Staff Member', 'Role', 'Avg Response Time', 'SLA Grade', 'Downs Dealt', 'Shifts Worked', 'Punctuality', 'Cage Accuracy'],
+    rows: slaScorecards.map((row) => [
+      row.display_name,
+      row.role,
+      fmtSlaDuration(row.avg_floor_call_sla_sec),
+      (SLA_GRADE_STYLES[row.sla_grade] || SLA_GRADE_STYLES['N/A']).label,
+      asNumber(row.downs_dealt, 0),
+      asNumber(row.shifts_worked, 0),
+      fmtPct(row.punctuality_pct),
+      fmtPct(row.cage_accuracy_pct),
+    ]),
+  });
+
   const handleExportCsv = () => {
     if (activeTab === 'incidents') {
       downloadCsv({
@@ -362,17 +392,23 @@ export default function StaffActivity() {
     } else {
       downloadCsv({
         filename: `staff-shifts-${shiftStart}-to-${shiftEnd}.csv`,
-        headers: ['Staff Member', 'Role', 'Shifts', 'Hours Clocked', 'Cashier Txns', 'Volume Processed', 'Voids Processed', 'Incidents Resolved'],
-        rows: shiftStaff.map((s) => [
-          s.display_name,
-          s.role,
-          s.shifts_count,
-          s.hours_clocked,
-          s.transactions_processed,
-          fmtMoney(s.volume_processed),
-          s.voids_processed,
-          s.incidents_resolved,
-        ]),
+        sections: [
+          {
+            title: `Staff Shifts And Cashier Activity (${shiftStart} To ${shiftEnd})`,
+            headers: ['Staff Member', 'Role', 'Shifts', 'Hours Clocked', 'Cashier Txns', 'Volume Processed', 'Voids Processed', 'Incidents Resolved'],
+            rows: shiftStaff.map((s) => [
+              s.display_name,
+              s.role,
+              s.shifts_count,
+              s.hours_clocked,
+              s.transactions_processed,
+              fmtMoney(s.volume_processed),
+              s.voids_processed,
+              s.incidents_resolved,
+            ]),
+          },
+          slaCsvSection(),
+        ],
       });
     }
   };
@@ -666,33 +702,28 @@ export default function StaffActivity() {
                       className="p-3.5 text-xl"
                       label="Staff Roster"
                       value={asNumber(shiftTotals.staff_count)}
-                      header={<Users className="w-4 h-4 text-[#86DAFF] mx-auto mb-1" />}
                     />
                     <CommanderMetricCard
                       className="p-3.5 text-xl"
                       label="Hours Clocked"
                       value={<>{asNumber(shiftTotals.total_hours)}h</>}
-                      header={<Clock className="w-4 h-4 text-[#22D3EE] mx-auto mb-1" />}
                     />
                     <CommanderMetricCard
                       className="p-3.5 text-xl"
                       label="Cashier Txns"
                       value={asNumber(shiftTotals.total_transactions)}
-                      header={<Activity className="w-4 h-4 text-[#5AA9FF] mx-auto mb-1" />}
                     />
                     <CommanderMetricCard
                       className="p-3.5 text-xl"
                       label="Volume Processed"
                       value={fmtMoney(shiftTotals.total_volume)}
                       color="#5AA9FF"
-                      header={<Shield className="w-4 h-4 text-[#5AA9FF] mx-auto mb-1" />}
                     />
                     <CommanderMetricCard
                       className="p-3.5 text-xl"
                       label="Voids Processed"
                       value={asNumber(shiftTotals.total_voids)}
                       color="#EF4444"
-                      header={<Shield className="w-4 h-4 text-[#EF4444] mx-auto mb-1" />}
                     />
                   </div>
 
@@ -751,7 +782,7 @@ export default function StaffActivity() {
                 <div>
                   <h2 className="text-sm font-bold text-white">Staff And Floor SLA Scorecards</h2>
                   <p className="text-xs text-[#9FB3C8]">
-                    Floor Call Response Speed, Dealer Downs Dealt, Shift Punctuality, And Cage Accuracy
+                    Floor Call Response Speed, Dealer Downs Dealt, Punctuality Against The Posted Schedule, And Cage Accuracy
                   </p>
                 </div>
               </div>
@@ -782,6 +813,11 @@ export default function StaffActivity() {
                 <LoadError message={slaError} onRetry={() => fetchSlaScorecards()} />
               ) : (
                 <>
+                  {slaUnavailable.length > 0 && (
+                    <p role="alert" className="rounded-xl border border-[#EF4444]/50 bg-[#EF4444]/10 px-3.5 py-2.5 text-xs font-semibold text-[#FCA5A5]">
+                      Some Figures Are Missing. Could Not Read: {slaUnavailable.join(', ')}.
+                    </p>
+                  )}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                     <CommanderMetricCard
                       className="p-3.5 text-xl"
@@ -807,7 +843,7 @@ export default function StaffActivity() {
                     <CommanderMetricCard
                       className="p-3.5 text-xl"
                       label="Avg Cage Accuracy"
-                      value={`${asNumber(slaSummary?.avg_cage_accuracy_pct, 100)}%`}
+                      value={fmtPct(slaSummary?.avg_cage_accuracy_pct)}
                       color="#5AA9FF"
                       labelFirst
                     />
@@ -831,8 +867,9 @@ export default function StaffActivity() {
                         <tbody className="divide-y divide-[#1E3A5F]">
                           {slaScorecards.map((row) => {
                             const gradeMeta = SLA_GRADE_STYLES[row.sla_grade] || SLA_GRADE_STYLES['N/A'];
-                            const acc = asNumber(row.cage_accuracy_pct, 100);
-                            const accColor = acc >= 98 ? '#5AA9FF' : acc >= 90 ? '#22D3EE' : '#EF4444';
+                            const hasAcc = row.cage_accuracy_pct !== null && row.cage_accuracy_pct !== undefined;
+                            const acc = asNumber(row.cage_accuracy_pct, 0);
+                            const accColor = !hasAcc ? '#9FB3C8' : acc >= 98 ? '#5AA9FF' : acc >= 90 ? '#22D3EE' : '#EF4444';
                             return (
                               <tr key={row.staff_id} className="hover:bg-[#132240]/60">
                                 <td className="p-3 font-semibold text-white">{row.display_name}</td>
@@ -859,10 +896,10 @@ export default function StaffActivity() {
                                   {asNumber(row.shifts_worked, 0)}
                                 </td>
                                 <td className="p-3 text-right text-[#A9BDD1]">
-                                  {asNumber(row.punctuality_pct, 100)}%
+                                  {fmtPct(row.punctuality_pct)}
                                 </td>
                                 <td className="p-3 text-right font-semibold" style={{ color: accColor }}>
-                                  {acc}%
+                                  {fmtPct(row.cage_accuracy_pct)}
                                 </td>
                               </tr>
                             );

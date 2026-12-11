@@ -8,7 +8,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { businessDayRange, isDateKey, reportRangeStartISO } from '../../../src/lib/commander/businessDate';
+import { businessDateKey, businessDayRange, isDateKey, reportRangeStartISO } from '../../../src/lib/commander/businessDate';
 import { computePeriodMetrics, pctDelta, mergeIntervalsMs } from '../../../src/lib/commander/periodMetrics';
 
 export { mergeIntervalsMs };
@@ -25,20 +25,43 @@ function getSupabase() {
   return _supabase;
 }
 
-function getDateRange(range, timeZone, date, customStart, customEnd, rolloverHour = 0) {
-  const now = new Date();
-  if (range === 'custom' && isDateKey(customStart)) {
+const RANGES = ['today', 'week', 'month', 'quarter', 'custom'];
+
+// The last instant of a business day, so an inclusive `.lte()` never reads the
+// first row of the next day.
+function lastInstant(dayRange) {
+  return new Date(new Date(dayRange.end).getTime() - 1).toISOString();
+}
+
+/**
+ * The report window, or null when the request does not describe one.
+ *
+ * Every window ends at the close of a business day, never at "now". A window
+ * that ended at the request instant left out a tournament scheduled for later
+ * today even though its entries were already sold, so the Reports Hub "Today"
+ * disagreed with the Daily Summary for the same day. Table hours are still
+ * clipped to the present inside computePeriodMetrics.
+ *
+ * A custom range with a missing, malformed or reversed date is refused. It
+ * used to fall through to "today" and answer 200 with the wrong period.
+ */
+export function getDateRange(range, timeZone, date, customStart, customEnd, rolloverHour = 0, now = new Date()) {
+  if (!RANGES.includes(range)) return null;
+  const todayRange = businessDayRange(businessDateKey(now, timeZone, rolloverHour), timeZone, rolloverHour);
+  if (!todayRange) return null;
+  if (range === 'custom') {
+    if (!isDateKey(customStart) || !isDateKey(customEnd) || customStart > customEnd) return null;
     const startRange = businessDayRange(customStart, timeZone, rolloverHour);
-    const endRange = isDateKey(customEnd) ? businessDayRange(customEnd, timeZone, rolloverHour) : null;
-    return {
-      start: startRange.start,
-      end: endRange ? endRange.end : now.toISOString(),
-    };
+    const endRange = businessDayRange(customEnd, timeZone, rolloverHour);
+    if (!startRange || !endRange) return null;
+    return { start: startRange.start, end: lastInstant(endRange) };
   }
-  if (range === 'today' && isDateKey(date)) {
-    return businessDayRange(date, timeZone, rolloverHour);
+  if (range === 'today') {
+    if (date !== undefined && date !== '' && date !== 'today' && !isDateKey(date)) return null;
+    const dayRange = isDateKey(date) ? businessDayRange(date, timeZone, rolloverHour) : todayRange;
+    return dayRange ? { start: dayRange.start, end: lastInstant(dayRange) } : null;
   }
-  return { start: reportRangeStartISO(range, timeZone, now, rolloverHour), end: now.toISOString() };
+  return { start: reportRangeStartISO(range, timeZone, now, rolloverHour), end: lastInstant(todayRange) };
 }
 
 export default async function handler(req, res) {
@@ -54,7 +77,8 @@ export default async function handler(req, res) {
     const staff = await guardManager(req, res);
     if (!staff) return;
 
-    const { range = 'today', date, start: customStart, end: customEnd } = req.query;
+    const { date, start: customStart, end: customEnd } = req.query;
+    const range = typeof req.query.range === 'string' && req.query.range ? req.query.range : 'today';
     const venueId = req.query.venue_id || staff.venue_id;
     if (!venueId) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });

@@ -243,6 +243,10 @@ export default async function handler(req, res) {
           median_minutes: medianWait,
           max_minutes: maxWait,
           avg_call_to_seat_minutes: avgResponseMinutes,
+          // How many entries each figure was measured from. Zero means there
+          // was nothing to measure, which the screen shows as No Data, not 0 Min.
+          wait_samples: sortedWaits.length,
+          call_to_seat_samples: responseTimes.length,
         },
         signup_sources: signupSources,
         game_breakdown: gameBreakdown,

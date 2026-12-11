@@ -14,6 +14,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { addDaysToKey, zonedParts } from '../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -62,8 +64,12 @@ function extractFloorCallResponseSec(call) {
   return null;
 }
 
+/**
+ * True or false only when the clock-in can be compared with a scheduled start.
+ * A shift with nothing to compare against is null: it is worked, not rated.
+ */
 function isShiftOnTime(entry) {
-  if (!entry || typeof entry !== 'object') return true;
+  if (!entry || typeof entry !== 'object') return null;
   if (typeof entry.on_time === 'boolean') return entry.on_time;
   if (typeof entry.is_late === 'boolean') return !entry.is_late;
   if (entry.late_minutes !== undefined && entry.late_minutes !== null && entry.late_minutes !== '') {
@@ -75,7 +81,55 @@ function isShiftOnTime(entry) {
   if (Number.isFinite(scheduledMs) && Number.isFinite(clockInMs)) {
     return clockInMs - scheduledMs <= 5 * 60 * 1000;
   }
-  return true;
+  return null;
+}
+
+const SCHEDULE_MATCH_WINDOW_MIN = 6 * 60;
+
+function wallMinutes(year, month, day, hour, minute) {
+  const ms = Date.UTC(year, month - 1, day, hour, minute);
+  return Number.isFinite(ms) ? ms / 60000 : NaN;
+}
+
+/**
+ * Pair each clock-in with the nearest scheduled shift of the same staff member
+ * (venue wall-clock time, within six hours) and record how late it was. A
+ * clock-in with no scheduled shift is returned untouched, so it stays unrated.
+ */
+export function attachScheduledLateness(timeEntries = [], scheduledShifts = [], timeZone) {
+  const byStaff = new Map();
+  (Array.isArray(scheduledShifts) ? scheduledShifts : []).forEach((shift) => {
+    if (!shift || !shift.staff_id) return;
+    const dateMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(shift.shift_date || ''));
+    const timeMatch = /^(\d{1,2}):(\d{2})/.exec(String(shift.start_time || ''));
+    if (!dateMatch || !timeMatch) return;
+    const startMin = wallMinutes(
+      Number(dateMatch[1]), Number(dateMatch[2]), Number(dateMatch[3]),
+      Number(timeMatch[1]), Number(timeMatch[2])
+    );
+    if (!Number.isFinite(startMin)) return;
+    const key = String(shift.staff_id);
+    if (!byStaff.has(key)) byStaff.set(key, []);
+    byStaff.get(key).push(startMin);
+  });
+
+  return (Array.isArray(timeEntries) ? timeEntries : []).map((entry) => {
+    if (!entry || typeof entry !== 'object' || !entry.staff_id || !entry.clock_in) return entry;
+    const starts = byStaff.get(String(entry.staff_id));
+    if (!starts || starts.length === 0) return entry;
+    const parts = zonedParts(new Date(entry.clock_in), timeZone);
+    if (!parts) return entry;
+    const clockMin = wallMinutes(parts.year, parts.month, parts.day, parts.hour, parts.minute);
+    if (!Number.isFinite(clockMin)) return entry;
+    let best = null;
+    starts.forEach((startMin) => {
+      const diff = clockMin - startMin;
+      if (Math.abs(diff) > SCHEDULE_MATCH_WINDOW_MIN) return;
+      if (best === null || Math.abs(diff) < Math.abs(best)) best = diff;
+    });
+    if (best === null) return entry;
+    return { ...entry, late_minutes: Math.round(best) };
+  });
 }
 
 /**
@@ -111,6 +165,7 @@ export function computeStaffSlaScorecards({
         slaCount: 0,
         downsDealt: 0,
         shiftsWorked: 0,
+        ratedShifts: 0,
         onTimeShifts: 0,
         processedTxns: 0,
         voidedOriginalTxns: 0,
@@ -183,7 +238,10 @@ export function computeStaffSlaScorecards({
     );
     if (!b) return;
     b.shiftsWorked += 1;
-    if (isShiftOnTime(entry)) {
+    const onTime = isShiftOnTime(entry);
+    if (onTime === null) return;
+    b.ratedShifts += 1;
+    if (onTime) {
       b.onTimeShifts += 1;
     }
   });
@@ -217,15 +275,18 @@ export function computeStaffSlaScorecards({
   const scorecards = Array.from(buckets.values()).map((b) => {
     const avgFloorCallSec = b.slaCount > 0 ? round1(b.slaSumSec / b.slaCount) : null;
     const slaGrade = gradeSlaSeconds(avgFloorCallSec);
-    const punctualityPct = b.shiftsWorked > 0
-      ? round1((b.onTimeShifts / b.shiftsWorked) * 100)
-      : 100;
+    // No number is printed for work that did not happen: a staff member with
+    // no shift that could be compared with a schedule, or no cage activity,
+    // reads null (the screen says No Data), never a perfect 100.
+    const punctualityPct = b.ratedShifts > 0
+      ? round1((b.onTimeShifts / b.ratedShifts) * 100)
+      : null;
 
     const effectiveVoids = b.voidedOriginalTxns > 0 ? b.voidedOriginalTxns : b.voidAuditTxns;
     const effectiveTotal = Math.max(b.processedTxns, effectiveVoids);
     const cageAccuracyPct = effectiveTotal > 0
       ? Math.max(0, Math.min(100, round1(((effectiveTotal - effectiveVoids) / effectiveTotal) * 100)))
-      : 100;
+      : null;
 
     return {
       staff_id: b.staff_id,
@@ -237,6 +298,7 @@ export function computeStaffSlaScorecards({
       sla_grade: slaGrade,
       downs_dealt: b.downsDealt,
       shifts_worked: b.shiftsWorked,
+      rated_shifts: b.ratedShifts,
       punctuality_pct: punctualityPct,
       cashier_txns_count: effectiveTotal,
       void_count: effectiveVoids,
@@ -280,11 +342,11 @@ export function computeStaffSlaSummary(scorecards = []) {
     }
     totalDowns += Number(sc.downs_dealt) || 0;
     totalShifts += Number(sc.shifts_worked) || 0;
-    if (sc.shifts_worked > 0) {
+    if (sc.punctuality_pct !== null && sc.punctuality_pct !== undefined) {
       punctualitySum += Number(sc.punctuality_pct) || 0;
       punctualityCount += 1;
     }
-    if (sc.cashier_txns_count > 0) {
+    if (sc.cashier_txns_count > 0 && sc.cage_accuracy_pct !== null && sc.cage_accuracy_pct !== undefined) {
       accuracySum += Number(sc.cage_accuracy_pct) || 0;
       accuracyCount += 1;
     }
@@ -299,18 +361,28 @@ export function computeStaffSlaSummary(scorecards = []) {
     total_floor_calls_handled: totalCalls,
     total_downs_dealt: totalDowns,
     total_shifts_worked: totalShifts,
-    avg_punctuality_pct: punctualityCount > 0 ? round1(punctualitySum / punctualityCount) : 100,
-    avg_cage_accuracy_pct: accuracyCount > 0 ? round1(accuracySum / accuracyCount) : 100,
+    avg_punctuality_pct: punctualityCount > 0 ? round1(punctualitySum / punctualityCount) : null,
+    avg_cage_accuracy_pct: accuracyCount > 0 ? round1(accuracySum / accuracyCount) : null,
     grade_counts: gradeCounts,
   };
 }
 
-async function safeSelect(queryFactory) {
+/**
+ * One source read. A failed read is named in `unavailable` so the screen can
+ * say which figures are missing; it is never passed off as an empty result.
+ */
+async function readSource(label, unavailable, queryFactory) {
   try {
     const { data, error } = await queryFactory();
-    if (error) return [];
+    if (error) {
+      console.error('[reports/staff-sla] source read failed', { source: label, code: error.code, message: error.message });
+      unavailable.push(label);
+      return [];
+    }
     return Array.isArray(data) ? data : [];
-  } catch {
+  } catch (err) {
+    console.error('[reports/staff-sla] source read threw', { source: label, message: err?.message });
+    unavailable.push(label);
     return [];
   }
 }
@@ -343,8 +415,12 @@ export default async function handler(req, res) {
 
     const sb = getSupabase();
 
-    const [staffRows, floorCallRows, rotationRows, cashierTableRows, cashTableRows, clockRows] = await Promise.all([
-      safeSelect(() =>
+    const unavailable = [];
+    const timeZone = await fetchVenueTimeZone(sb, venueId);
+    const sinceDateKey = sinceIso.slice(0, 10);
+
+    const [staffRows, floorCallRows, rotationRows, cashTableRows, clockRows, scheduleRows] = await Promise.all([
+      readSource('Staff Roster', unavailable, () =>
         sb
           .from('commander_staff')
           .select('id, display_name, role, is_active, user_id, linked_user_id')
@@ -352,7 +428,7 @@ export default async function handler(req, res) {
           .order('display_name', { ascending: true })
           .limit(500)
       ),
-      safeSelect(() =>
+      readSource('Floor Calls', unavailable, () =>
         sb
           .from('commander_floor_calls')
           .select('id, responded_by, created_at, responded_at, status')
@@ -360,7 +436,7 @@ export default async function handler(req, res) {
           .gte('created_at', sinceIso)
           .limit(5000)
       ),
-      safeSelect(() =>
+      readSource('Dealer Rotations', unavailable, () =>
         sb
           .from('commander_dealer_rotations')
           .select('id, dealer_id, dealer_name, started_at, ended_at')
@@ -368,15 +444,7 @@ export default async function handler(req, res) {
           .gte('started_at', sinceIso)
           .limit(5000)
       ),
-      safeSelect(() =>
-        sb
-          .from('commander_cashier_transactions')
-          .select('id, type, processed_by, voided_by, voided_at, status, created_at')
-          .eq('venue_id', venueId)
-          .gte('created_at', sinceIso)
-          .limit(5000)
-      ),
-      safeSelect(() =>
+      readSource('Cashier Transactions', unavailable, () =>
         sb
           .from('commander_cash_transactions')
           .select('id, type, processed_by, voided_by, voided_at, created_at')
@@ -384,7 +452,7 @@ export default async function handler(req, res) {
           .gte('created_at', sinceIso)
           .limit(5000)
       ),
-      safeSelect(() =>
+      readSource('Time Clock', unavailable, () =>
         sb
           .from('commander_time_clock')
           .select('id, staff_id, clock_in, clock_out, hours_worked')
@@ -392,16 +460,34 @@ export default async function handler(req, res) {
           .gte('clock_in', sinceIso)
           .limit(5000)
       ),
+      // commander_staff_shifts.venue_id is text; the day before the window is
+      // read too so an overnight shift still finds its scheduled start.
+      readSource('Staff Schedule', unavailable, () =>
+        sb
+          .from('commander_staff_shifts')
+          .select('id, staff_id, shift_date, start_time')
+          .eq('venue_id', String(venueId))
+          .gte('shift_date', addDaysToKey(sinceDateKey, -1))
+          .limit(5000)
+      ),
     ]);
 
-    const cashierTxns = cashierTableRows.length > 0 ? cashierTableRows : cashTableRows;
+    // Without the roster there is nobody to score; say so instead of an empty table.
+    if (unavailable.includes('Staff Roster')) {
+      return res.status(500).json({ success: false, error: 'Could Not Load Staff Roster' });
+    }
+
+    // The cashier ledger is commander_cash_transactions (there is no
+    // commander_cashier_transactions table; the old first read always failed).
+    const cashierTxns = cashTableRows;
+    const ratedClockRows = attachScheduledLateness(clockRows, scheduleRows, timeZone);
 
     const scorecards = computeStaffSlaScorecards({
       staff: staffRows,
       floorCalls: floorCallRows,
       rotations: rotationRows,
       cashierTxns,
-      timeEntries: clockRows,
+      timeEntries: ratedClockRows,
     });
     const summary = computeStaffSlaSummary(scorecards);
 
@@ -411,6 +497,7 @@ export default async function handler(req, res) {
         scorecards,
         summary,
         window_days: windowDays,
+        unavailable_sources: unavailable,
       },
     });
   } catch (err) {

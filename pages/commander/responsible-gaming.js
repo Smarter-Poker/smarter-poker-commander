@@ -4,15 +4,14 @@
  * Staff view: fail-closed exclusion & spending limit checks, active venue registry,
  * manager lift/extend controls, and staff-assisted exclusion & limit enrollment.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Shield, Search, Loader2, RefreshCw, AlertTriangle,
-  CheckCircle2, Clock, Ban, UserX, Users, X, Plus,
-  CalendarClock, Sliders, ExternalLink, RotateCcw, ShieldAlert,
-  Radio, Send
+  Shield, Search, Loader2, RefreshCw, AlertTriangle, CheckCircle2, Clock, Ban, UserX, X, Plus,
+  CalendarClock, Sliders, ExternalLink, RotateCcw, ShieldAlert, Radio, Send,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
@@ -157,6 +156,8 @@ export default function ResponsibleGaming() {
 
   // Limits Form
   const [limitsLoading, setLimitsLoading] = useState(false);
+  const [limitsLoadError, setLimitsLoadError] = useState('');
+  const limitsRequest = useRef(0);
   const [savingLimits, setSavingLimits] = useState(false);
   const [limitsForm, setLimitsForm] = useState({
     daily_limit: '',
@@ -516,13 +517,18 @@ export default function ResponsibleGaming() {
   // Load spending limits when a member is selected for Enroll & Limits
   const loadMemberLimits = useCallback(async (member) => {
     if (!member || !venueId) return;
+    // Only the latest selection may fill the form: a slow answer for the
+    // previous member used to land in the next member's limits.
+    const request = ++limitsRequest.current;
     setLimitsLoading(true);
+    setLimitsLoadError('');
     try {
       const targetId = member.user_id || member.id;
       const res = await commanderFetch(
         `/api/commander/responsible-gaming/limits?player_id=${encodeURIComponent(targetId)}&venue_id=${encodeURIComponent(venueId)}`
       );
       const json = await readJson(res);
+      if (request !== limitsRequest.current) return;
       if (!apiFailed(res, json)) {
         const lim = asObject(apiData(json).limits);
         setLimitsForm({
@@ -534,11 +540,14 @@ export default function ResponsibleGaming() {
           time_limit_hours: lim.time_limit_hours ?? '',
           enabled: lim.enabled !== false
         });
+      } else {
+        // Saving a blank form over limits that could not be read would erase them.
+        setLimitsLoadError(apiError(res, json, 'Current Limits'));
       }
     } catch {
-      // Keep default editable fields
+      if (request === limitsRequest.current) setLimitsLoadError('Could Not Load Current Limits');
     } finally {
-      setLimitsLoading(false);
+      if (request === limitsRequest.current) setLimitsLoading(false);
     }
   }, [venueId]);
 
@@ -601,7 +610,7 @@ export default function ResponsibleGaming() {
   // Submit Staff-Assisted Spending Limits
   const handleSaveLimits = async (e) => {
     e.preventDefault();
-    if (!selectedMember || !venueId) return;
+    if (!selectedMember || !venueId || limitsLoading || limitsLoadError) return;
     setSavingLimits(true);
     try {
       const res = await commanderFetch('/api/commander/responsible-gaming/limits', {
@@ -764,36 +773,22 @@ export default function ResponsibleGaming() {
               </div>
 
               {/* KPI Summary Strip */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <Users className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
-                  <p className="text-2xl font-bold text-white">
-                    {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#86DAFF]" /> : summary.total_members}
-                  </p>
-                  <p className="text-xs text-[#BDD0E2]">Total Members</p>
-                </div>
-                <div className="bg-[#0A1829] border border-[#EF4444]/40 rounded-2xl p-4 text-center">
-                  <Ban className="w-5 h-5 text-[#EF4444] mx-auto mb-1" />
-                  <p className="text-2xl font-bold text-[#EF4444]">
-                    {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#EF4444]" /> : summary.active_exclusions}
-                  </p>
-                  <p className="text-xs text-[#BDD0E2]">Active Exclusions</p>
-                </div>
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <UserX className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
-                  <p className="text-2xl font-bold text-[#22D3EE]">
-                    {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#22D3EE]" /> : summary.active_venue_bans}
-                  </p>
-                  <p className="text-xs text-[#BDD0E2]">Venue Bans</p>
-                </div>
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                  <Clock className="w-5 h-5 text-[#9FB3C8] mx-auto mb-1" />
-                  <p className="text-2xl font-bold text-[#F2F7FF]">
-                    {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#9FB3C8]" /> : (summary.expired_count + summary.lifted_count)}
-                  </p>
-                  <p className="text-xs text-[#BDD0E2]">Expired Or Lifted</p>
-                </div>
-              </div>
+              <section aria-label="Registry Summary" className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                {[
+                  { label: 'Total Members', value: summary.total_members },
+                  { label: 'Active Exclusions', value: summary.active_exclusions, color: summary.active_exclusions > 0 ? '#EF4444' : undefined },
+                  { label: 'Venue Bans', value: summary.active_venue_bans, color: summary.active_venue_bans > 0 ? '#22D3EE' : undefined },
+                  { label: 'Expired Or Lifted', value: summary.expired_count + summary.lifted_count },
+                ].map((kpi) => (
+                  <CommanderMetricCard
+                    key={kpi.label}
+                    className="p-4 text-2xl"
+                    label={kpi.label}
+                    color={kpi.color}
+                    value={loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#86DAFF]" /> : kpi.value}
+                  />
+                ))}
+              </section>
 
               {/* Navigation Tabs */}
               <div className="flex flex-wrap gap-2 border-b border-[#445E77]/60 pb-2" role="tablist" aria-label="Responsible Gaming Sections">
@@ -1377,6 +1372,9 @@ export default function ResponsibleGaming() {
                           </div>
                           {limitsLoading && <Loader2 className="w-4 h-4 animate-spin text-[#86DAFF]" />}
                         </div>
+                        {limitsLoadError && (
+                          <LoadError message={`${limitsLoadError}. Limits Cannot Be Saved Until They Load.`} onRetry={() => loadMemberLimits(selectedMember)} />
+                        )}
 
                         <div className="grid grid-cols-2 gap-3">
                           {[
@@ -1414,7 +1412,7 @@ export default function ResponsibleGaming() {
 
                         <button
                           type="submit"
-                          disabled={savingLimits}
+                          disabled={savingLimits || limitsLoading || Boolean(limitsLoadError)}
                           className="w-full min-h-[44px] rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
                         >
                           {savingLimits ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}

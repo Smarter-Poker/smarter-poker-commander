@@ -9,9 +9,8 @@ import CommanderMetricCard from '../../../src/components/commander/shared/Comman
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  BarChart3, Users, DollarSign, Clock, TrendingUp, Loader2, Printer,
-  CreditCard, Banknote, AlertTriangle, ChevronLeft, ChevronRight,
-  Download, RefreshCw, Gift, Trophy, LayoutGrid
+  DollarSign, Clock, TrendingUp, Loader2, Printer, CreditCard, Banknote, AlertTriangle,
+  ChevronLeft, ChevronRight, Download, RefreshCw, Gift, Trophy, LayoutGrid,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -21,7 +20,7 @@ import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth'
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
-import { addDaysToKey, formatDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
+import { addDaysToKey, formatDateKey, isDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
 import { cashTxPaymentMethodLabel } from '../../../src/lib/commander/paymentMethods';
 import { buildCageZReport } from '../../../src/lib/commander/cageReport';
@@ -43,6 +42,26 @@ const SHIFTS = [
 function fmtMoney(v) {
   const n = asNumber(v, 0);
   return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// A reduction reads "-$12.00"; nothing to reduce reads "$0.00", never "-$0.00".
+function fmtNegative(v) {
+  const n = Math.abs(asNumber(v, 0));
+  return n > 0 ? `-${fmtMoney(n)}` : fmtMoney(0);
+}
+
+// Transaction times are printed on the venue's clock, the same clock the shift
+// filter uses. They were formatted in the viewing device's zone, so an owner
+// reading the Z-report from another time zone saw a 9 PM sale under "Day".
+function fmtTxTime(stamp, timeZone) {
+  if (!stamp) return '';
+  const d = new Date(stamp);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', ...(timeZone ? { timeZone } : {}) });
+  } catch {
+    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  }
 }
 
 function matchesShift(tx, shift, timeZone) {
@@ -74,6 +93,8 @@ export default function DailySummaryReport() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [partialWarning, setPartialWarning] = useState('');
+  const [cashierLoaded, setCashierLoaded] = useState(false);
+  const [floorLoaded, setFloorLoaded] = useState(false);
 
   useEffect(() => {
     try {
@@ -84,7 +105,10 @@ export default function DailySummaryReport() {
     } catch { /* ignore */ }
   }, []);
 
-  const fetchAll = useCallback(async (signal) => {
+  // `silent` refreshes (live room events) keep the report on screen. Every
+  // table, waitlist or cashier event used to swap the whole Z-report for a
+  // spinner, which on a busy night meant it never stayed readable.
+  const fetchAll = useCallback(async (signal, { silent = false } = {}) => {
     const venueId = getVenueId();
     if (!venueId) {
       setLoading(false);
@@ -92,8 +116,10 @@ export default function DailySummaryReport() {
       return;
     }
 
-    setLoading(true);
-    setPartialWarning('');
+    if (!silent) {
+      setLoading(true);
+      setPartialWarning('');
+    }
     try {
       // Independent requests so a single failure never wipes out valid cashier or floor data
       const [summaryRes, cashierRes, dailyRes] = await Promise.all([
@@ -118,6 +144,9 @@ export default function DailySummaryReport() {
       }
       setOpeningBank(cashierOk && Number.isFinite(cashierJson?.summary?.opening_bank)
         ? cashierJson.summary.opening_bank : null);
+
+      setCashierLoaded(Boolean(cashierOk));
+      setFloorLoaded(Boolean(dailyOk));
 
       if (!summaryOk && !cashierOk && !dailyOk) {
         setLoadError(apiError(cashierRes || summaryRes, cashierJson || summaryJson, 'Daily Summary'));
@@ -165,7 +194,7 @@ export default function DailySummaryReport() {
     return () => controller.abort();
   }, [fetchAll]);
 
-  useCommanderSync(venueId || '', () => fetchAll(), {
+  useCommanderSync(venueId || '', () => fetchAll(undefined, { silent: true }), {
     entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
   });
 
@@ -184,6 +213,14 @@ export default function DailySummaryReport() {
   const dailyTournaments = asArray(dailyReport?.tournaments);
   const comps = asObject(dailyReport?.comps);
   const shiftLabel = SHIFTS.find((s) => s.value === shift)?.label || 'Full Day';
+  // The same count the Reports Hub shows for this day (timed seats, desk
+  // seatings and tournament entrants). The floor report is the fallback.
+  const totalPlayers = summaryData ? asNumber(summaryData.total_players) : asNumber(floorSummary.total_players);
+  const tournamentCount = floorLoaded ? dailyTournaments.length : asNumber(summaryData?.tournaments_run);
+  // A Z-report is a cash document: it is not exported or printed from zeros
+  // when the cashier ledger did not load.
+  const canExport = !loading && !loadError && cashierLoaded && Boolean(date);
+  const money = (v) => (cashierLoaded ? fmtMoney(v) : 'Unavailable');
 
   const handleStepDay = (delta) => {
     if (!date) return;
@@ -192,6 +229,7 @@ export default function DailySummaryReport() {
   };
 
   const handleExportCsv = () => {
+    if (!canExport) return;
     const sections = [
       {
         title: `Shift Z-Report - ${date} (${shiftLabel})`,
@@ -207,7 +245,7 @@ export default function DailySummaryReport() {
           ['Other Payment Methods', fmtMoney(cashier.otherTotal)],
           ['Voids / Refunds Count', cashier.voids.count],
           ['Voids / Refunds Total', fmtMoney(cashier.totalVoids)],
-          ['Total Players', asNumber(floorSummary.total_players || summaryData?.total_players)],
+          ['Total Players', totalPlayers],
           ['Peak Tables', asNumber(floorSummary.peak_tables)],
           ['Waitlist Joins / Seated', `${asNumber(floorSummary.waitlist_joins)} / ${asNumber(floorSummary.waitlist_seated)}`],
           ['Comps Issued (Net)', fmtMoney(comps.net)],
@@ -219,7 +257,7 @@ export default function DailySummaryReport() {
         rows: cashier.transactions.map((tx) => {
           const voided = isVoidCashTransaction(tx);
           return [
-            tx.created_at ? new Date(tx.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : '',
+            fmtTxTime(tx.created_at, venueTimeZone),
             tx.player_name || 'Walk-In',
             tx.type || 'buy_in',
             cashTxPaymentMethodLabel(tx.payment_method || 'cash'),
@@ -234,6 +272,7 @@ export default function DailySummaryReport() {
   };
 
   const handlePrint = () => {
+    if (!canExport) return;
     const formattedDate = formatDateKey(date, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
     openPrintReport({
       title: `Shift Z-Report - ${formattedDate}`,
@@ -243,7 +282,7 @@ export default function DailySummaryReport() {
         { label: 'Net Drop', value: fmtMoney(cashier.netDrop) },
         { label: drawerLabel, value: fmtMoney(drawerAmount) },
         { label: 'House Revenue', value: fmtMoney(cashier.houseRevenue) },
-        { label: 'Active Players', value: String(asNumber(floorSummary.total_players || summaryData?.total_players)) },
+        { label: 'Total Players', value: String(totalPlayers) },
       ],
       sections: [
         {
@@ -253,8 +292,8 @@ export default function DailySummaryReport() {
             ['Buy-Ins & Add-Ons', String(cashier.buyIn.count), fmtMoney(cashier.buyIn.total)],
             ['Time Sales', String(cashier.time.count), fmtMoney(cashier.time.total)],
             ['Membership Sales', String(cashier.membership.count), fmtMoney(cashier.membership.total)],
-            ['Cash-Outs Paid', String(cashier.cashOut.count), `-${fmtMoney(cashier.totalCashOuts)}`],
-            { className: 'void', cells: ['Voids & Refunds (Excluded From Totals)', String(cashier.voids.count), `-${fmtMoney(cashier.totalVoids)}`] },
+            ['Cash-Outs Paid', String(cashier.cashOut.count), fmtNegative(cashier.totalCashOuts)],
+            { className: 'void', cells: ['Voids & Refunds (Excluded From Totals)', String(cashier.voids.count), fmtNegative(cashier.totalVoids)] },
             { className: 'total', cells: ['Net Drop (Money In Less Cash-Outs)', String(cashier.activeCount), fmtMoney(cashier.netDrop)] },
           ],
         },
@@ -275,7 +314,7 @@ export default function DailySummaryReport() {
             ['Peak Tables Open', String(asNumber(floorSummary.peak_tables))],
             ['Total Play Hours', `${asNumber(floorSummary.total_hours || summaryData?.table_hours)}h`],
             ['Waitlist Joins / Seated', `${asNumber(floorSummary.waitlist_joins)} / ${asNumber(floorSummary.waitlist_seated)}`],
-            ['Tournaments Scheduled', String(dailyTournaments.length || asNumber(summaryData?.tournaments_run))],
+            ['Tournaments Scheduled', String(tournamentCount)],
             ['Comps Issued / Voided / Net', `${fmtMoney(comps.issued)} / ${fmtMoney(comps.voided)} / ${fmtMoney(comps.net)}`],
           ],
         },
@@ -287,7 +326,7 @@ export default function DailySummaryReport() {
             return {
               className: voided ? 'void' : '',
               cells: [
-                tx.created_at ? new Date(tx.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : '',
+                fmtTxTime(tx.created_at, venueTimeZone),
                 tx.player_name || 'Walk-In',
                 tx.type || 'buy_in',
                 cashTxPaymentMethodLabel(tx.payment_method || 'cash'),
@@ -324,7 +363,15 @@ export default function DailySummaryReport() {
               <input
                 type="date"
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                max={today || undefined}
+                onChange={(e) => {
+                  // A cleared field is not a date. It used to be sent as an
+                  // empty date, which the server read as today while the
+                  // heading showed no day at all.
+                  const next = e.target.value;
+                  if (!isDateKey(next) || (today && next > today)) return;
+                  setDate(next === today ? 'today' : next);
+                }}
                 aria-label="Report Date"
                 className="min-h-[40px] bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF]"
               />
@@ -341,14 +388,16 @@ export default function DailySummaryReport() {
             <button
               type="button"
               onClick={handleExportCsv}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+              disabled={!canExport}
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5 disabled:opacity-50"
             >
               <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
             </button>
             <button
               type="button"
               onClick={handlePrint}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#0A4AA8]"
+              disabled={!canExport}
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#0A4AA8] disabled:opacity-50"
             >
               <Printer className="w-4 h-4" /> Print Z-Report
             </button>
@@ -370,6 +419,7 @@ export default function DailySummaryReport() {
               type="button"
               key={s.value}
               onClick={() => setShift(s.value)}
+              aria-pressed={shift === s.value}
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
                 shift === s.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
               }`}
@@ -396,10 +446,10 @@ export default function DailySummaryReport() {
           <div className="px-4 pb-8 space-y-4">
             {/* Top Z-Report KPIs */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <StatCard icon={DollarSign} label="Net Drop" value={fmtMoney(cashier.netDrop)} sub={`In ${fmtMoney(cashier.grossMoneyIn)} / Out ${fmtMoney(cashier.totalCashOuts)}`} color="#5AA9FF" />
-              <StatCard icon={Banknote} label={drawerLabel} value={fmtMoney(drawerAmount)} sub={`${cashier.activeCount} Active Txns`} color="#22D3EE" />
-              <StatCard icon={BarChart3} label="House Revenue" value={fmtMoney(cashier.houseRevenue)} sub="Time + Memberships" color="#1981EC" />
-              <StatCard icon={Users} label="Active Players" value={asNumber(floorSummary.total_players || summaryData?.total_players)} sub={`${asNumber(floorSummary.peak_tables)} Peak Tables`} color="#5AA9FF" />
+              <StatCard label="Net Drop" value={money(cashier.netDrop)} sub={cashierLoaded ? `In ${fmtMoney(cashier.grossMoneyIn)} / Out ${fmtMoney(cashier.totalCashOuts)}` : 'Cashier Ledger Did Not Load'} />
+              <StatCard label={drawerLabel} value={money(drawerAmount)} sub={cashierLoaded ? `${cashier.activeCount} Active ${cashier.activeCount === 1 ? 'Transaction' : 'Transactions'}` : 'Cashier Ledger Did Not Load'} />
+              <StatCard label="House Revenue" value={money(cashier.houseRevenue)} sub="Time + Memberships" />
+              <StatCard label="Total Players" value={(summaryData || floorLoaded) ? totalPlayers.toLocaleString() : 'Unavailable'} sub={floorLoaded ? `${asNumber(floorSummary.peak_tables)} Peak Tables` : 'Floor Report Did Not Load'} />
             </div>
 
             {/* Payment Breakdown */}
@@ -409,22 +459,19 @@ export default function DailySummaryReport() {
                 <CommanderMetricCard
                   className="p-3.5 text-xl"
                   label="Cash Collected"
-                  value={fmtMoney(cashier.cashTotal)}
+                  value={money(cashier.cashTotal)}
                   color="#5AA9FF"
-                  header={<Banknote className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />}
                 />
                 <CommanderMetricCard
                   className="p-3.5 text-xl"
                   label="Card / Credit Collected"
-                  value={fmtMoney(cashier.cardTotal)}
+                  value={money(cashier.cardTotal)}
                   color="#86DAFF"
-                  header={<CreditCard className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />}
                 />
                 <CommanderMetricCard
                   className="p-3.5 text-xl"
                   label="Other Methods"
-                  value={fmtMoney(cashier.otherTotal)}
-                  header={<DollarSign className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />}
+                  value={money(cashier.otherTotal)}
                 />
               </div>
             </div>
@@ -443,7 +490,9 @@ export default function DailySummaryReport() {
               </div>
 
               <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-4">
-                <h2 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Floor Operations, Tournaments & Comps</h2>
+                <h2 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">
+                  Floor Operations, Tournaments & Comps{shift !== 'all' ? ' (Full Day)' : ''}
+                </h2>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
                     <div className="flex items-center gap-1.5 text-xs text-[#BDD0E2] mb-1">
@@ -464,7 +513,7 @@ export default function DailySummaryReport() {
                       <Trophy className="w-3.5 h-3.5 text-[#5AA9FF]" /> Tournaments
                     </div>
                     <p className="text-lg font-bold text-white">
-                      {dailyTournaments.length || asNumber(summaryData?.tournaments_run)}
+                      {tournamentCount}
                     </p>
                   </div>
                   <div className="bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
@@ -536,7 +585,7 @@ export default function DailySummaryReport() {
                           </div>
                           <p className="text-xs text-[#93A9C0] mt-0.5 truncate">
                             {cashTxPaymentMethodLabel(tx.payment_method || 'cash')}
-                            {tx.created_at ? ` - ${new Date(tx.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}` : ''}
+                            {tx.created_at ? ` - ${fmtTxTime(tx.created_at, venueTimeZone)}` : ''}
                             {tx.void_reason ? ` - Void Reason: ${tx.void_reason}` : (displayTxNotes(tx.notes) ? ` - ${displayTxNotes(tx.notes)}` : '')}
                           </p>
                         </div>
@@ -548,7 +597,9 @@ export default function DailySummaryReport() {
                   })}
                 </div>
               ) : (
-                <p className="text-sm text-[#BDD0E2] text-center py-6">No Transactions For This Date And Shift</p>
+                <p className="text-sm text-[#BDD0E2] text-center py-6">
+                  {cashierLoaded ? 'No Transactions For This Date And Shift' : 'Cashier Ledger Did Not Load. Refresh To Try Again.'}
+                </p>
               )}
             </div>
           </div>
@@ -558,12 +609,11 @@ export default function DailySummaryReport() {
   );
 }
 
-function StatCard({ icon: Icon, label, value, sub, color }) {
+function StatCard({ label, value, sub }) {
   return (
     <CommanderMetricCard
       label={label} value={value}
       className="p-4 text-xl"
-      header={<Icon className="w-4 h-4 mx-auto mb-1" style={{ color }} />}
       footer={sub && <p className="text-xs text-[#93A9C0] mt-0.5">{sub}</p>}
     />
   );
@@ -583,9 +633,9 @@ function CategoryRow({ icon: Icon, label, amount, count, cash, card, color, isNe
       </div>
       <div className="text-right">
         <p className={`text-sm font-bold ${isNegative ? 'text-[#EF4444]' : ''}`} style={!isNegative ? { color } : {}}>
-          {isNegative ? '-' : ''}{fmtMoney(amount)}
+          {isNegative ? fmtNegative(amount) : fmtMoney(amount)}
         </p>
-        <p className="text-xs text-[#93A9C0]">{count} Transactions</p>
+        <p className="text-xs text-[#93A9C0]">{count} {count === 1 ? 'Transaction' : 'Transactions'}</p>
       </div>
     </div>
   );

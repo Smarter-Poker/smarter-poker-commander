@@ -281,7 +281,10 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
   // ── ROUTE GUARD: Check if staff role can access this page ──
   useEffect(() => {
     if (!staffLoaded) return; // Wait until localStorage read completes
-    const path = router.asPath.split('?')[0]; // Strip query params
+    // Strip the query AND the fragment. Until 2026-12-11 only the query was
+    // stripped, so '/commander/settings#x' matched no sensitive route and the
+    // PIN gate never asked: any gated page opened by adding a hash.
+    const path = router.asPath.split(/[?#]/)[0];
     // Skip guard for dashboard, login, index
     if (path === '/commander/dashboard' || path === '/commander/login' || path === '/commander') {
       setRouteBlocked(false);
@@ -548,7 +551,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         body: JSON.stringify({
           venue_id: venueId,
           pin_code: pinInput,
-          ...(canRoleAccessRoute(staff?.role, router.asPath.split('?')[0]) ? {} : { purpose: 'override' }),
+          ...(canRoleAccessRoute(staff?.role, router.asPath.split(/[?#]/)[0]) ? {} : { purpose: 'override' }),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -576,7 +579,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
       // Reset attempts on success
       setPinAttempts(0);
       const verifiedRole = data.data.staff.role;
-      const path = router.asPath.split('?')[0];
+      const path = router.asPath.split(/[?#]/)[0];
       if (canRoleAccessRoute(verifiedRole, path)) {
         // Grant access for this session
         sessionStorage.setItem(`pin_unlock_${path}`, 'true');

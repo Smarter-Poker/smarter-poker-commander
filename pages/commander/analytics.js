@@ -10,8 +10,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  BarChart3, Users, DollarSign, Clock, TrendingUp, TrendingDown,
-  Trophy, Target, Loader2, RefreshCw, Download, Printer, Play, ArrowUpRight, Calendar,
+  BarChart3, Users, DollarSign, Clock, TrendingUp, Trophy, Loader2, RefreshCw,
+  Download, Printer, Play, Calendar,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -258,7 +258,7 @@ function ActivityTrendLine({ dailyData }) {
   );
 }
 
-function StatCard({ title, value, subtitle, change, icon: Icon, color = '#1981EC', href }) {
+function StatCard({ title, value, subtitle, change, href }) {
   const hasChange = change !== undefined && change !== null;
   const isPositive = hasChange && change >= 0;
 
@@ -266,33 +266,23 @@ function StatCard({ title, value, subtitle, change, icon: Icon, color = '#1981EC
     <CommanderMetricCard
       label={title} value={value}
       className="text-2xl p-4 h-full transition-colors hover:border-[#5A7590]"
-      header={
-        <div className="flex flex-wrap items-center justify-center gap-2 mb-2">
-          <div
-            className="w-10 h-10 rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: `${color}15` }}
-          >
-            <Icon className="w-5 h-5" style={{ color }} />
-          </div>
-          <div className="flex items-center gap-1.5">
-            {change === null ? (
-              <span className="text-xs font-medium text-[#93A9C0]">No Prior Data</span>
-            ) : hasChange ? (
-              <div className={`flex items-center gap-1 text-xs font-semibold ${isPositive ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
-                {isPositive ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
-                {Math.abs(change)}%
-              </div>
-            ) : null}
-            {href && <ArrowUpRight className="w-4 h-4 text-[#86DAFF]" />}
-          </div>
-        </div>
+      footer={
+        <>
+          {subtitle && <p className="text-xs text-[#93A9C0] mt-0.5">{subtitle}</p>}
+          {change === null ? (
+            <p className="text-xs font-medium text-[#93A9C0] mt-1">No Prior Period Data</p>
+          ) : hasChange ? (
+            <p className={`text-xs font-semibold mt-1 ${isPositive ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+              {isPositive ? 'Up' : 'Down'} {Math.abs(change)}% Vs Prior Period
+            </p>
+          ) : null}
+        </>
       }
-      footer={subtitle && <p className="text-xs text-[#93A9C0] mt-0.5">{subtitle}</p>}
     />
   );
 
   if (href) {
-    return <Link href={href} className="block">{content}</Link>;
+    return <Link href={href} className="block" aria-label={`${title}: Open Report`}>{content}</Link>;
   }
   return content;
 }
@@ -362,7 +352,7 @@ function TopPlayersTable({ players }) {
               <td className="text-right py-3 px-4 text-sm text-white">{player.sessions}</td>
               <td className="text-right py-3 px-4 text-sm text-white">{player.hours}h</td>
               <td className="text-right py-3 px-4 text-sm font-medium text-[#5AA9FF]">
-                ${player.buyins.toLocaleString()}
+                {player.buyins === null ? 'Not Tracked' : `$${player.buyins.toLocaleString()}`}
               </td>
             </tr>
           ))}
@@ -370,6 +360,21 @@ function TopPlayersTable({ players }) {
       </table>
     </div>
   );
+}
+
+function currentStartKeyFor(period, customStart, today, spanDays) {
+  return period === 'custom' ? customStart : addDaysToKey(today, -(spanDays - 1));
+}
+
+/** Business days of the period, newest first, that have no rollup row. */
+export function missingRollupDays(range, rows, cap = 20) {
+  if (!range || !isDateKey(range.start) || !isDateKey(range.end) || range.start > range.end) return [];
+  const have = new Set((Array.isArray(rows) ? rows : []).map(d => String(d?.date || '').slice(0, 10)));
+  const out = [];
+  for (let key = range.end; key >= range.start && out.length < cap; key = addDaysToKey(key, -1)) {
+    if (!have.has(key)) out.push(key);
+  }
+  return out;
 }
 
 const PERIOD_OPTIONS = [
@@ -399,6 +404,8 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [rollingUp, setRollingUp] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [playersError, setPlayersError] = useState('');
+  const [periodRange, setPeriodRange] = useState(null);
   const [toast, setToast] = useState(null);
   const [showRoomEconomics, setShowRoomEconomics] = useState(false);
   const [venueToday, setVenueToday] = useState('');
@@ -503,6 +510,8 @@ export default function AnalyticsPage() {
         ? (asArray(playersPayload.players).length > 0 ? asArray(playersPayload.players) : asArray(playersJson?.players))
         : [];
       const totalRoster = Number(playersPayload.total ?? playersJson?.total ?? players.length) || 0;
+      setPlayersError(!playersRes || apiFailed(playersRes, playersJson) ? apiError(playersRes, playersJson, 'Top Players') : '');
+      setPeriodRange({ start: currentStartKeyFor(period, customStart, resolvedToday, spanDays), end: period === 'custom' ? customEnd : resolvedToday });
 
       // Date-key partitioning (never index slicing!)
       const currentEndKey = period === 'custom' ? customEnd : resolvedToday;
@@ -591,7 +600,7 @@ export default function AnalyticsPage() {
           name: asObject(p.profiles).display_name || p.display_name || 'Guest Player',
           sessions: Number(p.total_visits) || 0,
           hours: Math.round(parseFloat(p.total_hours) || 0),
-          buyins: Number(p.total_buyin) || 0,
+          buyins: p.total_buyin === null || p.total_buyin === undefined ? null : (Number(p.total_buyin) || 0),
         })),
         gameTypeBreakdown,
         periodLabel: `${formatDateKey(currentStartKey, { month: 'short', day: 'numeric' })} - ${formatDateKey(currentEndKey, { month: 'short', day: 'numeric', year: 'numeric' })}`,
@@ -611,25 +620,45 @@ export default function AnalyticsPage() {
   // Wrap callback so entity string from useCommanderSync is never passed as an argument
   useCommanderSync(venueId, () => fetchAnalytics(), { entities: ['tables', 'members', 'waitlist'] });
 
+  // The rollup table is written only when someone asks for it, one business
+  // day per request. Rolling up "today" alone left every earlier day of the
+  // period blank forever, so this also fills the period's missing days
+  // (newest first, 20 per press to stay inside the write rate limit).
   const handleRunDailyRollup = async () => {
     if (!venueId || rollingUp) return;
     setRollingUp(true);
+    const todayKey = venueToday || businessDateKey(new Date());
+    const targets = [...new Set([todayKey, ...missingRollupDays(periodRange, currentPeriodDays)])]
+      .filter(key => key <= todayKey);
+    let done = 0;
+    let failure = '';
     try {
-      const targetDate = venueToday || businessDateKey(new Date());
-      const res = await commanderFetch('/api/commander/analytics/daily', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, date: targetDate }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
-        setToast({ type: 'error', text: extractErrorMsg(json, 'Failed To Run Daily Rollup') });
-      } else {
-        setToast({ type: 'success', text: `Daily Rollup Updated For ${formatDateKey(targetDate)}` });
-        await fetchAnalytics();
+      for (const targetDate of targets) {
+        const res = await commanderFetch('/api/commander/analytics/daily', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ venue_id: venueId, date: targetDate }),
+        });
+        const json = await readJson(res);
+        if (!res.ok || json?.success === false) {
+          failure = extractErrorMsg(json, 'Failed To Run Daily Rollup');
+          break;
+        }
+        done += 1;
       }
     } catch {
-      setToast({ type: 'error', text: 'Failed To Run Daily Rollup' });
+      failure = 'Failed To Run Daily Rollup';
+    }
+    if (failure) {
+      setToast({ type: 'error', text: done > 0 ? `${failure}. ${done} Of ${targets.length} Days Were Updated.` : failure });
+    } else {
+      setToast({
+        type: 'success',
+        text: done === 1 ? `Daily Rollup Updated For ${formatDateKey(targets[0])}` : `Daily Rollup Updated For ${done} Days`,
+      });
+    }
+    try {
+      if (done > 0) await fetchAnalytics();
     } finally {
       setRollingUp(false);
     }
@@ -668,7 +697,10 @@ export default function AnalyticsPage() {
 
   const handlePrint = () => {
     const win = window.open('', '_blank', 'width=900,height=720');
-    if (!win) return;
+    if (!win) {
+      setToast({ type: 'error', text: 'Allow Pop-Ups For This Site To Print The Summary' });
+      return;
+    }
     const sortedRows = [...currentPeriodDays].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     const tableRows = sortedRows.map(d => `
       <tr>
@@ -711,6 +743,8 @@ export default function AnalyticsPage() {
     win.document.close();
     setTimeout(() => { win.focus(); win.print(); }, 200);
   };
+
+  const missingDays = missingRollupDays(periodRange, currentPeriodDays);
 
   if (!staff) {
     return (
@@ -878,6 +912,25 @@ export default function AnalyticsPage() {
             <LoadError message={loadError} onRetry={() => fetchAnalytics()} />
           ) : (
             <>
+              {missingDays.length > 0 && (
+                <div role="status" className="cmd-panel p-4 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-[#BDD0E2]">
+                    {currentPeriodDays.length === 0
+                      ? 'No Day In This Period Has Been Rolled Up Yet, So The Figures Below Read Zero.'
+                      : `${missingDays.length}${missingDays.length >= 20 ? '+' : ''} Days In This Period Have Not Been Rolled Up And Are Not In The Figures Below.`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleRunDailyRollup}
+                    disabled={rollingUp}
+                    className="cmd-btn px-3 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {rollingUp && <Loader2 className="w-4 h-4 animate-spin" />}
+                    Roll Up Missing Days
+                  </button>
+                </div>
+              )}
+
               {/* Executive KPI Grid with Deep-Links */}
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
                 <StatCard
@@ -885,32 +938,24 @@ export default function AnalyticsPage() {
                   subtitle={`${stats.allTimeRoster} All-Time Roster`}
                   value={stats.periodPlayerDays.toLocaleString()}
                   change={stats.playersChange}
-                  icon={Users}
-                  color="#1981EC"
                   href="/commander/reports/player-activity"
                 />
                 <StatCard
                   title="Total Sessions"
                   value={stats.totalSessions.toLocaleString()}
                   change={stats.sessionsChange}
-                  icon={Target}
-                  color="#5AA9FF"
                   href="/commander/reports/player-activity"
                 />
                 <StatCard
                   title="Total Hours"
                   value={`${stats.totalHours.toLocaleString()}h`}
                   change={stats.hoursChange}
-                  icon={Clock}
-                  color="#1981EC"
                   href="/commander/reports/table-utilization"
                 />
                 <StatCard
                   title="Total Buy-Ins"
                   value={`$${stats.totalBuyins.toLocaleString()}`}
                   change={stats.buyinsChange}
-                  icon={DollarSign}
-                  color="#22D3EE"
                   href="/commander/reports/daily-summary"
                 />
                 <StatCard
@@ -918,8 +963,6 @@ export default function AnalyticsPage() {
                   subtitle="Time, Dues, Fees"
                   value={`$${stats.roomRevenue.toLocaleString()}`}
                   change={stats.revenueChange}
-                  icon={TrendingUp}
-                  color="#5AA9FF"
                   href="/commander/reports/revenue"
                 />
               </div>
@@ -998,7 +1041,9 @@ export default function AnalyticsPage() {
                     ))}
                   </div>
                 </div>
-                <TopPlayersTable players={stats.topPlayers} />
+                {playersError
+                  ? <div className="p-4"><LoadError message={playersError} onRetry={() => fetchAnalytics()} /></div>
+                  : <TopPlayersTable players={stats.topPlayers} />}
               </div>
 
               {/* Peak Hours (currentPeriod ONLY) + Activity Trend */}

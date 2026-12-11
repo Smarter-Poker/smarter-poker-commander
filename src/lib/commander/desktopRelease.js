@@ -102,6 +102,23 @@ export function formatBytes(bytes) {
   return `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
+/**
+ * GitHub publishes each asset's checksum as `digest: "sha256:<64 hex>"`.
+ * Anything else (absent on older releases, another algorithm) is no checksum.
+ */
+export function assetSha256(asset) {
+  const m = typeof asset?.digest === 'string' ? asset.digest.trim().match(/^sha256:([0-9a-f]{64})$/i) : null;
+  return m ? m[1].toLowerCase() : null;
+}
+
+const MAX_RELEASE_NOTES_CHARS = 4000;
+
+/** The release description as plain text, bounded, or '' when there is none. */
+export function releaseNotes(release) {
+  const body = typeof release?.body === 'string' ? release.body.replace(/\r\n/g, '\n').trim() : '';
+  return body.length > MAX_RELEASE_NOTES_CHARS ? `${body.slice(0, MAX_RELEASE_NOTES_CHARS).trimEnd()}...` : body;
+}
+
 function isReleaseDownloadUrl(url) {
   return typeof url === 'string' && url.startsWith(DOWNLOAD_PREFIX) && !/\s/.test(url);
 }
@@ -128,6 +145,7 @@ export function buildDesktopCatalog(release) {
       fileVersion: fileVersion(asset.name),
       size: Number(asset.size) || 0,
       sizeLabel: formatBytes(asset.size),
+      sha256: assetSha256(asset),
       url: asset.browser_download_url,
     });
   }
@@ -150,6 +168,7 @@ export function buildDesktopCatalog(release) {
     name: typeof release.name === 'string' && release.name ? release.name : tag,
     publishedAt: typeof release.published_at === 'string' ? release.published_at : null,
     releaseUrl: typeof release.html_url === 'string' && release.html_url.startsWith(RELEASES_PAGE_URL) ? release.html_url : RELEASES_PAGE_URL,
+    notes: releaseNotes(release),
     macArches,
     platforms,
   };
@@ -168,6 +187,11 @@ export function pickDownload(catalog, key) {
   const matches = all.filter((d) => d.kind === key);
   if (matches.length === 0) return null;
   return matches.find((d) => d.arch === 'arm64') || matches.find((d) => d.arch === 'x64') || matches[0];
+}
+
+/** True for phones and tablets, which install the web app instead. */
+export function isMobileUserAgent(userAgent) {
+  return /iphone|ipad|ipod|android/.test(String(userAgent || '').toLowerCase());
 }
 
 /** Which tab to open first, from a browser user agent. */

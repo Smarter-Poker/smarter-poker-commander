@@ -209,6 +209,22 @@ export function prizePoolForRow(t, rows) {
   return effectivePrizePool(t, collectedPrizePool(t, counts));
 }
 
+/**
+ * What the entries, rebuys and add-ons actually put in the pool, before any
+ * guarantee. prize_pool is already max(collected, guarantee), so a report can
+ * only see the house's overlay (prize_pool - collected_pool) with this beside
+ * it: Tournament Results compared the guarantee with prize_pool and therefore
+ * showed $0 of overlay for every event, including the ones the house topped up.
+ */
+export function collectedPoolForRow(t, rows) {
+  const live = (rows || []).filter((e) => e.status !== 'cancelled' && e.status !== 'alternate');
+  return collectedPrizePool(t, {
+    entries: live.length,
+    rebuys: live.reduce((s, e) => s + (Number(e.rebuy_count) || 0), 0),
+    addons: live.filter((e) => e.addon_taken).length,
+  });
+}
+
 async function withPrizePools(list) {
   if (!Array.isArray(list) || list.length === 0) return list;
   try {
@@ -224,7 +240,11 @@ async function withPrizePools(list) {
       if (!byId.has(r.tournament_id)) byId.set(r.tournament_id, []);
       byId.get(r.tournament_id).push(r);
     }
-    return list.map((t) => ({ ...t, prize_pool: prizePoolForRow(t, byId.get(t.id) || []) }));
+    return list.map((t) => ({
+      ...t,
+      prize_pool: prizePoolForRow(t, byId.get(t.id) || []),
+      collected_pool: collectedPoolForRow(t, byId.get(t.id) || []),
+    }));
   } catch (err) {
     console.error('[tournaments] prize pool aggregation failed', err?.message || err);
     return list;

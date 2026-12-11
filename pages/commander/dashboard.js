@@ -213,7 +213,7 @@ export const CARDS = [
     image: 'reports',
     featuredHrefs: ['/commander/reports', '/commander/reports/daily-summary'],
     title: 'Reports & System',
-    subtitle: 'Analytics, Configuration, Data',
+    subtitle: 'Analytics, Settings, Data',
     seal: '/images/smarterdesign/headers/reports-seal.webp',
     features: [
       { label: 'Reports Hub', href: '/commander/reports', art: 'reports' },
@@ -229,13 +229,12 @@ export const CARDS = [
       { label: 'Tax / W-2G', href: '/commander/reports/tax-compliance', art: 'reports-tax-compliance' },
       { label: 'Activity Feed', href: '/commander/activity', art: 'activity' },
       { label: 'Churn Prediction', href: '/commander/churn-prediction', art: 'churn-prediction' },
-      { label: 'Configuration', href: '/commander/settings', art: 'settings' },
+      { label: 'Settings', href: '/commander/settings', art: 'settings' },
       { label: 'System Info', href: '/commander/system-info', art: 'system-info' },
       { label: 'Close Day', href: '/commander/close-day', art: 'close-day' },
       { label: 'Exports', href: '/commander/exports', art: 'exports' },
       { label: 'Downloads', href: '/commander/downloads', art: 'downloads' },
       { label: 'Responsible Gaming', href: '/commander/responsible-gaming', art: 'responsible-gaming' },
-      { label: 'Marketplace', href: '/commander/marketplace', art: 'marketplace' },
       { label: 'Reputation', href: '/commander/reputation', art: 'reputation' },
     ] },
 ];

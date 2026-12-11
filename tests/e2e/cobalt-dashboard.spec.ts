@@ -7,7 +7,7 @@
  * has the client shape only; its signature is deliberately invalid on a server.
  * No real account, credential, venue, or financial operation is used.
  *
- * The inventory checks the 63 launcher destinations. Tables owns the contextual Must-Move entry.
+ * The inventory checks the 62 launcher destinations. Tables owns the contextual Must-Move entry.
  * Destination tests exercise real rendered controls up to Next's push boundary;
  * category/query/history tests use the real local router. This proves dashboard
  * wiring and role presentation, not destination-page or backend authorization.
@@ -95,13 +95,12 @@ const EXPECTED_CARDS: readonly Card[] = [
       ['Tax / W-2G', '/commander/reports/tax-compliance'],
       ['Activity Feed', '/commander/activity'],
       ['Churn Prediction', '/commander/churn-prediction'],
-      ['Configuration', '/commander/settings'],
+      ['Settings', '/commander/settings'],
       ['System Info', '/commander/system-info'],
       ['Close Day', '/commander/close-day'],
       ['Exports', '/commander/exports'],
       ['Downloads', '/commander/downloads'],
       ['Responsible Gaming', '/commander/responsible-gaming'],
-      ['Marketplace', '/commander/marketplace'],
       ['Reputation', '/commander/reputation'],
     ],
   },
@@ -468,11 +467,11 @@ for (const viewport of [
   });
 }
 
-test('all 63 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
+test('all 62 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await dashboard.open();
   await recordNavigation(page);
-  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(63);
+  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(62);
   for (const card of EXPECTED_CARDS) {
     await test.step(`${card.title}: all ${card.features.length} destinations`, async () => {
       await roomTrigger(page, card.title).click();
@@ -601,7 +600,7 @@ test('mobile category shortcuts and direct bookmarks open the correct full tool 
   await expect(roomDialog(page, 'Waitlist')).toBeVisible();
   await dashboard.open('/commander/dashboard?card=reports');
   await expect(roomDialog(page, 'Reports & System')).toBeVisible();
-  await expect(roomDialog(page, 'Reports & System').getByRole('button')).toHaveCount(22);
+  await expect(roomDialog(page, 'Reports & System').getByRole('button')).toHaveCount(21);
 });
 
 test('the same category reopens after closing and browser Back closes an open category', async ({ page, dashboard }) => {
@@ -2315,7 +2314,8 @@ test.describe('Earned Rewards For Home Game Operators', () => {
       expect(route.request().postDataJSON()).toMatchObject({ venue_id: 990001, pin_code: '5148' });
       await route.fulfill({ json: { success: true, data: { valid: true, staff: { id: 'local-fixture-owner', role: 'owner', venue_id: 990001 } } } });
     });
-    await page.goto('/commander/settings');
+    await page.goto('/commander/settings#billing');
+    // Settings is tabbed since the Reports & Systems pass; the rewards rules sit under Time Billing & Comps.
     await page.getByPlaceholder('• • • •').fill('5148');
     await page.getByRole('button', { name: 'Unlock' }).click();
     const rewards = page.getByRole('region', { name: 'Earned Venue Rewards' });
