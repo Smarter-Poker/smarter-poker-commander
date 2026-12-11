@@ -23,6 +23,12 @@
  *     CommanderLayout, owner with security gate off, or unlocked PIN), 1
  *     visible [data-page-image-header] and 1 [data-page-help].
  *   - routes that next.config.js redirects() are excluded (0 currently).
+ *   - then EVERY other pages/commander route (sign-in, PIN, player phone
+ *     pages, device outputs; 28 on 2026-12-11), at 390px and 1440px: exactly
+ *     one [data-cobalt-global-header] with its Open Menu control, or, for the
+ *     device outputs listed in pages/_app.js (DEVICE_OUTPUT_ROUTES), no
+ *     navigation bar. Non-GET API calls are aborted on these loads.
+ * After every visited route: exactly one Smarter.Poker global header.
  * Every visited route saves a full-page screenshot to
  * test-results/staff-headers/ (uploaded by the workflow as an artifact).
  *
@@ -34,8 +40,8 @@
  *     npx playwright test tests/e2e/staff-headers.spec.ts --project=chromium
  */
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { readFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { PAGE_HEADERS } from '../../src/components/commander/shared/pageHeaders.js';
 import nextConfig from '../../next.config.js';
 import { assertProbeSecrets } from './probeSession';
@@ -64,6 +70,37 @@ function sensitiveRoutes(): string[] {
   if (list.length === 0) throw new Error('SENSITIVE_ROUTES parsed empty');
   return list;
 }
+
+/**
+ * GLOBAL HEADER ON EVERY ROUTE (owner, 2026-12-11). Every pages/commander
+ * route, read from the filesystem so a new page is covered the first run
+ * after it ships. The registry loop above already visits 85 of them; the rest
+ * (sign-in, PIN, player phone pages, device outputs) are visited after it.
+ */
+function commanderRoutes(): string[] {
+  const dir = join(ROOT, 'pages', 'commander');
+  const walk = (d: string): string[] => readdirSync(d).flatMap((name) => {
+    const p = join(d, name);
+    return statSync(p).isDirectory() ? walk(p) : (/\.(js|jsx|ts|tsx)$/.test(name) ? [p] : []);
+  });
+  return walk(dir).map((f) => `/commander/${relative(dir, f).split(sep).join('/')}`
+    .replace(/\.(js|jsx|ts|tsx)$/, '').replace(/\/index$/, '')).sort();
+}
+
+/** The device-output exceptions, read from the one decision point in pages/_app.js. */
+function deviceOutputPredicate(): (route: string) => boolean {
+  const app = readFileSync(join(ROOT, 'pages/_app.js'), 'utf8');
+  const set = app.match(/^const DEVICE_OUTPUT_ROUTES = new Set\(\[[\s\S]*?\]\);$/m);
+  const fn = app.match(/^export function isDeviceOutputRoute\(pathname\) \{[\s\S]*?^\}/m);
+  if (!set || !fn) throw new Error('pages/_app.js no longer declares DEVICE_OUTPUT_ROUTES / isDeviceOutputRoute');
+  // eslint-disable-next-line no-new-func
+  return new Function(`${set[0]}\n${fn[0].replace(/^export /, '')}\nreturn isDeviceOutputRoute;`)();
+}
+
+// Read-only stand-ins when the probe venue has no row for a dynamic segment.
+const SENTINEL_UUID = '00000000-0000-0000-0000-000000000000';
+// Sign-in style routes last: they may move the session; nothing after them depends on it.
+const SESSION_ROUTES = new Set(['/commander', '/commander/choose-club', '/commander/onboarding', '/commander/register', '/commander/login', '/commander/admin/pin-entry']);
 
 /** Registry key -> next.config source pattern ([id] -> :id). */
 const asSource = (route: string) => route.replace(/\[([^\]]+)\]/g, ':$1');
@@ -526,6 +563,51 @@ test.describe('signed-in staff pages', () => {
       }
     }
 
+    // Every Commander route outside the registry: exactly one approved global
+    // header with its navigation, or a listed device output with none.
+    const isDeviceOutput = deviceOutputPredicate();
+    const venueId = await page.evaluate(() => JSON.parse(localStorage.getItem('commander_staff') || '{}').venue_id ?? '');
+    const outside = commanderRoutes().filter((route) => !(route in PAGE_HEADERS));
+    outside.sort((a, b) => Number(SESSION_ROUTES.has(a)) - Number(SESSION_ROUTES.has(b)));
+    // These loads must never write: any non-GET API call is aborted.
+    await page.route('**/api/**', (request) => (request.request().method() === 'GET' ? request.continue() : request.abort()));
+    let outsideVisited = 0;
+    for (const route of outside) {
+      if (ONLY && !ONLY.test(route)) continue;
+      const path = route
+        .replace('[code]', 'CMD-PROBE-00000000')
+        .replace('[tableNumber]', '1')
+        .replace('[id]', route.startsWith('/commander/tournaments/') && ids.tournamentId ? ids.tournamentId : SENTINEL_UUID)
+        + (route.includes('[tableNumber]') ? `?venue=${encodeURIComponent(String(venueId))}` : '');
+      const device = isDeviceOutput(route);
+      await test.step(`${path} (global header${device ? ', device output' : ''})`, async () => {
+        for (const width of [390, 1440]) {
+          errors = [];
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+          await page.goto(path, { waitUntil: 'domcontentloaded' });
+          await page.waitForTimeout(1500);
+          const where = `${path} at ${width}`;
+          const bar = page.locator('[data-cobalt-global-header]');
+          const navigation = bar.locator('button[aria-label="Open Menu"]');
+          if (device) {
+            // A device output: no navigation bar (the brand strip at most).
+            await expect.soft(navigation, `${where}: device output carries no navigation bar`).toHaveCount(0);
+            expect.soft(await bar.count(), `${where}: at most the brand strip`).toBeLessThanOrEqual(1);
+          } else {
+            await expect.soft(bar, `${where}: exactly one Smarter.Poker global header`).toHaveCount(1, { timeout: 15_000 });
+            await expect.soft(bar.first(), `${where}: global header visible`).toBeVisible();
+            await expect.soft(navigation, `${where}: the global header has its menu`).toHaveCount(1);
+          }
+          await expect.soft(page.getByText(/Application error/i), `${where}: Next.js application error`).toHaveCount(0);
+          expect.soft(errors, `${where}: uncaught page errors`).toEqual([]);
+          await page.screenshot({ path: shotFile(`${path}-global-${width}`) });
+        }
+        outsideVisited += 1;
+      });
+    }
+    await page.unroute('**/api/**');
+    if (!ONLY) expect(outsideVisited, 'every Commander route outside the registry was visited').toBe(outside.length);
+
     info.annotations.push({ type: 'visited', description: String(visited) });
     const failures = info.errors.map((e) => {
       const lines = String(e.message || '').replace(/\u001b\[[0-9;]*m/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
@@ -539,6 +621,7 @@ test.describe('signed-in staff pages', () => {
       .join('; ');
     console.log(
       `[staff-headers] visited ${visited} of ${totalTarget} staff routes (${unlockedVisited} unlocked headers + ${gatedVisited} PIN/admin-gated verified)`
+      + `; plus ${outsideVisited} of ${outside.length} Commander routes outside the registry (global header at 390 and 1440)`
       + `; gate breakdown: ${staffPinGateCount} staff PIN gate, ${adminPinGateCount} admin PIN gate, ${gatedUnlockedCount} unlocked header`
       + (skippedNotes ? `; ${skippedNotes}` : '')
     );

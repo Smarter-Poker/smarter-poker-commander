@@ -16,10 +16,23 @@ const MENU_ITEMS = [
   ['Reports', '/commander/reports'],
   ['Settings', '/commander/settings'],
 ];
+// Player phone pages, sign-in and error pages wear this same bar (owner,
+// 2026-12-11). Without a staff session the menu offers no staff screens and
+// no account switching: it never leads a player onto a staff route.
+const GUEST_MENU_ITEMS = [['Staff Sign In', '/commander/login']];
+
+function hasStaffSession() {
+  try {
+    return Boolean(JSON.parse(window.localStorage.getItem('commander_staff') || 'null')?.venue_id);
+  } catch {
+    return false;
+  }
+}
 
 export default function StandaloneGlobalHeader() {
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [staffMenu, setStaffMenu] = useState(true);
   // Same profile row and rule as the hub header (2026-11-27) - see
   // lib/commander/headerPortrait.js for why the storage guesses were wrong.
   const profileAvatar = useHeaderPortrait(supabase);
@@ -32,6 +45,11 @@ export default function StandaloneGlobalHeader() {
     await commanderSignOut(supabase);
   };
 
+
+  const openMenu = () => {
+    setStaffMenu(hasStaffSession());
+    setMenuOpen(true);
+  };
 
   const go = (path) => {
     setMenuOpen(false);
@@ -79,18 +97,18 @@ export default function StandaloneGlobalHeader() {
         .standalone-approved-menu__signout { color: #ff8a8a; border-color: rgba(255,138,138,.42); }
       `}</style>
 
-      <GlobalHeader profileAvatar={profileAvatar} onOpenMenu={() => setMenuOpen(true)} />
+      <GlobalHeader profileAvatar={profileAvatar} onOpenMenu={openMenu} />
 
       {menuOpen && (
         <>
           <button type="button" className="standalone-approved-menu-backdrop" onClick={() => setMenuOpen(false)} aria-label="Close Menu" />
           <nav className="standalone-approved-menu" aria-label="Commander Menu">
             <button type="button" className="standalone-approved-menu__close" onClick={() => setMenuOpen(false)}>Close Menu</button>
-            <AccountSwitcher itemClass="standalone-approved-menu__item" />
-            {MENU_ITEMS.map(([label, href]) => (
+            {staffMenu && <AccountSwitcher itemClass="standalone-approved-menu__item" />}
+            {(staffMenu ? MENU_ITEMS : GUEST_MENU_ITEMS).map(([label, href]) => (
               <button type="button" className="standalone-approved-menu__item" key={href} aria-current={router.pathname === href ? 'page' : undefined} onClick={() => go(href)}>{label}</button>
             ))}
-            <button type="button" className="standalone-approved-menu__item standalone-approved-menu__signout" onClick={handleSignOut}>Sign Out</button>
+            {staffMenu && <button type="button" className="standalone-approved-menu__item standalone-approved-menu__signout" onClick={handleSignOut}>Sign Out</button>}
           </nav>
         </>
       )}

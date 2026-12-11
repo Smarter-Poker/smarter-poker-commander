@@ -10,7 +10,7 @@ import '../styles/commander-smarterdesign.css';
 import '../styles/commander-staff-relief.css';
 import '../styles/commander-device-materials.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
-import { useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
@@ -20,6 +20,7 @@ import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
 import { installVersionSkewRecovery } from '../src/lib/commander/versionSkew';
+import { GlobalHeaderRegistryContext } from '../src/lib/commander/globalHeaderRegistry';
 
 // Standalone staff pages keep their own menu owner and share the global bar.
 const StandaloneGlobalHeader = dynamic(
@@ -132,13 +133,72 @@ const OUTPUT_ONLY_ROUTES = new Set([
   '/commander/displays/embed',
   '/commander/displays/stream-overlay',
 ]);
-export function shouldShowPublicHeader(pathname, query = {}) {
+// ---------------------------------------------------------------------------
+// THE ONE DECISION POINT FOR THE SMARTER.POKER GLOBAL HEADER (2026-12-11).
+// Owner: "make sure EVERY single page, and sub page of the club commander has
+// the same global header we use EVERYWHERE else." Every route, including
+// login, sign-up, PIN, auth hops, player phone pages and error pages, wears
+// the approved bar (hamburger, wordmark, back / hub / wallet / VIP / chat /
+// bell / avatar). A new page gets it by default; nothing per page opts in.
+//
+// The ONLY exceptions are screens physically shown on a room TV, a locked
+// table tablet or a locked kiosk, where a navigation bar would let the public
+// leave the device. Each was confirmed full-screen by rendering it. They keep
+// the brand-only strip (no controls). Staff pages that configure these
+// devices (/commander/displays, /commander/table-tablets, the TD clock
+// control, the print station) are ordinary staff pages and get the header.
+const DEVICE_OUTPUT_ROUTES = new Set([
+  '/commander/kiosk', // locked self-service entrance terminal (?lock=1, Kiosk Exit PIN)
+  '/commander/lobby', // full-screen lobby / entrance TV board
+  '/commander/tablet/[tableNumber]', // locked table tablet seat screen ("the URL IS the assignment")
+  '/commander/player/[tableNumber]', // player-facing table tablet display at the seat
+  '/commander/dealer/[tableNumber]', // dealer mode of that same locked table tablet (PIN from the seat screen)
+  '/commander/tournaments/[id]/clock-display', // tournament clock TV
+  '/commander/tournaments/[id]/seating-display', // tournament seating chart TV
+  '/commander/tournaments/[id]/structure-display', // tournament blind structure TV
+]);
+// Every room TV under /commander/displays/ (tables, waitlist, combined,
+// dealers, leaderboard, promotions, announcements, cashier-customer second
+// screen, the iframe embed and the OBS stream overlay). /commander/displays
+// itself is the staff management page and is not under this prefix.
+export function isDeviceOutputRoute(pathname) {
+  if (!pathname) return false;
+  if (pathname.startsWith('/commander/displays/')) return true;
+  return DEVICE_OUTPUT_ROUTES.has(pathname);
+}
+
+/**
+ * Who draws the global header on this route:
+ *   'device' - a device output above: the brand strip only, or nothing for
+ *              embedded output and staff previews (shouldShowPublicHeader).
+ *   'app'    - this file draws the full bar (StandaloneGlobalHeader): routes
+ *              without CommanderLayout, player phone pages, auth hops, errors.
+ *   'layout' - the page's CommanderLayout draws it with its staff menu; while
+ *              no CommanderLayout is mounted (an early loading/error return,
+ *              or a page that never uses it) this file draws the same bar.
+ */
+export function globalHeaderOwner(pathname) {
+  if (isDeviceOutputRoute(pathname)) return 'device';
+  if (!pathname || !pathname.startsWith('/commander/')) return 'app';
+  if (COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(pathname) || isPublicScreenRoute(pathname)) return 'app';
+  return 'layout';
+}
+
+// Public screen material (TV panels) for direct public views; embedded
+// output and staff previews stay clean.
+function isDirectPublicScreen(pathname, query = {}) {
   if (!isPublicScreenRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
   if (pathname === '/commander/tournaments/[id]/clock-display' && ['1', 'true'].includes(query.preview)) return false;
   const previewOwnsHeader = DISPLAY_PREVIEW_LAYOUT_ROUTES.has(pathname) && (
     query.preview === '1' || (pathname === '/commander/displays/announcements' && query.manage === '1')
   );
   return !previewOwnsHeader;
+}
+
+// The brand-only strip is for device outputs alone; every other public page
+// (player phone pages) wears the full bar from globalHeaderOwner.
+export function shouldShowPublicHeader(pathname, query = {}) {
+  return isDeviceOutputRoute(pathname) && isDirectPublicScreen(pathname, query);
 }
 
 export default function CommanderApp({ Component, pageProps }) {
@@ -150,6 +210,20 @@ export default function CommanderApp({ Component, pageProps }) {
   const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
     router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreenRoute(router.pathname)
   );
+
+  const headerOwner = globalHeaderOwner(router.pathname);
+  // Layout routes: count mounted CommanderLayouts. Until the first client
+  // effect runs the app draws nothing extra, matching the server HTML.
+  const [layoutHeaders, setLayoutHeaders] = useState(0);
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const headerRegistry = useMemo(() => ({
+    register() {
+      setLayoutHeaders((count) => count + 1);
+      return () => setLayoutHeaders((count) => count - 1);
+    },
+  }), []);
+  const appDrawsHeader = headerOwner === 'app' || (headerOwner === 'layout' && hydrated && layoutHeaders === 0);
 
   const standaloneMaterial = !staffWorkspace && !OUTPUT_ONLY_ROUTES.has(router.pathname) && (
     needsAppHeader || isPublicScreenRoute(router.pathname) || router.pathname === '/auth/callback'
@@ -192,9 +266,10 @@ export default function CommanderApp({ Component, pageProps }) {
 
   return (
     <PageHelpHost>
+      <GlobalHeaderRegistryContext.Provider value={headerRegistry}>
       <PageHeaderSlotContext.Provider value={renderPageHeader}>
-        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${showPublicHeader ? ' commander-public-screen' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
-          {needsAppHeader && <StandaloneGlobalHeader />}
+        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${isDirectPublicScreen(router.pathname, router.query) ? ' commander-public-screen' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
+          {appDrawsHeader && <StandaloneGlobalHeader />}
           {/* Standalone staff routes do not render CommanderLayout, so the
               image header comes from here (no entry = no header). */}
           {needsAppHeader && <CommanderImageHeader />}
@@ -205,6 +280,7 @@ export default function CommanderApp({ Component, pageProps }) {
           {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
         </div>
       </PageHeaderSlotContext.Provider>
+      </GlobalHeaderRegistryContext.Provider>
     </PageHelpHost>
   );
 }
