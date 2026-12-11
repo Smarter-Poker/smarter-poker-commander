@@ -27,6 +27,7 @@ import { browserTimeZone, businessDateKey, endOfMonthKey } from '../../src/lib/c
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
+import { prizesToFormRows, serializePrizes } from '../../src/lib/commander/leaderboardPrizes';
 
 const SeriesPoyPanel = dynamic(
   () => import('../../src/components/commander/tournaments/SeriesPoyPanel'),
@@ -98,13 +99,7 @@ function emptyBoardForm() {
 }
 
 function boardToForm(board) {
-  const rawPrizes = asArray(board?.prizes);
-  const mappedPrizes = rawPrizes.length > 0
-    ? rawPrizes.map((p, i) => ({
-        place: p.place || p.position ? `${p.place || `${p.position}`}` : `Place ${i + 1}`,
-        amount: p.amount !== undefined && p.amount !== null ? String(p.amount) : (p.description || ''),
-      }))
-    : [{ place: '1st Place', amount: '' }];
+  const mappedPrizes = prizesToFormRows(asArray(board?.prizes));
   return {
     name: board?.name || '',
     description: board?.description || '',
@@ -121,22 +116,6 @@ function boardToForm(board) {
   };
 }
 
-function serializePrizes(prizeRows) {
-  return (prizeRows || [])
-    .filter(r => String(r.place || '').trim() || String(r.amount || '').trim())
-    .map((r, i) => {
-      const amtNum = Number(String(r.amount || '').replace(/[^0-9.]/g, ''));
-      const placeLabel = String(r.place || `Place ${i + 1}`).trim();
-      const rawAmt = String(r.amount || '').trim();
-      return {
-        position: i + 1,
-        place: placeLabel,
-        amount: Number.isFinite(amtNum) && amtNum > 0 ? amtNum : null,
-        description: rawAmt ? `${placeLabel}: ${rawAmt}` : placeLabel,
-      };
-    });
-}
-
 export default function LeaderboardBuilder() {
   const router = useRouter();
   const venueTimeZone = useVenueTimeZone();
@@ -150,6 +129,8 @@ export default function LeaderboardBuilder() {
   const [loadError, setLoadError] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
   const [entries, setEntries] = useState({});
+  // Per board: 'loading', an error message, or absent once its entries are in.
+  const [entriesState, setEntriesState] = useState({});
   const [toast, setToast] = useState(null);
 
   // Filters
@@ -250,9 +231,12 @@ export default function LeaderboardBuilder() {
       const rawList = asArray(json.entries).length > 0 ? asArray(json.entries) : asArray(d.entries);
       const sorted = [...rawList].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
       setEntries(prev => ({ ...prev, [boardId]: sorted }));
+      setEntriesState(prev => ({ ...prev, [boardId]: null }));
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[LeaderboardBuilder] Fetch entries error:', err);
+        // A list that did not load is not an empty board.
+        setEntriesState(prev => ({ ...prev, [boardId]: err?.message || 'Could Not Load Entries' }));
       }
     }
   }, []);
@@ -615,6 +599,7 @@ export default function LeaderboardBuilder() {
   const expandBoard = (id) => {
     if (expandedId === id) { setExpandedId(null); return; }
     setExpandedId(id);
+    if (!entries[id]) setEntriesState(prev => ({ ...prev, [id]: 'loading' }));
     fetchEntries(id);
   };
 
@@ -1137,8 +1122,10 @@ export default function LeaderboardBuilder() {
                           )}
                           <button
                             type="button"
+                            disabled={boardEntries.length === 0}
+                            title={boardEntries.length === 0 ? 'No Entries To Export Yet' : undefined}
                             onClick={() => exportBoardCsv(board)}
-                            className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] hover:text-white text-xs font-bold flex items-center gap-1.5"
+                            className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] hover:text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                           >
                             <Download className="w-4 h-4 text-[#22D3EE]" />
                             Export CSV
@@ -1234,9 +1221,15 @@ export default function LeaderboardBuilder() {
                               </tbody>
                             </table>
                           </div>
+                        ) : entriesState[board.id] === 'loading' ? (
+                          <p role="status" className="text-sm text-[#9FB3C8] flex items-center gap-2">
+                            <Loader2 className="w-4 h-4 animate-spin" /> Loading Entries
+                          </p>
+                        ) : entriesState[board.id] ? (
+                          <LoadError message={`Entries Did Not Load: ${entriesState[board.id]}`} onRetry={() => fetchEntries(board.id)} />
                         ) : (
                           <p className="text-sm text-[#9FB3C8]">
-                            No Entries Yet. Add Players Below Or Run Auto-Calculate.
+                            {canAutoCalc ? 'No Entries Yet. Add Players Below Or Run Auto-Calculate.' : 'No Entries Yet. Add Players Below.'}
                           </p>
                         )}
 
