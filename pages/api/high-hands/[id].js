@@ -8,7 +8,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { denyUnlessRole, HIGH_HAND_VIEW_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeHandRank, stripPaidTag } from '../../../src/lib/commander/handScore';
@@ -18,6 +18,7 @@ import { resolveHighHandIntervalStart, isPaidHighHand } from '../../../src/lib/c
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -56,8 +57,8 @@ export default async function handler(req, res) {
     // Reading one high hand: the board roles. Verifying, paying, editing or
     // deleting one: floor and managers only (wave-2 QA D-4).
     if (req.method === 'GET'
-      ? denyUnlessRole(res, _g, HIGH_HAND_VIEW_ROLES, 'The High-Hand Board')
-      : denyUnlessRole(res, _g, SUPERVISOR_ROLES, 'Changing A High Hand')) return;
+      ? denyUnlessRole(res, _g, rolesFor('highhand.view'), 'The High-Hand Board')
+      : denyUnlessRole(res, _g, rolesFor('highhand.edit'), 'Changing A High Hand')) return;
 
     const { id } = req.query;
     if (!id) {
@@ -172,7 +173,7 @@ async function updateHighHand(req, res, id, staff) {
         }
       }
     } else if (action === 'pay') {
-      if (!['owner', 'manager'].includes(staff.role)) {
+      if (!canDo(staff, 'highhand.pay')) {
         return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Mark High Hand Paid' });
       }
 
@@ -432,7 +433,7 @@ async function updateHighHand(req, res, id, staff) {
 const VOIDED_STATUS = 'rejected';
 
 async function voidHighHand(res, existing, staff, nowIso) {
-  if (!['owner', 'manager'].includes(staff.role)) {
+  if (!canDo(staff, 'highhand.void')) {
     return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Void A High Hand' });
   }
   if (isPaidHighHand(existing)) {
@@ -488,7 +489,7 @@ async function deleteHighHand(req, res, id, staff) {
 
     if (denyCrossVenue(res, staff, existing, 'High Hand')) return;
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'highhand.delete')) {
       return res.status(403).json({ success: false, error: 'Only Managers Can Delete High Hands' });
     }
 

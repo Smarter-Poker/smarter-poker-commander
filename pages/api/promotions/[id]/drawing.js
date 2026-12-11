@@ -14,7 +14,6 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { denyUnlessRole, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { recomputePromotionTotals } from '../../../../src/lib/commander/promotionTotals';
 import { getExcludedPlayerIdsForVenue } from '../../../../src/lib/commander/selfExclusionGuard';
 import {
@@ -23,6 +22,7 @@ import {
 import { businessDayRange, businessDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { canDo } from '../../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -77,7 +77,9 @@ export default async function handler(req, res) {
     if (req.method === 'POST' && !applyRateLimit(req, res, LIMITS.write)) return;
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    if (staff !== true && denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Drawings')) return;
+    if (!canDo(staff, 'drawing.view')) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Drawings Is Not Available For Your Role' } });
+    }
 
     const { id } = req.query;
     const { data: promo, error } = await loadPromo(id);
@@ -174,7 +176,7 @@ async function applyAction(promo, action, body, staff, res) {
   }
 
   if (action === 'set_rules') {
-    if (staff !== true && !MANAGER_ROLES.includes(String(staff.role || '').toLowerCase())) {
+    if (!canDo(staff, 'drawing.rules')) {
       return refuse(res, 403, 'Owner Or Manager Role Required To Change Drawing Rules');
     }
     if (body.hours_per_ticket !== undefined) {
@@ -232,7 +234,7 @@ async function applyAction(promo, action, body, staff, res) {
   }
 
   if (action === 'draw') {
-    if (staff !== true && !MANAGER_ROLES.includes(String(staff.role || '').toLowerCase())) {
+    if (!canDo(staff, 'drawing.draw')) {
       return refuse(res, 403, 'Owner Or Manager Role Required To Draw A Winner');
     }
     // Self-excluded members cannot win a promotion.

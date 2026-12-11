@@ -32,6 +32,7 @@ import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { jackpotPayoutPlan } from '../../src/lib/commander/jackpotPayout';
+import { canDo, reasonFor } from '../../src/lib/commander/promotionRoles';
 
 const PromotionEditorModal = dynamic(
   () => import('../../src/components/commander/promotions/PromotionEditorModal'),
@@ -278,8 +279,8 @@ function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staf
   );
 }
 
-const PAYOUT_ROLES = ['owner', 'manager'];
-const PAYOUT_ROLE_REASON = 'An Owner Or Manager Records And Pays Awards';
+// The role rules live in src/lib/commander/promotionRoles.js.
+const PAYOUT_ROLE_REASON = reasonFor('award.pay');
 
 function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }) {
   const rankLabel = formatHandRankLabel(highHand.hand_rank);
@@ -390,7 +391,7 @@ export default function PromotionsPage() {
 
   const [staff, setStaff] = useState(null);
   // The award and high-hand payout routes accept owner and manager only.
-  const canPayPromotions = PAYOUT_ROLES.includes(String(staff?.role || '').toLowerCase());
+  const canPayPromotions = canDo(staff, 'award.pay');
   const [venueId, setVenueId] = useState(null);
   const [promotions, setPromotions] = useState([]);
   const [highHands, setHighHands] = useState([]);
@@ -2225,8 +2226,8 @@ export default function PromotionsPage() {
             <DrawingPanel
               promotions={promotions}
               venueId={venueId}
-              canDraw={['owner', 'manager', 'admin'].includes(String(staff?.role || '').toLowerCase())}
-              canPay={['owner', 'manager'].includes(String(staff?.role || '').toLowerCase())}
+              canDraw={canDo(staff, 'drawing.draw')}
+              canPay={canDo(staff, 'drawing.pay')}
               onChanged={() => fetchPromotions()}
             />
           ) : activeTab === 'promo-codes' ? (

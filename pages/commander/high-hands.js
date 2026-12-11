@@ -29,6 +29,7 @@ import { minimumReportingAmount } from '../../src/lib/commander/w2gRules';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
+import { canDo, reasonFor } from '../../src/lib/commander/promotionRoles';
 import VisualFiveCardPicker, {
   evaluateFiveCardHandDetails,
 } from '../../src/components/commander/promotions/VisualFiveCardPicker';
@@ -320,9 +321,8 @@ function w2gThresholdFor(when) {
 // recording a verified hand or a prize, and verifying, is the floor's call;
 // paying, deleting, closing a period and rolling the prize over is an owner's
 // or manager's.
-const SUPERVISOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];
-const PAYOUT_ROLES = ['owner', 'manager'];
-const PAYOUT_ROLE_REASON = 'Owner Or Manager Only';
+// The role rules live in src/lib/commander/promotionRoles.js.
+const PAYOUT_ROLE_REASON = reasonFor('highhand.pay');
 
 export default function HighHands() {
   const router = useRouter();
@@ -346,8 +346,8 @@ export default function HighHands() {
   const [staffRole, setStaffRole] = useState('');
   const [message, setMessage] = useState(null);
   const [showLedger, setShowLedger] = useState(false);
-  const canSupervise = SUPERVISOR_ROLES.includes(staffRole);
-  const canPayOut = PAYOUT_ROLES.includes(staffRole);
+  const canSupervise = canDo(staffRole, 'highhand.prize');
+  const canPayOut = canDo(staffRole, 'highhand.pay');
 
   // Filters & reconciliation
   const [selectedDate, setSelectedDate] = useState('');
@@ -389,7 +389,7 @@ export default function HighHands() {
       setVenueId(s.venue_id);
       const role = String(s.role || '').toLowerCase();
       setStaffRole(role);
-      setForm(prev => ({ ...prev, auto_verify: ['owner', 'manager'].includes(role) }));
+      setForm(prev => ({ ...prev, auto_verify: canDo(role, 'highhand.auto_verify') }));
     } catch (e) {
       console.warn('[HighHands] Session read failed:', e?.message || e);
       setLoading(false);
@@ -518,7 +518,7 @@ export default function HighHands() {
       // role the layout lets onto this page today is a supervisor; this keeps
       // the form honest if that list ever widens.
       prize_amount: canSupervise && activePrizePool > 0 ? String(activePrizePool) : '',
-      auto_verify: ['owner', 'manager'].includes(staffRole),
+      auto_verify: canDo(staffRole, 'highhand.auto_verify'),
     });
     setShowForm(true);
   };
@@ -534,7 +534,7 @@ export default function HighHands() {
       hand_rank: '',
       table_number: '',
       prize_amount: '',
-      auto_verify: ['owner', 'manager'].includes(staffRole),
+      auto_verify: canDo(staffRole, 'highhand.auto_verify'),
     });
   };
 

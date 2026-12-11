@@ -7,7 +7,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { denyUnlessRole, hasRole, HIGH_HAND_VIEW_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../src/lib/commander/businessDate';
@@ -15,6 +15,7 @@ import { resolveHighHandIntervalStart, periodWinner, isPaidHighHand } from '../.
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { normalizeHandRank, comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
 
 export { normalizeHandRank, comparableHandScore };
 
@@ -82,7 +83,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       // Dealers submit high hands from the table tablet (POST) but the board
       // itself is read by floor, desk and managers (wave-2 QA D-4).
-      if (denyUnlessRole(res, _g, HIGH_HAND_VIEW_ROLES, 'The High-Hand Board')) return;
+      if (denyUnlessRole(res, _g, rolesFor('highhand.view'), 'The High-Hand Board')) return;
       return listHighHands(req, res, _g);
     }
 
@@ -267,7 +268,7 @@ async function createHighHand(req, res, staff) {
     // as the period's leader on the room's TVs and in the pay flow.
     const wantsPrize = prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== ''
       && Number(prize_amount) !== 0;
-    if ((auto_verify || wantsPrize) && !hasRole(staff, SUPERVISOR_ROLES)) {
+    if ((auto_verify || wantsPrize) && !canDo(staff, 'highhand.prize')) {
       return res.status(403).json({
         success: false,
         code: 'FORBIDDEN',

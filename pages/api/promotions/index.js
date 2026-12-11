@@ -15,6 +15,7 @@ import { normalizePromotionFields } from '../../../src/lib/commander/promotionFi
 import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
 import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { canDo } from '../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -125,7 +126,7 @@ async function handleJackpotMutation(req, res, staff) {
 
     if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Jackpot')) return;
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'jackpot.manage')) {
       return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required' });
     }
 
@@ -507,7 +508,7 @@ async function createPromotion(req, res, staff) {
       });
     }
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'promotion.create')) {
       return res.status(403).json({
         success: false,
         error: 'Owner Or Manager Role Required To Create Promotions',
