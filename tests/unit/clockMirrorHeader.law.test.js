@@ -17,6 +17,6 @@ describe('clock mirror header law', () => {
 
   it('the app omits the global bar on a clock mirror and preserves it on the direct clock', () => {
     expect(app).toMatch(/pathname === '\/commander\/tournaments\/\[id\]\/clock-display' && \['1', 'true'\]\.includes\(query\.preview\)\) return false/);
-    expect(app).toContain('<PublicGlobalHeader publicScreen />');
+    expect(app).toContain('<GlobalHeader publicScreen />');
   });
 });

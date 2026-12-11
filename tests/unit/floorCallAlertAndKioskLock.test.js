@@ -38,7 +38,7 @@ describe('locked kiosk', () => {
     const app = fs.readFileSync('pages/_app.js', 'utf8');
     const publicRoutes = app.slice(app.indexOf('const PUBLIC_SCREEN_ROUTES'), app.indexOf('export function isPublicScreenRoute'));
     expect(publicRoutes).toContain("'/commander/kiosk'");
-    expect(app).toContain('<PublicGlobalHeader publicScreen />');
+    expect(app).toContain('<GlobalHeader publicScreen />');
   });
   it('the header stays visible and ?lock=0 asks the server (Kiosk Exit PIN) before releasing the device', () => {
     expect(kiosk).not.toMatch(/kioskLocked[\s\S]{0,200}display: none/);
