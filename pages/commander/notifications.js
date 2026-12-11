@@ -38,6 +38,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import { notificationSendResult } from '../../src/lib/commander/notificationSendResult';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
@@ -435,6 +436,7 @@ export default function NotificationCenter() {
 
   // ─── Built-in Broadcast Composer Submit (NT-P1-1) ───
   const handleSendComposer = async () => {
+    if (composerSending || !venueId) return;
     if (!composerData.message.trim()) {
       setToast({ type: 'error', text: 'Message Is Required' });
       return;
@@ -467,29 +469,33 @@ export default function NotificationCenter() {
         body: JSON.stringify(payload)
       });
       const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
+      if (!res.ok || json?.success !== true) {
         setToast({ type: 'error', text: extractApiError(json, `Failed To Send Notification (${res.status})`) });
         return;
       }
 
+      let tvPosted = null;
       if (composerData.alsoPostTv) {
-        await commanderFetch('/api/commander/announcements', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            venue_id: venueId,
-            title: composerData.title.trim() || null,
-            message: composerData.message.trim(),
-            type: 'announcement',
-            priority: composerData.type === 'alert' ? 'urgent' : 'normal'
-          })
-        });
-        broadcastChange('announcements');
+        try {
+          const tvRes = await commanderFetch('/api/commander/announcements', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              venue_id: venueId,
+              title: composerData.title.trim() || null,
+              message: composerData.message.trim(),
+              type: 'announcement',
+              priority: composerData.type === 'alert' ? 'urgent' : 'normal'
+            })
+          });
+          tvPosted = tvRes.ok && (await readJson(tvRes))?.success === true;
+          if (tvPosted) broadcastChange('announcements');
+        } catch {
+          tvPosted = false;
+        }
       }
 
-      const respData = apiData(json);
-      const sentCount = asNumber(respData.sent_count, 1);
-      setToast({ type: 'success', text: `Notification Sent (${sentCount} Delivered)` });
+      setToast(notificationSendResult(json, tvPosted));
       setShowComposer(false);
       setComposerData({
         audience: 'all',
@@ -509,7 +515,7 @@ export default function NotificationCenter() {
       broadcastChange('notifications');
     } catch (err) {
       console.warn(err);
-      setToast({ type: 'error', text: 'Failed To Send Notification. Please Try Again.' });
+      setToast({ type: 'error', text: 'Notification Outcome Unconfirmed. Check Delivery History Before Sending Again.' });
     } finally {
       setComposerSending(false);
     }

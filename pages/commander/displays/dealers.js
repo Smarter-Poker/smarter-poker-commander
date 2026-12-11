@@ -84,6 +84,7 @@ export default function DealerRotationDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [dealers, setDealers] = useState([]);
   const [rotations, setRotations] = useState([]);
+  const [pushString, setPushString] = useState(null);
   const [tables, setTables] = useState([]);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
@@ -106,44 +107,26 @@ export default function DealerRotationDisplay() {
     }
     const opts = signal ? { signal } : {};
     try {
-      const [dealerRes, rotRes, tableRes] = await Promise.all([
+      const [dealerRes, rotRes, tableRes, pushRes] = await Promise.all([
         commanderFetch(`/api/commander/dealers?venue_id=${venueId}`, opts).catch(() => null),
         commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, opts).catch(() => null),
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, opts).catch(() => null),
+        commanderFetch(`/api/commander/dealers/push-string?venue_id=${venueId}`, opts).catch(() => null),
       ]);
 
-      let anyOk = false;
-
-      if (dealerRes?.ok) {
-        const dealerJson = await dealerRes.json().catch(() => null);
-        if (dealerJson?.success) {
-          const d = apiData(dealerJson);
-          setDealers(asArray(d.dealers).length > 0 ? asArray(d.dealers) : asArray(dealerJson.data));
-          anyOk = true;
-        }
+      const [dealerJson, rotJson, pushJson] = await Promise.all(
+        [dealerRes, rotRes, pushRes].map(res => res?.ok ? res.json().catch(() => null) : null)
+      );
+      if (signal?.aborted) return;
+      if (dealerJson?.success) {
+        const d = apiData(dealerJson);
+        setDealers(Array.isArray(d.dealers) ? d.dealers : asArray(dealerJson.data));
       }
-
-      let activeRots = [];
-      if (rotRes?.ok) {
-        const rotJson = await rotRes.json().catch(() => null);
-        if (rotJson?.success) {
-          const d = apiData(rotJson);
-          activeRots = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotJson.data);
-          anyOk = true;
-        }
-      } else {
-        // Fallback to schedule endpoint only when /rotations fails
-        const schedRes = await commanderFetch(`/api/commander/dealers/schedule?venue_id=${venueId}&active_only=true`, opts).catch(() => null);
-        if (schedRes?.ok) {
-          const schedJson = await schedRes.json().catch(() => null);
-          if (schedJson?.success) {
-            const d = apiData(schedJson);
-            activeRots = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(schedJson.data);
-            anyOk = true;
-          }
-        }
+      if (rotJson?.success) {
+        const d = apiData(rotJson);
+        setRotations(Array.isArray(d.rotations) ? d.rotations : asArray(rotJson.data));
       }
-      setRotations(activeRots);
+      setPushString(pushJson?.success ? apiData(pushJson) : null);
 
       if (tableRes?.ok) {
         const tableJson = await tableRes.json().catch(() => null);
@@ -153,7 +136,7 @@ export default function DealerRotationDisplay() {
         }
       }
 
-      setFetchError(anyOk ? '' : 'Dealer Rotation Feed Temporarily Unavailable - Retrying');
+      setFetchError(dealerJson?.success && rotJson?.success && pushJson?.success ? '' : 'Some Dealer Rotation Data Is Unavailable. Reconnecting.');
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/dealers]', err);
@@ -219,8 +202,8 @@ export default function DealerRotationDisplay() {
     return Math.max(0, DOWN_DURATION_MIN - longestDown);
   }, [dealing, nowMs]);
 
-  // "Up Next" Push Queue preview (longest-resting standby or break dealer -> active table string -> Break)
-  const nextIncomingDealer = standby[0] || onBreak[0] || null;
+  const onDeck = asArray(pushString?.on_deck);
+  const pushSlots = asArray(pushString?.string_slots);
 
   const content = (
     <>
@@ -241,15 +224,15 @@ export default function DealerRotationDisplay() {
         className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col`}
       >
         {/* Header */}
-        <div className="bg-[#22D3EE] px-8 py-4 flex items-center justify-between flex-shrink-0">
-          <div className="flex items-center gap-6">
-            <h1 className="text-3xl font-black tracking-wide text-[#040D18]">DEALER ROTATION</h1>
-            <span className="text-lg font-bold text-[#040D18]/80">
-              <strong className="text-[#040D18]">{onDutyCount}</strong> Dealers On Duty
+        <div className="bg-[#132A42] px-4 sm:px-8 py-4 flex flex-wrap gap-3 items-center justify-between flex-shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-6">
+            <h1 className="text-3xl font-black tracking-wide text-[#F2F7FF]">DEALER ROTATION</h1>
+            <span className="text-lg font-bold text-[#BDD0E2]">
+              <strong className="text-[#F2F7FF]">{onDutyCount}</strong> Dealers On Duty
             </span>
           </div>
-          <div className="text-right text-[#040D18]">
-            <p className="text-4xl font-mono font-black tabular-nums">
+          <div className="text-right text-[#F2F7FF]">
+            <p className="text-2xl sm:text-4xl font-mono font-black tabular-nums">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
             </p>
             {minutesUntilNextPush !== null && (
@@ -268,38 +251,23 @@ export default function DealerRotationDisplay() {
           </div>
         )}
 
-        {/* "Up Next" Dealer Push Order Queue Strip */}
-        {(nextIncomingDealer || dealing.length > 0) && (
-          <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77]/60 px-8 py-3 flex items-center gap-3 overflow-x-auto flex-shrink-0">
-            <span className="text-xs font-extrabold uppercase tracking-widest text-[#22D3EE] shrink-0">
-              Up Next Push String:
-            </span>
-            {nextIncomingDealer && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5AA9FF]/20 border border-[#5AA9FF]/50 text-[#5AA9FF] text-sm font-bold shrink-0">
-                {nextIncomingDealer.name}
-              </span>
-            )}
-            {dealing.map(d => (
-              <span key={`q-${d.id}`} className="inline-flex items-center gap-2 shrink-0">
-                <ArrowRight className="w-4 h-4 text-[#7F97B0]" />
-                <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-sm font-bold text-white">
-                  T{d.table_number} ({d.name})
+        {(onDeck.length > 0 || pushSlots.length > 0) && (
+          <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77]/60 px-4 sm:px-8 py-3 flex items-center gap-3 overflow-x-auto flex-shrink-0" aria-label="Dealer Push String">
+            <span className="text-xs font-extrabold text-[#86DAFF] shrink-0">Push String</span>
+            {onDeck[0] && <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-sm font-bold whitespace-nowrap">On Deck: {onDeck[0].name}</span>}
+            {pushSlots.map(slot => (
+              <span key={slot.table_id} className="inline-flex items-center gap-2 shrink-0">
+                <ArrowRight className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-sm font-bold">
+                  T{slot.table_number} · {slot.dealer_name || 'Unassigned'}
                 </span>
               </span>
             ))}
-            {dealing.length > 0 && (
-              <span className="inline-flex items-center gap-2 shrink-0">
-                <ArrowRight className="w-4 h-4 text-[#7F97B0]" />
-                <span className="px-3 py-1 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-sm font-bold text-[#22D3EE]">
-                  Break
-                </span>
-              </span>
-            )}
           </div>
         )}
 
         {/* Main Layout */}
-        <div className="flex-1 flex overflow-hidden min-h-0">
+        <div className="flex-1 flex flex-col md:flex-row overflow-y-auto min-h-0">
           {loading ? (
             <div className="flex-1 flex items-center justify-center">
               <Loader2 className="w-12 h-12 text-[#22D3EE] animate-spin" />
@@ -307,11 +275,11 @@ export default function DealerRotationDisplay() {
           ) : (
             <>
               {/* LEFT: Currently Dealing */}
-              <div className="flex-1 p-6 border-r border-white/10 overflow-y-auto">
+              <div className="md:flex-1 p-4 sm:p-6 border-r border-white/10 md:overflow-y-auto">
                 <h2 className="text-lg font-bold text-[#BDD0E2] uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
                   <Clock className="w-5 h-5 text-[#86DAFF]" /> At Tables ({dealing.length})
                 </h2>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {dealing.map(d => {
                     const elapsedMin = d.started_at && nowMs > 0
                       ? Math.max(0, Math.floor((nowMs - new Date(d.started_at).getTime()) / 60000))
@@ -358,7 +326,7 @@ export default function DealerRotationDisplay() {
                     );
                   })}
                   {dealing.length === 0 && (
-                    <p className="text-2xl text-white/25 font-bold col-span-2 text-center py-12">No Dealers At Tables</p>
+                    <p className="text-2xl text-[#9FB3C8] font-bold col-span-2 text-center py-12">No Dealers At Tables</p>
                   )}
                 </div>
               </div>
@@ -371,7 +339,7 @@ export default function DealerRotationDisplay() {
                     <Coffee className="w-5 h-5 text-[#22D3EE]" /> On Break ({onBreak.length})
                   </h2>
                   {onBreak.length === 0 ? (
-                    <p className="text-white/30 text-sm">No Dealers On Break</p>
+                    <p className="text-[#9FB3C8] text-sm">No Dealers On Break</p>
                   ) : (
                     <div className="space-y-2.5">
                       {onBreak.map(d => {
@@ -402,7 +370,7 @@ export default function DealerRotationDisplay() {
                     <Users className="w-5 h-5 text-[#5AA9FF]" /> Standby ({standby.length})
                   </h2>
                   {standby.length === 0 ? (
-                    <p className="text-white/30 text-sm">No Dealers On Standby</p>
+                    <p className="text-[#9FB3C8] text-sm">No Dealers On Standby</p>
                   ) : (
                     <div className="space-y-2">
                       {standby.map((d, idx) => (

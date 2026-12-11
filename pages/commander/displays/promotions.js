@@ -2,13 +2,13 @@
  * Promotions & High Hand TV Display - Player-Facing
  * /commander/displays/promotions
  * Full-screen 100vh TV display with active promotions, Live High Hand Hero Slide,
- * Bad Beat Jackpot Ticker, interactive slide dots, and next-payout countdown.
+ * Bad Beat Jackpot Ticker, interactive slide dots, and verified high hands.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
-import { Loader2, Trophy, Sparkles, Clock, AlertTriangle } from 'lucide-react';
+import { Loader2, Trophy, Sparkles, AlertTriangle } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
@@ -23,6 +23,7 @@ import useClientNow, { formatClientTime, formatClientDate } from '../../../src/h
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { parseDateKey } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 
 const TvTakeoverOverlay = dynamic(
@@ -45,17 +46,11 @@ const PROMO_TYPE_STYLES = {
   default: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#1981EC', label: 'PROMOTION' },
 };
 
-function formatHourlyPayoutCountdown(now) {
-  if (!now) return '';
-  const minsLeft = 59 - now.getMinutes();
-  const secsLeft = 59 - now.getSeconds();
-  return `${String(minsLeft).padStart(2, '0')}:${String(secsLeft).padStart(2, '0')}`;
-}
-
 export default function PromotionsDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-promotions'); }, []);
   const router = useRouter();
   const isPreview = router.query.preview === '1';
+  const highHandOnly = router.query.screen === 'high_hand';
 
   const [promotions, setPromotions] = useState([]);
   const [jackpots, setJackpots] = useState([]);
@@ -67,7 +62,7 @@ export default function PromotionsDisplay() {
   const [now, setNow] = useClientNow();
   const [venueId, setVenueId] = useState(null);
   useWakeLock();
-  useDisplayHeartbeat({ venueId, currentScreen: 'promotions' });
+  useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
 
   useEffect(() => {
     try {
@@ -92,7 +87,8 @@ export default function PromotionsDisplay() {
         commanderFetch(`/api/commander/promotions?venue_id=${vid}&resource=jackpots`, opts).catch(() => null),
       ]);
 
-      let anyOk = false;
+      let promotionsReady = false;
+      let jackpotsReady = false;
 
       if (promoRes?.ok) {
         const json = await promoRes.json().catch(() => null);
@@ -103,7 +99,7 @@ export default function PromotionsDisplay() {
             .filter(p => p.status === 'active')
             .sort((a, b) => ((a.settings?.display_order ?? 999) - (b.settings?.display_order ?? 999)));
           setPromotions(active);
-          anyOk = true;
+          promotionsReady = true;
         }
       }
 
@@ -113,23 +109,19 @@ export default function PromotionsDisplay() {
           const bd = apiData(bbjJson);
           const list = asArray(bd.jackpots).length > 0 ? asArray(bd.jackpots) : asArray(bbjJson?.jackpots);
           setJackpots(list.filter(j => j && (j.status === 'active' || !j.status)));
-          anyOk = true;
+          jackpotsReady = true;
         }
       }
 
-      if (hhRes?.ok) {
-        const hhJson = await hhRes.json().catch(() => null);
-        const current = hhJson?.current_high || apiData(hhJson).current_high || null;
-        const list = asArray(hhJson?.high_hands).length > 0
-          ? asArray(hhJson.high_hands)
-          : asArray(apiData(hhJson).high_hands);
-        setHighHand(current || list[0] || null);
-        setRecentHighHands(list.slice(0, 4));
-        anyOk = true;
-      }
-
-      if (!anyOk) {
-        setFetchError('Live Promotions Feed Unavailable - Retrying Automatically');
+      const handFeed = hhRes?.ok ? readDisplayHighHand(await hhRes.json().catch(() => null)) : null;
+      setHighHand(handFeed?.current ?? null);
+      setRecentHighHands(handFeed?.recent ?? []);
+      if (!promotionsReady && !jackpotsReady && !handFeed) {
+        setFetchError('Live Promotions Feed Unavailable. Reconnecting.');
+      } else if (!handFeed) {
+        setFetchError('Live High Hand Unavailable. Reconnecting.');
+      } else if (!promotionsReady || !jackpotsReady) {
+        setFetchError('Some Promotions Are Unavailable. Reconnecting.');
       } else {
         setFetchError('');
       }
@@ -155,6 +147,7 @@ export default function PromotionsDisplay() {
     if (highHand) {
       deck.push({ kind: 'high_hand', id: `hh-${highHand.id || 'live'}`, highHand, recent: recentHighHands });
     }
+    if (highHandOnly) return deck;
     if (activeJackpot) {
       deck.push({
         kind: 'promo',
@@ -174,7 +167,7 @@ export default function PromotionsDisplay() {
       deck.push({ kind: 'promo', id: p.id || p.name, promo: p });
     });
     return deck;
-  }, [highHand, recentHighHands, activeJackpot, promotions]);
+  }, [highHand, highHandOnly, recentHighHands, activeJackpot, promotions]);
 
   const badBeatPromo = useMemo(() => {
     if (activeJackpot) {
@@ -340,7 +333,7 @@ export default function PromotionsDisplay() {
           </div>
 
           {/* Progressive Bad Beat Jackpot Pill */}
-          {badBeatPromo && (
+          {!highHandOnly && badBeatPromo && (
             <div style={{
               background: 'rgba(239, 68, 68, 0.2)',
               border: '2px solid rgba(239, 68, 68, 0.7)',
@@ -382,7 +375,7 @@ export default function PromotionsDisplay() {
           ) : slides.length === 0 ? (
             <div className="text-center">
               <Sparkles className="w-16 h-16 text-white/20 mx-auto mb-4" />
-              <p className="text-5xl font-bold text-white/25 mb-3">No Active Promotions</p>
+              <p className="text-3xl sm:text-5xl font-bold text-[#BDD0E2] mb-3">{highHandOnly ? 'No Qualifying High Hand' : 'No Active Promotions'}</p>
               <p className="text-xl text-white/15">Check Back Soon!</p>
             </div>
           ) : currentSlide?.kind === 'high_hand' ? (
@@ -422,13 +415,6 @@ export default function PromotionsDisplay() {
                       : String(currentSlide.highHand.cards || currentSlide.highHand.hand_cards)}
                   </span>
                 )}
-              </div>
-
-              <div className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white/5 border border-white/15">
-                <Clock size={18} color="#86DAFF" />
-                <span className="text-lg font-bold text-[#BDD0E2] font-mono">
-                  Next Hourly Payout Window: {formatHourlyPayoutCountdown(now)}
-                </span>
               </div>
             </div>
           ) : currentSlide?.promo ? (
@@ -520,7 +506,7 @@ export default function PromotionsDisplay() {
           <DealerTicker
             accentColor="#22D3EE"
             bgColor="rgba(0,0,0,0.95)"
-            fontSize={32}
+            fontSize={18}
             borderColor="rgba(255,255,255,0.15)"
             speed={44}
             showBorder={true}
@@ -528,9 +514,9 @@ export default function PromotionsDisplay() {
         </div>
 
         {/* Branding */}
-        <div className="absolute bottom-20 right-6 pointer-events-none">
-          <p className="text-white/25 text-xs tracking-wider">Powered By Smarter.Poker</p>
-        </div>
+        <footer className="shrink-0 border-t border-[#445E77] px-4 py-2 text-right text-xs text-[#9FB3C8]">
+          Powered By Smarter.Poker
+        </footer>
       </div>
       <TvTakeoverOverlay venueId={venueId} />
     </>

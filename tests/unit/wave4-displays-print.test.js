@@ -118,7 +118,7 @@ describe('Wave 4A — P0 Bug Fixes Across All 8 TV Displays', () => {
     expect(src).toContain("d.current_status === 'on_break'");
     expect(src).toContain('d.break_started_at');
     expect(src).toContain('/api/commander/dealers/rotations?venue_id=${venueId}');
-    expect(src).toContain('/api/commander/dealers/schedule?venue_id=${venueId}');
+    expect(src).toContain('/api/commander/dealers/push-string?venue_id=${venueId}');
     expect(src).toContain('/api/commander/tables?venue_id=${venueId}');
     // Must NEVER use nonexistent status / break_started / first_name columns
     expect(src).not.toContain("d.status === 'dealing'");
@@ -126,7 +126,7 @@ describe('Wave 4A — P0 Bug Fixes Across All 8 TV Displays', () => {
     expect(src).not.toContain('d.break_started)');
     expect(src).not.toContain('d.first_name');
     expect(src).toContain('PUSH DUE');
-    expect(src).toContain('Up Next Push String');
+    expect(src).toContain('Dealer Push String');
     expect(src).toContain("document.removeEventListener('visibilitychange', handleVisibility)");
   });
 

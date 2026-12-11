@@ -1,3 +1,4 @@
+import FloorStatusStrip from '../../../../src/components/commander/displays/FloorStatusStrip';
 /**
  * Tournament Clock Display - Full Tournament Director & Table Captain TV Board
  * /commander/tournaments/[id]/clock-display
@@ -1994,10 +1995,8 @@ export default function ClockDisplay() {
           </div>
         )}
 
-        {/* Branding */}
-        <div style={{ position: 'absolute', bottom: 4, right: 12, opacity: 0.2, fontSize: 12, color: '#FFFFFF' }}>
-          Powered By Smarter.Poker
-        </div>
+        {!isPublicMode && !rehearsalScene && <FloorStatusStrip venueId={venueId} />}
+        <div className="shrink-0 px-3 py-1 text-right text-xs text-[#9FB3C8]">Powered By Smarter.Poker</div>
       </div>
     </>
   );

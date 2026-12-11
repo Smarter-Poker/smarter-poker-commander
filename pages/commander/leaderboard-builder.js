@@ -1,3 +1,4 @@
+import { leaderboardDateError } from '../../src/lib/commander/leaderboardDateRange';
 /**
  * Leaderboard Builder - Staff Management Page
  * /commander/leaderboard-builder
@@ -339,7 +340,7 @@ export default function LeaderboardBuilder() {
     setSavingBoard(true);
     try {
       const todayKey = businessDateKey(new Date(), venueTimeZone || browserTimeZone());
-      const endOfMonth = endOfMonthKey(todayKey);
+      const endOfMonth = endOfMonthKey(boardForm.start_date || todayKey);
 
       const payload = {
         venue_id: venueId,
@@ -356,6 +357,9 @@ export default function LeaderboardBuilder() {
         rules_description: boardForm.rules_description.trim() || null,
         status: boardForm.status,
       };
+
+      const dateError = leaderboardDateError(payload.start_date, payload.end_date);
+      if (dateError) { flash('error', dateError); return; }
 
       const url = editingBoardId
         ? `/api/commander/leaderboards/${encodeURIComponent(editingBoardId)}`
@@ -648,7 +652,7 @@ export default function LeaderboardBuilder() {
         <div className="max-w-5xl mx-auto space-y-5">
           <PageBar
             title="Leaderboard Builder"
-            summary="Create, Edit, Auto-Calculate, Finalize, And Export Custom Venue Leaderboards For TV Displays."
+            summary="Create A Board, Review Its Rankings, Then Activate It For The TV Rotation."
             steps={BUILDER_STEPS}
             status={`${boards.length} Board${boards.length !== 1 ? 's' : ''}`}
             className="bg-[#0A1829] border border-[#2A4560] rounded-2xl px-4 py-2"
@@ -664,7 +668,7 @@ export default function LeaderboardBuilder() {
                 <span className="ml-1.5 text-sm sm:hidden">Refresh</span>
               </button>
               <a
-                href="/commander/displays/leaderboard"
+                href="/commander/displays/leaderboard?preview=1"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] hover:text-white text-sm font-semibold flex items-center gap-1.5"

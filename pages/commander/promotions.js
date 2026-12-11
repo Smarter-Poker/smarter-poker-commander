@@ -18,6 +18,7 @@ import {
 import PromotionCard from '../../src/components/commander/promotions/PromotionCard';
 import HighHandDisplay from '../../src/components/commander/promotions/HighHandDisplay';
 import DrawingPanel from '../../src/components/commander/promotions/DrawingPanel';
+import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -516,7 +517,7 @@ export default function PromotionsPage() {
         const d = apiData(json);
         const list = asArray(json.high_hands).length > 0 ? asArray(json.high_hands) : asArray(d.high_hands);
         setHighHands(list);
-        setCurrentHighHand(json.current_high || d.current_high || null);
+        setCurrentHighHand(readDisplayHighHand(json)?.current ?? null);
       }
     } catch (error) {
       if (error?.name !== 'AbortError') {
@@ -1376,7 +1377,7 @@ export default function PromotionsPage() {
                 {headerStatusText}
               </span>
               <a
-                href="/commander/displays/promotions"
+                href="/commander/displays/promotions?preview=1"
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{
@@ -1388,7 +1389,7 @@ export default function PromotionsPage() {
                 }}
               >
                 <Tv size={14} color="#22D3EE" />
-                TV Display
+                Preview TV
               </a>
 
               <button
@@ -1408,7 +1409,7 @@ export default function PromotionsPage() {
               </button>
 
               {activeTab === 'promotions' ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                   <button
                     type="button"
                     onClick={() => { setUseWizard(true); setShowCreateModal(true); }}

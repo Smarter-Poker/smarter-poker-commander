@@ -11,6 +11,10 @@
  * `next start` it probes run with no secrets, and importing a route must not
  * throw there.
  */
+import secretKeyModule from '../supabaseSecretKey.cjs';
+
+const { resolveSupabaseSecretKey } = secretKeyModule;
+
 export class ServiceRoleKeyMissingError extends Error {
   constructor(label) {
     super(`[${label}] SUPABASE_SERVICE_ROLE_KEY is not configured. Refusing to fall back to the anon key.`);
@@ -20,7 +24,9 @@ export class ServiceRoleKeyMissingError extends Error {
 }
 
 export function requireServiceRoleKey(label = 'commander') {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  // This app's own named secret key (SUPABASE_SECRET_KEY, sb_secret_) is
+  // preferred over the shared legacy key (2026-12-11, src/lib/supabaseSecretKey.cjs).
+  const { key } = resolveSupabaseSecretKey(process.env);
   if (!key) {
     const err = new ServiceRoleKeyMissingError(label);
     console.error(err.message);

@@ -29,6 +29,8 @@ import { titleCase } from '../../../src/lib/commander/formatters';
 import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
+import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
@@ -241,13 +243,10 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       }
 
       if (hhRes?.ok) {
-        const current = hhJson?.current_high || apiData(hhJson).current_high || null;
-        if (hhJson && (Object.hasOwn(hhJson, 'current_high') || Object.hasOwn(apiData(hhJson), 'current_high'))) {
-          setHighHand(current);
-        } else {
-          const list = asArray(hhJson?.high_hands).length > 0 ? asArray(hhJson?.high_hands) : asArray(apiData(hhJson).high_hands);
-          setHighHand(list[0] || null);
-        }
+        const handFeed = readDisplayHighHand(hhJson);
+        setHighHand(handFeed?.current ?? null);
+      } else {
+        setHighHand(null);
       }
 
       let resolvedBbj = null;
@@ -356,16 +355,6 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     return gameLabel(t.game_type || active?.game_type, t.stakes || active?.stakes) === label;
   }).map(t => t.table_number).sort((a, b) => a - b);
 
-  // Detect breaking tables using real commander_tables / commander_games states
-  const breakTables = tables
-    .filter(t => {
-      if (t.is_breaking === true || t.status === 'reserved' || t.status === 'break' || t.status === 'dealer_break') return true;
-      const games = Array.isArray(t.commander_games) ? t.commander_games : [];
-      return games.some(g => g.status === 'breaking');
-    })
-    .map(t => t.table_number)
-    .sort((a, b) => a - b);
-
   const totalWaiting = waitlists.filter(w => w.status === 'waiting').length;
   const gameEntries = Object.entries(waitlistByGame);
 
@@ -431,7 +420,6 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const messages = [
     ...announcements.filter(item => !item.expires_at || !nowMs || Date.parse(item.expires_at) > nowMs)
       .map(item => item.message || item.title || item.content),
-    breakTables.length ? `Table Break · ${breakTables.map(n => 'T' + n).join(', ')}` : '',
     c.tickerMessage,
     ...promotions.filter(p => p.is_active !== false && !['ended', 'expired'].includes(p.status)
       && !(highHand && p.promotion_type === 'high_hand')
@@ -551,12 +539,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             </article>;
           })}
         </section>
+        <div><FloorStatusStrip venueId={venueId} />
         <footer aria-label="Player Display Footer" className={styles.footer}>
           {slides.length > 0 && <p aria-label="Room Announcement">{slides[slideIndex]}</p>}
           {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
             <span>{publicMode === 'join' ? 'Scan To Join' : 'Scan To View'}</span><WaitlistQr target={joinQrTarget} />
           </a> : <span className={styles.join}>Join At The Desk</span>}
-        </footer>
+        </footer></div>
       </main>
       <TvTakeoverOverlay venueId={venueId} />
     </>
