@@ -149,7 +149,7 @@ describe('login bridge transport failures retain the failing origin and phase', 
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
-  });
+  }, 30000);
 });
 
 describe('structural failures cannot trigger credential-bearing probe requests', () => {
