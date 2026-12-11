@@ -494,7 +494,7 @@ export default function LeaderboardDisplay() {
       >
         {/* HEADER */}
         <div className="cmd-device-band bg-[#0C55C0] px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[min(100%,12rem)] flex-1">
             <div className="flex items-center gap-3">
               <Trophy className="w-8 h-8 text-[#86DAFF] shrink-0" />
               <h1 className="text-3xl font-extrabold truncate">{board?.title || 'Leaderboard'}</h1>
@@ -507,7 +507,7 @@ export default function LeaderboardDisplay() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4 min-w-0">
             <div className="flex items-center gap-1 bg-[#040D18]/35 p-1 rounded-lg border border-white/15" onClick={e => e.stopPropagation()}>
               <button
                 type="button"
@@ -541,7 +541,7 @@ export default function LeaderboardDisplay() {
               </div>
             )}
             <div className="text-right">
-              <p className="text-3xl font-mono font-bold tabular-nums">
+              <p className="text-xl sm:text-3xl font-mono font-bold tabular-nums whitespace-nowrap">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
               </p>
               {boards.length > 1 && (

@@ -27,6 +27,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
 
@@ -244,16 +245,14 @@ export default function CombinedDisplay() {
         tasks.push(
           commanderFetch(`/api/commander/high-hands?venue_id=${vid}&limit=5`, opts)
             .then(async (res) => {
-              if (!res.ok) { anyError = true; return; }
+              if (!res.ok) { anyError = true; setHighHand(null); setRecentHighHands([]); return; }
               const json = await res.json().catch(() => null);
-              const current = json?.current_high || apiData(json).current_high || null;
-              const list = asArray(json?.high_hands).length > 0
-                ? asArray(json.high_hands)
-                : asArray(apiData(json).high_hands);
-              setHighHand(current || list[0] || null);
-              setRecentHighHands(list.slice(0, 4));
+              const handFeed = readDisplayHighHand(json);
+              if (!handFeed) anyError = true;
+              setHighHand(handFeed?.current ?? null);
+              setRecentHighHands(handFeed?.recent ?? []);
             })
-            .catch(() => { anyError = true; })
+            .catch(() => { anyError = true; setHighHand(null); setRecentHighHands([]); })
         );
       }
 
@@ -338,10 +337,10 @@ export default function CombinedDisplay() {
   const gridClass = panels.length <= 1
     ? 'grid-cols-1 grid-rows-1'
     : panels.length === 2
-      ? 'grid-cols-2 grid-rows-1'
+      ? 'grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1'
       : panels.length === 3
-        ? 'grid-cols-3 grid-rows-1'
-        : 'grid-cols-2 grid-rows-2';
+        ? 'grid-cols-1 grid-rows-3 lg:grid-cols-3 lg:grid-rows-1'
+        : 'grid-cols-1 auto-rows-[minmax(16rem,1fr)] md:grid-cols-2';
 
   const content = (
     <>
@@ -374,7 +373,7 @@ export default function CombinedDisplay() {
               </span>
             )}
           </div>
-          <span className="text-xl font-mono font-bold tabular-nums">
+          <span className="text-base sm:text-xl font-mono font-bold tabular-nums whitespace-nowrap">
             {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
           </span>
         </div>
@@ -382,7 +381,7 @@ export default function CombinedDisplay() {
         {venueId && <RoomBoardTickerStrip venueId={venueId} />}
 
         {/* Panel Grid */}
-        <div className={`flex-1 grid ${gridClass} gap-px bg-white/10 overflow-hidden min-h-0`}>
+        <div className={`flex-1 grid ${gridClass} gap-px bg-[#445E77] overflow-auto min-h-0`}>
           {loading ? (
             <div className="col-span-full bg-black flex items-center justify-center">
               <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" />
@@ -440,7 +439,7 @@ function ClockPanel({ data, seconds }) {
     return (
       <div className="bg-[#040D18] flex flex-col items-center justify-center p-6 text-center">
         <Clock className="w-12 h-12 text-white/20 mb-3" />
-        <p className="text-2xl text-white/30 font-bold">No Active Tournament</p>
+        <p className="text-2xl text-[#9FB3C8] font-bold">No Active Tournament</p>
       </div>
     );
   }
@@ -545,7 +544,7 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
 
       {gameList.length === 0 ? (
         <div className="flex-1 flex items-center justify-center">
-          <p className="text-2xl text-white/25 font-bold">No Waitlist Players</p>
+          <p className="text-2xl text-[#9FB3C8] font-bold">No Waitlist Players</p>
         </div>
       ) : (
         <div className="space-y-4 flex-1 overflow-hidden">
@@ -629,7 +628,7 @@ function TablesPanel({ tables }) {
 
       {active.length === 0 ? (
         <div className="flex-1 flex items-center justify-center">
-          <p className="text-2xl text-white/25 font-bold">No Active Tables</p>
+          <p className="text-2xl text-[#9FB3C8] font-bold">No Active Tables</p>
         </div>
       ) : (
         <div className="grid grid-cols-3 gap-2.5 flex-1 content-start">
@@ -691,7 +690,7 @@ function PromotionsPanel({ promotions }) {
     <div className="bg-[#040D18] p-6 flex flex-col items-center justify-center overflow-hidden text-center">
       <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em] mb-4">Promotions</h2>
       {!promo ? (
-        <p className="text-2xl text-white/25 font-bold">No Active Promotions</p>
+        <p className="text-2xl text-[#9FB3C8] font-bold">No Active Promotions</p>
       ) : (
         <div className="max-w-md">
           <p className="text-sm text-[#22D3EE] font-extrabold uppercase tracking-widest mb-2">
@@ -726,7 +725,7 @@ function HighHandPanel({ highHand, recent }) {
       </div>
 
       {!highHand ? (
-        <p className="text-2xl text-white/25 font-bold">No High Hand Posted Yet</p>
+        <p className="text-2xl text-[#9FB3C8] font-bold">No High Hand Posted Yet</p>
       ) : (
         <div className="w-full max-w-md">
           <p className="text-4xl font-black text-white leading-tight mb-2">{handTitle || 'Qualifying Hand'}</p>
@@ -749,10 +748,10 @@ function HighHandPanel({ highHand, recent }) {
             </div>
           )}
 
-          {asArray(recent).length > 1 && (
+          {asArray(recent).length > 0 && (
             <div className="mt-5 pt-3 border-t border-[#445E77]/40 text-left space-y-1.5">
               <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Recent Today</p>
-              {recent.slice(1, 4).map((h, i) => (
+              {recent.slice(0, 3).map((h, i) => (
                 <div key={h.id || i} className="flex items-center justify-between text-xs text-[#BDD0E2]">
                   <span className="truncate pr-2">{stripPaidTag(h.hand_description || h.notes || '') || h.hand_rank} · {h.player_name || 'Player'}</span>
                   <span className="font-bold text-[#86DAFF] shrink-0">

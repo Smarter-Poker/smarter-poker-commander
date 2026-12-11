@@ -68,15 +68,15 @@ const EXPECTED_CARDS: readonly Card[] = [
     id: 'displays', title: 'Promotions & Displays', features: [
       ['TV Displays', '/commander/displays'],
       ['Comps', '/commander/comps'],
-      ['Display: Announcements', '/commander/displays/announcements'],
-      ['Display: Promotions', '/commander/displays/promotions'],
-      ['Display: Leaderboard', '/commander/displays/leaderboard'],
+      ['Display: Announcements', '/commander/displays/announcements?manage=1'],
+      ['Display: Promotions', '/commander/displays/promotions?preview=1'],
       ['Leaderboard Builder', '/commander/leaderboard-builder'],
-      ['Display: Combined', '/commander/displays/combined'],
+      ['Display: Leaderboard', '/commander/displays/leaderboard?preview=1'],
+      ['Display: Combined', '/commander/displays/combined?preview=1'],
       ['Streaming', '/commander/streaming'],
       ['Notifications', '/commander/notifications'],
       ['Promotions', '/commander/promotions'],
-      ['Display: Dealers', '/commander/displays/dealers'],
+      ['Dealer Rotation', '/commander/displays/dealers?preview=1'],
       ['High Hands', '/commander/high-hands'],
     ],
   },
@@ -2156,6 +2156,53 @@ test('cashier totals and game and leaderboard actions fit the phone and desktop'
       await page.screenshot({ path: info.outputPath(route + '-' + width + '.jpg') });
     }
   }
+});
+
+test('the Promotions & Displays artwork shows all four screens on the card and tool panel', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const card = page.locator('[data-room-card="displays"]');
+  const screenTitles = ['WAITING LIST', 'TOURNAMENT 1', 'LEADERBOARDS 2', 'BBJ AND PROMOTIONS'];
+  await expect(card.locator('[data-wall-screen]')).toHaveCount(4);
+  for (const title of screenTitles) await expect(card.locator(`[data-wall-screen="${title}"]`)).toBeVisible();
+  await card.getByRole('button', { name: 'Open Promotions & Displays Tools' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Promotions & Displays' });
+  for (const title of screenTitles) await expect(dialog.locator(`[data-wall-screen="${title}"]`)).toBeVisible();
+});
+
+test('display tools open staff navigation while the direct TV screens keep clean branding', async ({ page, dashboard }) => {
+  await dashboard.open('/commander/dashboard?card=displays');
+  for (const [name, slug, query] of [
+    ['Display: Announcements', 'announcements', 'manage=1'],
+    ['Display: Promotions', 'promotions', 'preview=1'],
+    ['Display: Leaderboard', 'leaderboard', 'preview=1'],
+    ['Display: Combined', 'combined', 'preview=1'],
+    ['Dealer Rotation', 'dealers', 'preview=1'],
+  ]) {
+    const path = '/commander/displays/' + slug;
+    await page.getByRole('dialog', { name: 'Promotions & Displays' }).getByRole('button', { name, exact: true }).click();
+    await expect(page).toHaveURL(url => url.pathname === path && url.search === '?' + query);
+    await expect(page.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
+    await page.goto(path);
+    await expect(page.locator('[data-public-commander-header]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open Menu', exact: true })).toHaveCount(0);
+    await dashboard.open('/commander/dashboard?card=displays');
+  }
+});
+
+test('a rejected custom TV alert keeps the headline available for review', async ({ page, dashboard }) => {
+  await page.route('**/api/commander/displays/takeover*', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await route.fulfill({ status: 503, json: { success: false, error: 'TV Feed Unavailable' } });
+  });
+  await dashboard.open('/commander/dashboard?card=displays');
+  await page.getByRole('dialog', { name: 'Promotions & Displays' }).getByRole('button', { name: 'TV Displays', exact: true }).click();
+  await page.getByText('Room-Wide TV Controls', { exact: true }).click();
+  await page.getByRole('button', { name: 'Custom Alert', exact: true }).click();
+  const headline = page.getByRole('textbox', { name: 'Alert Headline' });
+  await headline.fill('Test Alert Draft');
+  await page.getByRole('button', { name: 'Broadcast Custom Alert' }).click();
+  await expect(page.getByText('TV Feed Unavailable', { exact: true })).toBeVisible();
+  await expect(headline).toHaveValue('Test Alert Draft');
 });
 
 for (const width of [390, 1440]) {

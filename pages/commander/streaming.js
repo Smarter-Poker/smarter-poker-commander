@@ -763,7 +763,7 @@ export default function StreamingPage() {
         ...(safeSignal ? { signal: safeSignal } : {})
       });
       const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
+      if (!res.ok || json?.success !== true) {
         const msg = extractApiError(json, `Failed To Load Streams (${res.status})`);
         setLoadError(msg);
         return;
@@ -991,7 +991,7 @@ export default function StreamingPage() {
       <div className="cmd-page">
         <PageBar
           title="Feature Table Streaming"
-          summary="Control Live Broadcasts, OBS Browser-Source Overlays, And RFID Hole-Card Security Delay Locks."
+          summary="Open An OBS Overlay Or Choose A Feature Table To Configure Its Stream."
           steps={HELP_STEPS}
           status={`${summary.live_count} Live | ${summary.total_viewers} Viewers | ${summary.total_tables} Tables`}
         >
@@ -1007,6 +1007,10 @@ export default function StreamingPage() {
         </PageBar>
 
         <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+          <nav aria-label="Streaming Tools" className="flex flex-wrap gap-2">
+            <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#broadcast-overlay">Set Up OBS Overlay</a>
+            <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#feature-table-streams">Manage Feature Tables</a>
+          </nav>
           {/* Telemetry Summary Bar */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div className="cmd-panel p-4 border border-[#2A4560]">
@@ -1040,7 +1044,7 @@ export default function StreamingPage() {
           </div>
 
           {/* OBS / vMix Tournament Broadcast Overlay URL Generator */}
-          <section className="cmd-panel p-5 border border-[#2A4560] space-y-4">
+          <section id="broadcast-overlay" className="scroll-mt-24 cmd-panel p-5 border border-[#2A4560] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[#FFFFFF] flex items-center gap-2">
@@ -1262,6 +1266,7 @@ export default function StreamingPage() {
                 </section>
               )}
 
+              <h2 id="feature-table-streams" className="scroll-mt-24 text-lg font-bold">Feature Tables</h2>
               {/* Live Streams */}
               {liveStreams.length > 0 && (
                 <section>
