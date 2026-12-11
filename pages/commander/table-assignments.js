@@ -28,11 +28,12 @@ import { useConfirmAction } from '../../src/components/commander/shared/ConfirmM
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
+import { TABLE_MODE_LABELS, planBulkAssignment, describeBulkPlan, parseChangedTables, changedTablesNotice } from '../../src/lib/commander/floorLabels';
 
 const MODE_COLORS = {
-  inactive: { bg: '#2A4560', border: '#3A5873', text: '#BDD0E2', label: 'Inactive', icon: Power },
-  cash: { bg: '#5AA9FF', border: '#22558D', text: '#fff', label: 'Cash Game', icon: DollarSign },
-  tournament: { bg: '#22D3EE', border: '#0EA5C6', text: '#fff', label: 'Tournament', icon: Trophy },
+  inactive: { bg: '#2A4560', border: '#3A5873', text: '#BDD0E2', label: TABLE_MODE_LABELS.inactive, icon: Power },
+  cash: { bg: '#5AA9FF', border: '#22558D', text: '#fff', label: TABLE_MODE_LABELS.cash, icon: DollarSign },
+  tournament: { bg: '#22D3EE', border: '#0EA5C6', text: '#fff', label: TABLE_MODE_LABELS.tournament, icon: Trophy },
 };
 
 const FALLBACK_GAME_TYPES = [
@@ -114,6 +115,7 @@ export default function TableAssignments() {
   }, [success]);
 
   const readAssignments = useCallback(async signal => {
+    let snapshot = null;
     try {
       const fetchOpts = { signal };
       const [assignRes, catalogRes] = await Promise.all([
@@ -134,6 +136,7 @@ export default function TableAssignments() {
         setTournaments(tList);
         setBulkTournamentId(prev => tList.some(t => t.id === prev) ? prev : '');
         setBulkSelectedIds(prev => prev.filter(id => nextTables.some(table => table.id === id)));
+        snapshot = { tables: nextTables, tournaments: tList };
       }
 
       if (catalogRes && catalogRes.ok) {
@@ -150,6 +153,7 @@ export default function TableAssignments() {
     } finally {
       if (!signal.aborted) setLoading(false);
     }
+    return snapshot;
   }, []);
 
   useEffect(() => {
@@ -302,7 +306,14 @@ export default function TableAssignments() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        await fetchData();
+        const fresh = await fetchData();
+        const changed = parseChangedTables(json);
+        if (changed.length && fresh?.tables) {
+          // A table moved on since the preview: say which one inside the dialog
+          // and show the preview again from the room as it is now.
+          reviewBulk(mode, { tables: fresh.tables, tournaments: fresh.tournaments, notice: changedTablesNotice(changed) });
+          return;
+        }
         setErrorInfo(parseApiError(json, `Bulk Update Failed (${res.status})`));
         return;
       }
@@ -339,17 +350,34 @@ export default function TableAssignments() {
     }
   };
 
-  const reviewBulk = (mode) => {
-    const selected = tables.filter(t => bulkSelectedIds.includes(t.id));
-    if (!selected.length || bulkWorking) return;
-    const tournament = tournaments.find(t => t.id === bulkTournamentId);
-    const target = mode === 'tournament' ? tournament?.name : 'inactive';
-    if (!target) return;
-    const body = { table_ids: selected.map(t => t.id), mode, tournament_id: mode === 'tournament' ? tournament.id : null,
-      expected: Object.fromEntries(selected.map(t => [t.id, t.assignment_snapshot])) };
+  const reviewBulk = (mode, retry = null) => {
+    const roomTables = retry?.tables || tables;
+    const roomTournaments = retry?.tournaments || tournaments;
+    const selected = roomTables.filter(t => bulkSelectedIds.includes(t.id));
+    if (!selected.length || (bulkWorking && !retry)) return;
+    const tournament = roomTournaments.find(t => t.id === bulkTournamentId);
+    if (mode === 'tournament' && !tournament) {
+      if (retry) setErrorInfo({ code: null, message: `${retry.notice} The Tournament Is No Longer Available.`, tournamentId: null });
+      return;
+    }
+    const plan = planBulkAssignment(selected, mode, tournament, roomTournaments);
+    if (!plan.changes.length) {
+      const message = `${describeBulkPlan(plan)} Nothing To Apply.`;
+      setErrorInfo({ code: null, message: retry ? `${retry.notice} ${message}` : message, tournamentId: null });
+      return;
+    }
+    const changing = plan.changes.map(c => c.table);
+    const body = { table_ids: changing.map(t => t.id), mode, tournament_id: mode === 'tournament' ? tournament.id : null,
+      expected: Object.fromEntries(changing.map(t => [t.id, t.assignment_snapshot])) };
     body.request_id = floorOperationKey(venueId, 'allocate', body);
-    const changes = selected.map(t => `Table ${t.table_number} (${t.mode} → ${target})`).join(', ');
-    requestConfirm(changes, () => runBulkAction(mode, body), { confirmLabel: 'Apply Assignments', cancelLabel: 'Cancel' });
+    const preview = describeBulkPlan(plan);
+    requestConfirm({
+      title: retry ? 'Tables Changed' : 'Review Assignments',
+      message: retry ? `${retry.notice} ${preview}` : preview,
+      confirmLabel: 'Apply Assignments',
+      cancelLabel: 'Cancel',
+      onConfirm: () => runBulkAction(mode, body),
+    });
   };
 
   const openedFromLink = useRef(null);

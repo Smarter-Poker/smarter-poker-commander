@@ -6,6 +6,7 @@
  */
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
@@ -542,9 +543,9 @@ export default function CommanderTablesPage() {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               {hasMatchingGames && (
-                <a href="/commander/must-move" className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]">
+                <Link href="/commander/must-move" className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]">
                   Manage Must-Move
-                </a>
+                </Link>
               )}
               <button
                 type="button"
