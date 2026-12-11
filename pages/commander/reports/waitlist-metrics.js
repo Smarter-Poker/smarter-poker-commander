@@ -4,7 +4,7 @@
  * Full funnel analytics: avg/median/max wait, call-to-seat response time, conversion rate,
  * abandonment & no-show rate, pass rate, signup source mix, full 24h venue-TZ demand, CSV & Print.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -50,6 +50,7 @@ export default function WaitlistMetrics() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const reportRead = useRef(0);
   const [range, setRange] = useState('week');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
@@ -83,12 +84,17 @@ export default function WaitlistMetrics() {
 
   const fetchData = useCallback(async (signal) => {
     if (!staffChecked) return;
+    const request = ++reportRead.current;
+    const isCurrent = () => request === reportRead.current && !signal?.aborted;
     if (!venueId) {
       setLoading(false);
       setLoadError('Missing Venue Context. Please Sign In Again.');
       return;
     }
-    if (range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd))) {
+    if (range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd) || customStart > customEnd)) {
+      setData(null);
+      setLoadError('Enter A Valid Start And End Date');
+      setLoading(false);
       return;
     }
 
@@ -101,7 +107,7 @@ export default function WaitlistMetrics() {
       }
       const res = await commanderFetch(`/api/commander/reports/waitlist-metrics?${params.toString()}`, { signal });
       const json = await readJson(res);
-      if (signal?.aborted) return;
+      if (!isCurrent()) return;
       if (apiFailed(res, json)) {
         setData(null);
         setLoadError(apiError(res, json, 'Waitlist Metrics'));
@@ -110,17 +116,17 @@ export default function WaitlistMetrics() {
       setData(apiData(json));
       setLoadError('');
     } catch (err) {
-      if (err?.name === 'AbortError') return;
+      if (!isCurrent() || err?.name === 'AbortError') return;
       setLoadError('Could Not Load Waitlist Metrics');
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [staffChecked, venueId, range, customStart, customEnd]);
 
   useEffect(() => {
     const controller = new AbortController();
     fetchData(controller.signal);
-    return () => controller.abort();
+    return () => { reportRead.current++; controller.abort(); };
   }, [fetchData]);
 
   useCommanderSync(venueId || '', () => fetchData(), {
