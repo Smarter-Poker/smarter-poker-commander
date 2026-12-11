@@ -7,6 +7,7 @@
  * BroadcastChannel('commander_cashier_customer_display') with a localStorage
  * `storage` event fallback for live itemized cage snapshots.
  */
+import { cashierSnapshotKey } from '../../../src/lib/commander/cashierMirror';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
@@ -20,7 +21,7 @@ import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { supabase } from '../../../src/lib/supabase';
 
 export const CASHIER_DISPLAY_CHANNEL = 'commander_cashier_customer_display';
-export const CASHIER_DISPLAY_STORAGE_KEY = 'commander_cashier_customer_snapshot';
+
 export const CASHIER_MIRROR_EVENT = 'cashier_snapshot';
 export function getCashierMirrorChannelName(venueId) {
   return `commander-cashier-mirror-${venueId}`;
@@ -109,26 +110,30 @@ export default function CashierCustomerDisplay() {
   const router = useRouter();
   const { clubName } = useClubBranding();
   const [now] = useClientNow({ intervalMs: 1000 });
-  const [snapshot, setSnapshot] = useState(null);
+  const [receivedSnapshot, setReceivedSnapshot] = useState(null);
   const [resolvedVenueId, setResolvedVenueId] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const wakeLockRef = useRef(null);
 
+  const snapshot = receivedSnapshot?.venueId === resolvedVenueId ? receivedSnapshot.data : null;
+
   const applyRawSnapshot = useCallback((raw) => {
-    if (raw === null || raw === undefined) {
-      setSnapshot(null);
+    if (!resolvedVenueId) return;
+    if (raw === null) {
+      setReceivedSnapshot({ venueId: resolvedVenueId, data: null });
       return;
     }
+    let payload = raw;
     if (typeof raw === 'string') {
       try {
-        setSnapshot(normalizeSnapshot(JSON.parse(raw)));
+        payload = JSON.parse(raw);
       } catch {
-        /* ignore malformed snapshot */
+        return;
       }
-      return;
     }
-    setSnapshot(normalizeSnapshot(raw));
-  }, []);
+    if (String(payload?.venueId || '') !== resolvedVenueId) return;
+    setReceivedSnapshot({ venueId: resolvedVenueId, data: normalizeSnapshot(payload) });
+  }, [resolvedVenueId]);
 
   // Resolve venue_id from query string (?venue_id=...) or local staff session
   useEffect(() => {
@@ -141,9 +146,7 @@ export default function CashierCustomerDisplay() {
     }
     try {
       const staff = getStaffData();
-      if (staff?.venue_id) {
-        setResolvedVenueId(String(staff.venue_id));
-      }
+      setResolvedVenueId(staff?.venue_id ? String(staff.venue_id) : '');
     } catch {
       /* ignore */
     }
@@ -151,11 +154,12 @@ export default function CashierCustomerDisplay() {
 
   // Hydrate initial snapshot + listen on BroadcastChannel and storage fallback
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
+    if (typeof window === 'undefined' || !resolvedVenueId) return undefined;
+    const storageKey = cashierSnapshotKey(resolvedVenueId);
 
     // Hydrate from localStorage if a snapshot is already stored
     try {
-      const saved = window.localStorage.getItem(CASHIER_DISPLAY_STORAGE_KEY);
+      const saved = window.localStorage.getItem(storageKey);
       if (saved) applyRawSnapshot(saved);
     } catch {
       /* ignore storage errors */
@@ -174,7 +178,7 @@ export default function CashierCustomerDisplay() {
     }
 
     const handleStorage = (event) => {
-      if (event.key === CASHIER_DISPLAY_STORAGE_KEY) {
+      if (event.key === storageKey) {
         applyRawSnapshot(event.newValue);
       }
     };
@@ -186,7 +190,7 @@ export default function CashierCustomerDisplay() {
         try { channel.close(); } catch { /* ignore */ }
       }
     };
-  }, [applyRawSnapshot]);
+  }, [applyRawSnapshot, resolvedVenueId]);
 
   // Cross-device Supabase Realtime Broadcast listener for separate tablets / iPads
   useEffect(() => {

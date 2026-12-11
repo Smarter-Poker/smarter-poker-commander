@@ -27,6 +27,8 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 // ─── Configurable Supabase Mock State for API Handler Tests ───
 let mockStaff = { id: 'staff-1', venue_id: 101, role: 'cashier', display_name: 'Alice' };
 let mockTxRows = [];
+let mockRolloverHour = 0;
+let mockLedgerBounds = [];
 let mockSingleTxRow = null;
 let mockSessionRow = null;
 let mockActiveSessions = [];
@@ -43,8 +45,8 @@ function makeQueryChain(resolveFn) {
     select: vi.fn(() => chain),
     eq: vi.fn((col, val) => { chain._eqs.push([col, val]); return chain; }),
     in: vi.fn(() => chain),
-    gte: vi.fn(() => chain),
-    lt: vi.fn(() => chain),
+    gte: vi.fn((col, val) => { mockLedgerBounds.push(['gte', col, val]); return chain; }),
+    lt: vi.fn((col, val) => { mockLedgerBounds.push(['lt', col, val]); return chain; }),
     is: vi.fn((col, val) => { chain._isNulls.push([col, val]); return chain; }),
     order: vi.fn(() => chain),
     limit: vi.fn(() => chain),
@@ -128,7 +130,7 @@ vi.mock('../../src/lib/apiErrorHandler', () => ({
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({
   fetchVenueTimeZone: vi.fn(async () => 'America/Chicago'),
   fetchVenueRolloverHour: async () => 0,
-  fetchVenueBusinessContext: async () => ({ timeZone: "America/Chicago", rolloverHour: 0 }),
+  fetchVenueBusinessContext: async () => ({ timeZone: "America/Chicago", rolloverHour: mockRolloverHour }),
   clearVenueRolloverCache: () => {},
   clearVenueTimeZoneCache: () => {},
 }));
@@ -368,6 +370,42 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     expect(resRace.statusCode).toBe(409);
     expect(resRace.body?.error).toBe('Transaction Already Voided');
     expect(mockUpdateCalls[0].chain._isNulls).toContainEqual(['voided_at', null]);
+  });
+
+  it('rejects malformed dates instead of returning an unbounded ledger', async () => {
+    const { default: handler } = await import('../../pages/api/cashier.js');
+    const res = makeRes();
+    await handler({ method: 'GET', query: { venue_id: '101', date: 'bad-date' } }, res);
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({ error: 'Invalid Business Date' });
+  });
+
+  it('resolves today on the server using the configured rollover', async () => {
+    const { default: handler } = await import('../../pages/api/cashier.js');
+    mockRolloverHour = 4;
+    mockLedgerBounds = [];
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T08:30:00Z'));
+    try {
+      const res = makeRes();
+      await handler({ method: 'GET', query: { venue_id: '101', date: 'today' } }, res);
+      expect(res.statusCode).toBe(200);
+      expect(res.body.business_date).toBe('2026-12-01');
+      expect(mockLedgerBounds).toEqual([
+        ['gte', 'created_at', '2026-12-01T10:00:00.000Z'],
+        ['lt', 'created_at', '2026-12-02T10:00:00.000Z'],
+      ]);
+      const { default: compliance } = await import('../../pages/api/cashier/title31.js');
+      const result = makeRes();
+      await compliance({ method: 'GET', query: { venue_id: '101' } }, result);
+      expect(result.statusCode).toBe(200);
+      expect(result.body.data.business_date).toBe('2026-12-01');
+      expect(mockLedgerBounds.slice(2)).toEqual(mockLedgerBounds.slice(0, 2));
+    } finally {
+      vi.useRealTimers();
+      mockRolloverHour = 0;
+      mockLedgerBounds = [];
+    }
   });
 
   it('returns enriched daily summary on GET', async () => {
