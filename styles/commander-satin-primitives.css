@@ -6,10 +6,9 @@
    classes win; the material itself is owned here and is not overridable by
    a page's bg-* class. */
 
-:root {
-  --sd-satin-danger: var(--sd-grain), linear-gradient(175deg, #b47a82, #743746 8%, #542330 32%, #321520 75%, #52232f);
-  --sd-satin-ghost: linear-gradient(172deg, #9cc7ef30, #405e8112 35%, #020a174d 83%, #2c4b6629);
-}
+/* Faces come only from the shared key tokens in commander-smarterdesign.css
+   (--sd-cobalt, --sd-control, --sd-danger-key, --sd-key-light, --sd-blue,
+   --sd-navy). A primitive never defines its own gradient or blue. */
 
 /* ── Buttons ─────────────────────────────────────────────────────────── */
 :where(.cmd-satin-btn) {
@@ -54,7 +53,7 @@
 .cmd-satin-btn[data-variant="danger"] {
   border-color: #a26370;
   background-color: #542330;
-  background-image: var(--sd-satin-danger);
+  background-image: var(--sd-danger-key);
   font-family: var(--sd-type);
   font-weight: 700;
   letter-spacing: .02em;
@@ -62,7 +61,7 @@
 .cmd-satin-btn[data-variant="ghost"] {
   border-color: #2f4a64;
   background-color: #0a1829;
-  background-image: var(--sd-satin-ghost);
+  background-image: var(--sd-key-light);
 }
 .cmd-satin-btn[data-variant][aria-pressed="true"] {
   border-color: #46627d;
@@ -77,9 +76,9 @@
   box-shadow: var(--sd-panel-depth);
 }
 .cmd-satin-btn[data-variant="card"][aria-pressed="true"] {
-  border-color: #1981ec;
-  background-image: var(--sd-grain), linear-gradient(155deg, #1981ec3d, #11263c 46%, #030d19);
-  box-shadow: var(--sd-panel-depth), 0 0 0 1px #1981ec;
+  border-color: var(--sd-blue);
+  background-image: var(--sd-navy);
+  box-shadow: var(--sd-panel-depth), 0 0 0 1px var(--sd-blue);
 }
 .cmd-satin-btn[data-variant]:enabled:hover { filter: brightness(1.08); }
 .cmd-satin-btn[data-variant]:enabled:active {
@@ -119,7 +118,7 @@
 }
 .cmd-satin-chip.cmd-satin-chip[aria-pressed="true"][data-tone="danger"] {
   border-color: #a26370;
-  background-image: var(--sd-satin-danger);
+  background-image: var(--sd-danger-key);
   color: #fff4f5;
 }
 .cmd-satin-chip.cmd-satin-chip:enabled:active { transform: translateY(1px); }
@@ -135,12 +134,12 @@
 }
 .cmd-satin-panel[data-depth="inset"] {
   border-color: var(--sd-line, #445e77);
-  background-image: var(--sd-grain), linear-gradient(155deg, #496e922d, transparent 43%, #020b176b);
+  background-image: var(--sd-navy);
 }
 .cmd-satin-panel[data-depth="row"] {
   border-color: #2f4a64;
   border-radius: 7px;
-  background-image: var(--sd-grain), linear-gradient(99deg, #31557542, transparent 50%, #020b178a);
+  background-image: var(--sd-navy);
   box-shadow: var(--sd-row-depth);
 }
 
@@ -173,7 +172,6 @@
   box-shadow: var(--sd-panel-depth), 0 16px 42px #02091380;
 }
 .cmd-satin-sheet.cmd-satin-sheet[data-tone="danger"] { border-color: #a26370; }
-.cmd-satin-sheet.cmd-satin-sheet[data-tone="warning"] { border-color: #3f8fa8; }
 
 /* ── Focus: always visible, never only a colour change ───────────────── */
 :is(.cmd-satin-btn, .cmd-satin-chip):focus-visible {

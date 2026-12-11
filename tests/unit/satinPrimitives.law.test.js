@@ -85,8 +85,8 @@ describe('satin primitive material', () => {
     expect(rule('.cmd-satin-chip.cmd-satin-chip')).toContain('box-shadow: var(--sd-row-depth)');
     expect(rule('.cmd-satin-btn[data-variant="secondary"]')).toContain('var(--sd-control)');
     expect(rule('.cmd-satin-btn[data-variant="primary"]')).toContain('var(--sd-cobalt)');
-    expect(rule('.cmd-satin-btn[data-variant="danger"]')).toContain('var(--sd-satin-danger)');
-    expect(rule('.cmd-satin-btn[data-variant="ghost"]')).toContain('var(--sd-satin-ghost)');
+    expect(rule('.cmd-satin-btn[data-variant="danger"]')).toContain('var(--sd-danger-key)');
+    expect(rule('.cmd-satin-btn[data-variant="ghost"]')).toContain('var(--sd-key-light)');
     expect(rule('.cmd-satin-btn[data-variant="card"]')).toContain('box-shadow: var(--sd-panel-depth)');
     // Ghost inherits the key depth: it must not be flattened.
     expect(rule('.cmd-satin-btn[data-variant="ghost"]')).not.toMatch(/box-shadow:\s*none/);
@@ -102,6 +102,14 @@ describe('satin primitive material', () => {
     expect(rule(':is(.cmd-satin-btn, .cmd-satin-chip):focus-visible')).toMatch(/outline: 2px solid #9ee3ff/);
     // The material rules must outrank the broad staff-workspace sweep (0,1,0).
     expect(CSS).not.toMatch(/:where\([^)]*\)\s*\{[^}]*box-shadow/);
+  });
+
+  it('faces come only from the shared key tokens: no private gradient and no baby blue', () => {
+    expect(CSS).not.toMatch(/(linear|radial)-gradient\(/);
+    expect(CSS).not.toMatch(/#(1981ec|0c55c0|22d3ee|5aa9ff|3b82f6)/i);
+    for (const token of ['--sd-cobalt', '--sd-control', '--sd-danger-key', '--sd-key-light', '--sd-blue']) {
+      expect(SD + readFileSync(join(ROOT, 'styles/commander-device-materials.css'), 'utf8'), token).toMatch(new RegExp(`${token}:`));
+    }
   });
 
   it('the stylesheet is loaded globally', () => {

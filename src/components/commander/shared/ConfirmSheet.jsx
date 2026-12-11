@@ -6,7 +6,8 @@
 import { AlertTriangle } from 'lucide-react';
 import { SatinButton, SatinDialog } from './Satin';
 
-const ICON_COLOR = { danger: '#EF4444', warning: '#22D3EE', info: '#1981EC' };
+// Semantic icon colour; blue comes from the shared --sd-blue token.
+const ICON_COLOR = { danger: '#EF4444', warning: '#F59E0B', info: 'var(--sd-blue)' };
 
 export default function ConfirmSheet({ title, message, confirmLabel, cancelLabel, variant, onConfirm, onCancel }) {
   const tone = variant === 'danger' || variant === 'warning' ? variant : 'info';
@@ -18,7 +19,7 @@ export default function ConfirmSheet({ title, message, confirmLabel, cancelLabel
       label={title || message || 'Confirm This Action'}
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 20 }}>
-        <AlertTriangle size={20} color={ICON_COLOR[tone]} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+        <AlertTriangle size={20} style={{ color: ICON_COLOR[tone], flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
         <div style={{ flex: 1, minWidth: 0 }}>
           {title ? (
             <h3 style={{ color: '#F2F7FF', fontSize: 15, fontWeight: 700, lineHeight: 1.35, margin: message ? '0 0 6px 0' : 0 }}>
