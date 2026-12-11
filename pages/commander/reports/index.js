@@ -2,7 +2,7 @@
  * Reports Hub
  * /commander/reports
  * Unified intelligence hub linking all 13 reporting & analytics screens with
- * real house revenue, period-over-period deltas, custom range, and 1-tap Shift Packet export.
+ * real house revenue, custom range, and a Shift Packet export with period comparisons.
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback } from 'react';
@@ -10,7 +10,7 @@ import { useRouter } from 'next/router';
 import {
   BarChart3, Users, Trophy, Clock, DollarSign, FileText, Activity,
   ChevronRight, TrendingUp, RefreshCw, Download, Printer, ShieldAlert,
-  Radio, Database, ArrowUpRight, ArrowDownRight, LayoutGrid, Loader2
+  Radio, Database, LayoutGrid, Loader2
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -182,8 +182,22 @@ export default function ReportsHubPage() {
     }
   }, [today]);
 
+  // A custom range is only sent once both dates are real and in order. The
+  // early return used to leave `loading` true after an aborted request, so
+  // clearing a date mid-load left the spinner up for good.
+  const rangeError = dateRange !== 'custom'
+    ? ''
+    : (!isDateKey(customStart) || !isDateKey(customEnd))
+      ? 'Choose A Start Date And An End Date'
+      : customStart > customEnd
+        ? 'Start Date Must Be On Or Before End Date'
+        : '';
+
   const fetchSummary = useCallback(async (signal) => {
-    if (dateRange === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd))) {
+    if (rangeError) {
+      setSummary(null);
+      setLoadError('');
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -205,11 +219,12 @@ export default function ReportsHubPage() {
       setLoadError('');
     } catch (err) {
       if (err?.name === 'AbortError') return;
+      setSummary(null);
       setLoadError('Could Not Load Reports Summary');
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [dateRange, customStart, customEnd]);
+  }, [dateRange, customStart, customEnd, rangeError]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -224,8 +239,12 @@ export default function ReportsHubPage() {
     ? `${customStart || '--'} To ${customEnd || '--'}`
     : (RANGES.find((r) => r.value === dateRange)?.label || 'Today');
 
+  // The packet is only offered for the period on screen: while a new period
+  // loads, `summary` still holds the previous one under the new label.
+  const canExport = Boolean(summary) && !loading && !loadError && !rangeError;
+
   const handleExportPacketCsv = () => {
-    if (!summary) return;
+    if (!canExport) return;
     downloadCsv({
       filename: `shift-summary-${dateRange}-${today || 'report'}.csv`,
       sections: [
@@ -257,7 +276,7 @@ export default function ReportsHubPage() {
   };
 
   const handlePrintPacket = () => {
-    if (!summary) return;
+    if (!canExport) return;
     openPrintReport({
       title: 'Executive Shift Summary Packet',
       subtitle: `Period: ${rangeLabel}`,
@@ -326,14 +345,16 @@ export default function ReportsHubPage() {
                 <button
                   type="button"
                   onClick={handleExportPacketCsv}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] flex items-center gap-1.5"
+                  disabled={!canExport}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Download className="w-4 h-4 text-[#86DAFF]" /> Shift Packet CSV
                 </button>
                 <button
                   type="button"
                   onClick={handlePrintPacket}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] flex items-center gap-1.5"
+                  disabled={!canExport}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Printer className="w-4 h-4 text-[#86DAFF]" /> Print
                 </button>
@@ -358,6 +379,7 @@ export default function ReportsHubPage() {
                 type="button"
                 key={r.value}
                 onClick={() => setDateRange(r.value)}
+                aria-pressed={dateRange === r.value}
                 className={`px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                   dateRange === r.value
                     ? 'bg-[#0C55C0] text-white'
@@ -376,6 +398,7 @@ export default function ReportsHubPage() {
                 <input
                   type="date"
                   value={customStart}
+                  max={customEnd || today || undefined}
                   onChange={(e) => setCustomStart(e.target.value)}
                   className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
@@ -385,10 +408,13 @@ export default function ReportsHubPage() {
                 <input
                   type="date"
                   value={customEnd}
+                  min={customStart || undefined}
+                  max={today || undefined}
                   onChange={(e) => setCustomEnd(e.target.value)}
                   className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
               </label>
+              {rangeError && <p role="alert" className="w-full text-xs font-semibold text-[#FCA5A5]">{rangeError}</p>}
             </div>
           )}
         </div>
@@ -408,29 +434,23 @@ export default function ReportsHubPage() {
                   label="Total Players"
                   value={asNumber(summary.total_players).toLocaleString()}
                   sub={`${asNumber(summary.cash_players)} Cash / ${asNumber(summary.tournament_entries)} Entries`}
-                  delta={asNumber(deltas.players_pct)}
-                  icon={Users}
                 />
                 <QuickStat
                   label="Table-Open Hours"
                   value={`${asNumber(summary.table_hours).toLocaleString()}h`}
                   sub={`${asNumber(summary.seat_hours).toLocaleString()} Seat Hrs`}
-                  delta={asNumber(deltas.table_hours_pct)}
-                  icon={Clock}
                 />
                 <QuickStat
                   label="Tournaments Run"
                   value={asNumber(summary.tournaments_run).toLocaleString()}
-                  sub={breakdown.tournament_prize_pools > 0 ? `${fmtMoney(breakdown.tournament_prize_pools)} Pools` : 'Scheduled Events'}
-                  delta={asNumber(deltas.tournaments_pct)}
-                  icon={Trophy}
+                  sub={asNumber(breakdown.tournament_prize_pools) > 0
+                    ? `${fmtMoney(breakdown.tournament_prize_pools)} Pools`
+                    : `${asNumber(summary.tournament_entries).toLocaleString()} Entries`}
                 />
                 <QuickStat
                   label="House Revenue"
                   value={fmtMoney(summary.revenue)}
                   sub={`Time ${fmtMoney(breakdown.time_revenue)} + Fees ${fmtMoney(breakdown.tournament_fees)}`}
-                  delta={asNumber(deltas.revenue_pct)}
-                  icon={DollarSign}
                 />
               </div>
             </div>
@@ -507,31 +527,11 @@ export default function ReportsHubPage() {
   );
 }
 
-function QuickStat({ label, value, sub, delta, icon: Icon }) {
-  const isUp = delta > 0;
-  const isDown = delta < 0;
+function QuickStat({ label, value, sub }) {
   return (
     <CommanderMetricCard
       label={label} value={value}
       className="text-xl p-3.5"
-      header={
-        <div className="flex items-center justify-center gap-2 mb-1.5">
-          <Icon className="w-4 h-4 text-[#86DAFF]" />
-          <span
-            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-semibold ${
-              isUp
-                ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]'
-                : isDown
-                  ? 'bg-[#EF4444]/20 text-[#EF4444]'
-                  : 'bg-[#132A42] text-[#BDD0E2]'
-            }`}
-          >
-            {isUp && <ArrowUpRight className="w-3 h-3" />}
-            {isDown && <ArrowDownRight className="w-3 h-3" />}
-            {isUp ? '+' : ''}{delta}%
-          </span>
-        </div>
-      }
       footer={sub && <p className="text-xs text-[#93A9C0] mt-0.5">{sub}</p>}
     />
   );

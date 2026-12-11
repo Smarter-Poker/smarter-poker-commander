@@ -9,8 +9,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  DollarSign, Trophy, Clock, Gift, Loader2, RefreshCw,
-  CreditCard, Download, Printer, Banknote
+  Loader2, RefreshCw, Download, Printer, Banknote,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -58,6 +57,18 @@ function fmt(n) {
   return '$' + asNumber(n, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+// A cost reads "-$12.00"; no cost reads "$0.00", never "-$0.00".
+function fmtCost(n) {
+  const v = Math.abs(asNumber(n, 0));
+  return v > 0 ? `-${fmt(v)}` : fmt(0);
+}
+
+// "final_table" reads "Final Table".
+function statusLabel(status) {
+  return String(status || 'Scheduled').split('_').filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
 export default function RevenueReport() {
   useEffect(() => { busEmit.sessionStart('commander-reports-revenue'); }, []);
   const router = useRouter();
@@ -98,18 +109,35 @@ export default function RevenueReport() {
     setStaffChecked(true);
   }, []);
 
-  const fetchData = useCallback(async (signal) => {
+  // A custom range is only sent once both dates are real and in order. The
+  // early return used to leave `loading` true after an aborted request, so
+  // clearing a date mid-load left the spinner up for good, and a reversed
+  // range came back as a server error with a Retry that could never succeed.
+  const rangeError = range !== 'custom'
+    ? ''
+    : (!isDateKey(customStart) || !isDateKey(customEnd))
+      ? 'Choose A Start Date And An End Date'
+      : customStart > customEnd
+        ? 'Start Date Must Be On Or Before End Date'
+        : '';
+
+  // `silent` refreshes (live room events) keep the report on screen instead of
+  // swapping it for a spinner on every table, waitlist or cashier event.
+  const fetchData = useCallback(async (signal, { silent = false } = {}) => {
     if (!staffChecked) return;
     if (!venueId) {
       setLoading(false);
       setLoadError('Missing Venue Context. Please Sign In Again.');
       return;
     }
-    if (range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd))) {
+    if (rangeError) {
+      setData(null);
+      setLoadError('');
+      setLoading(false);
       return;
     }
 
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const params = new URLSearchParams({ venue_id: String(venueId), range });
       if (range === 'custom') {
@@ -128,11 +156,12 @@ export default function RevenueReport() {
       setLoadError('');
     } catch (err) {
       if (err?.name === 'AbortError') return;
+      setData(null);
       setLoadError('Could Not Load Revenue Report');
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [staffChecked, venueId, range, customStart, customEnd]);
+  }, [staffChecked, venueId, range, customStart, customEnd, rangeError]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -140,7 +169,7 @@ export default function RevenueReport() {
     return () => controller.abort();
   }, [fetchData]);
 
-  useCommanderSync(venueId || '', () => fetchData(), {
+  useCommanderSync(venueId || '', () => fetchData(undefined, { silent: true }), {
     entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
   });
 
@@ -162,7 +191,12 @@ export default function RevenueReport() {
     ? `${customStart || '--'} To ${customEnd || '--'}`
     : (RANGES.find((r) => r.value === range)?.label || '30 Days');
 
+  // Only the period on screen is exported: while a new period loads, `data`
+  // still holds the previous one under the new label.
+  const canExport = Boolean(data) && !loading && !loadError && !rangeError;
+
   const handleExportCsv = () => {
+    if (!canExport) return;
     downloadCsv({
       filename: `revenue-report-${range}-${today || 'export'}.csv`,
       sections: [
@@ -199,6 +233,7 @@ export default function RevenueReport() {
   };
 
   const handlePrint = () => {
+    if (!canExport) return;
     openPrintReport({
       title: 'Revenue Report',
       subtitle: `Period: ${rangeLabel}`,
@@ -217,7 +252,7 @@ export default function RevenueReport() {
             ['Time Billing', `${asNumber(tb.sessions)} Sessions`, fmt(totals.time_revenue)],
             ['Membership Sales', `${asNumber(mb.count)} Sales`, fmt(totals.membership_revenue)],
             ['Tournament Fees', `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, fmt(totals.tournament_fees)],
-            ['Net Comps', `${asNumber(comps.count)} Issued`, `-${fmt(totals.comps_net)}`],
+            ['Net Comps', `${asNumber(comps.count)} Issued`, fmtCost(totals.comps_net)],
             { className: 'total', cells: ['Net Revenue After Comps', '', fmt(totals.net_after_comps)] },
           ],
         },
@@ -257,14 +292,16 @@ export default function RevenueReport() {
                 <button
                   type="button"
                   onClick={handleExportCsv}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                  disabled={!canExport}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
                 </button>
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                  disabled={!canExport}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Printer className="w-4 h-4" /> Print
                 </button>
@@ -288,6 +325,7 @@ export default function RevenueReport() {
                 type="button"
                 key={r.value}
                 onClick={() => setRange(r.value)}
+                aria-pressed={range === r.value}
                 className={`flex-1 min-w-[76px] py-2.5 px-3 rounded-xl text-xs font-semibold whitespace-nowrap ${
                   range === r.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
                 }`}
@@ -304,6 +342,7 @@ export default function RevenueReport() {
                 <input
                   type="date"
                   value={customStart}
+                  max={customEnd || today || undefined}
                   onChange={(e) => setCustomStart(e.target.value)}
                   className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
@@ -313,10 +352,13 @@ export default function RevenueReport() {
                 <input
                   type="date"
                   value={customEnd}
+                  min={customStart || undefined}
+                  max={today || undefined}
                   onChange={(e) => setCustomEnd(e.target.value)}
                   className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
               </label>
+              {rangeError && <p role="alert" className="w-full text-xs font-semibold text-[#FCA5A5]">{rangeError}</p>}
             </div>
           )}
         </div>
@@ -327,32 +369,31 @@ export default function RevenueReport() {
           </div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchData()} />
-        ) : (
+        ) : !data ? null : (
           <div className="px-4 pb-8 space-y-4">
             {/* Total Hero */}
-            <div className="bg-gradient-to-br from-[#0C55C0]/20 to-[#5AA9FF]/10 border border-[#1981EC]/30 rounded-2xl p-5 text-center">
+            <div className="cmd-panel rounded-2xl p-5 text-center">
               <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Total House Revenue</p>
-              <p className="text-4xl font-bold text-white">{fmt(totals.total_revenue)}</p>
+              <p className="text-3xl sm:text-4xl font-bold text-white break-words">{fmt(totals.total_revenue)}</p>
               <p className="text-sm text-[#BDD0E2] mt-1">Net After Comps: {fmt(totals.net_after_comps)}</p>
             </div>
 
             {/* Stream Cards */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[
-                { label: 'Time Billing', value: totals.time_revenue, sub: `${asNumber(tb.sessions)} Sessions`, sub2: `${Math.round(asNumber(tb.total_minutes) / 60)}h Billed`, icon: Clock, color: '#5AA9FF' },
-                { label: 'Membership Sales', value: totals.membership_revenue, sub: `${asNumber(mb.count)} Memberships`, sub2: `Avg ${fmt(mb.avg_per_sale)}`, icon: CreditCard, color: '#38BDF8' },
-                { label: 'Tournament Fees', value: totals.tournament_fees, sub: `${asNumber(tn.count)} Events`, sub2: `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, icon: Trophy, color: '#22D3EE' },
-                { label: 'Prize Pools (Pass-Through)', value: totals.tournament_prize_pools, sub: `${asNumber(tn.addons)} Add-Ons Included`, sub2: 'Paid To Players', icon: DollarSign, color: '#5AA9FF' },
-                { label: 'Comps (Net)', value: totals.comps_net, sub: `${fmt(totals.comps_issued)} Issued`, sub2: `${fmt(totals.comps_voided)} Voided`, icon: Gift, color: '#EF4444', neg: true },
+                { label: 'Time Billing', value: totals.time_revenue, sub: `${asNumber(tb.sessions)} Sessions`, sub2: `${Math.round(asNumber(tb.total_minutes) / 60)}h Billed`, color: '#5AA9FF' },
+                { label: 'Membership Sales', value: totals.membership_revenue, sub: `${asNumber(mb.count)} Memberships`, sub2: `Avg ${fmt(mb.avg_per_sale)}`, color: '#38BDF8' },
+                { label: 'Tournament Fees', value: totals.tournament_fees, sub: `${asNumber(tn.count)} ${asNumber(tn.count) === 1 ? 'Event' : 'Events'} (${asNumber(tn.events_run)} Run)`, sub2: `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, color: '#22D3EE' },
+                { label: 'Prize Pools (Pass-Through)', value: totals.tournament_prize_pools, sub: `${asNumber(tn.addons)} Add-Ons Included`, sub2: 'Paid To Players', color: '#5AA9FF' },
+                { label: 'Comps (Net)', value: totals.comps_net, sub: `${fmt(totals.comps_issued)} Issued`, sub2: `${fmt(totals.comps_voided)} Voided`, color: '#EF4444', neg: true },
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
                   className="p-3.5 text-xl"
                   label={c.label}
-                  value={<>{c.neg ? '-' : ''}{fmt(c.value)}</>}
+                  value={c.neg ? fmtCost(c.value) : fmt(c.value)}
                   color={c.color}
                   labelFirst
-                  header={<c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />}
                   footer={
                     <>
                       <p className="text-xs text-[#BDD0E2] mt-1">{c.sub}</p>
@@ -389,7 +430,9 @@ export default function RevenueReport() {
             {dailyChart.length > 0 && (
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <h2 className="text-sm font-bold text-white">Daily Revenue Breakdown ({dailyChart.length} Days)</h2>
+                  <h2 className="text-sm font-bold text-white">
+                    Daily Revenue Breakdown ({dailyChart.length} {dailyChart.length === 1 ? 'Day' : 'Days'} With Activity)
+                  </h2>
                   <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2]">
                     <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#0C55C0]" /> Time</span>
                     <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#38BDF8]" /> Memberships</span>
@@ -446,14 +489,14 @@ export default function RevenueReport() {
                       </div>
                       <div className="text-right shrink-0">
                         <p className="text-sm font-bold text-[#22D3EE]">{fmt(evt.fees_collected)}</p>
-                        <span className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${
+                        <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
                           evt.status === 'completed'
                             ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
                             : evt.status === 'running'
                               ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
                               : 'bg-[#132A42] text-[#BDD0E2]'
                         }`}>
-                          {evt.status}
+                          {statusLabel(evt.status)}
                         </span>
                       </div>
                     </div>

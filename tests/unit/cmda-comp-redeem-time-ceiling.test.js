@@ -47,11 +47,14 @@ describe('POST /api/comps/redeem cash time', () => {
     expect(res.body.data.time_minutes_added).toBe(5);
   });
 
-  it('restricted: a room with no hourly rate credits no minutes, whatever is asked', async () => {
+  // 2026-12-11 comps audit: this used to answer 200, take the ten comp
+  // dollars and credit no minutes. It is now refused before anything is taken.
+  it('restricted: a room with no hourly rate credits no minutes and takes no comps, whatever is asked', async () => {
     harness.db.tables.commander_venue_settings[0].time_billing_rate = 0;
     const res = await post({ amount: 10, time_minutes: 600 });
-    expect(res.statusCode).toBe(200);
-    expect(awarded[0].p_time_delta).toBe(0);
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toMatch(/Time Billing Rate/);
+    expect(awarded).toHaveLength(0);
   });
 
   it('restricted: the authorizer on the ledger is the verified staff member, not a typed name', async () => {

@@ -19,6 +19,7 @@ import {
 } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { membershipAfterCompVoid, membershipCompDays, membershipCompNotes } from '../../../src/lib/commander/compRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -278,7 +279,9 @@ async function awardComp(req, res, terminalStaff) {
           p_authorized_pin: Boolean(resolved.overrideUsed),
           p_processed_by: staffRecord.id,
           p_comp_category: 'free_membership',
-          p_notes: notes || null,
+          // The days lead the notes so a void can take exactly these days
+          // back (compRules.membershipCompDays), as free time does with minutes.
+          p_notes: membershipCompNotes(parsedMembershipDays, notes),
           p_idempotency_key: idempotencyKey,
         });
 
@@ -510,6 +513,10 @@ async function getBalances(req, res) {
           .from('commander_member_comp_log')
           .select('id, amount, type, notes, created_at')
           .eq('venue_id', venue_id)
+          // Newest first: when a room has more rows than one read returns,
+          // the rows that drop off are the oldest, so Today and This Week
+          // stay right. Unordered, any rows could be the ones left out.
+          .order('created_at', { ascending: false })
           .limit(5000),
         getSupabase()
           .from('commander_members')
@@ -873,7 +880,9 @@ async function voidComp(req, res, terminalStaff) {
         }
       }
     } else if (compCategory === 'free_membership') {
-      membershipUpdate = { membership_status: 'expired', membership_expires: new Date().toISOString() };
+      // Only the comped days come off. This used to end the membership on the
+      // spot, so voiding a one-day comp expired a member who had paid for a year.
+      membershipUpdate = membershipAfterCompVoid(member.membership_expires, membershipCompDays(logEntry));
       if (originalAmount > 0) redeemedDelta = originalAmount;
     } else if (compCategory === 'free_time') {
       // Free time comps credit ONLY time_balance_minutes (never comp_balance), so void deducts time only

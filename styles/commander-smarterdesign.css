@@ -47,6 +47,7 @@ body.cmd-sd {
 }
 .cmd-sd-header.cmd-sd-header {
   --seal-size: clamp(62px, 8vw, 110px);
+  --cmd-header-rim: clamp(5px, .6vw, 8px);
   isolation: isolate;
   position: relative;
   box-sizing: border-box;
@@ -59,37 +60,42 @@ body.cmd-sd {
   gap: clamp(9px, 1.8vw, 23px);
   padding: clamp(13px, 2vw, 23px) clamp(13px, 2.5vw, 30px);
   overflow: hidden;
-  background: url("./materials/satin-face.webp") left center / 66% 100% no-repeat, #071627;
-  border: clamp(3px, .35vw, 5px) solid #213b55;
-  border-color: transparent;
-  box-shadow: inset 0 1px 2px #a1c5e575, inset 0 -2px 3px #010914, 0 2px 5px #010813bf;
-  --sd-help-rim: 4px;
-  --sd-help-border: 4px;
+  background: url("./materials/satin-face.webp") left center / 100% 100% no-repeat, #071627;
+  border: 0;
+  box-shadow: 0 3px 5px #010813bf, 0 8px 16px #01081380;
+  --sd-help-rim: var(--cmd-header-rim);
+  --sd-help-border: 0px;
 }
-/* Paint the reference bezel separately so scene art cannot cover the bevel.
-   The transparent center leaves all text, help and hit targets in the DOM. */
+/* One frame owns the raised edge. A second host border/inset shadow used to
+   leave a separate outline outside this bezel. Its transparent centre keeps
+   all text, help and hit targets in the DOM. */
 .cmd-sd-header::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  border: 13px solid transparent;
-  border-image: url("./materials/satin-bezel.webp") 25 32 / 17px 23px stretch;
+  border: var(--cmd-header-rim) solid transparent;
+  border-radius: inherit;
+  border-image: url("./materials/satin-bezel.webp") 25 32 / var(--cmd-header-rim) stretch;
+  box-shadow: inset 0 1px 2px #a1c5e575, inset 0 -2px 3px #010914;
 }
 .cmd-sd-header__scene {
   position: absolute;
-  inset: 0 0 0 auto;
+  inset: var(--cmd-header-rim) var(--cmd-header-rim) var(--cmd-header-rim) auto;
   z-index: -1;
-  width: 57%;
-  height: 100%;
-  min-height: 100%;
-  max-height: 100%;
+  width: calc(57% - var(--cmd-header-rim));
+  height: calc(100% - 2 * var(--cmd-header-rim));
+  min-height: 0;
+  max-height: none;
   max-width: none;
-  object-fit: cover;
-  object-position: 63% 53%;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000b 17%, #000 36%);
-  mask-image: linear-gradient(90deg, transparent, #000b 17%, #000 36%);
+  /* The library contains both panoramic and tall scenes. Cover cropped the
+     Staff table and Cashier vault; contain retains every scene edge. */
+  object-fit: contain;
+  object-position: right center;
+  /* Blend the scene's black photographic edge into the satin face without
+     cropping it or fading away part of the artwork with a mask. */
+  mix-blend-mode: screen;
   pointer-events: none;
 }
 .cmd-sd-header__seal {
@@ -142,9 +148,7 @@ body.cmd-sd {
 @media (max-width: 600px) {
   .cmd-sd-header.cmd-sd-header { --seal-size: clamp(49px, 14vw, 75px); gap: 10px; padding: 13px 12px; }
   .cmd-sd-header__scene {
-    width: 58%;
-    -webkit-mask-image: linear-gradient(90deg, transparent, #0009 24%, #000 48%);
-    mask-image: linear-gradient(90deg, transparent, #0009 24%, #000 48%);
+    width: calc(58% - var(--cmd-header-rim));
   }
   .cmd-sd-header .cmd-sd-header__title { font-size: clamp(1.7rem, 7vw, 2.55rem); }
   .cmd-sd-header__copy { padding-right: 49px; }
@@ -198,7 +202,8 @@ body.cmd-sd {
 .cmd-sd .cmd-metric-card > .cmd-metric-value,
 .cmd-sd .cmd-metric-card > .cmd-metric-label {
   font-size: inherit;
-  line-height: 1.2;
+  /* Give wrapped Inter glyphs room at enlarged text sizes. */
+  line-height: 1.25;
   max-width: 100%;
   white-space: normal;
 }

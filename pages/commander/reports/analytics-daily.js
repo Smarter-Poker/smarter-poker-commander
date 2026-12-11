@@ -445,7 +445,6 @@ export default function AnalyticsDailyReport() {
                     label={c.label}
                     value={c.val}
                     labelFirst
-                    header={<c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />}
                     footer={c.avg && <div className="text-xs text-[#93A9C0] mt-0.5">{c.avg}</div>}
                   />
                 ))}

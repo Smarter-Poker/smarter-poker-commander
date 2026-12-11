@@ -238,6 +238,64 @@ export default async function handler(req, res) {
           }
         }
 
+        // A room member who plays on a member card has no app session rows:
+        // their buy-ins are cashier transactions under their name and their
+        // hours are table sessions. Until 2026-12-11 only app sessions were
+        // counted, so a card member's daily, weekly, monthly and time limits
+        // could never be reached. Any failed read throws (fail closed).
+        if (memberRecord && venueId !== null && venueId !== undefined) {
+          const cardName = `${memberRecord.first_name || ''} ${memberRecord.last_name || ''}`.trim();
+          if (cardName) {
+            const { data: cardTx, error: cardTxErr } = await supabase
+              .from('commander_cash_transactions')
+              .select('id, type, amount, notes, created_at')
+              .eq('venue_id', venueId)
+              .eq('player_name', cardName)
+              .is('voided_at', null)
+              .gte('created_at', thirtyDaysAgo)
+              .limit(2000);
+            if (cardTxErr) throw cardTxErr;
+            let cardDaily = 0;
+            let cardWeekly = 0;
+            let cardMonthly = 0;
+            for (const tx of cardTx || []) {
+              if (tx?.type !== 'buy_in' && tx?.type !== 'add_on') continue;
+              const notes = String(tx?.notes || '');
+              if (notes.startsWith('[CHIP FILL]') || notes.startsWith('[TABLE CREDIT]')) continue;
+              const amt = Number(tx.amount) || 0;
+              const ageMs = nowMs - (tx.created_at ? new Date(tx.created_at).getTime() : 0);
+              cardMonthly += amt;
+              if (ageMs <= sevenDaysMs) cardWeekly += amt;
+              if (ageMs <= oneDayMs) cardDaily += amt;
+            }
+            // The larger of the two ledgers: a buy-in recorded on both an app
+            // session and the cashier is one buy-in, not two.
+            dailyTotal = Math.max(dailyTotal, cardDaily);
+            weeklyTotal = Math.max(weeklyTotal, cardWeekly);
+            monthlyTotal = Math.max(monthlyTotal, cardMonthly);
+            ownRoom.daily = Math.max(ownRoom.daily, cardDaily);
+            ownRoom.weekly = Math.max(ownRoom.weekly, cardWeekly);
+            ownRoom.monthly = Math.max(ownRoom.monthly, cardMonthly);
+          }
+
+          const { data: cardSeats, error: cardSeatsErr } = await supabase
+            .from('commander_table_sessions')
+            .select('id, started_at, ended_at')
+            .eq('venue_id', venueId)
+            .eq('member_id', memberRecord.id)
+            .gte('started_at', oneDayAgoIso)
+            .limit(200);
+          if (cardSeatsErr) throw cardSeatsErr;
+          let cardMinutes = 0;
+          for (const seat of cardSeats || []) {
+            const startMs = seat?.started_at ? new Date(seat.started_at).getTime() : 0;
+            const endMs = seat?.ended_at ? new Date(seat.ended_at).getTime() : nowMs;
+            if (startMs > 0 && endMs > startMs) cardMinutes += Math.round((endMs - startMs) / 60000);
+          }
+          dailyMinutes = Math.max(dailyMinutes, cardMinutes);
+          ownRoom.minutes = Math.max(ownRoom.minutes, cardMinutes);
+        }
+
         let dailyCashBuyins = 0;
         if (Number(activeLimits.loss_limit) > 0) {
           const memberFullName = memberRecord

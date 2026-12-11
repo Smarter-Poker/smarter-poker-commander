@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { computeIntervalCountdown } from '../../src/lib/commander/highHandCountdown';
 
 // ── Shared mock infrastructure for API handler tests ─────────────────────────
 const state = {
@@ -174,7 +175,7 @@ function loadHighHandsHelpers() {
   const snippet = src.slice(start, end)
     .replace(/export function /g, 'function ')
     .replace(/Icon:\s*\w+/g, 'Icon: null');
-  const factory = new Function(`${snippet}\nreturn { evaluatePokerHand, computeIntervalCountdown };`);
+  const factory = new Function(`${snippet}\nreturn { evaluatePokerHand };`);
   return factory();
 }
 
@@ -187,7 +188,8 @@ function loadPromotionsHelpers() {
   return factory();
 }
 
-const { evaluatePokerHand, computeIntervalCountdown } = loadHighHandsHelpers();
+// The countdown moved to its own module on 2026-12-11 (comps and high-hands audit).
+const { evaluatePokerHand } = loadHighHandsHelpers();
 const { isPromoActive, formatHandRankLabel } = loadPromotionsHelpers();
 
 beforeEach(() => {

@@ -216,7 +216,7 @@ export function buildTaxPacketSummary({ taxEvents = [], entries = [], year } = {
           withholding_required: false,
           withholding_amount: 0,
           player_acknowledged: false,
-          notes: 'Flagged From Tournament Payout (Net Win >= $5,000 Per IRC 3402(q))',
+          notes: 'Flagged By Commander (Net Win At Least $5,000)',
         });
       }
     }
@@ -305,12 +305,12 @@ function buildTaxPacketCsv({ venue, year, tournamentName, summary }) {
     ['Total Payouts', `$${summary.total_payouts.toFixed(2)}`],
     ['Net Win / Loss', `$${summary.net_win_loss.toFixed(2)}`],
     ['IRS W-2G Reportable Wins Count', summary.w2g_count],
-    ['IRS W-2G Filed Count', summary.w2g_filed_count],
+    ['IRS W-2G Generated Count', summary.w2g_filed_count],
     ['IRS W-2G Pending Count', summary.w2g_pending_count],
     ['IRS W-2G Total Reportable Net Winnings', `$${summary.w2g_total_amount.toFixed(2)}`],
     ['Total Federal Backup Withholding', `$${summary.withholding_total.toFixed(2)}`],
     [],
-    ['IRS Form W-2G Reportable Wins (Net Win >= $5,000)'],
+    ['W-2G Review Worksheet (Automatic Flag At $5,000 Net)'],
     [
       'Event Date',
       'Winner Name',
@@ -337,7 +337,7 @@ function buildTaxPacketCsv({ venue, year, tournamentName, summary }) {
       `$${evt.buy_in.toFixed(2)}`,
       `$${evt.net_win.toFixed(2)}`,
       `$${evt.withholding_amount.toFixed(2)}`,
-      evt.w2g_generated ? 'Filed' : 'Pending',
+      evt.w2g_generated ? 'Generated' : 'Pending',
       evt.player_acknowledged ? 'Yes' : 'No',
       evt.source === 'tournament_entry' ? 'Tournament Payout' : 'Tax Event Ledger',
       evt.notes || '',

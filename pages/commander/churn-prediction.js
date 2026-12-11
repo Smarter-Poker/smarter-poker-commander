@@ -9,9 +9,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  AlertTriangle, Users, TrendingDown, Loader2, ChevronDown, ChevronUp,
-  Clock, Calendar, RefreshCw, Search, Download, Send, Gift, BellOff, CheckCircle2, X,
+  AlertTriangle, Loader2, ChevronDown, ChevronUp, RefreshCw, Search,
+  Download, Send, Gift, BellOff, CheckCircle2, X,
 } from 'lucide-react';
+import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -467,7 +468,7 @@ export default function ChurnPrediction() {
     });
     return [...list].sort((a, b) => {
       if (sortBy === 'days') return (b.days_since_visit || 0) - (a.days_since_visit || 0);
-      if (sortBy === 'visits') return (b.total_sessions_90d || 0) - (a.total_sessions_90d || 0);
+      if (sortBy === 'visits') return (b.total_sessions ?? b.total_sessions_90d ?? 0) - (a.total_sessions ?? a.total_sessions_90d ?? 0);
       return (b.risk_score || 0) - (a.risk_score || 0);
     });
   }, [predictions, filter, sortBy, searchQuery]);
@@ -475,7 +476,7 @@ export default function ChurnPrediction() {
   const handleExportCSV = () => {
     const header = [
       'Player Name', 'Risk Level', 'Risk Score', 'Days Since Visit',
-      'Avg Gap Days', 'Visits Last 30d', 'Visits Prev 30d', '90d Sessions',
+      'Avg Gap Days', 'Visits Last 30d', 'Visits Prev 30d', 'Sessions (12 Mo)',
       'Avg Session Mins', 'Outreach Status', 'Risk Factors',
     ];
     const rows = filtered.map(p => [
@@ -486,7 +487,7 @@ export default function ChurnPrediction() {
       p.avg_gap_days ?? 0,
       p.visits_last_30 ?? 0,
       p.visits_prev_30 ?? 0,
-      p.total_sessions_90d ?? 0,
+      p.total_sessions ?? p.total_sessions_90d ?? 0,
       p.avg_session_minutes ?? 0,
       p.outreach_status || 'pending',
       asArray(p.factors).join('; '),
@@ -576,19 +577,15 @@ export default function ChurnPrediction() {
             />
           )}
           {/* Summary KPI Strip */}
-          {summary && (
+          {summary && !loadError && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[
-                { label: 'Analyzed', val: summary.total_players_analyzed ?? 0, color: '#1981EC', icon: Users },
-                { label: 'High Risk', val: summary.high_risk ?? 0, color: '#EF4444', icon: AlertTriangle },
-                { label: 'Medium Risk', val: summary.medium_risk ?? 0, color: '#22D3EE', icon: TrendingDown },
-                { label: 'Low Risk', val: summary.low_risk ?? 0, color: '#5AA9FF', icon: Users },
+                { label: 'Analyzed', val: summary.total_players_analyzed ?? 0 },
+                { label: 'High Risk', val: summary.high_risk ?? 0 },
+                { label: 'Medium Risk', val: summary.medium_risk ?? 0 },
+                { label: 'Low Risk', val: summary.low_risk ?? 0 },
               ].map(c => (
-                <div key={c.label} className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3.5 text-center">
-                  <c.icon className="w-4 h-4 mx-auto mb-1.5" style={{ color: c.color }} />
-                  <div className="text-xl font-bold text-white">{c.val}</div>
-                  <div className="text-xs text-[#BDD0E2]">{c.label}</div>
-                </div>
+                <CommanderMetricCard key={c.label} className="p-3.5 text-xl" label={c.label} value={c.val} />
               ))}
             </div>
           )}
@@ -614,7 +611,7 @@ export default function ChurnPrediction() {
             >
               <option value="risk">Sort By Risk Score</option>
               <option value="days">Sort By Days Away</option>
-              <option value="visits">Sort By 90d Sessions</option>
+              <option value="visits">Sort By Sessions (12 Mo)</option>
             </select>
           </div>
 
@@ -650,9 +647,9 @@ export default function ChurnPrediction() {
             <LoadError message={loadError} onRetry={() => fetchPredictions()} />
           ) : filtered.length === 0 ? (
             <div className="text-center py-14 px-4 bg-[#0A1829] border border-[#445E77] rounded-2xl text-sm text-[#BDD0E2]">
-              {filter === 'all'
-                ? 'No Player Data To Analyze. Need At Least 2 Sessions Per Player.'
-                : 'No Players Match The Selected Filter.'}
+              {predictions.length === 0
+                ? 'No Player Has Two Or More Sessions In The Last 12 Months Yet.'
+                : 'No Players Match The Search Or Filter.'}
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -671,7 +668,7 @@ export default function ChurnPrediction() {
                       <button
                         type="button"
                         onClick={() => setExpandedId(isExpanded ? null : p.player_id)}
-                        className="flex-1 min-w-0 flex items-center gap-3 text-left"
+                        className="w-full sm:w-auto sm:flex-1 min-w-0 flex items-center gap-3 text-left"
                       >
                         <div className={`w-11 h-11 rounded-full ${rc.badgeBg} flex items-center justify-center shrink-0`}>
                           <span className={`text-sm font-extrabold ${rc.badgeText}`}>{p.risk_score}</span>
@@ -748,12 +745,11 @@ export default function ChurnPrediction() {
                         {/* Metric tiles */}
                         <div className="grid grid-cols-3 gap-2">
                           {[
-                            { label: 'Last Visit', val: `${p.days_since_visit}d Ago`, icon: Calendar },
-                            { label: 'Avg Gap', val: `${p.avg_gap_days}d`, icon: Clock },
-                            { label: '90d Sessions', val: p.total_sessions_90d, icon: Users },
+                            { label: 'Last Visit', val: `${p.days_since_visit}d Ago` },
+                            { label: 'Avg Gap', val: `${p.avg_gap_days}d` },
+                            { label: 'Sessions (12 Mo)', val: p.total_sessions ?? p.total_sessions_90d },
                           ].map(s => (
                             <div key={s.label} className="text-center p-2.5 bg-[#132A42]/60 rounded-lg">
-                              <s.icon className="w-3.5 h-3.5 text-[#86DAFF] mx-auto mb-1" />
                               <div className="text-sm font-bold text-white">{s.val}</div>
                               <div className="text-xs text-[#BDD0E2]">{s.label}</div>
                             </div>

@@ -5,7 +5,7 @@
  * and built-in multi-channel SMS / Push / In-App / Email composer.
  * #SMARTERDESIGN theme
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -38,7 +38,12 @@ import {
   UserCheck
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import { notificationSendResult } from '../../src/lib/commander/notificationSendResult';
+import {
+  notificationSendResult,
+  notificationRetryResult,
+  notificationDisplayType,
+  composerMemberSelection
+} from '../../src/lib/commander/notificationSendResult';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
@@ -101,11 +106,14 @@ const CHANNEL_OPTIONS = [
   { id: 'email', label: 'Email', icon: Mail }
 ];
 
-const SURFACE_TARGETS = [
-  { id: 'tv', label: 'Room TV Wall' },
-  { id: 'kiosk', label: 'Player Kiosk' },
-  { id: 'dealer_tablets', label: 'Dealer Tablets' }
-];
+const AUDIENCE_LABELS = {
+  all: 'All Active Players',
+  waitlist: 'Players On The Waitlist',
+  seated: 'Seated Players'
+};
+
+const SMS_MESSAGE_LIMIT = 320;
+const MESSAGE_LIMIT = 500;
 
 const HELP_STEPS = [
   {
@@ -171,8 +179,7 @@ export default function NotificationCenter() {
     priority: 'normal',
     type: 'general',
     expires_at: '',
-    starts_at: '',
-    surfaces: ['tv', 'kiosk', 'dealer_tablets']
+    starts_at: ''
   });
   const [showTemplates, setShowTemplates] = useState(false);
 
@@ -194,6 +201,11 @@ export default function NotificationCenter() {
   const debouncedMemberQuery = useDebounce(memberQuery, 250);
   const [memberResults, setMemberResults] = useState([]);
   const [memberSearching, setMemberSearching] = useState(false);
+  const [memberSearchState, setMemberSearchState] = useState('idle'); // idle | done | failed
+  // A ref, not state: two taps in one frame both read the same state value.
+  const composerBusyRef = useRef(false);
+  const notificationsLoadedRef = useRef(false);
+  const announcementsLoadedRef = useRef(false);
 
   // Toast notification state
   const [toast, setToast] = useState(null);
@@ -227,8 +239,10 @@ export default function NotificationCenter() {
   useEffect(() => {
     if (!showComposer || composerData.audience !== 'member' || !venueId) return undefined;
     const q = debouncedMemberQuery.trim();
-    if (q.length < 2) {
+    // The picked member's own name is in the box after a pick: not a search.
+    if (q.length < 2 || (composerData.memberId && q === composerData.memberName)) {
       setMemberResults([]);
+      setMemberSearchState('idle');
       return undefined;
     }
     const ctrl = new AbortController();
@@ -238,17 +252,25 @@ export default function NotificationCenter() {
     })
       .then(async (res) => {
         const json = await readJson(res);
+        if (ctrl.signal.aborted) return;
         if (res.ok && json?.success) {
           const payload = apiData(json);
           setMemberResults(asArray(payload.members || json.data));
+          setMemberSearchState('done');
+        } else {
+          setMemberResults([]);
+          setMemberSearchState('failed');
         }
       })
       .catch(err => {
-        if (err?.name !== 'AbortError') console.warn('Member search failed:', err);
+        if (err?.name === 'AbortError') return;
+        console.warn('Member search failed:', err);
+        setMemberResults([]);
+        setMemberSearchState('failed');
       })
-      .finally(() => setMemberSearching(false));
+      .finally(() => { if (!ctrl.signal.aborted) setMemberSearching(false); });
     return () => ctrl.abort();
-  }, [showComposer, composerData.audience, debouncedMemberQuery, venueId]);
+  }, [showComposer, composerData.audience, composerData.memberId, composerData.memberName, debouncedMemberQuery, venueId]);
 
   // ─── Notifications ───
   const fetchNotifications = useCallback(async (signal = null, silent = false) => {
@@ -259,28 +281,39 @@ export default function NotificationCenter() {
       const safeSignal = signal instanceof AbortSignal ? signal : undefined;
       const params = new URLSearchParams({ limit: '100' });
       if (filter === 'unread') params.set('unread_only', 'true');
+      // The list is the newest 100 rows. Channel and Failed/Pending are asked
+      // of the server so an older failure is still found; one broadcast alone
+      // writes a row per player per channel.
+      if (channelFilter !== 'all') params.set('channel', channelFilter);
+      if (statusFilter === 'failed' || statusFilter === 'pending') params.set('status', statusFilter);
       const res = await commanderFetch(`/api/commander/notifications/my?${params.toString()}`, {
         ...(safeSignal ? { signal: safeSignal } : {})
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
-        setLoadError(extractApiError(json, `Failed To Load Notifications (${res.status})`));
+        // A background refresh that fails keeps the list already on screen.
+        if (!silent || !notificationsLoadedRef.current) {
+          setLoadError(extractApiError(json, `Failed To Load Notifications (${res.status})`));
+        }
         return;
       }
       const payload = apiData(json);
+      notificationsLoadedRef.current = true;
       setNotifications(asArray(payload.notifications));
       setUnreadCount(asNumber(payload.unread_count, 0));
       setNotificationScope(payload.scope === 'personal' ? 'personal' : 'venue');
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
-        setLoadError('Could Not Load Notifications. Please Try Again.');
+        if (!silent || !notificationsLoadedRef.current) {
+          setLoadError('Could Not Load Notifications. Please Try Again.');
+        }
       }
     } finally {
       setInitialLoading(false);
       setRefreshing(false);
     }
-  }, [venueId, filter]);
+  }, [venueId, filter, channelFilter, statusFilter]);
 
   // ─── Announcements ───
   const fetchAnnouncements = useCallback(async (signal = null, silent = false) => {
@@ -294,14 +327,19 @@ export default function NotificationCenter() {
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
-        setAnnouncementsError(extractApiError(json, `Failed To Load Announcements (${res.status})`));
+        if (!silent || !announcementsLoadedRef.current) {
+          setAnnouncementsError(extractApiError(json, `Failed To Load Announcements (${res.status})`));
+        }
         return;
       }
+      announcementsLoadedRef.current = true;
       setAnnouncements(asArray(json.data));
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
-        setAnnouncementsError('Could Not Load Announcements. Please Try Again.');
+        if (!silent || !announcementsLoadedRef.current) {
+          setAnnouncementsError('Could Not Load Announcements. Please Try Again.');
+        }
       }
     } finally {
       setAnnouncementsLoading(false);
@@ -313,6 +351,8 @@ export default function NotificationCenter() {
     const ctrl = new AbortController();
     if (activeTab === 'notifications') {
       fetchNotifications(ctrl.signal, false);
+      // The TV Announcements tab shows a count before it is opened.
+      if (!announcementsLoadedRef.current) fetchAnnouncements(ctrl.signal, true);
     } else {
       fetchAnnouncements(ctrl.signal, false);
     }
@@ -423,7 +463,8 @@ export default function NotificationCenter() {
         setToast({ type: 'error', text: extractApiError(json, `Retry Failed (${res.status})`) });
         return;
       }
-      setToast({ type: 'success', text: 'Delivery Retried' });
+      // 200 means the attempt ran, not that it was delivered.
+      setToast(notificationRetryResult(json));
       await fetchNotifications(null, true);
       broadcastChange('notifications');
     } catch (err) {
@@ -435,17 +476,65 @@ export default function NotificationCenter() {
   };
 
   // ─── Built-in Broadcast Composer Submit (NT-P1-1) ───
+  const closeComposer = () => {
+    // Closing mid-send would hide the result of a message already on its way.
+    if (composerBusyRef.current) return;
+    setShowComposer(false);
+  };
+
   const handleSendComposer = async () => {
-    if (composerSending || !venueId) return;
+    if (composerBusyRef.current || !venueId) return;
     if (!composerData.message.trim()) {
       setToast({ type: 'error', text: 'Message Is Required' });
       return;
     }
-    if (composerData.audience === 'member' && !composerData.memberId && !composerData.phone.trim()) {
-      setToast({ type: 'error', text: 'Select A Member Or Enter A Phone Number' });
+    if (composerData.message.length > (composerData.channels.includes('sms') ? SMS_MESSAGE_LIMIT : MESSAGE_LIMIT)) {
+      setToast({ type: 'error', text: 'Message Is Too Long For The Selected Channels' });
+      return;
+    }
+    if (composerData.audience === 'member') {
+      if (!composerData.memberId && !composerData.phone.trim()) {
+        setToast({ type: 'error', text: 'Select A Member Or Enter A Phone Number' });
+        return;
+      }
+      await executeSendComposer();
       return;
     }
 
+    // Room-wide: count the audience and ask before anything goes out.
+    composerBusyRef.current = true;
+    setComposerSending(true);
+    let reach = null;
+    try {
+      const res = await commanderFetch(
+        `/api/commander/notifications/send?preview=1&venue_id=${encodeURIComponent(venueId)}&target=${composerData.audience}`
+      );
+      const json = await readJson(res);
+      if (res.ok && json?.success === true) reach = asNumber(apiData(json).recipient_count, null);
+    } catch (err) {
+      console.warn('Audience preview failed:', err);
+    } finally {
+      composerBusyRef.current = false;
+      setComposerSending(false);
+    }
+    if (reach === 0) {
+      setToast({ type: 'error', text: 'No Players In That Audience Right Now. Nothing Was Sent.' });
+      return;
+    }
+    const audienceLabel = AUDIENCE_LABELS[composerData.audience] || 'This Audience';
+    const channelLabels = CHANNEL_OPTIONS.filter(c => composerData.channels.includes(c.id)).map(c => c.label).join(', ');
+    requestConfirm({
+      title: reach === null ? `Send To ${audienceLabel}?` : `Send To ${reach} ${reach === 1 ? 'Player' : 'Players'}?`,
+      message: `This Goes To ${audienceLabel} Over ${channelLabels}. It Cannot Be Recalled.`,
+      confirmLabel: 'Send Now',
+      variant: 'info',
+      onConfirm: () => executeSendComposer()
+    });
+  };
+
+  const executeSendComposer = async () => {
+    if (composerBusyRef.current || !venueId) return;
+    composerBusyRef.current = true;
     setComposerSending(true);
     try {
       const payload = {
@@ -510,6 +599,7 @@ export default function NotificationCenter() {
       });
       setMemberQuery('');
       setMemberResults([]);
+      setMemberSearchState('idle');
       await fetchNotifications(null, true);
       if (composerData.alsoPostTv) await fetchAnnouncements(null, true);
       broadcastChange('notifications');
@@ -517,6 +607,7 @@ export default function NotificationCenter() {
       console.warn(err);
       setToast({ type: 'error', text: 'Notification Outcome Unconfirmed. Check Delivery History Before Sending Again.' });
     } finally {
+      composerBusyRef.current = false;
       setComposerSending(false);
     }
   };
@@ -529,8 +620,7 @@ export default function NotificationCenter() {
       priority: 'normal',
       type: 'general',
       expires_at: '',
-      starts_at: '',
-      surfaces: ['tv', 'kiosk', 'dealer_tablets']
+      starts_at: ''
     });
     setEditingAnnouncement(null);
     setShowTemplates(false);
@@ -544,8 +634,7 @@ export default function NotificationCenter() {
       priority: a.priority || 'normal',
       type: a.type || a.message_type || 'general',
       expires_at: toDateTimeLocalValue(a.expires_at),
-      starts_at: toDateTimeLocalValue(a.starts_at),
-      surfaces: ['tv', 'kiosk', 'dealer_tablets']
+      starts_at: toDateTimeLocalValue(a.starts_at)
     });
     setEditingAnnouncement(a);
     setShowTemplates(false);
@@ -668,7 +757,7 @@ export default function NotificationCenter() {
   const filteredNotifications = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return notifications.filter(n => {
-      const nType = n.notification_type || n.type || 'custom';
+      const nType = notificationDisplayType(n);
       if (typeFilter !== 'all' && nType !== typeFilter) return false;
       if (channelFilter !== 'all' && (n.channel || 'in_app') !== channelFilter) return false;
       if (statusFilter !== 'all' && (n.status || 'sent') !== statusFilter) return false;
@@ -697,17 +786,6 @@ export default function NotificationCenter() {
     });
   }
 
-  function toggleSurfaceTarget(surfaceId) {
-    setFormData(prev => {
-      const exists = prev.surfaces.includes(surfaceId);
-      if (exists && prev.surfaces.length === 1) return prev;
-      return {
-        ...prev,
-        surfaces: exists ? prev.surfaces.filter(s => s !== surfaceId) : [...prev.surfaces, surfaceId]
-      };
-    });
-  }
-
   if (!staff) {
     return (
       <CommanderLayout title="Notifications & Announcements" backHref="/commander/dashboard?card=displays">
@@ -719,6 +797,16 @@ export default function NotificationCenter() {
   }
 
   const composerSmsEnabled = composerData.channels.includes('sms');
+  const composerLimit = composerSmsEnabled ? SMS_MESSAGE_LIMIT : MESSAGE_LIMIT;
+  const composerTooLong = composerData.message.length > composerLimit;
+  const composerNeedsRecipient = composerData.audience === 'member' && !composerData.memberId && !composerData.phone.trim();
+  const composerBlockedReason = !composerData.message.trim()
+    ? 'Type A Message To Send.'
+    : composerTooLong
+      ? `Shorten The Message To ${composerLimit} Characters Or Turn Off SMS.`
+      : composerNeedsRecipient
+        ? 'Select A Member Or Enter A Phone Number.'
+        : '';
   const composerSegments = composerData.message.length === 0 ? 0 : Math.ceil(composerData.message.length / 160);
 
   return (
@@ -842,6 +930,8 @@ export default function NotificationCenter() {
                     <option value="alert">Alert</option>
                     <option value="dealer_booking_request">Dealer Booking</option>
                     <option value="equipment_rental_request">Equipment Rental</option>
+                    <option value="comp_earned">Comp Earned</option>
+                    <option value="custom">Other</option>
                   </select>
 
                   <select
@@ -912,8 +1002,8 @@ export default function NotificationCenter() {
               ) : (
                 <div className="bg-[#0A1829] border border-[#2A4560] rounded-2xl overflow-hidden divide-y divide-[#2A4560]">
                   {filteredNotifications.map(n => {
-                    // NT-P0-2: Read notification_type first, fallback to type
-                    const nType = n.notification_type || n.type || 'custom';
+                    // NT-P0-2 and 2026-12-11: the type the row was sent as
+                    const nType = notificationDisplayType(n);
                     const cfg = TYPE_CONFIG[nType] || TYPE_CONFIG.custom;
                     const Icon = cfg.icon;
                     const isUnread = !n.read_at && !(notificationScope === 'venue' && n.player_id);
@@ -1135,7 +1225,7 @@ export default function NotificationCenter() {
         {showComposer && (
           <div
             className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4"
-            onClick={() => setShowComposer(false)}
+            onClick={closeComposer}
             role="dialog"
             aria-modal="true"
             aria-label="Send Notification Or Broadcast"
@@ -1151,7 +1241,8 @@ export default function NotificationCenter() {
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setShowComposer(false)}
+                  onClick={closeComposer}
+                  disabled={composerSending}
                   aria-label="Close Broadcast Composer"
                   className="min-h-[44px] min-w-[44px] flex items-center justify-center text-[#BDD0E2] hover:text-white rounded-lg"
                 >
@@ -1198,31 +1289,43 @@ export default function NotificationCenter() {
                     <input
                       type="text"
                       value={memberQuery}
-                      onChange={(e) => setMemberQuery(e.target.value)}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        setMemberQuery(value);
+                        // Typing a different name drops the earlier pick, so
+                        // the message cannot go to a member no longer shown.
+                        setComposerData(prev => (
+                          prev.memberId && value !== prev.memberName
+                            ? { ...prev, memberId: '', memberName: '', phone: '' }
+                            : prev
+                        ));
+                      }}
                       placeholder="Search Member By Name..."
                       className="cmd-input w-full text-sm"
                     />
                     {memberSearching && (
                       <p className="text-xs text-[#93A9C0]">Searching Members...</p>
                     )}
+                    {!memberSearching && memberSearchState === 'done' && memberResults.length === 0 && (
+                      <p className="text-xs text-[#93A9C0]">No Members Match That Search.</p>
+                    )}
+                    {!memberSearching && memberSearchState === 'failed' && (
+                      <p className="text-xs text-[#EF4444]">Member Search Failed. Try Again Or Enter A Phone Number.</p>
+                    )}
                     {memberResults.length > 0 && (
                       <div className="max-h-32 overflow-y-auto divide-y divide-[#2A4560] border border-[#2A4560] rounded-lg">
                         {memberResults.map(m => {
-                          const displayName = m.full_name || m.name || m.display_name || 'Member';
-                          const pid = m.player_id || m.user_id || m.id;
+                          const picked = composerMemberSelection(m);
+                          const displayName = picked.memberName;
                           return (
                             <button
                               key={m.id}
                               type="button"
                               onClick={() => {
-                                setComposerData(prev => ({
-                                  ...prev,
-                                  memberId: pid,
-                                  memberName: displayName,
-                                  phone: m.phone || prev.phone
-                                }));
+                                setComposerData(prev => ({ ...prev, ...picked }));
                                 setMemberQuery(displayName);
                                 setMemberResults([]);
+                                setMemberSearchState('idle');
                               }}
                               className="w-full min-h-[40px] px-3 py-2 text-left text-xs text-white hover:bg-[#132A42] flex items-center justify-between"
                             >
@@ -1329,32 +1432,36 @@ export default function NotificationCenter() {
                   </label>
                   <textarea
                     rows={3}
-                    maxLength={composerSmsEnabled ? 320 : 500}
+                    maxLength={Math.max(composerLimit, composerData.message.length)}
                     value={composerData.message}
                     onChange={(e) => setComposerData(prev => ({ ...prev, message: e.target.value }))}
                     placeholder="Type Your Notification Message..."
                     className="cmd-input w-full text-sm resize-none"
                   />
                   <div className="flex justify-between mt-1 text-xs">
-                    <span className={composerSmsEnabled && composerData.message.length > 160 ? 'text-[#EF4444] font-semibold' : 'text-[#93A9C0]'}>
-                      {composerData.message.length}/{composerSmsEnabled ? 320 : 500} Characters
+                    <span className={composerTooLong ? 'text-[#EF4444] font-semibold' : 'text-[#93A9C0]'}>
+                      {composerData.message.length}/{composerLimit} Characters
                       {composerSmsEnabled && composerData.message.length > 0 && ` • ${composerSegments} SMS Segment${composerSegments === 1 ? '' : 's'}`}
                     </span>
                   </div>
                 </div>
               </div>
 
+              {composerBlockedReason && (
+                <p className="px-5 pb-3 text-xs text-[#93A9C0]">{composerBlockedReason}</p>
+              )}
               <div className="flex gap-2.5 px-5 py-4 border-t border-[#2A4560]">
                 <button
                   type="button"
-                  onClick={() => setShowComposer(false)}
-                  className="flex-1 min-h-[48px] rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-sm font-semibold"
+                  onClick={closeComposer}
+                  disabled={composerSending}
+                  className="flex-1 min-h-[48px] rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-sm font-semibold disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  disabled={composerSending || !composerData.message.trim()}
+                  disabled={composerSending || Boolean(composerBlockedReason)}
                   onClick={handleSendComposer}
                   className="flex-1 min-h-[48px] rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
                 >
@@ -1424,32 +1531,11 @@ export default function NotificationCenter() {
                   </div>
                 )}
 
-                {/* Display Surface Targeting (NT-P1-3) */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-2">
-                    Target Display Surfaces
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {SURFACE_TARGETS.map(surf => {
-                      const active = formData.surfaces.includes(surf.id);
-                      return (
-                        <button
-                          key={surf.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => toggleSurfaceTarget(surf.id)}
-                          className={`min-h-[44px] px-2 rounded-lg border text-xs font-semibold transition-colors ${
-                            active
-                              ? 'bg-[#0C55C0]/30 border-[#00D4FF] text-[#86DAFF]'
-                              : 'bg-[#040D18] border-[#2A4560] text-[#93A9C0]'
-                          }`}
-                        >
-                          {surf.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                {/* 2026-12-11: three surface toggles stood here. Nothing read
+                    them: an announcement always shows on every room surface. */}
+                <p className="text-xs text-[#93A9C0]">
+                  Shows On Room TVs, The Player Kiosk, And Dealer Tablets.
+                </p>
 
                 {/* Title */}
                 <div>

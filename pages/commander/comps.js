@@ -54,6 +54,7 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
+import { cashTimeMinutes, compLogSign, unitLabelForRateType } from '../../src/lib/commander/compRules';
 
 const COMP_ROLES = ['owner', 'manager', 'dualrate'];
 
@@ -78,6 +79,9 @@ const REDEMPTION_CATEGORIES = [
 ];
 
 const QUICK_AMOUNTS = [5, 10, 15, 20, 25, 50, 75, 100];
+// The comp log loads this many rows at a time, up to the most one request returns.
+const LOG_PAGE_SIZE = 100;
+const LOG_MAX_ROWS = 500;
 const MEMBERSHIP_DURATIONS = [
   { key: '1', label: '1 Day', days: 1, priceField: 'price_daily', multiplier: 1 },
   { key: '7', label: '1 Week', days: 7, priceField: 'price_weekly', multiplier: 1 },
@@ -177,6 +181,9 @@ export default function CompSystem() {
   const [searching, setSearching] = useState(false);
   const [selectedMember, setSelectedMember] = useState(null);
   const debouncedSearchQuery = useDebounce(searchQuery, 250);
+  // The query the results on screen belong to, so "No Members Found" only
+  // shows for a search that has actually come back empty.
+  const [searchedQuery, setSearchedQuery] = useState('');
 
   // ─── Issue Comp state ───
   const [selectedCategory, setSelectedCategory] = useState(null);
@@ -215,10 +222,15 @@ export default function CompSystem() {
   const [logSearch, setLogSearch] = useState('');
   const [logDateFrom, setLogDateFrom] = useState('');
   const [logDateTo, setLogDateTo] = useState('');
+  const [logLimit, setLogLimit] = useState(LOG_PAGE_SIZE);
+  const debouncedLogSearch = useDebounce(logSearch, 300);
+  const fetchSeqRef = useRef(0);
+  const [voidingId, setVoidingId] = useState(null);
 
   // ─── Settings & Rates CRUD state ───
   const [autoCompRate, setAutoCompRate] = useState(0);
   const [timeBillingRate, setTimeBillingRate] = useState(0);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [membershipPlans, setMembershipPlans] = useState([]);
   const [compRates, setCompRates] = useState([]);
   const [ratesLoading, setRatesLoading] = useState(false);
@@ -306,6 +318,7 @@ export default function CompSystem() {
           const sd = apiData(settingsJson);
           setAutoCompRate(asNumber(sd.auto_comp_rate, 0));
           setTimeBillingRate(asNumber(sd.time_billing_rate, 0));
+          setSettingsLoaded(true);
         }
       } catch (err) {
         console.warn('Settings load failed:', err);
@@ -343,22 +356,26 @@ export default function CompSystem() {
       return;
     }
 
+    // Only the newest request may write to the page: a slow answer to an
+    // earlier search or filter must not replace the one on screen.
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const params = new URLSearchParams({
         venue_id: String(venueId),
         history: 'true',
-        limit: '100',
+        limit: String(tab === 'log' ? logLimit : LOG_PAGE_SIZE),
       });
       if (tab === 'log') {
         if (logFilter && logFilter !== 'all') params.set('comp_category', logFilter);
         if (logDateFrom) params.set('date_from', logDateFrom);
         if (logDateTo) params.set('date_to', logDateTo);
-        if (logSearch.trim()) params.set('search', logSearch.trim());
+        if (debouncedLogSearch.trim()) params.set('search', debouncedLogSearch.trim());
       }
 
       const res = await commanderFetch(`/api/commander/comps/balances?${params.toString()}`);
       const json = await readJson(res);
+      if (seq !== fetchSeqRef.current) return;
       if (!res.ok || json?.success !== true) {
         setLoadError(extractError(json, `Failed To Load Comp Data (${res.status})`));
         return;
@@ -384,12 +401,18 @@ export default function CompSystem() {
         });
       }
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       console.warn('Comps fetch error:', err);
       setLoadError('Unable To Load Comp Data. Check Your Connection.');
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
-  }, [tab, logFilter, logDateFrom, logDateTo, logSearch, loadCompRates]);
+  }, [tab, logFilter, logDateFrom, logDateTo, debouncedLogSearch, logLimit, loadCompRates]);
+
+  // A new filter starts again from the first page of the log.
+  useEffect(() => {
+    setLogLimit(LOG_PAGE_SIZE);
+  }, [logFilter, logDateFrom, logDateTo, debouncedLogSearch]);
 
   useEffect(() => {
     if (tab === 'dashboard' || tab === 'log' || tab === 'rates') {
@@ -404,6 +427,7 @@ export default function CompSystem() {
     const q = (query || '').trim();
     if (q.length < 2) {
       setSearchResults([]);
+      setSearchedQuery('');
       return;
     }
     setSearching(true);
@@ -415,12 +439,17 @@ export default function CompSystem() {
       const json = await readJson(res);
       if (res.ok && json?.success) {
         setSearchResults(asArray(json.data).filter(m => m && !String(m.id || '').startsWith('wl-')));
+        setSearchedQuery(q);
       } else {
         setSearchResults([]);
+        setSearchedQuery('');
+        setToast({ type: 'error', text: extractError(json, `Member Search Failed (${res.status})`) });
       }
     } catch (err) {
       console.warn('Member search error:', err);
       setSearchResults([]);
+      setSearchedQuery('');
+      setToast({ type: 'error', text: 'Member Search Failed. Check Your Connection.' });
     } finally {
       setSearching(false);
     }
@@ -429,6 +458,7 @@ export default function CompSystem() {
   useEffect(() => {
     if (!debouncedSearchQuery || debouncedSearchQuery.trim().length < 2) {
       setSearchResults([]);
+      setSearchedQuery('');
       return undefined;
     }
     searchMembers(debouncedSearchQuery);
@@ -717,7 +747,11 @@ export default function CompSystem() {
         isMembership,
         notes: compNotes,
         authorizedBy: authorizerName,
-        newBalance: asNumber(d.new_balance, asNumber(selectedMember.comp_balance, 0)),
+        // asNumber(null) is 0: an answer with no balance must not print a
+        // receipt that says the member has nothing.
+        newBalance: d.new_balance === null || d.new_balance === undefined
+          ? asNumber(selectedMember.comp_balance, 0) + (isMembership || isFreeTime ? 0 : numericAmount)
+          : asNumber(d.new_balance, asNumber(selectedMember.comp_balance, 0)),
         newExpires: d.membership_expires || null,
         timestamp: new Date().toLocaleString(),
       };
@@ -768,8 +802,8 @@ export default function CompSystem() {
     try {
       const parsedAmount = parseFloat(redeemAmount);
       const venueId = getVenueId();
-      const timeMins = redeemCategory === 'cash_time' && timeBillingRate > 0
-        ? Math.max(1, Math.round((parsedAmount / timeBillingRate) * 60))
+      const timeMins = redeemCategory === 'cash_time'
+        ? (cashTimeMinutes(parsedAmount, timeBillingRate) || undefined)
         : undefined;
 
       const res = await commanderFetch('/api/commander/comps/redeem', {
@@ -828,6 +862,7 @@ export default function CompSystem() {
   const executeVoidComp = async (payload, authorizer, authorizerName) => {
     const { logEntry, actionLabel } = payload || {};
     if (!logEntry?.id) return;
+    setVoidingId(logEntry.id);
     try {
       const res = await commanderFetch('/api/commander/comps/balances', {
         method: 'PATCH',
@@ -850,7 +885,7 @@ export default function CompSystem() {
       showSuccessPopup({
         title: `${actionLabel} Processed`,
         amount: `$${Math.abs(asNumber(logEntry.amount, 0)).toFixed(2)}`,
-        detail: `${logEntry.member_name || 'Member'} - Comp Reversed`,
+        detail: `${logEntry.member_name || 'Member'} - ${logEntry.type === 'redeem' ? 'Redemption Returned' : 'Comp Reversed'}`,
         balance: `New Balance: $${asNumber(d.new_balance, 0).toFixed(2)}`,
       });
       broadcastChange('members');
@@ -858,6 +893,8 @@ export default function CompSystem() {
     } catch (err) {
       console.warn('Void comp error:', err);
       setToast({ type: 'error', text: 'Void Failed. Check Your Connection.' });
+    } finally {
+      setVoidingId(null);
     }
   };
 
@@ -966,6 +1003,7 @@ export default function CompSystem() {
     setSelectedMember(null);
     setSearchQuery('');
     setSearchResults([]);
+    setSearchedQuery('');
     resetIssueFlow();
     resetRedeemFlow();
   };
@@ -1027,12 +1065,16 @@ export default function CompSystem() {
   const memberCompBalance = asNumber(selectedMember?.comp_balance, 0);
   const parsedRedeemAmt = parseFloat(redeemAmount);
   const redeemExceedsBalance = Number.isFinite(parsedRedeemAmt) && parsedRedeemAmt > memberCompBalance;
+  // Cash Time is priced by the room's time billing rate. With no rate there is
+  // nothing to buy, and the server refuses it.
+  const cashTimeUnavailable = redeemCategory === 'cash_time' && settingsLoaded && timeBillingRate <= 0;
   const redeemDisabled = redeeming
     || !selectedMember
     || !redeemCategory
     || !Number.isFinite(parsedRedeemAmt)
     || parsedRedeemAmt <= 0
-    || redeemExceedsBalance;
+    || redeemExceedsBalance
+    || cashTimeUnavailable;
 
   const pinModalMeta = (() => {
     if (!pinContext) return null;
@@ -1056,7 +1098,9 @@ export default function CompSystem() {
       const { logEntry, actionLabel } = pinContext.payload || {};
       return {
         title: `${actionLabel || 'Void'} Comp`,
-        subtitle: `Reverse $${Math.abs(asNumber(logEntry?.amount, 0)).toFixed(2)} From ${logEntry?.member_name || 'Member'}`,
+        subtitle: logEntry?.type === 'redeem'
+          ? `Return $${Math.abs(asNumber(logEntry?.amount, 0)).toFixed(2)} To ${logEntry?.member_name || 'Member'} (Reverses This Redemption)`
+          : `Reverse $${Math.abs(asNumber(logEntry?.amount, 0)).toFixed(2)} From ${logEntry?.member_name || 'Member'}`,
         accent: '#EF4444',
         cta: actionLabel || 'Void',
       };
@@ -1067,6 +1111,14 @@ export default function CompSystem() {
         subtitle: `Delete Comp Rate "${pinContext.payload?.name || ''}"`,
         accent: '#EF4444',
         cta: 'Delete Rate',
+      };
+    }
+    if (pinContext.mode === 'rate_toggle') {
+      return {
+        title: 'Manager PIN Required',
+        subtitle: `${pinContext.payload?.is_active === false ? 'Enable' : 'Disable'} Comp Rate "${pinContext.payload?.name || ''}"`,
+        accent: '#0C55C0',
+        cta: pinContext.payload?.is_active === false ? 'Enable Rate' : 'Disable Rate',
       };
     }
     return {
@@ -1185,7 +1237,11 @@ export default function CompSystem() {
                       <label className="text-xs text-[#BDD0E2] block mb-1">Rate Type</label>
                       <select
                         value={rateForm.rate_type}
-                        onChange={e => setRateForm(f => ({ ...f, rate_type: e.target.value }))}
+                        onChange={e => setRateForm(f => ({
+                          ...f,
+                          rate_type: e.target.value,
+                          unit_label: unitLabelForRateType(e.target.value),
+                        }))}
                         className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm"
                       >
                         {RATE_TYPE_OPTIONS.map(opt => (
@@ -1438,6 +1494,7 @@ export default function CompSystem() {
                     setSearchQuery={setSearchQuery}
                     searching={searching}
                     searchResults={searchResults}
+                    noMatches={!searching && searchResults.length === 0 && searchedQuery !== '' && searchedQuery === searchQuery.trim()}
                     onSelect={m => { setSelectedMember(m); setSearchResults([]); }}
                   />
                 ) : (
@@ -1671,6 +1728,7 @@ export default function CompSystem() {
                     setSearchQuery={setSearchQuery}
                     searching={searching}
                     searchResults={searchResults}
+                    noMatches={!searching && searchResults.length === 0 && searchedQuery !== '' && searchedQuery === searchQuery.trim()}
                     onSelect={m => { setSelectedMember(m); setSearchResults([]); }}
                   />
                 ) : (
@@ -1753,7 +1811,13 @@ export default function CompSystem() {
 
                         {redeemCategory === 'cash_time' && Number.isFinite(parsedRedeemAmt) && parsedRedeemAmt > 0 && timeBillingRate > 0 && (
                           <p className="text-xs text-[#86DAFF] text-center">
-                            Credits {formatDurationMinutes(Math.max(1, Math.round((parsedRedeemAmt / timeBillingRate) * 60)))} To Prepaid Time At ${timeBillingRate.toFixed(2)}/hr
+                            Credits {formatDurationMinutes(cashTimeMinutes(parsedRedeemAmt, timeBillingRate))} To Prepaid Time At ${timeBillingRate.toFixed(2)}/hr
+                          </p>
+                        )}
+
+                        {cashTimeUnavailable && (
+                          <p className="text-xs text-[#EF4444] text-center">
+                            Cash Time Needs A Time Billing Rate. Set One In Venue Settings First.
                           </p>
                         )}
 
@@ -1904,13 +1968,13 @@ export default function CompSystem() {
                           </div>
                           <div className="text-right flex-shrink-0">
                             <p className={`text-sm font-bold font-mono ${
-                              isVoidEntry || isRedeemEntry
+                              compLogSign(t) === '-'
                                 ? 'text-[#EF4444]'
                                 : isVoided
                                   ? 'text-[#93A9C0] line-through'
                                   : 'text-[#5AA9FF]'
                             }`}>
-                              {isVoidEntry || isRedeemEntry ? '-' : '+'}${amtVal.toFixed(2)}
+                              {compLogSign(t)}${amtVal.toFixed(2)}
                             </p>
                             <p className="text-xs text-[#93A9C0]">
                               {t.created_at
@@ -1920,11 +1984,12 @@ export default function CompSystem() {
                             {!isVoided && !isVoidEntry && (
                               <button
                                 onClick={() => openPinModal('void', { logEntry: t, actionLabel: voidLabel })}
-                                className={`mt-1 text-xs px-2 py-0.5 rounded font-medium ${
+                                disabled={voidingId !== null}
+                                className={`mt-1 text-xs px-2 py-0.5 rounded font-medium disabled:opacity-50 ${
                                   minutesAgo <= 15 ? 'bg-[#EF4444]/10 text-[#EF4444]' : 'bg-[#22D3EE]/10 text-[#22D3EE]'
                                 }`}
                               >
-                                {voidLabel}
+                                {voidingId === t.id ? 'Working...' : voidLabel}
                               </button>
                             )}
                           </div>
@@ -1932,6 +1997,21 @@ export default function CompSystem() {
                       );
                     })}
                   </div>
+                )}
+
+                {!loading && compLog.length > 0 && compLog.length < logTotal && (
+                  logLimit < LOG_MAX_ROWS ? (
+                    <button
+                      onClick={() => setLogLimit(n => Math.min(n + LOG_PAGE_SIZE, LOG_MAX_ROWS))}
+                      className="w-full py-2.5 rounded-xl bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-sm font-medium"
+                    >
+                      Show More ({logTotal - compLog.length} Not Shown)
+                    </button>
+                  ) : (
+                    <p className="text-xs text-center text-[#93A9C0]">
+                      Showing The Newest {LOG_MAX_ROWS}. Narrow The Dates Or Search To See Older Entries.
+                    </p>
+                  )
                 )}
               </div>
             )}
@@ -2116,7 +2196,7 @@ export default function CompSystem() {
   );
 }
 
-function MemberSearchPanel({ searchQuery, setSearchQuery, searching, searchResults, onSelect }) {
+function MemberSearchPanel({ searchQuery, setSearchQuery, searching, searchResults, noMatches, onSelect }) {
   return (
     <>
       <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Step 1: Select Member</p>
@@ -2132,6 +2212,10 @@ function MemberSearchPanel({ searchQuery, setSearchQuery, searching, searchResul
         />
         {searching && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86DAFF] animate-spin" />}
       </div>
+
+      {noMatches && (
+        <p className="py-4 text-center text-sm text-[#BDD0E2]">No Members Found. Check The Spelling Or Try A Phone Number.</p>
+      )}
 
       {searchResults.length > 0 && (
         <div className="space-y-1.5">

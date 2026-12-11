@@ -381,7 +381,7 @@ export default function CombinedDisplay() {
         {venueId && <RoomBoardTickerStrip venueId={venueId} />}
 
         {/* Panel Grid */}
-        <div className={`flex-1 grid ${gridClass} gap-px bg-[#445E77] overflow-auto min-h-0`}>
+        <div className={`flex-1 grid ${gridClass} cmd-tv-grid gap-px bg-[#445E77] overflow-auto min-h-0`}>
           {loading ? (
             <div className="col-span-full bg-black flex items-center justify-center">
               <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" />
@@ -401,7 +401,7 @@ export default function CombinedDisplay() {
                   return <HighHandPanel key="high_hand" highHand={highHand} recent={recentHighHands} />;
                 default:
                   return (
-                    <div key={panel} className="bg-black flex items-center justify-center">
+                    <div key={panel} className="cmd-tv-panel flex items-center justify-center">
                       <p className="text-white/30 uppercase tracking-widest text-sm">{panel}</p>
                     </div>
                   );
@@ -437,7 +437,7 @@ export default function CombinedDisplay() {
 function ClockPanel({ data, seconds }) {
   if (!data) {
     return (
-      <div className="bg-[#040D18] flex flex-col items-center justify-center p-6 text-center">
+      <div className="cmd-tv-panel flex flex-col items-center justify-center p-6 text-center">
         <Clock className="w-12 h-12 text-white/20 mb-3" />
         <p className="text-2xl text-[#9FB3C8] font-bold">No Active Tournament</p>
       </div>
@@ -450,7 +450,7 @@ function ClockPanel({ data, seconds }) {
   const levelNum = currentBlind?.level ?? ((tournament?.current_level ?? 0) + 1);
 
   return (
-    <div className="bg-[#040D18] flex flex-col items-center justify-center p-6 text-center overflow-hidden">
+    <div className="cmd-tv-panel flex flex-col items-center justify-center p-6 text-center overflow-hidden">
       <p className="text-sm font-bold text-[#86DAFF] uppercase tracking-[0.2em] mb-1 truncate max-w-full">
         {tournament?.name || 'Tournament Clock'}
       </p>
@@ -531,7 +531,7 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
     : '';
 
   return (
-    <div className="bg-[#040D18] p-5 overflow-hidden flex flex-col relative">
+    <div className="cmd-tv-panel p-5 overflow-hidden flex flex-col relative">
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <div className="flex items-center gap-2">
           <Users className="w-5 h-5 text-[#86DAFF]" />
@@ -618,7 +618,7 @@ function TablesPanel({ tables }) {
   const visible = active.slice(page * PER_SLICE, (page + 1) * PER_SLICE);
 
   return (
-    <div className="bg-[#040D18] p-5 overflow-hidden flex flex-col">
+    <div className="cmd-tv-panel p-5 overflow-hidden flex flex-col">
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em]">Tables</h2>
         {totalPages > 1 && (
@@ -687,7 +687,7 @@ function PromotionsPanel({ promotions }) {
     : (promo?.prize_description || '');
 
   return (
-    <div className="bg-[#040D18] p-6 flex flex-col items-center justify-center overflow-hidden text-center">
+    <div className="cmd-tv-panel p-6 flex flex-col items-center justify-center overflow-hidden text-center">
       <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em] mb-4">Promotions</h2>
       {!promo ? (
         <p className="text-2xl text-[#9FB3C8] font-bold">No Active Promotions</p>
@@ -718,7 +718,7 @@ function HighHandPanel({ highHand, recent }) {
     : (highHand?.cards || highHand?.hand_cards || '');
 
   return (
-    <div className="bg-[#040D18] p-6 flex flex-col items-center justify-center overflow-hidden text-center">
+    <div className="cmd-tv-panel p-6 flex flex-col items-center justify-center overflow-hidden text-center">
       <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/50 mb-4">
         <Trophy className="w-5 h-5 text-[#22D3EE]" />
         <h2 className="text-sm font-extrabold text-[#22D3EE] uppercase tracking-[0.2em]">Live High Hand</h2>

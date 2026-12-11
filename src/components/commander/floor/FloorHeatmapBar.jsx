@@ -269,7 +269,7 @@ export default function FloorHeatmapBar({
                   display: 'flex',
                   alignItems: 'center',
                   gap: 6,
-                  boxShadow: isSelected ? `0 0 12px ${item.accent}33` : 'none',
+                  boxShadow: isSelected ? `var(--sd-key-depth), 0 0 12px ${item.accent}33` : 'var(--sd-key-depth)',
                   transition: 'border-color 0.15s, background 0.15s',
                 }}
               >

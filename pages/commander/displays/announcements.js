@@ -26,6 +26,7 @@ import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
+import { announcementScheduleError, blankAnnouncementForm } from '../../../src/lib/commander/announcementForm';
 
 const PRIORITY_RANK = {
   urgent: 0,
@@ -296,7 +297,7 @@ export default function AnnouncementsDisplay() {
 
   // CRUD operations
   const openCreate = () => {
-    setFormData({ title: '', message: '', priority: 'normal', type: 'general', expires_at: '', starts_at: '' });
+    setFormData(blankAnnouncementForm());
     setEditingAnnouncement(null);
     setShowTemplates(false);
     setShowForm(true);
@@ -326,6 +327,12 @@ export default function AnnouncementsDisplay() {
       setToast({ type: 'error', text: 'Message Is Required' });
       return;
     }
+    const scheduleError = announcementScheduleError(formData);
+    if (scheduleError) {
+      setToast({ type: 'error', text: scheduleError });
+      return;
+    }
+    if (saving) return;
     setSaving(true);
     try {
       const body = {
@@ -673,7 +680,14 @@ export default function AnnouncementsDisplay() {
                   {TEMPLATES.map((tpl, i) => (
                     <button
                       key={i}
-                      onClick={() => { applyTemplate(tpl); setShowForm(true); setEditingAnnouncement(null); }}
+                      onClick={() => {
+                        // A template starts a NEW announcement: the dates of
+                        // whatever was edited last must not ride along.
+                        setFormData(blankAnnouncementForm(tpl));
+                        setEditingAnnouncement(null);
+                        setShowTemplates(false);
+                        setShowForm(true);
+                      }}
                       style={{
                         padding: '8px 10px', borderRadius: 8, backgroundColor: '#040D18', border: '1px solid #2A4560',
                         color: '#F2F7FF', cursor: 'pointer', textAlign: 'left',

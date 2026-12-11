@@ -115,20 +115,51 @@ for (const width of [320, 390, 1440]) {
         const bounds = el.getBoundingClientRect();
         const rows = elements.map(node => node.getBoundingClientRect());
         const centerY = (Math.min(...rows.map(r => r.top)) + Math.max(...rows.map(r => r.bottom))) / 2;
-        return label.fontSize === value.fontSize && label.textAlign === 'center' && value.textAlign === 'center'
-          && Math.abs(centerY - (bounds.top + bounds.bottom) / 2) < 2 && bounds.right <= innerWidth
-          && elements.every(node => node.clientWidth >= node.scrollWidth && node.clientHeight >= node.scrollHeight);
+        return {
+          fontSizes: [label.fontSize, value.fontSize],
+          textAlignments: [label.textAlign, value.textAlign],
+          centerOffset: Math.abs(centerY - (bounds.top + bounds.bottom) / 2),
+          right: bounds.right,
+          viewportWidth: innerWidth,
+          content: elements.map(node => ({
+            text: node.textContent,
+            clientWidth: node.clientWidth,
+            scrollWidth: node.scrollWidth,
+            clientHeight: node.clientHeight,
+            scrollHeight: node.scrollHeight,
+          })),
+        };
       });
-      expect(fit).toBe(true);
+      expect(fit.fontSizes[0]).toBe(fit.fontSizes[1]);
+      expect(fit.textAlignments).toEqual(['center', 'center']);
+      expect(fit.centerOffset).toBeLessThan(2);
+      expect(fit.right).toBeLessThanOrEqual(fit.viewportWidth);
+      for (const row of fit.content) {
+        expect(row.scrollWidth, `${row.text} must fit horizontally`).toBeLessThanOrEqual(row.clientWidth);
+        expect(row.scrollHeight, `${row.text} must fit vertically`).toBeLessThanOrEqual(row.clientHeight);
+      }
     }
     if (width === 320) {
+      // The data table may scroll inside its wrapper; page controls stay on screen.
+      const pageWidth = await page.evaluate(() => ({
+        content: document.documentElement.scrollWidth,
+        viewport: document.documentElement.clientWidth,
+      }));
+      expect(pageWidth.content).toBeLessThanOrEqual(pageWidth.viewport);
+      for (const name of ['Export CSV', 'Lock Admin']) {
+        const bounds = await page.getByRole('button', { name, exact: true }).boundingBox();
+        expect(bounds).not.toBeNull();
+        expect(bounds!.x).toBeGreaterThanOrEqual(0);
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+      }
       await page.goto('/commander/reports');
       await page.getByPlaceholder('• • • •').fill('0000');
       await page.getByRole('button', { name: 'Unlock', exact: true }).click();
       await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%', 'important'));
       const revenue = page.locator('.cmd-metric-card').filter({ hasText: 'House Revenue' });
       await expect(revenue.locator('.cmd-metric-value')).toHaveText('$1,234,567,890.12');
-      await expect(revenue).toContainText('+12345.67%');
+      await expect(revenue).not.toContainText('+12345.67%');
+      await expect(revenue.locator('svg')).toHaveCount(0);
       expect(await revenue.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
       return;
     }
@@ -208,3 +239,99 @@ for (const width of [390, 1440]) {
     await photograph(page, info, 'tournament-director-and-metrics');
   });
 }
+
+test('Close Day with an unavailable readiness source cannot advance', async ({ page, baseURL }) => {
+  await adminFixture(page, baseURL);
+  await page.route(/\/api\/(?:commander\/)?waitlist\?/, route => route.fulfill({
+    status: 503, json: { success: false, error: 'Waitlist Fixture Offline' },
+  }));
+  await page.goto('/commander/close-day');
+  const pin = page.getByPlaceholder('• • • •');
+  if (await pin.isVisible()) {
+    await pin.fill('0000');
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  }
+  await expect(page.getByText(/Waitlist Fixture Offline/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Next: Z-Report/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Force Close All' })).toHaveCount(0);
+});
+
+test('Exports distinguishes unavailable tournaments and refuses an incomplete room snapshot', async ({ page, baseURL }) => {
+  await adminFixture(page, baseURL);
+  await page.route(/\/api\/(?:commander\/)?tournaments\?/, route => route.fulfill({
+    status: 503, json: { success: false, error: 'Tournament Fixture Offline' },
+  }));
+  await page.route(/\/api\/(?:commander\/)?tables\?/, route => route.fulfill({
+    status: 503, json: { success: false, error: 'Tables Fixture Offline' },
+  }));
+  await page.goto('/commander/exports');
+  const pin = page.getByPlaceholder('• • • •');
+  await pin.fill('0000');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await expect(page.getByText(/Tournament Fixture Offline/)).toBeVisible();
+  await expect(page.getByText('No Completed Tournaments Found')).toHaveCount(0);
+  const downloads: string[] = [];
+  page.on('download', file => downloads.push(file.suggestedFilename()));
+  await page.getByRole('button', { name: 'Download Daily Room Snapshot (JSON)', exact: true }).click();
+  await expect(page.getByText('Could Not Build Room Snapshot. Tables Data Is Unavailable.')).toBeVisible();
+  expect(downloads).toEqual([]);
+});
+
+test('Downloads switches operating systems and reports denied clipboard writes', async ({ page, baseURL }) => {
+  await adminFixture(page, baseURL);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => { throw new Error('Fixture permission denied'); } } });
+  });
+  await page.route(/\/api\/(?:commander\/)?desktop-release$/, route => route.fulfill({
+    json: {
+      available: true,
+      release: { version: '1.2.3', macArches: ['arm64'], platforms: {
+        windows: [{ label: 'Windows Installer', kind: 'win-setup', fileName: 'fixture.exe', url: '/fixture.exe' }],
+        mac: [{ label: 'macOS Disk Image', kind: 'mac-dmg', fileName: 'fixture.dmg', url: '/fixture.dmg' }],
+        linux: [{ label: 'Linux AppImage', kind: 'linux-appimage', fileName: 'fixture.AppImage', url: '/fixture.AppImage' }],
+      } },
+    },
+  }));
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto('/commander/downloads');
+  await page.getByRole('button', { name: 'Windows', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Download Windows Installer' })).toHaveAttribute('href', '/fixture.exe');
+  await page.getByRole('button', { name: 'Linux', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Download Linux AppImage' })).toHaveAttribute('href', '/fixture.AppImage');
+  await page.getByRole('button', { name: 'macOS', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Download macOS Disk Image' })).toHaveAttribute('href', '/fixture.dmg');
+  await page.getByRole('button', { name: 'Copy URL' }).first().click();
+  await expect(page.getByText(/Could Not Copy/)).toBeVisible();
+});
+
+test('Settings switch exposes its state and prevents a second write while saving', async ({ page, baseURL }) => {
+  await adminFixture(page, baseURL);
+  let writes = 0;
+  let releaseWrite!: () => void;
+  const pending = new Promise<void>(resolve => { releaseWrite = resolve; });
+  await page.route(/\/api\/(?:commander\/)?settings(?:\?|$)/, async route => {
+    if (route.request().method() === 'PUT') {
+      writes++;
+      expect(route.request().postDataJSON()).toEqual({ security_gate_enabled: false });
+      await pending;
+      return route.fulfill({ status: 503, json: { success: false, error: 'Settings Fixture Offline' } });
+    }
+    return route.fulfill({ json: { success: true, data: { security_gate_enabled: true } } });
+  });
+  await page.goto('/commander/settings#security');
+  const pin = page.getByPlaceholder('• • • •');
+  await pin.fill('0000');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  const control = page.getByRole('switch', { name: 'Require PIN For Sensitive Pages' });
+  await expect(control).toBeChecked();
+  await control.evaluate(el => {
+    (el as HTMLButtonElement).click();
+    (el as HTMLButtonElement).click();
+  });
+  await expect(control).toBeDisabled();
+  await expect.poll(() => writes).toBe(1);
+  releaseWrite();
+  await expect(page.getByText('Settings Fixture Offline')).toBeVisible();
+  await expect(control).toBeChecked();
+  await expect(control).toBeEnabled();
+});

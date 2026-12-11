@@ -9,8 +9,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Users, Phone, Loader2, RefreshCw, AlertTriangle, CheckCircle2,
-  Clock, Download, Printer, UserX, SkipForward
+  Loader2, RefreshCw, Clock, Download, Printer,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -139,6 +138,10 @@ export default function WaitlistMetrics() {
   const signupSources = asArray(data?.signup_sources);
   const hourlyDemand = asArray(data?.hourly_demand);
   const maxHourly = hourlyDemand.reduce((m, v) => Math.max(m, asNumber(v)), 1);
+  // Older API answers carry no sample counts; treat those as measured.
+  const hasWaitSamples = wt.wait_samples === undefined || asNumber(wt.wait_samples) > 0;
+  const hasResponseSamples = wt.call_to_seat_samples === undefined || asNumber(wt.call_to_seat_samples) > 0;
+  const widerRanges = RANGES.filter((r) => r.value !== 'custom' && r.value !== 'today' && r.value !== range);
 
   const rangeLabel = range === 'custom'
     ? `${customStart || '--'} To ${customEnd || '--'}`
@@ -159,10 +162,10 @@ export default function WaitlistMetrics() {
             ['No-Shows', `${asNumber(summary.no_shows)} (${asNumber(summary.no_show_rate)}%)`],
             ['Removed / Walk-Aways', asNumber(summary.removed)],
             ['Pass Rate', `${asNumber(summary.pass_rate)}% (${asNumber(summary.total_passes)} Passes)`],
-            ['Average Wait (Minutes)', asNumber(wt.average_minutes)],
-            ['Median Wait (Minutes)', asNumber(wt.median_minutes)],
-            ['Max Wait (Minutes)', asNumber(wt.max_minutes)],
-            ['Avg Call-To-Seat Response (Minutes)', asNumber(wt.avg_call_to_seat_minutes)],
+            ['Average Wait (Minutes)', hasWaitSamples ? asNumber(wt.average_minutes) : 'No Data'],
+            ['Median Wait (Minutes)', hasWaitSamples ? asNumber(wt.median_minutes) : 'No Data'],
+            ['Max Wait (Minutes)', hasWaitSamples ? asNumber(wt.max_minutes) : 'No Data'],
+            ['Avg Call-To-Seat Response (Minutes)', hasResponseSamples ? asNumber(wt.avg_call_to_seat_minutes) : 'No Data'],
             ['Phone Coverage', `${asNumber(summary.phone_coverage)}%`],
           ],
         },
@@ -183,8 +186,8 @@ export default function WaitlistMetrics() {
       subtitle: `Period: ${rangeLabel}`,
       venueName,
       summaryPairs: [
-        { label: 'Average Wait', value: `${asNumber(wt.average_minutes)}m` },
-        { label: 'Call-To-Seat Response', value: `${asNumber(wt.avg_call_to_seat_minutes)}m` },
+        { label: 'Average Wait', value: hasWaitSamples ? `${asNumber(wt.average_minutes)}m` : 'No Data' },
+        { label: 'Call-To-Seat Response', value: hasResponseSamples ? `${asNumber(wt.avg_call_to_seat_minutes)}m` : 'No Data' },
         { label: 'Conversion Rate', value: `${asNumber(summary.call_to_seat_rate)}%` },
         { label: 'Abandonment Rate', value: `${asNumber(summary.abandonment_rate)}%` },
       ],
@@ -288,10 +291,24 @@ export default function WaitlistMetrics() {
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchData()} />
         ) : asNumber(summary.total_entries) === 0 ? (
-          <div className="mx-4 bg-[#0A1829] border border-[#445E77] rounded-2xl p-12 text-center">
-            <Users className="w-10 h-10 text-[#7F97B0] mx-auto mb-3" />
+          <div className="mx-4 cmd-panel p-10 text-center">
             <p className="text-base font-semibold text-white">No Waitlist Entries For This Period</p>
-            <p className="text-xs text-[#BDD0E2] mt-1">Select A Wider Date Range Or Check Back After Players Join The Waitlist</p>
+            <p className="text-xs text-[#BDD0E2] mt-1">Wait Times, Conversion, And Demand Appear Here Once Players Join The Waitlist.</p>
+            {widerRanges.length > 0 && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <span className="text-xs text-[#93A9C0]">Look Further Back:</span>
+                {widerRanges.map((r) => (
+                  <button
+                    type="button"
+                    key={r.value}
+                    onClick={() => setRange(r.value)}
+                    className="cmd-btn-secondary min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold"
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           <div className="px-4 pb-8 space-y-4">
@@ -300,16 +317,22 @@ export default function WaitlistMetrics() {
               <div className="bg-gradient-to-br from-[#0C55C0]/20 to-[#5AA9FF]/10 border border-[#1981EC]/30 rounded-2xl p-5 text-center">
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Average Wait Time</p>
                 <p className="text-4xl font-bold text-white">
-                  {asNumber(wt.average_minutes)}<span className="text-lg text-[#BDD0E2] ml-1">Min</span>
+                  {hasWaitSamples
+                    ? <>{asNumber(wt.average_minutes)}<span className="text-lg text-[#BDD0E2] ml-1">Min</span></>
+                    : 'No Data'}
                 </p>
                 <p className="text-xs text-[#BDD0E2] mt-1">
-                  Median {asNumber(wt.median_minutes)}m - Max {asNumber(wt.max_minutes)}m
+                  {hasWaitSamples
+                    ? `Median ${asNumber(wt.median_minutes)}m - Max ${asNumber(wt.max_minutes)}m`
+                    : 'No Entry Has Been Called Or Seated Yet'}
                 </p>
               </div>
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 text-center flex flex-col justify-center">
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Avg Call-To-Seat Response</p>
                 <p className="text-4xl font-bold text-[#22D3EE]">
-                  {asNumber(wt.avg_call_to_seat_minutes)}<span className="text-lg text-[#BDD0E2] ml-1">Min</span>
+                  {hasResponseSamples
+                    ? <>{asNumber(wt.avg_call_to_seat_minutes)}<span className="text-lg text-[#BDD0E2] ml-1">Min</span></>
+                    : 'No Data'}
                 </p>
                 <p className="text-xs text-[#93A9C0] mt-1">Time From SMS/Podium Call Until Seated</p>
               </div>
@@ -318,12 +341,12 @@ export default function WaitlistMetrics() {
             {/* Funnel KPIs */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
               {[
-                { label: 'Total Entries', value: asNumber(summary.total_entries), icon: Users, color: '#1981EC' },
-                { label: 'Seated (Conv)', value: `${asNumber(summary.seated)} (${asNumber(summary.call_to_seat_rate)}%)`, icon: CheckCircle2, color: '#5AA9FF' },
-                { label: 'Abandonment', value: `${asNumber(summary.abandonment_rate)}%`, icon: UserX, color: '#EF4444' },
-                { label: 'No-Shows', value: `${asNumber(summary.no_shows)} (${asNumber(summary.no_show_rate)}%)`, icon: AlertTriangle, color: '#EF4444' },
-                { label: 'Pass Rate', value: `${asNumber(summary.pass_rate)}%`, icon: SkipForward, color: '#22D3EE' },
-                { label: 'Phone Coverage', value: `${asNumber(summary.phone_coverage)}%`, icon: Phone, color: '#5AA9FF' },
+                { label: 'Total Entries', value: asNumber(summary.total_entries) },
+                { label: 'Seated (Conv)', value: `${asNumber(summary.seated)} (${asNumber(summary.call_to_seat_rate)}%)` },
+                { label: 'Abandonment', value: `${asNumber(summary.abandonment_rate)}%` },
+                { label: 'No-Shows', value: `${asNumber(summary.no_shows)} (${asNumber(summary.no_show_rate)}%)` },
+                { label: 'Pass Rate', value: `${asNumber(summary.pass_rate)}%` },
+                { label: 'Phone Coverage', value: `${asNumber(summary.phone_coverage)}%` },
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
@@ -331,7 +354,6 @@ export default function WaitlistMetrics() {
                   label={c.label}
                   value={c.value}
                   labelFirst
-                  header={<c.icon className="w-4 h-4 shrink-0 mx-auto mb-1" style={{ color: c.color }} />}
                 />
               ))}
             </div>

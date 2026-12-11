@@ -9,8 +9,7 @@ import CommanderMetricCard from '../../../src/components/commander/shared/Comman
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Trophy, ChevronDown, Loader2, RefreshCw, Download, Printer,
-  Search, Users, DollarSign, AlertTriangle
+  Trophy, ChevronDown, Loader2, RefreshCw, Download, Printer, Search,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -21,16 +20,68 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../src/lib/commander/apiShape';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
-import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+
+const PAGE_LIMIT = 500;
 
 function fmtMoney(v) {
   return '$' + asNumber(v, 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 
+// The event's date on the venue's calendar. It was formatted in the viewing
+// device's zone, so a late-night event read a day early or late off-site.
+export function eventDate(t, timeZone) {
+  const stamp = t?.actual_start || t?.scheduled_start;
+  if (!stamp) return '';
+  const d = new Date(stamp);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return d.toLocaleDateString('en-US', timeZone ? { timeZone } : undefined);
+  } catch {
+    return d.toLocaleDateString('en-US');
+  }
+}
+
+// The pool paid out: the API's prize_pool (collected money, or the guarantee
+// when that is larger).
+export function eventPrizePool(t) {
+  if (!t) return 0;
+  return asNumber(t.prize_pool, asNumber(t.actual_prizepool, asNumber(t.guaranteed_pool, 0)));
+}
+
+/**
+ * What the house added to reach the pool. prize_pool is already
+ * max(collected, guarantee), so comparing it with the guarantee (the old
+ * rule) gave $0 for every event. collected_pool is what entries, rebuys and
+ * add-ons put in; entries x buy-in stands in for it on an older API answer.
+ */
+export function eventOverlay(t) {
+  const pool = eventPrizePool(t);
+  const collected = t?.collected_pool === undefined || t?.collected_pool === null
+    ? asNumber(t?.current_entries, 0) * asNumber(t?.buyin_amount, 0)
+    : asNumber(t.collected_pool, 0);
+  return Math.max(0, Math.round((pool - collected) * 100) / 100);
+}
+
+export function tournamentKpis(list) {
+  let totalEntries = 0;
+  let totalPrizePools = 0;
+  let totalHouseFees = 0;
+  let totalOverlay = 0;
+  (Array.isArray(list) ? list : []).forEach((t) => {
+    const entries = asNumber(t.current_entries, 0);
+    totalEntries += entries;
+    totalPrizePools += eventPrizePool(t);
+    totalHouseFees += entries * asNumber(t.buyin_fee, 0);
+    totalOverlay += eventOverlay(t);
+  });
+  return { events: Array.isArray(list) ? list.length : 0, totalEntries, totalPrizePools, totalHouseFees, totalOverlay };
+}
+
 export default function TournamentResultsReport() {
   useEffect(() => { busEmit.sessionStart('commander-reports-tournament-results'); }, []);
-  const today = useBusinessToday();
+  const { today, timeZone: venueTimeZone } = useBusinessDate();
 
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
@@ -57,21 +108,33 @@ export default function TournamentResultsReport() {
     setStaffChecked(true);
   }, []);
 
-  const fetchTournaments = useCallback(async (signal) => {
+  const rangeError = isDateKey(fromDate) && isDateKey(toDate) && fromDate > toDate
+    ? 'From Date Must Be On Or Before To Date'
+    : '';
+
+  // `silent` refreshes (live room events) keep the list and any open finishing
+  // order on screen instead of swapping the page for a spinner.
+  const fetchTournaments = useCallback(async (signal, { silent = false } = {}) => {
     if (!staffChecked) return;
     if (!venueId) {
       setLoading(false);
       setLoadError('Missing Venue Context. Please Sign In Again.');
       return;
     }
+    if (rangeError) {
+      setTournaments([]);
+      setLoadError('');
+      setLoading(false);
+      return;
+    }
 
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const params = new URLSearchParams({
         venue_id: String(venueId),
         status: 'completed',
         sort: 'desc',
-        limit: '200',
+        limit: String(PAGE_LIMIT),
       });
       if (isDateKey(fromDate)) params.set('from_date', fromDate);
       if (isDateKey(toDate)) params.set('to_date', toDate);
@@ -96,11 +159,12 @@ export default function TournamentResultsReport() {
       setLoadError('');
     } catch (err) {
       if (err?.name === 'AbortError') return;
+      setTournaments([]);
       setLoadError('Could Not Load Tournament Results');
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [staffChecked, venueId, fromDate, toDate]);
+  }, [staffChecked, venueId, fromDate, toDate, rangeError]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -108,18 +172,12 @@ export default function TournamentResultsReport() {
     return () => controller.abort();
   }, [fetchTournaments]);
 
-  useCommanderSync(venueId || '', () => fetchTournaments(), {
-    entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
+  // Completed results only change when a tournament does.
+  useCommanderSync(venueId || '', () => fetchTournaments(undefined, { silent: true }), {
+    entities: ['tournaments'],
   });
 
-  const fetchEntries = async (tournamentId) => {
-    if (expanded === tournamentId) {
-      setExpanded(null);
-      return;
-    }
-    setExpanded(tournamentId);
-    if (entriesState[tournamentId]?.entries) return;
-
+  const loadEntries = async (tournamentId) => {
     setEntriesState((prev) => ({
       ...prev,
       [tournamentId]: { loading: true, error: '', entries: null, showAll: false },
@@ -131,7 +189,7 @@ export default function TournamentResultsReport() {
       if (apiFailed(res, json)) {
         setEntriesState((prev) => ({
           ...prev,
-          [tournamentId]: { loading: false, error: apiError(res, json, 'Finishing Order'), entries: [], showAll: false },
+          [tournamentId]: { loading: false, error: apiError(res, json, 'Finishing Order'), entries: null, showAll: false },
         }));
         return;
       }
@@ -144,9 +202,23 @@ export default function TournamentResultsReport() {
     } catch {
       setEntriesState((prev) => ({
         ...prev,
-        [tournamentId]: { loading: false, error: 'Could Not Load Finishing Order', entries: [], showAll: false },
+        [tournamentId]: { loading: false, error: 'Could Not Load Finishing Order', entries: null, showAll: false },
       }));
     }
+  };
+
+  // A failed load stores no entries, so opening the event again (or Try
+  // Again) asks once more. It used to cache the failure as an empty list and
+  // show the error until the page was reloaded.
+  const fetchEntries = (tournamentId) => {
+    if (expanded === tournamentId) {
+      setExpanded(null);
+      return;
+    }
+    setExpanded(tournamentId);
+    const st = entriesState[tournamentId];
+    if (st?.loading || Array.isArray(st?.entries)) return;
+    loadEntries(tournamentId);
   };
 
   const filteredTournaments = useMemo(() => {
@@ -158,34 +230,8 @@ export default function TournamentResultsReport() {
     );
   }, [tournaments, search]);
 
-  const kpis = useMemo(() => {
-    let totalEntries = 0;
-    let totalPrizePools = 0;
-    let totalHouseFees = 0;
-    let totalOverlay = 0;
-
-    filteredTournaments.forEach((t) => {
-      const entries = asNumber(t.current_entries, 0);
-      const buyin = asNumber(t.buyin_amount, 0);
-      const fee = asNumber(t.buyin_fee, 0);
-      const actualPool = asNumber(t.prize_pool, asNumber(t.actual_prizepool, entries * buyin));
-      const guarantee = asNumber(t.guaranteed_pool, 0);
-      totalEntries += entries;
-      totalPrizePools += actualPool;
-      totalHouseFees += entries * fee;
-      if (guarantee > actualPool && actualPool > 0) {
-        totalOverlay += guarantee - actualPool;
-      }
-    });
-
-    return {
-      events: filteredTournaments.length,
-      totalEntries,
-      totalPrizePools,
-      totalHouseFees,
-      totalOverlay,
-    };
-  }, [filteredTournaments]);
+  const kpis = useMemo(() => tournamentKpis(filteredTournaments), [filteredTournaments]);
+  const canExport = !loading && !loadError && filteredTournaments.length > 0;
 
   const handleDownloadHendonMob = async (tournament) => {
     setExportNotice('');
@@ -212,16 +258,17 @@ export default function TournamentResultsReport() {
   const handleExportSummaryCsv = () => {
     downloadCsv({
       filename: `tournament-results-${today || 'export'}.csv`,
-      headers: ['Date', 'Tournament', 'Buy-In', 'Fee', 'Entries', 'Prize Pool', 'Guarantee', 'Status'],
+      headers: ['Date', 'Tournament', 'Buy-In', 'Fee', 'Entries', 'Prize Pool', 'Guarantee', 'Overlay', 'Status'],
       rows: filteredTournaments.map((t) => [
-        (t.actual_start || t.scheduled_start) ? new Date(t.actual_start || t.scheduled_start).toLocaleDateString('en-US') : '',
+        eventDate(t, venueTimeZone),
         t.name || '',
         fmtMoney(t.buyin_amount),
         fmtMoney(t.buyin_fee),
         asNumber(t.current_entries, 0),
-        fmtMoney(t.prize_pool ?? (t.actual_prizepool || t.guaranteed_pool)),
+        fmtMoney(eventPrizePool(t)),
         fmtMoney(t.guaranteed_pool),
-        t.status || 'completed',
+        fmtMoney(eventOverlay(t)),
+        'Completed',
       ]),
     });
   };
@@ -245,11 +292,11 @@ export default function TournamentResultsReport() {
     const ranked = [...asArray(entries)].sort((a, b) => (a.finish_position || 9999) - (b.finish_position || 9999));
     openPrintReport({
       title: `Official Results - ${tournament.name || 'Tournament'}`,
-      subtitle: `${(tournament.actual_start || tournament.scheduled_start) ? new Date(tournament.actual_start || tournament.scheduled_start).toLocaleDateString('en-US') : ''} - $${asNumber(tournament.buyin_amount)}+$${asNumber(tournament.buyin_fee)}`,
+      subtitle: `${eventDate(tournament, venueTimeZone)} - $${asNumber(tournament.buyin_amount)}+$${asNumber(tournament.buyin_fee)}`,
       venueName,
       summaryPairs: [
         { label: 'Total Entries', value: String(asNumber(tournament.current_entries, ranked.length)) },
-        { label: 'Prize Pool', value: fmtMoney(tournament.prize_pool ?? (tournament.actual_prizepool || tournament.guaranteed_pool)) },
+        { label: 'Prize Pool', value: fmtMoney(eventPrizePool(tournament)) },
         { label: 'Buy-In', value: `$${asNumber(tournament.buyin_amount)}+$${asNumber(tournament.buyin_fee)}` },
         { label: 'Paid Places', value: String(ranked.filter((e) => asNumber(e.payout_amount) > 0).length) },
       ],
@@ -285,11 +332,11 @@ export default function TournamentResultsReport() {
           title: 'Tournament Ledger',
           headers: ['Date', 'Event', 'Buy-In + Fee', 'Entries', 'Prize Pool'],
           rows: filteredTournaments.map((t) => [
-            (t.actual_start || t.scheduled_start) ? new Date(t.actual_start || t.scheduled_start).toLocaleDateString('en-US') : '--',
+            (eventDate(t, venueTimeZone) || '--'),
             t.name || '',
             `$${asNumber(t.buyin_amount)}+$${asNumber(t.buyin_fee)}`,
             String(asNumber(t.current_entries, 0)),
-            fmtMoney(t.prize_pool ?? (t.actual_prizepool || t.guaranteed_pool)),
+            fmtMoney(eventPrizePool(t)),
           ]),
         },
       ],
@@ -316,14 +363,16 @@ export default function TournamentResultsReport() {
                 <button
                   type="button"
                   onClick={handleExportSummaryCsv}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                  disabled={!canExport}
+                  className="disabled:opacity-50 min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
                 >
                   <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
                 </button>
                 <button
                   type="button"
                   onClick={handlePrintAll}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                  disabled={!canExport}
+                  className="disabled:opacity-50 min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
                 >
                   <Printer className="w-4 h-4" /> Print
                 </button>
@@ -354,11 +403,11 @@ export default function TournamentResultsReport() {
           </div>
           <label className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
             <span>From</span>
-            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-2 text-xs text-white" />
+            <input type="date" value={fromDate} max={toDate || today || undefined} onChange={(e) => setFromDate(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-2 text-xs text-white" />
           </label>
           <label className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
             <span>To</span>
-            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-2 text-xs text-white" />
+            <input type="date" value={toDate} min={fromDate || undefined} max={today || undefined} onChange={(e) => setToDate(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-2 text-xs text-white" />
           </label>
           {(fromDate || toDate || search) && (
             <button
@@ -370,6 +419,10 @@ export default function TournamentResultsReport() {
             </button>
           )}
         </div>
+
+        {rangeError && (
+          <p role="alert" className="mx-4 mb-3 text-xs font-semibold text-[#FCA5A5]">{rangeError}</p>
+        )}
 
         {exportNotice && (
           <div className="mx-4 mb-3 px-3 py-2 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444]">
@@ -386,21 +439,26 @@ export default function TournamentResultsReport() {
             {/* Summary KPI Strip */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[
-                { label: 'Completed Events', value: kpis.events, icon: Trophy, color: '#22D3EE' },
-                { label: 'Total Entries', value: kpis.totalEntries.toLocaleString(), icon: Users, color: '#1981EC' },
-                { label: 'Total Prize Pools', value: fmtMoney(kpis.totalPrizePools), icon: DollarSign, color: '#5AA9FF' },
-                { label: 'Est. House Fees', value: fmtMoney(kpis.totalHouseFees), icon: DollarSign, color: '#38BDF8' },
-                { label: 'Total Overlays', value: fmtMoney(kpis.totalOverlay), icon: AlertTriangle, color: kpis.totalOverlay > 0 ? '#EF4444' : '#BDD0E2' },
+                { label: 'Completed Events', value: kpis.events },
+                { label: 'Total Entries', value: kpis.totalEntries.toLocaleString() },
+                { label: 'Total Prize Pools', value: fmtMoney(kpis.totalPrizePools) },
+                { label: 'Est. House Fees', value: fmtMoney(kpis.totalHouseFees) },
+                { label: 'Total Overlays', value: fmtMoney(kpis.totalOverlay) },
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
                   className="p-3.5 text-xl"
                   label={c.label}
                   value={c.value}
-                  header={<c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />}
                 />
               ))}
             </div>
+
+            {tournaments.length >= PAGE_LIMIT && (
+              <p className="px-3 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#86DAFF]">
+                Showing The Newest {PAGE_LIMIT} Completed Events. Set A Date Range To Reach Older Results And Exact Totals.
+              </p>
+            )}
 
             {filteredTournaments.length === 0 ? (
               <div className="text-center py-20 bg-[#0A1829] rounded-xl border border-[#445E77]">
@@ -416,24 +474,29 @@ export default function TournamentResultsReport() {
                     .filter((e) => e.finish_position)
                     .sort((a, b) => a.finish_position - b.finish_position);
                   const unranked = asArray(st.entries).filter((e) => !e.finish_position);
-                  const displayList = st.showAll ? [...ranked, ...unranked] : ranked.slice(0, 20);
-                  const prizePool = asNumber(t.prize_pool, asNumber(t.actual_prizepool, asNumber(t.guaranteed_pool, 0)));
+                  // With no finishing order recorded the entrants are still
+                  // listed; the panel used to claim there was nothing to show.
+                  const displayList = st.showAll || ranked.length === 0 ? [...ranked, ...unranked] : ranked.slice(0, 20);
+                  const prizePool = eventPrizePool(t);
+                  const overlay = eventOverlay(t);
 
                   return (
                     <div key={t.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                       <button
                         type="button"
                         onClick={() => fetchEntries(t.id)}
+                        aria-expanded={isOpen}
                         className="w-full p-4 flex items-center gap-3 hover:bg-[#132A42]/40 transition-colors text-left"
                       >
                         <Trophy className="w-6 h-6 text-[#22D3EE] shrink-0" />
                         <div className="flex-1 min-w-0">
                           <p className="text-base font-semibold text-white truncate">{t.name}</p>
                           <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2] mt-0.5">
-                            <span>{(t.actual_start || t.scheduled_start) ? new Date(t.actual_start || t.scheduled_start).toLocaleDateString('en-US') : '--'}</span>
+                            <span>{(eventDate(t, venueTimeZone) || '--')}</span>
                             <span>${asNumber(t.buyin_amount)} + ${asNumber(t.buyin_fee)} Fee</span>
                             <span>{asNumber(t.current_entries, 0)} Entries</span>
                             <span className="text-[#5AA9FF] font-semibold">{fmtMoney(prizePool)} Pool</span>
+                            {overlay > 0 && <span className="text-[#FCA5A5] font-semibold">{fmtMoney(overlay)} Overlay</span>}
                           </div>
                         </div>
                         <ChevronDown className={`w-5 h-5 text-[#BDD0E2] shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
@@ -473,11 +536,23 @@ export default function TournamentResultsReport() {
                           {st.loading ? (
                             <div className="py-6 text-center"><Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin mx-auto" /></div>
                           ) : st.error ? (
-                            <p className="text-xs text-[#EF4444] py-2">{st.error}</p>
+                            <div role="alert" className="flex flex-wrap items-center gap-3 py-2">
+                              <p className="text-xs text-[#FCA5A5]">{st.error}</p>
+                              <button
+                                type="button"
+                                onClick={() => loadEntries(t.id)}
+                                className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753]"
+                              >
+                                Try Again
+                              </button>
+                            </div>
                           ) : displayList.length === 0 ? (
-                            <p className="text-xs text-[#BDD0E2] py-3 text-center">No Finishing Positions Recorded For This Tournament</p>
+                            <p className="text-xs text-[#BDD0E2] py-3 text-center">No Entries Recorded For This Tournament</p>
                           ) : (
                             <>
+                              {ranked.length === 0 && (
+                                <p className="text-xs text-[#BDD0E2]">No Finishing Positions Recorded. Showing All Entrants.</p>
+                              )}
                               <div className="divide-y divide-[#445E77]/40">
                                 {displayList.map((e) => (
                                   <div key={e.id} className="flex items-center gap-3 py-2">
@@ -499,7 +574,7 @@ export default function TournamentResultsReport() {
                                   </div>
                                 ))}
                               </div>
-                              {asArray(st.entries).length > 20 && (
+                              {ranked.length > 0 && asArray(st.entries).length > Math.min(20, ranked.length) && (
                                 <button
                                   type="button"
                                   onClick={() => setEntriesState((prev) => ({

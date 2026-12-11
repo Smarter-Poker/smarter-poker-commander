@@ -7,7 +7,7 @@
  * has the client shape only; its signature is deliberately invalid on a server.
  * No real account, credential, venue, or financial operation is used.
  *
- * The inventory checks the 63 launcher destinations. Tables owns the contextual Must-Move entry.
+ * The inventory checks the 62 launcher destinations. Tables owns the contextual Must-Move entry.
  * Destination tests exercise real rendered controls up to Next's push boundary;
  * category/query/history tests use the real local router. This proves dashboard
  * wiring and role presentation, not destination-page or backend authorization.
@@ -95,13 +95,12 @@ const EXPECTED_CARDS: readonly Card[] = [
       ['Tax / W-2G', '/commander/reports/tax-compliance'],
       ['Activity Feed', '/commander/activity'],
       ['Churn Prediction', '/commander/churn-prediction'],
-      ['Configuration', '/commander/settings'],
+      ['Settings', '/commander/settings'],
       ['System Info', '/commander/system-info'],
       ['Close Day', '/commander/close-day'],
       ['Exports', '/commander/exports'],
       ['Downloads', '/commander/downloads'],
       ['Responsible Gaming', '/commander/responsible-gaming'],
-      ['Marketplace', '/commander/marketplace'],
       ['Reputation', '/commander/reputation'],
     ],
   },
@@ -468,11 +467,11 @@ for (const viewport of [
   });
 }
 
-test('all 63 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
+test('all 62 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await dashboard.open();
   await recordNavigation(page);
-  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(63);
+  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(62);
   for (const card of EXPECTED_CARDS) {
     await test.step(`${card.title}: all ${card.features.length} destinations`, async () => {
       await roomTrigger(page, card.title).click();
@@ -601,7 +600,7 @@ test('mobile category shortcuts and direct bookmarks open the correct full tool 
   await expect(roomDialog(page, 'Waitlist')).toBeVisible();
   await dashboard.open('/commander/dashboard?card=reports');
   await expect(roomDialog(page, 'Reports & System')).toBeVisible();
-  await expect(roomDialog(page, 'Reports & System').getByRole('button')).toHaveCount(22);
+  await expect(roomDialog(page, 'Reports & System').getByRole('button')).toHaveCount(21);
 });
 
 test('the same category reopens after closing and browser Back closes an open category', async ({ page, dashboard }) => {
@@ -1081,6 +1080,28 @@ for (const width of [390, 768, 1440]) {
   });
 }
 
+
+test('floor layers retain raised controls when selected on phone and desktop', async ({ page, dashboard }, info) => {
+  await dashboard.open();
+  await page.goto('/commander/floor');
+  const modes = page.getByRole('group', { name: 'Heatmap Layer Modes' });
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const label of ['Standard View', 'Open Seats', 'Low Time Alerts', 'Floor Calls', 'Seat Fill Heat']) {
+      const button = modes.getByRole('button', { name: new RegExp('^' + label) });
+      await button.click();
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      const shadow = await button.evaluate(el => getComputedStyle(el).boxShadow);
+      const edges = shadow.replace(/rgba?\([^)]*\)/g, '').split(',').map(value => ({
+        inset: value.includes('inset'), y: Number.parseFloat(value.replace('inset', '').trim().split(/\s+/)[1]),
+      }));
+      expect(edges.some(edge => edge.inset && edge.y >= 1), label + ' upper edge').toBe(true);
+      expect(edges.some(edge => !edge.inset && edge.y >= 2), label + ' lower edge').toBe(true);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath('floor-layer-controls-' + width + '.jpg') });
+  }
+});
 
 test('floor bookmark opens actionable alerts and distinguishes an unavailable feed', async ({ page, dashboard }) => {
   await page.route('**/api/commander/floor-calls?**', route => route.fulfill({ json: {
@@ -1598,6 +1619,118 @@ test('members, CSV, tournaments and live tables honor the test data selector', a
 
 test.describe('Home Game Employee Maintenance', () => {
   test.use({ staffTier: 'home_game' });
+
+  test('cancelling a delayed upgrade load never opens a late dialog', async ({ page, dashboard }) => {
+    await page.setViewportSize({ width: 390, height: 560 });
+    await dashboard.open();
+    await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+    const locked = page.locator('.cmd-menu-panel').getByRole('button', { name: 'Staff Schedule Upgrade', exact: true });
+    const heldChunks = new Set<string>();
+    const completedChunks = new Set<string>();
+    let releaseChunks: () => void = () => {};
+    const released = new Promise<void>(resolve => { releaseChunks = resolve; });
+    page.on('requestfinished', request => { if (heldChunks.has(request.url())) completedChunks.add(request.url()); });
+    await page.route('**/_next/static/chunks/**', async route => {
+      if (route.request().resourceType() === 'script') {
+        heldChunks.add(route.request().url());
+        await released;
+      }
+      await route.continue();
+    });
+    try {
+      await locked.click();
+      const loading = page.getByRole('status').filter({ hasText: 'Loading Upgrade Options...' });
+      await expect(loading).toBeVisible();
+      await expect.poll(() => heldChunks.size).toBeGreaterThan(0);
+      await loading.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(loading).toHaveCount(0);
+      await expect(locked).toBeFocused();
+      releaseChunks();
+      await expect.poll(() => completedChunks.size).toBe(heldChunks.size);
+      await expect(page.getByRole('dialog', { name: 'Upgrade Required', exact: true })).toHaveCount(0);
+      await locked.click();
+      const dialog = page.getByRole('dialog', { name: 'Upgrade Required', exact: true });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Maybe Later' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(locked).toBeFocused();
+    } finally {
+      releaseChunks();
+    }
+  });
+
+  test('a failed upgrade chunk exposes recovery and Retry loads the same dialog', async ({ page, dashboard }) => {
+    await dashboard.open();
+    await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+    let failedChunk = '';
+    await page.route('**/_next/static/chunks/**', async route => {
+      if (!failedChunk && route.request().resourceType() === 'script') {
+        failedChunk = route.request().url();
+        await route.abort('failed');
+      } else {
+        await route.continue();
+      }
+    });
+    await page.locator('.cmd-menu-panel').getByRole('button', { name: 'Staff Schedule Upgrade', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Something Went Wrong', exact: true })).toBeVisible();
+    expect(failedChunk).toContain('/_next/static/chunks/');
+    await expect(page.locator('.cmd-menu-panel')).toHaveCount(0);
+    const retryRequest = page.waitForRequest(request => request.url() === failedChunk);
+    await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await retryRequest;
+    const dialog = page.getByRole('dialog', { name: 'Upgrade Required', exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Maybe Later' })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Maybe Later' }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  for (const width of [390, 1440]) {
+    test('locked menu upgrade uses a raised accessible dialog at ' + width, async ({ page, dashboard }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 560 : 1000 });
+      await dashboard.open();
+      await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+      const menu = page.locator('.cmd-menu-panel');
+      const locked = menu.getByRole('button', { name: 'Staff Schedule Upgrade', exact: true });
+      await expect(locked).toBeVisible();
+      await locked.click();
+      const dialog = page.getByRole('dialog', { name: 'Upgrade Required', exact: true });
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveCSS('background-image', /linear-gradient/);
+      for (const face of [dialog, dialog.getByRole('button', { name: 'Upgrade Plan' }), dialog.getByRole('button', { name: 'Maybe Later' })]) {
+        const edges = (await face.evaluate(el => getComputedStyle(el).boxShadow))
+          .replace(/rgba?\([^)]*\)/g, '').split(',').map(value => ({
+            inset: value.includes('inset'), y: Number.parseFloat(value.replace('inset', '').trim().split(/\s+/)[1]),
+          }));
+        expect(edges.some(edge => edge.inset && edge.y >= 1)).toBe(true);
+        expect(edges.some(edge => !edge.inset && edge.y >= 2)).toBe(true);
+      }
+      const later = dialog.getByRole('button', { name: 'Maybe Later' });
+      const upgrade = dialog.getByRole('button', { name: 'Upgrade Plan' });
+      await expect(later).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(upgrade).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(later).toBeFocused();
+      const bounds = await dialog.boundingBox();
+      expect(bounds).not.toBeNull();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+      expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(width === 390 ? 560 : 1000);
+      await page.screenshot({ path: info.outputPath('locked-menu-upgrade-' + width + '.jpg') });
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(locked).toBeFocused();
+      await locked.click();
+      await dialog.getByRole('button', { name: 'Maybe Later' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(locked).toBeFocused();
+      await locked.click();
+      await dialog.getByRole('button', { name: 'Upgrade Plan' }).click();
+      await expect(page).toHaveURL(/\/commander\/settings\?tab=subscription$/);
+    });
+  }
 
   test('a PIN-verified owner can open Employee Maintenance and add and edit a staff member', async ({ page, dashboard }) => {
     const fixtureId = '11111111-1111-4111-8111-111111111111';
@@ -2181,7 +2314,8 @@ test.describe('Earned Rewards For Home Game Operators', () => {
       expect(route.request().postDataJSON()).toMatchObject({ venue_id: 990001, pin_code: '5148' });
       await route.fulfill({ json: { success: true, data: { valid: true, staff: { id: 'local-fixture-owner', role: 'owner', venue_id: 990001 } } } });
     });
-    await page.goto('/commander/settings');
+    await page.goto('/commander/settings#billing');
+    // Settings is tabbed since the Reports & Systems pass; the rewards rules sit under Time Billing & Comps.
     await page.getByPlaceholder('• • • •').fill('5148');
     await page.getByRole('button', { name: 'Unlock' }).click();
     const rewards = page.getByRole('region', { name: 'Earned Venue Rewards' });
@@ -2281,6 +2415,43 @@ test('a rejected custom TV alert keeps the headline available for review', async
 });
 
 for (const width of [390, 1440]) {
+  test('live room pulse keeps raised controls and separate metric tiles at ' + width, async ({ page, dashboard }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await dashboard.open();
+    const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search' });
+    if (width < 768) await pulse.getByRole('button', { name: 'More Actions', exact: true }).click();
+    await expect(pulse.getByRole('group', { name: 'Room Controls' })).toBeVisible();
+    const metrics = pulse.getByRole('button', { name: /^(Open Tables|Seated Players|Waitlist Depth|Active Floor Calls|Active Tournaments|Daily Cage Net):/ });
+    await expect(metrics).toHaveCount(6);
+    const boxes = await metrics.evaluateAll(elements => elements.map(element => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    }));
+    expect(boxes[1].left - boxes[0].right, 'each metric has room for its raised edge').toBeGreaterThanOrEqual(4);
+    if (width < 768) expect(boxes[2].top - boxes[0].bottom).toBeGreaterThanOrEqual(4);
+    await pulse.getByRole('textbox', { name: 'Quick-Jump Features' }).fill('tables');
+    await expect(pulse.getByRole('button', { name: 'Clear Search' })).toBeVisible();
+    const controls = await pulse.locator('button:visible').evaluateAll(buttons => buttons.map(button => {
+      const shadows = getComputedStyle(button).boxShadow.replace(/rgba?\([^)]*\)/g, '').split(',').map(shadow => ({
+        inset: shadow.includes('inset'),
+        y: Number.parseFloat(shadow.replace('inset', '').trim().split(/\s+/)[1]),
+      }));
+      return {
+        label: button.getAttribute('aria-label') || button.textContent?.trim(),
+        upper: shadows.some(shadow => shadow.inset && shadow.y >= 1),
+        lower: shadows.some(shadow => !shadow.inset && shadow.y >= 2),
+      };
+    }));
+    // The mobile disclosure adds one control to the desktop set.
+    expect(controls.length).toBeGreaterThanOrEqual(width < 768 ? 16 : 15);
+    expect(controls.filter(control => !control.upper || !control.lower), 'all visible pulse controls retain upper and lower relief').toEqual([]);
+    await pulse.getByRole('button', { name: 'Clear Search' }).click();
+    await expect(pulse.getByRole('textbox', { name: 'Quick-Jump Features' })).toHaveValue('');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: info.outputPath('dashboard-controls-' + width + '.jpg'), fullPage: true });
+  });
+
   test('room dashboard uses the Members masthead and raised category surfaces at ' + width, async ({ page, dashboard }, info) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     await dashboard.open();
@@ -2288,6 +2459,13 @@ for (const width of [390, 1440]) {
     await expect(masthead.getByRole('heading', { level: 1 })).toHaveText('Cobalt Verified Room');
     await expect(masthead).toHaveCSS('background-image', /satin-face/);
     expect(await masthead.evaluate(el => getComputedStyle(el, '::after').borderImageSource)).toContain('satin-bezel');
+    await expect(masthead.locator('.cmd-sd-header__scene')).toHaveCSS('object-fit', 'contain');
+    await expect(masthead).toHaveCSS('border-top-width', '0px');
+    expect(await masthead.evaluate(el => getComputedStyle(el).boxShadow)).not.toContain('inset');
+    expect(await masthead.evaluate(el => {
+      const frame = getComputedStyle(el, '::after');
+      return [frame.top, frame.right, frame.bottom, frame.left];
+    })).toEqual(['0px', '0px', '0px', '0px']);
     await expect.poll(() => masthead.locator('img').evaluateAll(images => images.every(image =>
       (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
     const help = masthead.getByRole('button', { name: 'Help For Dashboard' });
@@ -2333,3 +2511,48 @@ test('record-only staff resolution and removal actions keep their semantic mater
     await expect(key).toHaveCSS('box-shadow', /inset/);
   }
 });
+
+for (const width of [390, 1440]) {
+  test('representative page headers preserve full scenes and one rim at ' + width, async ({ page, dashboard }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await dashboard.open();
+    // This harness rejects hosted targets and intercepts every API request.
+    // Model an already verified owner PIN for these local presentation states;
+    // the production census continues to report real PIN gates as gates.
+    await page.evaluate(() => {
+      for (const path of ['/commander/staff', '/commander/cashier', '/commander/reports']) {
+        sessionStorage.setItem('pin_unlock_' + path, 'true');
+      }
+    });
+    for (const path of ['/commander/staff', '/commander/members', '/commander/cashier', '/commander/reports/tournament-results']) {
+      await page.goto(path);
+      const header = page.locator('.cmd-sd-header');
+      await expect(header).toBeVisible();
+      const scene = header.locator('.cmd-sd-header__scene');
+      await expect.poll(() => scene.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+      await expect(scene).toHaveCSS('object-fit', 'contain');
+      await expect(scene).toHaveCSS('mask-image', 'none');
+      const frame = await header.evaluate(element => {
+        const host = getComputedStyle(element);
+        const rim = getComputedStyle(element, '::after');
+        const outer = element.getBoundingClientRect();
+        const art = element.querySelector('.cmd-sd-header__scene')!.getBoundingClientRect();
+        return {
+          borders: [host.borderTopWidth, host.borderRightWidth, host.borderBottomWidth, host.borderLeftWidth],
+          inset: host.boxShadow.includes('inset'),
+          bezel: rim.borderImageSource,
+          edge: [rim.top, rim.right, rim.bottom, rim.left],
+          artInside: art.left >= outer.left && art.right <= outer.right && art.top > outer.top && art.bottom < outer.bottom,
+          overflow: element.scrollWidth > element.clientWidth,
+        };
+      });
+      expect(frame.borders, path).toEqual(['0px', '0px', '0px', '0px']);
+      expect(frame.inset, path + ': no second frame').toBe(false);
+      expect(frame.bezel, path).toContain('satin-bezel');
+      expect(frame.edge, path).toEqual(['0px', '0px', '0px', '0px']);
+      expect(frame.artInside, path + ': artwork fits inside bezel').toBe(true);
+      expect(frame.overflow, path).toBe(false);
+      await header.screenshot({ path: info.outputPath(path.replaceAll('/', '_') + '-' + width + '.png') });
+    }
+  });
+}

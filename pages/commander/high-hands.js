@@ -23,6 +23,7 @@ import { useConfirmAction } from '../../src/components/commander/shared/ConfirmM
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
+import { computeIntervalCountdown } from '../../src/lib/commander/highHandCountdown';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
@@ -247,74 +248,6 @@ export function evaluatePokerHand(holeCardCodes = [], boardCardCodes = [], requi
   return best;
 }
 
-/**
- * Safely parse HH:MM (or HH:MM:SS) interval schedule against current wall time
- * without ever calling new Date("22:00") -> Invalid Date / NaNh NaNm.
- */
-export function computeIntervalCountdown(promo, nowDate) {
-  if (!nowDate) return null;
-  const settings = promo?.settings && typeof promo.settings === 'object' ? promo.settings : {};
-  const intervalMinutes = Math.max(5, Number(settings.interval_minutes || 60));
-
-  const parseHHMM = (raw) => {
-    if (!raw || typeof raw !== 'string') return null;
-    const m = raw.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-    if (!m) return null;
-    const hh = Number(m[1]);
-    const mm = Number(m[2]);
-    if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh > 23 || mm > 59) return null;
-    return hh * 60 + mm;
-  };
-
-  const nowMinutesOfDay = nowDate.getHours() * 60 + nowDate.getMinutes();
-  const nowSeconds = nowDate.getSeconds();
-  const startMin = parseHHMM(promo?.start_time);
-  const endMin = parseHHMM(promo?.end_time);
-
-  if (endMin !== null && startMin !== null) {
-    const overnight = endMin <= startMin;
-    const inWindow = overnight
-      ? (nowMinutesOfDay >= startMin || nowMinutesOfDay < endMin)
-      : (nowMinutesOfDay >= startMin && nowMinutesOfDay < endMin);
-    if (!inWindow) {
-      return {
-        status: 'inactive_window',
-        display: 'Off Schedule',
-        minutesLeft: 0,
-        secondsLeft: 0,
-        intervalMinutes,
-      };
-    }
-  } else if (endMin !== null && nowMinutesOfDay >= endMin) {
-    return {
-      status: 'ended',
-      display: 'Window Ended',
-      minutesLeft: 0,
-      secondsLeft: 0,
-      intervalMinutes,
-    };
-  }
-
-  const anchorMin = startMin !== null ? startMin : 0;
-  let elapsedFromAnchor = nowMinutesOfDay - anchorMin;
-  if (elapsedFromAnchor < 0) elapsedFromAnchor += 24 * 60;
-
-  const posInIntervalMin = elapsedFromAnchor % intervalMinutes;
-  const totalSecondsRemaining = (intervalMinutes - posInIntervalMin) * 60 - nowSeconds;
-  const clamped = Math.max(0, totalSecondsRemaining);
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-
-  return {
-    status: 'running',
-    display: `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`,
-    minutesLeft: mins,
-    secondsLeft: secs,
-    urgent: clamped <= 300,
-    intervalMinutes,
-  };
-}
-
 function getSuitColor(suit, fourColor) {
   if (suit === 'h') return '#EF4444';
   if (suit === 'd') return fourColor ? '#38BDF8' : '#EF4444';
@@ -378,6 +311,14 @@ function formatRankBadge(handRank) {
 
 const W2G_THRESHOLD = 600;
 
+// The same roles the API routes answer (pages/api/high-hands, promotions/[id]):
+// recording a verified hand or a prize, and verifying, is the floor's call;
+// paying, deleting, closing a period and rolling the prize over is an owner's
+// or manager's.
+const SUPERVISOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];
+const PAYOUT_ROLES = ['owner', 'manager'];
+const PAYOUT_ROLE_REASON = 'Owner Or Manager Only';
+
 export default function HighHands() {
   const router = useRouter();
   const { timeZone: venueTimeZone, today } = useBusinessDate();
@@ -400,6 +341,8 @@ export default function HighHands() {
   const [staffRole, setStaffRole] = useState('');
   const [message, setMessage] = useState(null);
   const [showLedger, setShowLedger] = useState(false);
+  const canSupervise = SUPERVISOR_ROLES.includes(staffRole);
+  const canPayOut = PAYOUT_ROLES.includes(staffRole);
 
   // Filters & reconciliation
   const [selectedDate, setSelectedDate] = useState('');
@@ -550,8 +493,8 @@ export default function HighHands() {
   const rolloverStep = Number(promoSettings.rollover_amount || basePrize || 100);
 
   const countdown = useMemo(
-    () => (activePromo && now ? computeIntervalCountdown(activePromo, now) : null),
-    [activePromo, now]
+    () => (activePromo && now ? computeIntervalCountdown(activePromo, now, venueTimeZone) : null),
+    [activePromo, now, venueTimeZone]
   );
 
   const openForm = () => {
@@ -565,7 +508,11 @@ export default function HighHands() {
       hand_description: '',
       hand_rank: '',
       table_number: '',
-      prize_amount: activePrizePool > 0 ? String(activePrizePool) : '',
+      // A prize or a verified hand from a role that may not set one is refused
+      // by the server, so the form does not start with one filled in. Every
+      // role the layout lets onto this page today is a supervisor; this keeps
+      // the form honest if that list ever widens.
+      prize_amount: canSupervise && activePrizePool > 0 ? String(activePrizePool) : '',
       auto_verify: ['owner', 'manager'].includes(staffRole),
     });
     setShowForm(true);
@@ -629,8 +576,10 @@ export default function HighHands() {
       const rankScore = evaluatedHand
         ? evaluatedHand.exactScore
         : (RANK_SCORES[form.hand_rank] || 0);
+      // The description box is filled from the cards and can be edited; what
+      // is typed there is what gets saved.
       const descriptionText = evaluatedHand
-        ? `${evaluatedHand.rankName} - ${evaluatedHand.description}`
+        ? `${evaluatedHand.rankName} - ${form.hand_description.trim() || evaluatedHand.description}`
         : `${form.hand_rank}${form.hand_description.trim() ? `, ${form.hand_description.trim()}` : ''}`;
 
       const resolvedHandCards = pickerMode === 'five_card'
@@ -653,8 +602,8 @@ export default function HighHands() {
           hand_cards: resolvedHandCards,
           board_cards: resolvedBoardCards,
           table_number: form.table_number ? parseInt(form.table_number, 10) : null,
-          prize_amount: Number.isFinite(parsedPrize) ? parsedPrize : null,
-          auto_verify: publishToAllTvs ? true : Boolean(form.auto_verify),
+          prize_amount: canSupervise && Number.isFinite(parsedPrize) ? parsedPrize : null,
+          auto_verify: canSupervise && (publishToAllTvs ? true : Boolean(form.auto_verify)),
         }),
       });
       const json = await readJson(res);
@@ -1053,7 +1002,7 @@ export default function HighHands() {
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          {!h.verified_at && (
+          {!h.verified_at && canSupervise && (
             <button
               type="button"
               onClick={() => handleVerify(h.id)}
@@ -1069,12 +1018,13 @@ export default function HighHands() {
             <button
               type="button"
               onClick={() => handlePay(h)}
-              disabled={isBusy}
+              disabled={isBusy || !canPayOut}
+              title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
               className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#0C55C0]/30 disabled:opacity-50"
               aria-label="Mark Paid"
             >
               <DollarSign className="w-4 h-4" />
-              <span>Mark Paid</span>
+              <span>{canPayOut ? 'Mark Paid' : 'Awaiting Payout'}</span>
             </button>
           )}
           {h.verified_at && h.is_paid && (
@@ -1083,7 +1033,12 @@ export default function HighHands() {
               Verified
             </span>
           )}
-          {!h.verified_at && (
+          {!h.verified_at && !canSupervise && (
+            <span className="text-xs text-[#BDD0E2] font-semibold px-2.5 py-1 bg-[#132A42] rounded-full">
+              Awaiting Floor Verification
+            </span>
+          )}
+          {!h.verified_at && canPayOut && (
             <button
               type="button"
               onClick={() => handleDelete(h.id)}
@@ -1130,7 +1085,9 @@ export default function HighHands() {
           <button
             type="button"
             onClick={exportCsv}
-            className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white"
+            disabled={filteredHands.length === 0}
+            title={filteredHands.length === 0 ? 'No Hands To Export' : undefined}
+            className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white disabled:opacity-50"
             aria-label="Export CSV"
           >
             <Download className="w-4 h-4 text-[#38BDF8]" />
@@ -1212,7 +1169,8 @@ export default function HighHands() {
                       <button
                         type="button"
                         onClick={handleClosePeriodAward}
-                        disabled={periodBusy}
+                        disabled={periodBusy || !canPayOut}
+                        title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
                         className="min-h-[44px] px-3.5 rounded-xl bg-[#0C55C0] text-[#040D18] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <Trophy className="w-4 h-4" />
@@ -1222,7 +1180,8 @@ export default function HighHands() {
                     <button
                       type="button"
                       onClick={handleRolloverPeriod}
-                      disabled={periodBusy}
+                      disabled={periodBusy || !canPayOut}
+                      title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
                       className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                     >
                       <RotateCcw className="w-4 h-4" />
@@ -1230,6 +1189,11 @@ export default function HighHands() {
                     </button>
                   </div>
                 </div>
+                {!canPayOut && (
+                  <p className="mt-3 text-xs text-[#BDD0E2]">
+                    Paying A Winner, Closing The Period And Rolling The Prize Over Need An Owner Or Manager.
+                  </p>
+                )}
               </div>
             )}
 
@@ -1428,7 +1392,9 @@ export default function HighHands() {
                       step="0.01"
                       value={form.prize_amount}
                       onChange={e => setForm({ ...form, prize_amount: e.target.value })}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      disabled={!canSupervise}
+                      title={canSupervise ? undefined : 'The Floor Sets The Prize'}
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none disabled:opacity-50"
                       placeholder="0.00"
                     />
                   </div>
@@ -1604,14 +1570,17 @@ export default function HighHands() {
 
                 {/* Manual Hand Rank Selector (Preserves DB Allowlist Strings) */}
                 <div>
-                  <label className="text-xs font-semibold text-[#BDD0E2] mb-1.5 block">Hand Rank *</label>
+                  <label className="text-xs font-semibold text-[#BDD0E2] mb-1.5 block">
+                    Hand Rank *{evaluatedHand ? ' (Set From The Cards Picked)' : ''}
+                  </label>
                   <div className="grid grid-cols-3 gap-2">
                     {HAND_RANKS.map(rank => (
                       <button
                         key={rank}
                         type="button"
                         onClick={() => setForm({ ...form, hand_rank: rank })}
-                        className={`min-h-[44px] py-2 rounded-xl text-xs font-semibold ${
+                        disabled={Boolean(evaluatedHand)}
+                        className={`min-h-[44px] py-2 rounded-xl text-xs font-semibold disabled:cursor-not-allowed ${
                           form.hand_rank === rank
                             ? 'bg-[#22D3EE] text-[#040D18]'
                             : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
@@ -1635,7 +1604,12 @@ export default function HighHands() {
                 </div>
 
                 {/* P1-3: Verification Toggle */}
-                <label className="flex items-center gap-3 p-3 rounded-xl bg-[#132A42] border border-[#445E77] cursor-pointer">
+                {!canSupervise && (
+                  <p className="text-xs text-[#BDD0E2] p-3 rounded-xl bg-[#132A42] border border-[#445E77]">
+                    This Hand Is Sent To The Floor To Verify And Set The Prize.
+                  </p>
+                )}
+                <label className={`flex items-center gap-3 p-3 rounded-xl bg-[#132A42] border border-[#445E77] cursor-pointer ${canSupervise ? '' : 'hidden'}`}>
                   <input
                     type="checkbox"
                     checked={form.auto_verify}
@@ -1650,6 +1624,13 @@ export default function HighHands() {
                   </div>
                 </label>
 
+                {/* The page banner sits behind this modal: a failed save says so here. */}
+                {message?.type === 'error' && (
+                  <p role="alert" className="px-4 py-2.5 rounded-xl text-sm font-medium border bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]">
+                    {message.text}
+                  </p>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
@@ -1663,7 +1644,8 @@ export default function HighHands() {
                   <button
                     type="button"
                     onClick={handlePublishToAllTvs}
-                    disabled={submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
+                    disabled={!canSupervise || submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
+                    title={canSupervise ? undefined : 'The Floor Verifies And Publishes'}
                     className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#22D3EE] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50"
                   >
                     {publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Tv className="w-5 h-5" />}

@@ -14,6 +14,7 @@ import { tournamentMoney, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/li
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
 
 let _supabase = null;
 function getSupabase() {
@@ -40,8 +41,16 @@ function parseSafeIsoBound(raw, timeZone, bound, rolloverHour = 0) {
   return d.toISOString();
 }
 
-function getDateRange(range, customStart, customEnd, timeZone, rolloverHour = 0) {
-  const now = new Date();
+const RANGES = ['today', 'week', 'month', 'quarter', 'custom'];
+
+/**
+ * The report window, or null when the request does not describe one. A preset
+ * window ends at the close of the current business day, not at the request
+ * instant: ending at "now" left out tonight's tournament although its entries
+ * were already sold, so "Today" here disagreed with the Daily Summary.
+ */
+export function getDateRange(range, customStart, customEnd, timeZone, rolloverHour = 0, now = new Date()) {
+  if (!RANGES.includes(range)) return null;
   if (range === 'custom') {
     const parsedStart = customStart ? parseSafeIsoBound(customStart, timeZone, 'start', rolloverHour) : reportRangeStartISO('month', timeZone, now, rolloverHour);
     const parsedEnd = customEnd ? parseSafeIsoBound(customEnd, timeZone, 'end', rolloverHour) : now.toISOString();
@@ -49,9 +58,38 @@ function getDateRange(range, customStart, customEnd, timeZone, rolloverHour = 0)
     if (new Date(parsedStart).getTime() > new Date(parsedEnd).getTime()) return null;
     return { start: parsedStart, end: parsedEnd };
   }
-  const parsedEnd = customEnd ? parseSafeIsoBound(customEnd, timeZone, 'end', rolloverHour) : now.toISOString();
-  if (parsedEnd === undefined || !parsedEnd) return null;
-  return { start: reportRangeStartISO(range, timeZone, now, rolloverHour), end: parsedEnd };
+  const todayRange = businessDayRange(businessDateKey(now, timeZone, rolloverHour), timeZone, rolloverHour);
+  if (!todayRange) return null;
+  return { start: reportRangeStartISO(range, timeZone, now, rolloverHour), end: todayRange.end };
+}
+
+/**
+ * Days of the chart that carry money. A free tournament used to add a row of
+ * $0.00 for its day, so a 30-day report read "1 Days" over an empty bar.
+ */
+export function buildDailyChart({ timeByDay = {}, membershipByDay = {}, tourneyFeesByDay = {}, compByDay = {} } = {}) {
+  const allDays = new Set([
+    ...Object.keys(timeByDay),
+    ...Object.keys(membershipByDay),
+    ...Object.keys(tourneyFeesByDay),
+    ...Object.keys(compByDay),
+  ]);
+  return [...allDays].sort().map((day) => {
+    const tr = timeByDay[day] || 0;
+    const mr = membershipByDay[day] || 0;
+    const tf = tourneyFeesByDay[day] || 0;
+    const cc = compByDay[day] || 0;
+    const total = roundMoney(tr + mr + tf);
+    return {
+      date: day,
+      time_revenue: tr,
+      membership_revenue: mr,
+      tournament_fees: tf,
+      comps_cost: cc,
+      total_revenue: total,
+      net_revenue: roundMoney(total - cc),
+    };
+  }).filter((d) => d.total_revenue !== 0 || d.comps_cost !== 0);
 }
 
 export default async function handler(req, res) {
@@ -67,7 +105,8 @@ export default async function handler(req, res) {
     const staff = await guardManager(req, res);
     if (!staff) return;
 
-    const { range = 'month', start: customStart, end: customEnd } = req.query;
+    const { start: customStart, end: customEnd } = req.query;
+    const range = typeof req.query.range === 'string' && req.query.range ? req.query.range : 'month';
     const venueId = req.query.venue_id || staff.venue_id;
     if (!venueId) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });
@@ -77,49 +116,46 @@ export default async function handler(req, res) {
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
     const dateRange = getDateRange(range, customStart, customEnd, timeZone, rolloverHour);
     if (!dateRange) {
-      return res.status(400).json({ success: false, error: 'Invalid Custom Date Range' });
+      return res.status(400).json({ success: false, error: 'Invalid Date Range' });
     }
     const { start, end } = dateRange;
 
     // 1. Cashier revenue transactions: time_purchase + membership (exclude voided)
-    const [cashRes, sessionsRes, tournamentsRes, compsRes] = await Promise.all([
-      getSupabase()
+    // Cash, sessions and comps are read page by page to the last row. Each was
+    // capped at 5,000 rows, so a busy room's 90-day report silently
+    // under-reported revenue once it crossed the cap.
+    const [cashRows, sessionRows, tournamentsRes, compRows] = await Promise.all([
+      readSnapshotRows(() => getSupabase()
         .from('commander_cash_transactions')
         .select('id, type, amount, payment_method, created_at, voided_at')
         .eq('venue_id', venueId)
         .in('type', ['time_purchase', 'membership'])
         .gte('created_at', start)
-        .lte('created_at', end)
-        .limit(5000),
-      getSupabase()
+        .lt('created_at', end)),
+      readSnapshotRows(() => getSupabase()
         .from('commander_table_sessions')
-        .select('time_allocated_minutes, time_added_minutes, duration_minutes, started_at, ended_at, status')
+        .select('id, time_allocated_minutes, time_added_minutes, duration_minutes, started_at, ended_at, status')
         .eq('venue_id', venueId)
         .gte('started_at', start)
-        .lte('started_at', end)
-        .limit(5000),
+        .lt('started_at', end)),
       getSupabase()
         .from('commander_tournaments')
         .select('id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount, status, scheduled_start, actual_start')
         .eq('venue_id', venueId)
         .gte('scheduled_start', start)
-        .lte('scheduled_start', end)
+        .lt('scheduled_start', end)
         .limit(5000),
-      getSupabase()
+      readSnapshotRows(() => getSupabase()
         .from('commander_member_comp_log')
-        .select('type, amount, comp_category, created_at, notes')
+        .select('id, type, amount, comp_category, created_at, notes')
         .eq('venue_id', venueId)
         .gte('created_at', start)
-        .lte('created_at', end)
-        .limit(5000),
+        .lt('created_at', end)),
     ]);
 
-    if (cashRes.error) throw cashRes.error;
-    if (sessionsRes.error) throw sessionsRes.error;
     if (tournamentsRes.error) throw tournamentsRes.error;
-    if (compsRes.error) throw compsRes.error;
 
-    const activePayments = (cashRes.data || []).filter((t) => !t.voided_at);
+    const activePayments = cashRows.filter((t) => !t.voided_at);
     const timePayments = activePayments.filter((t) => t.type === 'time_purchase');
     const membershipPayments = activePayments.filter((t) => t.type === 'membership');
 
@@ -133,7 +169,7 @@ export default async function handler(req, res) {
       paymentSplit[method] = roundMoney((paymentSplit[method] || 0) + (parseFloat(t.amount) || 0));
     });
 
-    const timeSessions = sessionsRes.data || [];
+    const timeSessions = sessionRows;
     const timeSessionCount = timeSessions.length;
     // Billed minutes: a stopped session records its billable duration; an
     // open-clock session has no allocation, so counting only prepaid minutes
@@ -192,7 +228,7 @@ export default async function handler(req, res) {
 
       const tStamp = t.scheduled_start || t.actual_start;
       const day = tStamp ? businessDateKey(new Date(tStamp), timeZone, rolloverHour) : null;
-      if (day) {
+      if (day && tFees !== 0) {
         tourneyFeesByDay[day] = roundMoney((tourneyFeesByDay[day] || 0) + tFees);
       }
 
@@ -212,7 +248,7 @@ export default async function handler(req, res) {
     });
 
     // 3. Comp costs
-    const compTxns = compsRes.data || [];
+    const compTxns = compRows;
     const compAwards = compTxns.filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type);
     const compVoids = compTxns.filter((c) => isCompAwardReversal(c));
     const compsIssued = roundMoney(compAwards.reduce((s, c) => s + Math.abs(parseFloat(c.amount) || 0), 0));
@@ -246,29 +282,7 @@ export default async function handler(req, res) {
     });
 
     // 4. Venue-timezone daily revenue chart
-    const allDays = new Set([
-      ...Object.keys(timeByDay),
-      ...Object.keys(membershipByDay),
-      ...Object.keys(tourneyFeesByDay),
-      ...Object.keys(compByDay),
-    ]);
-
-    const dailyData = [...allDays].sort().map((day) => {
-      const tr = timeByDay[day] || 0;
-      const mr = membershipByDay[day] || 0;
-      const tf = tourneyFeesByDay[day] || 0;
-      const cc = compByDay[day] || 0;
-      const total = roundMoney(tr + mr + tf);
-      return {
-        date: day,
-        time_revenue: tr,
-        membership_revenue: mr,
-        tournament_fees: tf,
-        comps_cost: cc,
-        total_revenue: total,
-        net_revenue: roundMoney(total - cc),
-      };
-    });
+    const dailyData = buildDailyChart({ timeByDay, membershipByDay, tourneyFeesByDay, compByDay });
 
     const totalRevenue = roundMoney(timeRevenue + membershipRevenue + tournamentFees);
 
@@ -301,7 +315,10 @@ export default async function handler(req, res) {
           avg_per_session: timeSessionCount > 0 ? roundMoney(timeRevenue / timeSessionCount) : 0,
         },
         tournaments: {
-          count: tournaments.length,
+          // Cancelled events carry no money and are not listed below, so they
+          // are not counted here either (the card read "3 Events" over 2 rows).
+          count: tm.events,
+          events_run: tm.events_run,
           entries: tournamentEntryCount,
           rebuys: tournamentRebuyCount,
           addons: tournamentAddonCount,

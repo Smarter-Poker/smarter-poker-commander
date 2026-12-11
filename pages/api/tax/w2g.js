@@ -29,6 +29,7 @@ function getSupabase() {
 }
 
 const FEDERAL_WITHHOLDING_RATE = 0.24;
+const YEAR_EVENT_CAP = 5000;
 const ALLOWED_EVENT_TYPES = [
   'tournament_win',
   'high_hand',
@@ -91,6 +92,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') return listTaxEvents(req, res, staff);
     if (req.method === 'POST') {
       if (req.body?.action === 'create_event') return createManualTaxEvent(req, res, staff);
+      if (req.body?.action === 'save_payer') return savePayerDetails(req, res, staff);
       return generateW2G(req, res, staff);
     }
     if (req.method === 'PATCH') return updateTaxEvent(req, res, staff);
@@ -105,7 +107,7 @@ export default async function handler(req, res) {
 }
 
 async function listTaxEvents(req, res, staff) {
-  const { year, w2g_generated, limit = 200 } = req.query;
+  const { year, w2g_generated, limit } = req.query;
   const venueId = req.query.venue_id || staff.venue_id;
 
   if (!venueId) {
@@ -118,7 +120,7 @@ async function listTaxEvents(req, res, staff) {
     const currentYear = yearOfKey(businessDateKey(new Date(), timeZone)) || new Date().getFullYear();
     const targetYear = parseInt(year, 10) || currentYear;
 
-    let query = getSupabase()
+    const query = getSupabase()
       .from('commander_tax_events')
       .select(`
         id, venue_id, player_id, event_type, event_date,
@@ -132,10 +134,12 @@ async function listTaxEvents(req, res, staff) {
       .gte('event_date', `${targetYear}-01-01`)
       .lte('event_date', `${targetYear}-12-31`)
       .order('event_date', { ascending: false })
-      .limit(Math.min(parseInt(limit, 10) || 200, 5000));
+      .limit(YEAR_EVENT_CAP);
 
-    if (w2g_generated === 'true') query = query.eq('w2g_generated', true);
-    if (w2g_generated === 'false') query = query.eq('w2g_generated', false);
+    // The whole tax year is always read. The Pending / Generated filter and the
+    // caller's limit shape only the returned list: the summary and the
+    // per-player totals used to be computed from the filtered, 200-row page, so
+    // choosing "Pending" made the annual 1096 figures drop every generated form.
 
     const [eventsRes, venueRes, settingsRes] = await Promise.all([
       query,
@@ -155,12 +159,12 @@ async function listTaxEvents(req, res, staff) {
     if (venueRes.error) throw venueRes.error;
     if (settingsRes.error) throw settingsRes.error;
 
-    const events = eventsRes.data || [];
+    const yearEvents = eventsRes.data || [];
     const venue = venueRes.data || null;
     const savedTaxConfig = settingsRes.data?.desk_customization?.tax_payer || {};
 
     // Enrich with player names
-    const playerIds = [...new Set(events.map((e) => e.player_id).filter(Boolean))];
+    const playerIds = [...new Set(yearEvents.map((e) => e.player_id).filter(Boolean))];
     const playerMap = {};
     if (playerIds.length > 0) {
       const { data: profiles, error: profilesErr } = await getSupabase()
@@ -174,10 +178,14 @@ async function listTaxEvents(req, res, staff) {
       });
     }
 
-    const enriched = events.map((e) => ({
+    const enriched = yearEvents.map((e) => ({
       ...e,
       player_name: playerMap[e.player_id] || extractNotePlayerName(e.notes) || 'Unknown Player',
     }));
+    const listLimit = Math.min(Math.max(parseInt(limit, 10) || YEAR_EVENT_CAP, 1), YEAR_EVENT_CAP);
+    const listed = enriched
+      .filter((e) => (w2g_generated === 'true' ? e.w2g_generated : w2g_generated === 'false' ? !e.w2g_generated : true))
+      .slice(0, listLimit);
 
     // P0-45 FIX: Every reportable event not yet generated is W-2G pending,
     // regardless of whether 24% backup withholding was triggered.
@@ -189,6 +197,7 @@ async function listTaxEvents(req, res, staff) {
       w2g_generated_count: enriched.filter((e) => e.w2g_generated).length,
       w2g_pending_count: enriched.filter((e) => !e.w2g_generated).length,
       acknowledged_count: enriched.filter((e) => e.player_acknowledged).length,
+      year_truncated: yearEvents.length >= YEAR_EVENT_CAP,
     };
 
     // P1-18: YTD per-player totals for 1096 / CPA summary
@@ -223,7 +232,7 @@ async function listTaxEvents(req, res, staff) {
     return res.status(200).json({
       success: true,
       data: {
-        events: enriched,
+        events: listed,
         summary,
         ytd_by_player: ytdByPlayer,
         venue: {
@@ -238,6 +247,52 @@ async function listTaxEvents(req, res, staff) {
   } catch (error) {
     console.warn('List tax events error:', error);
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Load Tax Events' } });
+  }
+}
+
+/**
+ * Save the payer's legal name, EIN and address on their own. They used to be
+ * stored only as a side effect of generating a form, so a room that set them up
+ * before its first reportable win lost the name and address on reload.
+ */
+async function savePayerDetails(req, res, staff) {
+  if (!['owner', 'manager'].includes(staff.role)) {
+    return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
+  }
+  const { venue_id, payer_name, payer_ein, payer_address } = req.body || {};
+  const resolvedVenueId = venue_id || staff.venue_id;
+  if (!resolvedVenueId) {
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Is Required' } });
+  }
+  if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Tax Payer Details')) return;
+
+  const name = String(payer_name || '').trim().slice(0, 200);
+  const ein = String(payer_ein || '').trim();
+  const address = String(payer_address || '').trim().slice(0, 300);
+  if (ein && !/^\d{2}-?\d{7}$/.test(ein)) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Enter The EIN As 12-3456789' } });
+  }
+  const normalizedEin = ein ? `${ein.replace('-', '').slice(0, 2)}-${ein.replace('-', '').slice(2)}` : '';
+
+  try {
+    const { error } = await setDeskKey(getSupabase(), {
+      venueId: resolvedVenueId,
+      path: ['tax_payer'],
+      value: { payer_name: name, payer_ein: normalizedEin, payer_address: address },
+      updatedBy: null,
+    });
+    if (error) throw error;
+    return res.status(200).json({
+      success: true,
+      data: {
+        venue: { id: resolvedVenueId, name, payer_ein: normalizedEin, address },
+        message: 'Payer Details Saved',
+      },
+    });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Save payer details error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Save Payer Details' } });
   }
 }
 

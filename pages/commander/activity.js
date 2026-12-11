@@ -5,7 +5,9 @@
  * Live operational event stream across the poker room:
  * - Dedicated commander_activity_log events
  * - Incidents & floor calls
- * - Player check-ins & seated sessions
+ * - Table opens and closes, member check-ins and staff clock punches
+ *   (room_events from the activity route, each one a real row with its own time)
+ * - Seated sessions
  * - Time billing alerts (low time / expired)
  * - Waitlist joins & calls
  * - Cashier transactions (time purchases, buy-ins, cash-outs, voids)
@@ -24,7 +26,7 @@ import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { apiData, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
 
@@ -73,7 +75,7 @@ export function matchesActivityCategory(event, filterKey) {
   if (filterKey === 'time') return ['time_purchased', 'time_expired', 'time_low'].includes(event.type);
   if (filterKey === 'waitlist') return ['waitlist_added', 'waitlist_called'].includes(event.type);
   if (filterKey === 'cashier') return ['time_purchased', 'buy_in', 'cash_out', 'cashier_void'].includes(event.type);
-  if (filterKey === 'staff') return event.type === 'staff_action';
+  if (filterKey === 'staff') return ['staff_action', 'clock_in', 'clock_out'].includes(event.type);
   if (filterKey === 'alerts') return ['incident', 'floor_call', 'time_expired', 'time_low', 'cashier_void'].includes(event.type);
   return true;
 }
@@ -100,7 +102,10 @@ function formatRelativeTime(dateStr, nowDate) {
   if (diff < 60) return 'Just Now';
   if (diff < 3600) return `${Math.floor(diff / 60)}m Ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h Ago`;
-  return ts.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const sameYear = ts.getFullYear() === nowDate.getFullYear();
+  return ts.toLocaleDateString('en-US', sameYear
+    ? { month: 'short', day: 'numeric' }
+    : { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function csvCell(val) {
@@ -151,6 +156,23 @@ export function normalizeActivitySources({
     });
   });
 
+  // 1b. Room events read by the activity route: table opens and closes,
+  // check-ins newest first, staff clock punches.
+  const hasRoomEvents = Array.isArray(activityJson?.room_events);
+  asArray(activityJson?.room_events).forEach(r => {
+    if (!r || !r.id || !EVENT_TYPES[r.event_type]) return;
+    const tNum = extractTableNumber('', r.table_number);
+    pushEvent({
+      id: `room-${r.id}`,
+      type: r.event_type,
+      message: r.message || EVENT_TYPES[r.event_type].label,
+      detail: r.detail || '',
+      tableNumber: tNum,
+      timestamp: r.created_at,
+      actor: r.actor_name || null,
+    });
+  });
+
   // 2. Incidents & floor calls (apiShape: data.incidents OR array fallback)
   const incidentList = asArray(apiData(incidentsJson).incidents).length > 0
     ? asArray(apiData(incidentsJson).incidents)
@@ -171,8 +193,9 @@ export function normalizeActivitySources({
     });
   });
 
-  // 3. Recent Member Check-Ins (apiShape: data.members OR array fallback)
-  const memberList = asArray(apiData(membersJson).members).length > 0
+  // 3. Member check-ins from a member list, only for a response that carries
+  // no room_events (the route supplies them newest first, see 1b).
+  const memberList = hasRoomEvents ? [] : asArray(apiData(membersJson).members).length > 0
     ? asArray(apiData(membersJson).members)
     : asArray(membersJson?.data);
   memberList.filter(m => m.last_visit).slice(0, 25).forEach(m => {
@@ -293,6 +316,7 @@ export default function ActivityFeed() {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [missingSources, setMissingSources] = useState([]);
   const [filter, setFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [tableFilter, setTableFilter] = useState('all');
@@ -313,9 +337,10 @@ export default function ActivityFeed() {
     if (!venueId) return;
     try {
       const responses = await Promise.all([
-        commanderFetch(`/api/commander/activity?venue_id=${venueId}&limit=100`).catch(() => null),
+        commanderFetch(`/api/commander/activity?venue_id=${venueId}&limit=100&include_room=1`).catch(() => null),
         commanderFetch(`/api/commander/incidents?venue_id=${venueId}&status=all&limit=30`).catch(() => null),
-        commanderFetch(`/api/commander/members?venue_id=${venueId}&limit=25&sort=visits`).catch(() => null),
+        // Check-ins come with the activity response (room_events).
+        Promise.resolve(null),
         commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&limit=30`).catch(() => null),
         commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`).catch(() => null),
         commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=today&limit=40`).catch(() => null),
@@ -331,18 +356,28 @@ export default function ActivityFeed() {
           : (status ? `Could Not Load Activity Feed (${status})` : 'Could Not Load Activity Feed'));
         return;
       }
-      const anyOk = responses.some(r => r && r.ok);
-      if (!anyOk) {
-        const firstStatus = responses.find(r => r)?.status;
-        setLoadError(firstStatus ? `Could Not Load Activity Feed (${firstStatus})` : 'Could Not Load Activity Feed');
+      const [activityJson, incidentsJson, membersJson, sessionsJson, waitlistJson, cashierJson] = await Promise.all(
+        responses.map(async (res) => {
+          if (!res?.ok) return null;
+          const json = await readJson(res);
+          return apiFailed(res, json) ? null : json;
+        })
+      );
+      if (!activityJson) {
+        setLoadError('Could Not Read Activity Feed');
         return;
       }
 
-      const [activityJson, incidentsJson, membersJson, sessionsJson, waitlistJson, cashierJson] = await Promise.all(
-        responses.map(r => (r && r.ok ? readJson(r) : Promise.resolve(null)))
-      );
-
       setLoadError('');
+      // A source that did not answer is named; without this a failed cashier
+      // or incident read looked exactly like a quiet room.
+      const missing = [];
+      if (!incidentsJson) missing.push('Incidents');
+      if (!sessionsJson) missing.push('Time Sessions');
+      if (!waitlistJson) missing.push('Waitlist');
+      if (!cashierJson) missing.push('Cashier');
+      if (!Array.isArray(activityJson.room_events) || activityJson.room_events_partial) missing.push('Tables, Check-Ins And Staff Clock');
+      setMissingSources(missing);
       const merged = normalizeActivitySources({
         activityJson,
         incidentsJson,
@@ -367,8 +402,8 @@ export default function ActivityFeed() {
   );
 
   useEffect(() => {
-    if (venueId) fetchEvents();
-  }, [venueId, fetchEvents]);
+    if (venueId && !paused) fetchEvents();
+  }, [venueId, fetchEvents, paused]);
 
   const availableTables = useMemo(() => {
     const nums = new Set();
@@ -456,7 +491,7 @@ export default function ActivityFeed() {
           <button
             type="button"
             onClick={handleExportCSV}
-            disabled={filteredEvents.length === 0}
+            disabled={Boolean(loadError) || loading || filteredEvents.length === 0}
             className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
             aria-label="Export CSV"
           >
@@ -519,6 +554,13 @@ export default function ActivityFeed() {
             </button>
           ))}
         </div>
+
+        {!loading && !loadError && missingSources.length > 0 && (
+          <div role="status" className="mx-4 mb-3 cmd-panel px-4 py-3 text-sm text-[#BDD0E2] flex flex-wrap items-center justify-between gap-2">
+            <span>Some Sources Did Not Load: {missingSources.join(', ')}. The Feed Below Is Incomplete.</span>
+            <button type="button" onClick={() => fetchEvents()} className="cmd-btn cmd-btn-secondary px-3 py-1.5 text-xs font-semibold">Try Again</button>
+          </div>
+        )}
 
         {/* Events List */}
         {loading ? (

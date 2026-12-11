@@ -40,6 +40,14 @@ const STORED_TYPE = Object.freeze({ announcement: 'custom', alert: 'custom' });
 export function storedNotificationType(type) {
   return STORED_TYPE[type] || type;
 }
+/**
+ * Room-wide send or one recipient. A request that names a player or a phone
+ * is never a broadcast, whatever its type. Pure.
+ */
+export function isBroadcastRequest({ type, target, player_id, phone } = {}) {
+  if (player_id || phone) return false;
+  return type === 'announcement' || Boolean(target);
+}
 const VALID_CHANNELS = ['sms', 'push', 'email', 'in_app'];
 const VALID_TARGETS = ['all', 'waitlist', 'seated'];
 const DISPATCH_CONCURRENCY = 8;
@@ -486,7 +494,11 @@ export default async function handler(req, res) {
       }
 
       // Venue-wide / audience broadcast path (AN-P0-2: honors channels, supports push/sms/email/in_app, batched DB inserts + bounded concurrency)
-      const isBroadcast = type === 'announcement' || (!player_id && !phone && Boolean(target));
+      // 2026-12-11: a named player or a typed phone is always a direct send.
+      // The test used to be `type === 'announcement' || ...`, and Announcement
+      // is the composer's default type, so "Specific Member" with the default
+      // type went to every active player in the room.
+      const isBroadcast = isBroadcastRequest({ type, target, player_id, phone });
       if (isBroadcast) {
         const tgt = target || 'all';
         if (!VALID_TARGETS.includes(tgt)) {
@@ -645,6 +657,7 @@ export default async function handler(req, res) {
             status: 'pending',
             metadata: {
               ...metadata,
+              requested_type: type,
               phone: phone || null
             }
           })

@@ -8,6 +8,7 @@ import { verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -154,9 +155,16 @@ async function redeemComps(req, res) {
           .maybeSingle();
         if (settingsErr) throw settingsErr;
         const hourlyRate = Number(settings?.time_billing_rate) || 0;
-        const earnedMinutes = hourlyRate > 0
-          ? Math.max(1, Math.round((parsedAmount / hourlyRate) * 60))
-          : 0;
+        const earnedMinutes = cashTimeMinutes(parsedAmount, hourlyRate);
+        // A room with no time billing rate has no price for a minute. This
+        // used to go through anyway: the comp dollars were taken and no table
+        // time was credited.
+        if (earnedMinutes <= 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'Set A Time Billing Rate In Venue Settings Before Redeeming Comps For Table Time',
+          });
+        }
         const explicitMins = parseInt(time_minutes, 10);
         timeDeltaMinutes = Number.isFinite(explicitMins) && explicitMins > 0
           ? Math.min(explicitMins, earnedMinutes)

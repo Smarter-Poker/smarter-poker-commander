@@ -10,8 +10,8 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Users, Clock, TrendingUp, Star, Loader2, BarChart3, Repeat,
-  ChevronDown, Search, RefreshCw, Download, Printer, ExternalLink
+  Star, Loader2, BarChart3, Repeat, ChevronDown, Search, RefreshCw, Download, Printer,
+  ExternalLink,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -63,6 +63,8 @@ export default function PlayerActivityReport() {
   const [games, setGames] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [memberTotal, setMemberTotal] = useState(0);
+  const [sessionsError, setSessionsError] = useState('');
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [staffChecked, setStaffChecked] = useState(false);
@@ -120,18 +122,22 @@ export default function PlayerActivityReport() {
       }
 
       const memberList = asArray(apiData(membersJson).members);
-      setPlayers(memberList.length > 0 ? memberList : asArray(membersJson?.data));
+      const loadedMembers = memberList.length > 0 ? memberList : asArray(membersJson?.data);
+      setPlayers(loadedMembers);
+      setMemberTotal(Math.max(asNumber(apiData(membersJson).total, 0), loadedMembers.length));
 
-      if (sessionsRes && sessionsRes.ok) {
-        const sessionsJson = await readJson(sessionsRes);
-        if (!apiFailed(sessionsRes, sessionsJson)) {
-          const list = Array.isArray(sessionsJson?.data)
-            ? sessionsJson.data
-            : asArray(apiData(sessionsJson).sessions);
-          setSessions(list);
-        }
-      } else {
+      // A failed session read is reported as unavailable. It used to leave the
+      // last list (or an empty one) on screen, which printed "0m" as if measured.
+      const sessionsJson = sessionsRes ? await readJson(sessionsRes) : null;
+      if (!sessionsRes || apiFailed(sessionsRes, sessionsJson)) {
         setSessions([]);
+        setSessionsError(apiError(sessionsRes, sessionsJson, 'Player Sessions'));
+      } else {
+        const list = Array.isArray(sessionsJson?.data)
+          ? sessionsJson.data
+          : asArray(apiData(sessionsJson).sessions);
+        setSessions(list);
+        setSessionsError('');
       }
 
       if (gamesRes && gamesRes.ok) {
@@ -212,11 +218,13 @@ export default function PlayerActivityReport() {
     const sessionMins = recentSessions.map(deriveSessionMinutes).filter((m) => m > 0);
     const avgSessionMinutes = sessionMins.length > 0
       ? Math.round(sessionMins.reduce((a, b) => a + b, 0) / sessionMins.length)
-      : 0;
+      : null;
 
-    // Game preferences from games + sessions
+    // Table and game activity for the SAME window as the cards above. It used
+    // to count every loaded session regardless of the range, so "0 Active" sat
+    // beside dozens of sessions from months earlier.
     const gamePrefs = {};
-    sessions.forEach((s) => {
+    recentSessions.forEach((s) => {
       const label = s.game_type
         ? `${String(s.game_type).toUpperCase()} ${s.stakes || ''}`.trim()
         : (tableGameMap[String(s.table_number)] || (s.table_number ? `Table ${s.table_number} Cash` : 'Cash Table'));
@@ -242,6 +250,7 @@ export default function PlayerActivityReport() {
       vips: vips.length,
       newRecent: newRecent.length,
       avgSessionMinutes,
+      periodSessions: recentSessions.length,
       sortedGames,
       totalGameSessions,
       freqBuckets,
@@ -280,6 +289,23 @@ export default function PlayerActivityReport() {
     [sessions]
   );
 
+  const avgSessionLabel = sessionsError
+    ? 'Unavailable'
+    : metrics.avgSessionMinutes === null ? 'No Sessions' : `${metrics.avgSessionMinutes}m`;
+  const fmtVenueDate = (ts, options) => {
+    if (!ts) return '--';
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '--';
+    try {
+      return d.toLocaleDateString('en-US', { ...options, timeZone: venueTimeZone || undefined });
+    } catch {
+      return d.toLocaleDateString('en-US', options);
+    }
+  };
+  // The session feed returns the newest 200. When the oldest of them is still
+  // inside the window, older sessions in the window were not loaded.
+  const sessionsCapped = sessions.length >= 200 && inRange(sessions[sessions.length - 1]?.started_at);
+
   const rangeLabel = dateRange === 'custom'
     ? `${windowBounds.startKey || '--'} To ${windowBounds.endKey || '--'}`
     : (RANGES.find((r) => r.value === dateRange)?.label || '30 Days');
@@ -308,10 +334,10 @@ export default function PlayerActivityReport() {
       subtitle: `Period: ${rangeLabel} - Sorted By ${sortBy === 'visits' ? 'Most Visits' : sortBy === 'recent' ? 'Most Recent' : 'Name'}`,
       venueName,
       summaryPairs: [
-        { label: 'Total Members', value: String(players.length) },
+        { label: 'Total Members', value: String(memberTotal) },
         { label: 'Active In Period', value: String(metrics.activeInPeriod) },
         { label: 'Regulars (5+)', value: String(metrics.regulars) },
-        { label: 'Avg Session', value: `${metrics.avgSessionMinutes}m` },
+        { label: 'Avg Session', value: avgSessionLabel },
       ],
       sections: [
         {
@@ -414,31 +440,46 @@ export default function PlayerActivityReport() {
               {/* KPI Cards */}
               <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
                 {[
-                  { label: 'Total Members', value: players.length, icon: Users, color: '#1981EC' },
-                  { label: 'Active (Period)', value: metrics.activeInPeriod, icon: TrendingUp, color: '#5AA9FF' },
-                  { label: 'Regulars (5+)', value: metrics.regulars, icon: Star, color: '#22D3EE' },
-                  { label: 'VIP Cohort', value: metrics.vips, icon: Star, color: '#38BDF8' },
-                  { label: 'New (30 Days)', value: metrics.newRecent, icon: Users, color: '#5AA9FF' },
-                  { label: 'Avg Session', value: `${metrics.avgSessionMinutes}m`, icon: Clock, color: '#86DAFF' },
+                  { label: 'Total Members', value: memberTotal },
+                  { label: 'Active (Period)', value: metrics.activeInPeriod },
+                  { label: 'Regulars (5+)', value: metrics.regulars },
+                  { label: 'VIP Cohort', value: metrics.vips },
+                  { label: 'New (30 Days)', value: metrics.newRecent },
+                  { label: 'Avg Session', value: avgSessionLabel },
                 ].map((kpi) => (
                   <CommanderMetricCard
                     key={kpi.label}
                     className="p-3.5 text-xl"
                     label={kpi.label}
                     value={kpi.value}
-                    header={<kpi.icon className="w-5 h-5 mx-auto mb-1" style={{ color: kpi.color }} />}
                   />
                 ))}
               </div>
+
+              {(memberTotal > players.length || sessionsError || sessionsCapped) && (
+                <div role="status" className="cmd-panel px-4 py-3 text-xs text-[#BDD0E2] space-y-1">
+                  {memberTotal > players.length && (
+                    <p>Showing The First {players.length} Of {memberTotal} Members. Cohort Counts And The Leaderboard Cover The Loaded Members.</p>
+                  )}
+                  {sessionsError && (
+                    <p className="text-[#FCA5A5] font-semibold">{sessionsError}. Session Length And Table Activity Are Unavailable.</p>
+                  )}
+                  {!sessionsError && sessionsCapped && (
+                    <p>Session Figures Use The Latest 200 Sessions In This Range.</p>
+                  )}
+                </div>
+              )}
 
               {/* Game Preferences + Visit Frequency */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-4">
                   <h2 className="font-semibold text-white text-sm mb-3 flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4 text-[#86DAFF]" /> Table & Game Activity
+                    <BarChart3 className="w-4 h-4 text-[#86DAFF]" /> Table & Game Activity ({rangeLabel})
                   </h2>
                   {metrics.sortedGames.length === 0 ? (
-                    <p className="text-sm text-[#BDD0E2] text-center py-4">No Session Data Yet</p>
+                    <p className="text-sm text-[#BDD0E2] text-center py-4">
+                      {sessionsError ? 'Session Data Is Unavailable' : 'No Sessions In This Period'}
+                    </p>
                   ) : (
                     <div className="space-y-2.5">
                       {metrics.sortedGames.slice(0, 6).map(([game, count]) => {
@@ -461,7 +502,7 @@ export default function PlayerActivityReport() {
 
                 <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-4">
                   <h2 className="font-semibold text-white text-sm mb-3 flex items-center gap-2">
-                    <Repeat className="w-4 h-4 text-[#22D3EE]" /> Visit Frequency Distribution
+                    <Repeat className="w-4 h-4 text-[#22D3EE]" /> Lifetime Visit Frequency
                   </h2>
                   <div className="space-y-2.5">
                     {Object.entries(metrics.freqBuckets).map(([label, count]) => {
@@ -543,10 +584,10 @@ export default function PlayerActivityReport() {
                           </span>
                           <span className="col-span-2 text-center text-sm font-bold text-white">{visits}</span>
                           <span className="col-span-2 text-center text-xs text-[#BDD0E2]">
-                            {p.created_at ? new Date(p.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : '--'}
+                            {fmtVenueDate(p.created_at, { month: 'short', year: 'numeric' })}
                           </span>
                           <span className="col-span-3 text-right text-xs text-[#BDD0E2] flex items-center justify-end gap-1.5">
-                            {p.last_visit ? new Date(p.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}
+                            {fmtVenueDate(p.last_visit, { month: 'short', day: 'numeric' })}
                             <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                           </span>
                         </button>
@@ -588,7 +629,7 @@ export default function PlayerActivityReport() {
                                         <span className="text-white font-medium">{gameLabel}</span>
                                         <span className="text-[#86DAFF]">{mins > 0 ? `${mins}m` : '--'}</span>
                                         <span className="text-[#BDD0E2]">
-                                          {s.started_at ? new Date(s.started_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}
+                                          {fmtVenueDate(s.started_at, { month: 'short', day: 'numeric' })}
                                         </span>
                                       </div>
                                     );

@@ -31,6 +31,7 @@ import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
+import { jackpotPayoutPlan } from '../../src/lib/commander/jackpotPayout';
 
 const PromotionEditorModal = dynamic(
   () => import('../../src/components/commander/promotions/PromotionEditorModal'),
@@ -277,7 +278,7 @@ function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staf
   );
 }
 
-function HighHandCard({ highHand, onVerify, onPay }) {
+function HighHandCard({ highHand, onVerify, onPay, busy = false }) {
   const rankLabel = formatHandRankLabel(highHand.hand_rank);
   const description = highHand.hand_description || highHand.notes || rankLabel;
 
@@ -310,8 +311,9 @@ function HighHandCard({ highHand, onVerify, onPay }) {
               {!highHand.is_paid && onPay && (
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => onPay(highHand)}
-                  className="px-3 min-h-[36px] rounded-full bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold"
+                  className="px-3 min-h-[36px] rounded-full bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold disabled:opacity-50"
                 >
                   Mark Paid
                 </button>
@@ -320,8 +322,9 @@ function HighHandCard({ highHand, onVerify, onPay }) {
           ) : (
             <button
               type="button"
+              disabled={busy}
               onClick={() => onVerify?.(highHand)}
-              className="cmd-btn cmd-btn-primary px-3 min-h-[36px] text-xs font-semibold rounded-full"
+              className="cmd-btn cmd-btn-primary px-3 min-h-[36px] text-xs font-semibold rounded-full disabled:opacity-50"
             >
               Verify
             </button>
@@ -400,6 +403,10 @@ export default function PromotionsPage() {
   const [awardsLoading, setAwardsLoading] = useState(false);
   const [showNewAwardForm, setShowNewAwardForm] = useState(false);
   const [awardBusyId, setAwardBusyId] = useState(null);
+  const [awardsError, setAwardsError] = useState(null);
+  const [highHandsError, setHighHandsError] = useState(null);
+  const [jackpotsError, setJackpotsError] = useState(null);
+  const [highHandBusyId, setHighHandBusyId] = useState(null);
   const [newAwardForm, setNewAwardForm] = useState({
     player_name: '',
     prize_value: '',
@@ -439,6 +446,7 @@ export default function PromotionsPage() {
   const [draggedId, setDraggedId] = useState(null);
   const [dragOverId, setDragOverId] = useState(null);
   const [selectedIds, setSelectedIds] = useState(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [toast, setToast] = useState(null);
   const [showRoomEconomics, setShowRoomEconomics] = useState(false);
 
@@ -483,7 +491,7 @@ export default function PromotionsPage() {
     const validSignal = signal instanceof AbortSignal ? signal : undefined;
     try {
       const json = await commanderFetchJSON(
-        `/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}`,
+        `/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}&limit=500`,
         validSignal ? { signal: validSignal } : {}
       );
       if (json && json.success === false) {
@@ -518,10 +526,12 @@ export default function PromotionsPage() {
         const list = asArray(json.high_hands).length > 0 ? asArray(json.high_hands) : asArray(d.high_hands);
         setHighHands(list);
         setCurrentHighHand(readDisplayHighHand(json)?.current ?? null);
+        setHighHandsError(null);
       }
     } catch (error) {
       if (error?.name !== 'AbortError') {
         console.warn('Fetch high hands failed:', error);
+        setHighHandsError(error?.message || 'Could Not Load High Hands');
       }
     }
   }, [venueId]);
@@ -538,10 +548,12 @@ export default function PromotionsPage() {
         const d = apiData(json);
         const list = asArray(d.jackpots).length > 0 ? asArray(d.jackpots) : asArray(json.jackpots);
         setJackpots(list);
+        setJackpotsError(null);
       }
     } catch (error) {
       if (error?.name !== 'AbortError') {
         console.warn('Fetch jackpots failed:', error);
+        setJackpotsError(error?.message || 'Could Not Load Jackpot Pools');
       }
     }
   }, [venueId]);
@@ -771,8 +783,14 @@ export default function PromotionsPage() {
       return next;
     });
   };
+  // Bulk actions reach only what is on screen: a promotion selected before
+  // the search or a filter hid it used to be paused or deleted with the rest.
+  const selectedVisibleIds = useMemo(
+    () => filteredPromos.filter(p => selectedIds.has(p.id)).map(p => p.id),
+    [filteredPromos, selectedIds]
+  );
   const selectAll = () => {
-    if (selectedIds.size === filteredPromos.length) {
+    if (filteredPromos.length > 0 && selectedVisibleIds.length === filteredPromos.length) {
       setSelectedIds(new Set());
     } else {
       setSelectedIds(new Set(filteredPromos.map(p => p.id)));
@@ -781,8 +799,11 @@ export default function PromotionsPage() {
   const clearSelection = () => setSelectedIds(new Set());
 
   async function bulkToggle(activate) {
+    const ids = selectedVisibleIds;
+    if (ids.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
     try {
-      const results = await Promise.allSettled([...selectedIds].map(id =>
+      const results = await Promise.allSettled(ids.map(id =>
         commanderFetch(`/api/commander/promotions/${id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
@@ -791,42 +812,49 @@ export default function PromotionsPage() {
       ));
       const failed = results.filter(r => r.status === 'rejected').length;
       if (failed > 0) {
-        setToast({ type: 'error', text: `${failed} Of ${selectedIds.size} Operations Failed` });
+        setToast({ type: 'error', text: `${failed} Of ${ids.length} Operations Failed` });
       } else {
-        setToast({ type: 'success', text: `${selectedIds.size} Promotions Updated` });
+        setToast({ type: 'success', text: `${ids.length} Promotions Updated` });
       }
       clearSelection();
       broadcastChange('settings');
       fetchPromotions();
     } catch (error) {
       setToast({ type: 'error', text: `Bulk Operation Failed: ${error?.message || 'Unknown Error'}` });
+    } finally {
+      setBulkBusy(false);
     }
   }
 
   async function bulkDelete() {
+    const ids = selectedVisibleIds;
+    if (ids.length === 0 || bulkBusy) return;
     const ok = await requestConfirm({
       title: 'Delete Promotions',
-      message: `Delete ${selectedIds.size} Selected Promotion(s)?`,
+      message: `Delete ${ids.length} Selected Promotion${ids.length === 1 ? '' : 's'}? This Action Cannot Be Undone.`,
       confirmLabel: 'Delete',
       destructive: true,
     });
     if (!ok) return;
+    setBulkBusy(true);
     try {
-      const results = await Promise.allSettled([...selectedIds].map(id =>
+      const results = await Promise.allSettled(ids.map(id =>
         commanderFetch(`/api/commander/promotions/${id}`, { method: 'DELETE' })
           .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; })
       ));
       const failed = results.filter(r => r.status === 'rejected').length;
       if (failed > 0) {
-        setToast({ type: 'error', text: `${failed} Of ${selectedIds.size} Deletions Failed` });
+        setToast({ type: 'error', text: `${failed} Of ${ids.length} Deletions Failed` });
       } else {
-        setToast({ type: 'success', text: `${selectedIds.size} Promotions Deleted` });
+        setToast({ type: 'success', text: `${ids.length} Promotions Deleted` });
       }
       clearSelection();
       broadcastChange('settings');
       fetchPromotions();
     } catch (error) {
       setToast({ type: 'error', text: `Bulk Delete Failed: ${error?.message || 'Unknown Error'}` });
+    } finally {
+      setBulkBusy(false);
     }
   }
 
@@ -865,9 +893,13 @@ export default function PromotionsPage() {
       const d = apiData(json);
       const list = asArray(json?.awards).length > 0 ? asArray(json?.awards) : asArray(d.awards);
       setPromoAwards(list);
+      setAwardsError(null);
     } catch (error) {
       console.warn('Fetch awards failed:', error);
+      // Never show "No Awards Recorded Yet" for a list that did not load:
+      // staff would record (and pay) the same award a second time.
       setPromoAwards([]);
+      setAwardsError(error?.message || 'Could Not Load Awards');
     } finally {
       setAwardsLoading(false);
     }
@@ -877,6 +909,8 @@ export default function PromotionsPage() {
     setSelectedPromoForAwards(promo);
     setShowAwardsModal(true);
     setShowNewAwardForm(false);
+    setPromoAwards([]);
+    setAwardsError(null);
     setNewAwardForm({
       player_name: '',
       prize_value: promo.prize_value ? String(promo.prize_value) : '',
@@ -927,12 +961,24 @@ export default function PromotionsPage() {
 
   async function handleAwardAction(award, action) {
     if (!selectedPromoForAwards) return;
+    const awardWho = award.player_name || award.profiles?.display_name || 'Player';
+    const awardAmount = `$${Number(award.prize_value || 0).toLocaleString()}`;
     if (action === 'void') {
       const ok = await requestConfirm({
         title: 'Void Promotion Award',
-        message: `Void $${Number(award.prize_value || 0).toLocaleString()} Award For ${award.player_name || award.profiles?.display_name || 'Player'}?`,
+        message: award.status === 'paid'
+          ? `Void The Paid ${awardAmount} Award For ${awardWho}? Its Cage Payout Is Voided Too, So The Drawer Expects The Money Back.`
+          : `Void ${awardAmount} Award For ${awardWho}?`,
         confirmLabel: 'Void Award',
         destructive: true,
+      });
+      if (!ok) return;
+    }
+    if (action === 'pay') {
+      const ok = await requestConfirm({
+        title: 'Mark Award Paid',
+        message: `Pay ${awardAmount} To ${awardWho}? This Records A Cage Payout.`,
+        confirmLabel: 'Mark Paid',
       });
       if (!ok) return;
     }
@@ -1063,7 +1109,12 @@ export default function PromotionsPage() {
   }
 
   async function handleConfirmJackpotPayout() {
-    if (!payoutJackpot) return;
+    if (!payoutJackpot || jackpotBusy) return;
+    const plan = jackpotPayoutPlan(payoutForm, payoutJackpot.current_amount);
+    if (plan.error) {
+      setToast({ type: 'error', text: plan.error });
+      return;
+    }
     setJackpotBusy(true);
     try {
       const res = await commanderFetch('/api/commander/promotions', {
@@ -1075,14 +1126,14 @@ export default function PromotionsPage() {
           venue_id: venueId,
           jackpot_id: payoutJackpot.id,
           promotion_id: activeBadBeatPromo?.id || null,
-          payout_amount: Number(payoutJackpot.current_amount || 0),
+          payout_amount: plan.total,
           loser_name: payoutForm.loser_name,
           winner_name: payoutForm.winner_name,
           table_number: payoutForm.table_number,
-          table_seats: parseInt(payoutForm.table_seats, 10) || 6,
-          loser_pct: Number(payoutForm.loser_pct) || 50,
-          winner_pct: Number(payoutForm.winner_pct) || 25,
-          table_pct: Number(payoutForm.table_pct) || 25,
+          table_seats: plan.seats,
+          loser_pct: plan.loserPct,
+          winner_pct: plan.winnerPct,
+          table_pct: plan.tablePct,
         }),
       });
       const json = await readJson(res);
@@ -1155,6 +1206,8 @@ export default function PromotionsPage() {
 
   // ── High Hand Actions ──
   async function handleVerifyHighHand(highHand) {
+    if (highHandBusyId) return;
+    setHighHandBusyId(highHand.id);
     try {
       const res = await commanderFetch(`/api/commander/high-hands/${highHand.id}`, {
         method: 'PUT',
@@ -1171,6 +1224,8 @@ export default function PromotionsPage() {
       broadcastChange('settings');
     } catch (error) {
       setToast({ type: 'error', text: error?.message || 'Verify High Hand Failed. Please Try Again.' });
+    } finally {
+      setHighHandBusyId(null);
     }
   }
 
@@ -1180,7 +1235,8 @@ export default function PromotionsPage() {
       message: `Mark ${highHand.player_name || 'Player'} As Paid?`,
       confirmLabel: 'Mark Paid',
     });
-    if (!ok) return;
+    if (!ok || highHandBusyId) return;
+    setHighHandBusyId(highHand.id);
     try {
       const res = await commanderFetch(`/api/commander/high-hands/${highHand.id}`, {
         method: 'PUT',
@@ -1197,6 +1253,8 @@ export default function PromotionsPage() {
       fetchPromotions();
     } catch (err) {
       setToast({ type: 'error', text: err?.message || 'Payout Failed' });
+    } finally {
+      setHighHandBusyId(null);
     }
   }
 
@@ -1360,14 +1418,7 @@ export default function PromotionsPage() {
   // Live BBJ payout split preview
   const payoutPreview = useMemo(() => {
     if (!payoutJackpot) return null;
-    const total = Number(payoutJackpot.current_amount || 0);
-    const loserPct = Number(payoutForm.loser_pct) || 0;
-    const winnerPct = Number(payoutForm.winner_pct) || 0;
-    const seats = Math.max(1, parseInt(payoutForm.table_seats, 10) || 6);
-    const loser = Math.round((total * loserPct) / 100);
-    const winner = Math.round((total * winnerPct) / 100);
-    const tableTotal = Math.max(0, total - loser - winner);
-    return { total, loser, winner, tableTotal, perSeat: Math.floor(tableTotal / seats), seats };
+    return jackpotPayoutPlan(payoutForm, payoutJackpot.current_amount);
   }, [payoutJackpot, payoutForm]);
 
   if (!staff) {
@@ -1507,7 +1558,7 @@ export default function PromotionsPage() {
               ) : activeTab === 'drawings' ? (
                 <button
                   type="button"
-                  onClick={() => setShowCreateModal(true)}
+                  onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6,
                     padding: '8px 16px', borderRadius: 8, minHeight: 38,
@@ -1688,6 +1739,12 @@ export default function PromotionsPage() {
                   </div>
                 )}
 
+                {jackpotsError && (
+                  <div style={{ marginTop: jackpots.length > 0 || showCreateJackpot ? 0 : 14, marginBottom: 14 }}>
+                    <LoadError message={`Jackpot Pools Did Not Load: ${jackpotsError}`} onRetry={() => fetchJackpots()} />
+                  </div>
+                )}
+
                 {jackpots.length > 0 && (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
                     {jackpots.map(jp => (
@@ -1841,38 +1898,41 @@ export default function PromotionsPage() {
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6,
                     padding: '7px 12px', borderRadius: 8, minHeight: 36,
-                    background: selectedIds.size > 0 ? 'rgba(25, 129, 236,0.15)' : '#132A42',
-                    color: selectedIds.size > 0 ? '#86DAFF' : '#BDD0E2',
-                    border: `1px solid ${selectedIds.size > 0 ? 'rgba(56, 189, 248,0.4)' : '#2A4560'}`,
+                    background: selectedVisibleIds.length > 0 ? 'rgba(25, 129, 236,0.15)' : '#132A42',
+                    color: selectedVisibleIds.length > 0 ? '#86DAFF' : '#BDD0E2',
+                    border: `1px solid ${selectedVisibleIds.length > 0 ? 'rgba(56, 189, 248,0.4)' : '#2A4560'}`,
                     fontSize: 12, fontWeight: 600, cursor: 'pointer',
                   }}
                 >
-                  {selectedIds.size > 0 ? <CheckSquare size={14} /> : <Square size={14} />}
-                  {selectedIds.size > 0 ? `${selectedIds.size} Selected` : 'Select All'}
+                  {selectedVisibleIds.length > 0 ? <CheckSquare size={14} /> : <Square size={14} />}
+                  {selectedVisibleIds.length > 0 ? `${selectedVisibleIds.length} Selected` : 'Select All'}
                 </button>
-                {selectedIds.size > 0 && (
+                {selectedVisibleIds.length > 0 && (
                   <>
                     <button
                       type="button"
+                      disabled={bulkBusy}
                       onClick={() => bulkToggle(true)}
                       style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(90, 169, 255,0.15)', color: '#5AA9FF', border: '1px solid rgba(90, 169, 255,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                     >
-                      Activate All
+                      Activate Selected
                     </button>
                     <button
                       type="button"
+                      disabled={bulkBusy}
                       onClick={() => bulkToggle(false)}
                       style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(34,211,238,0.15)', color: '#22D3EE', border: '1px solid rgba(34,211,238,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                     >
-                      Deactivate All
+                      Pause Selected
                     </button>
                     <button
                       type="button"
+                      disabled={bulkBusy}
                       onClick={bulkDelete}
                       style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.15)', color: '#EF4444', border: '1px solid rgba(239,68,68,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                     >
                       <Trash2 size={13} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
-                      Delete
+                      Delete Selected
                     </button>
                     <button
                       type="button"
@@ -1913,7 +1973,7 @@ export default function PromotionsPage() {
                   )}
                   <button
                     type="button"
-                    onClick={() => setShowCreateModal(true)}
+                    onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
                     style={{
                       padding: '9px 20px', borderRadius: 8,
                       background: '#1981EC', color: '#fff',
@@ -2098,18 +2158,24 @@ export default function PromotionsPage() {
                 }}
               />
 
+              {highHandsError && (
+                <div style={{ marginTop: 16 }}>
+                  <LoadError message={`High Hands Did Not Load: ${highHandsError}`} onRetry={() => fetchHighHands()} />
+                </div>
+              )}
+
               {loading ? (
                 <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
                   <Loader2 size={32} color="#22D3EE" className="animate-spin" />
                 </div>
-              ) : highHands.length === 0 ? (
+              ) : highHands.length === 0 && highHandsError ? null : highHands.length === 0 ? (
                 <div style={{
                   background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14,
                   padding: '48px 24px', textAlign: 'center', marginTop: 16,
                 }}>
                   <Trophy size={48} color="#2A4560" style={{ margin: '0 auto 12px' }} />
                   <p style={{ color: '#BDD0E2', fontSize: 15, fontWeight: 500, marginBottom: 16 }}>
-                    No High Hands Recorded Today
+                    No High Hands Recorded Yet
                   </p>
                   <button
                     type="button"
@@ -2134,6 +2200,7 @@ export default function PromotionsPage() {
                       highHand={hh}
                       onVerify={handleVerifyHighHand}
                       onPay={handlePayHighHand}
+                      busy={highHandBusyId === hh.id}
                     />
                   ))}
                 </div>
@@ -2455,7 +2522,7 @@ export default function PromotionsPage() {
                 <span className="font-bold text-[#5AA9FF]">${payoutPreview.winner.toLocaleString()}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#9FB3C8]">Table Share ({payoutPreview.seats} Seats)</span>
+                <span className="text-[#9FB3C8]">Table Share ({payoutForm.table_pct}%, {payoutPreview.seats} Seats)</span>
                 <span className="font-bold text-[#86DAFF]">
                   ${payoutPreview.tableTotal.toLocaleString()} (${payoutPreview.perSeat.toLocaleString()}/Seat)
                 </span>
@@ -2465,6 +2532,10 @@ export default function PromotionsPage() {
                 <span className="font-bold">${Number(payoutJackpot.seed_amount || 0).toLocaleString()}</span>
               </div>
             </div>
+
+            {payoutPreview.error && (
+              <p role="alert" className="text-sm font-semibold text-[#EF4444]">{payoutPreview.error}</p>
+            )}
 
             <div className="flex gap-3">
               <button
@@ -2476,7 +2547,7 @@ export default function PromotionsPage() {
               </button>
               <button
                 type="button"
-                disabled={jackpotBusy}
+                disabled={jackpotBusy || Boolean(payoutPreview.error)}
                 onClick={handleConfirmJackpotPayout}
                 className="flex-1 min-h-[44px] rounded-lg bg-[#EF4444] text-white font-bold text-sm disabled:opacity-50"
               >
@@ -2775,6 +2846,8 @@ export default function PromotionsPage() {
                 <div className="flex justify-center py-8">
                   <Loader2 className="w-6 h-6 animate-spin text-[#86DAFF]" />
                 </div>
+              ) : awardsError ? (
+                <LoadError message={`Awards Did Not Load: ${awardsError}`} onRetry={() => loadPromoAwards(selectedPromoForAwards.id)} />
               ) : promoAwards.length === 0 ? (
                 <div className="text-center py-8">
                   <Award className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
@@ -2832,6 +2905,20 @@ export default function PromotionsPage() {
                             {award.created_at ? new Date(award.created_at).toLocaleDateString() : ''}
                           </span>
                         </div>
+
+                        {award.status === 'paid' && (
+                          <div className="flex items-center justify-end pt-2 border-t border-[#2A4560]">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleAwardAction(award, 'void')}
+                              className="min-h-[36px] px-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              Void Paid Award
+                            </button>
+                          </div>
+                        )}
 
                         {award.status !== 'void' && award.status !== 'paid' && (
                           <div className="flex items-center gap-2 pt-2 border-t border-[#2A4560]">

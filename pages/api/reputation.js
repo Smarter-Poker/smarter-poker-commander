@@ -23,6 +23,8 @@ function getSupabase() {
 }
 
 const VALID_CONTEXTS = new Set(['cash_game', 'tournament', 'home_game', 'general']);
+// PostgREST returns at most 1000 rows per request on this project.
+const VENUE_REVIEW_WINDOW = 1000;
 
 function sanitizeId(raw) {
   if (raw === undefined || raw === null) return '';
@@ -152,7 +154,7 @@ async function getReputation(req, res, staff) {
 
   const venueId = staffVenueId !== null ? staffVenueId : req.query.venue_id || null;
   const rawPlayerId = sanitizeId(req.query.player_id);
-  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 200);
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 500);
   const supabase = getSupabase();
 
   try {
@@ -232,13 +234,13 @@ async function getReputation(req, res, staff) {
         .select('player_id, reliability, sportsmanship, etiquette, communication, context, created_at')
         .eq('venue_id', venueId)
         .order('created_at', { ascending: false })
-        .limit(500);
+        .limit(VENUE_REVIEW_WINDOW);
 
       if (reviewsErr) throw reviewsErr;
 
       const rows = venueReviews || [];
       if (rows.length === 0) {
-        return res.status(200).json({ success: true, data: { scores: [] } });
+        return res.status(200).json({ success: true, data: { scores: [], review_window: VENUE_REVIEW_WINDOW, truncated: false } });
       }
 
       const reviewsByPlayer = {};
@@ -276,7 +278,14 @@ async function getReputation(req, res, staff) {
 
       return res.status(200).json({
         success: true,
-        data: { scores: enriched }
+        data: {
+          scores: enriched,
+          review_window: VENUE_REVIEW_WINDOW,
+          // Scores are computed from the newest reviews only once a room has
+          // logged more than the window; the page says so instead of implying
+          // the full history.
+          truncated: rows.length >= VENUE_REVIEW_WINDOW || Object.keys(reviewsByPlayer).length > playerIds.length
+        }
       });
     }
   } catch (error) {
@@ -305,7 +314,10 @@ async function submitReview(req, res, staff) {
     });
   }
 
-  const rawTarget = sanitizeId(req.body?.player_id || req.body?.member_id);
+  // The roster member chosen in the dialog is the target (commander_members has
+  // no platform user column, so a profile id can never match the roster).
+  // player_id is still read for a repeat review of an already-listed player.
+  const rawTarget = sanitizeId(req.body?.member_id || req.body?.player_id);
   if (!rawTarget) {
     return res.status(400).json({
       success: false,
@@ -412,20 +424,27 @@ async function submitReview(req, res, staff) {
         .limit(500)
     ]);
 
-    if (venueReviewsRes.error) throw venueReviewsRes.error;
-    if (allReviewsRes.error) throw allReviewsRes.error;
+    // The review row is already written. Answering 500 from here made staff
+    // press Submit again and log the same review twice, so a failed refresh of
+    // the derived score is logged and the saved review is still reported.
+    if (venueReviewsRes.error) console.warn('[reputation] venue score refresh failed:', venueReviewsRes.error.message || venueReviewsRes.error);
+    const venueAggregate = computeAggregateFromReviews(
+      canonicalPlayerId,
+      venueReviewsRes.error ? [review].filter(Boolean) : venueReviewsRes.data || []
+    );
 
-    const venueAggregate = computeAggregateFromReviews(canonicalPlayerId, venueReviewsRes.data || []);
-    const globalAggregate = computeAggregateFromReviews(canonicalPlayerId, allReviewsRes.data || []);
-
-    const { error: upsertErr } = await supabase
-      .from('commander_player_reputation_scores')
-      .upsert({
-        ...globalAggregate,
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'player_id' });
-
-    if (upsertErr) throw upsertErr;
+    if (allReviewsRes.error) {
+      console.warn('[reputation] score cache refresh skipped:', allReviewsRes.error.message || allReviewsRes.error);
+    } else {
+      const globalAggregate = computeAggregateFromReviews(canonicalPlayerId, allReviewsRes.data || []);
+      const { error: upsertErr } = await supabase
+        .from('commander_player_reputation_scores')
+        .upsert({
+          ...globalAggregate,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'player_id' });
+      if (upsertErr) console.warn('[reputation] score cache refresh failed:', upsertErr.message || upsertErr);
+    }
 
     return res.status(201).json({
       success: true,

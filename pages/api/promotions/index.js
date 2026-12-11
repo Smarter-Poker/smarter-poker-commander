@@ -189,6 +189,17 @@ async function handleJackpotMutation(req, res, staff) {
     }
     if (denyCrossVenue(res, staff, existing, 'Jackpot')) return;
 
+    // A closed pool takes no money and pays none. The page hides closed
+    // pools, but a tab opened before the pool was closed still shows its
+    // card, and its drop and payout buttons reached the pool.
+    if ((action === 'add_drop' || action === 'payout_jackpot') && !isLiveJackpot(existing)) {
+      return res.status(409).json({
+        success: false,
+        code: 'JACKPOT_CLOSED',
+        error: 'This Jackpot Pool Is Closed. Refresh The Page.',
+      });
+    }
+
     if (action === 'add_drop') {
       const dropAmount = Number(body.drop_amount);
       if (!Number.isFinite(dropAmount) || dropAmount <= 0 || dropAmount > 100000) {
