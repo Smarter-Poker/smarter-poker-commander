@@ -405,8 +405,11 @@
       "progress": "number | null",
       "requested_by": "string | null",
       "row_count": "number | null",
+      "row_limit_reached": "boolean",
       "started_at": "string | null",
       "status": "string | null",
+      "storage_path": "string | null",
+      "storage_purged_at": "string | null",
       "venue_id": "number | null"
     },
     "commander_floor_calls": {

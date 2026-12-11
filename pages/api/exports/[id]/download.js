@@ -3,7 +3,15 @@
  * GET /api/commander/exports/[id]/download - Stream CSV or JSON file for a completed export job
  *
  * Eliminates base64 data: URI browser size limits and keeps GET /api/commander/exports lightweight.
+ *
+ * 2026-12-11: a job made since the move to Storage is read from the private
+ * `commander-exports` bucket with the service role (storage_path) and streamed
+ * to the manager after the same guards: manager session, same venue, not
+ * expired, completed. The object path must sit in the job's own venue folder.
+ * A job made before keeps its base64 file_url and downloads until it expires.
  */
+import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -13,6 +21,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { downloadExportFile, isExportObjectPathForVenue } from '../../../../src/lib/commander/exportStorage';
 
 let _supabase = null;
 function getSupabase() {
@@ -53,7 +62,7 @@ async function handler(req, res) {
     const sb = getSupabase();
     const { data: job, error } = await sb
       .from('commander_export_jobs')
-      .select('id, venue_id, export_type, format, status, file_url, expires_at, created_at')
+      .select('id, venue_id, export_type, format, status, file_url, storage_path, storage_purged_at, row_count, expires_at, created_at')
       .eq('id', id)
       .maybeSingle();
 
@@ -71,11 +80,23 @@ async function handler(req, res) {
       }
     }
 
-    if (job.status !== 'completed' || !job.file_url) {
+    if (job.storage_purged_at) {
+      return res.status(410).json({ success: false, error: 'Export Link Has Expired' });
+    }
+
+    const emptyExport = !job.storage_path && !job.file_url && Number(job.row_count) === 0;
+    if (job.status !== 'completed' || (!job.storage_path && !job.file_url && !emptyExport)) {
+      return res.status(409).json({ success: false, error: 'Export Is Not Ready For Download' });
+    }
+    if (job.storage_path && !isExportObjectPathForVenue(job.storage_path, job.venue_id)) {
+      console.warn('[exports/download] storage path outside the job venue refused:', job.id);
       return res.status(409).json({ success: false, error: 'Export Is Not Ready For Download' });
     }
 
-    const buffer = decodeExportPayload(job.file_url);
+    // Read the stored object before anything is sent, so a missing file is a
+    // clean error rather than a half-written download.
+    const blob = job.storage_path ? await downloadExportFile(sb, job.storage_path) : null;
+    const buffer = blob ? null : (emptyExport ? Buffer.alloc(0) : decodeExportPayload(job.file_url));
     const isJson = String(job.format || 'csv').toLowerCase() === 'json';
     const contentType = isJson ? 'application/json; charset=utf-8' : 'text/csv; charset=utf-8';
     const ext = isJson ? 'json' : 'csv';
@@ -98,8 +119,14 @@ async function handler(req, res) {
 
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.setHeader('Content-Length', buffer.length);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (blob) {
+      if (Number.isFinite(blob.size)) res.setHeader('Content-Length', blob.size);
+      res.status(200);
+      await pipeline(Readable.fromWeb(blob.stream()), res);
+      return undefined;
+    }
+    res.setHeader('Content-Length', buffer.length);
     return res.status(200).send(buffer);
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
