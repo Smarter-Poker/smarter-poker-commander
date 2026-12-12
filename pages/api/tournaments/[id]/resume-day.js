@@ -35,6 +35,7 @@ import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeat
 import { resumedDayClockState } from '../../../../src/lib/commander/dayClock';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -141,14 +142,17 @@ export default async function handler(req, res) {
     if (totalDays && targetDay > totalDays) targetDay = totalDays;
 
     // ── Who is coming back ──
-    const { data: baggedEntries, error: eErr } = await getSupabase()
-      .from('commander_tournament_entries')
-      .select('id, player_id, player_name, status, current_chips, metadata')
-      .eq('tournament_id', tournamentId)
-      .eq('status', 'bagged')
-      .limit(5000);
-
-    if (eErr) {
+    let baggedEntries;
+    try {
+      ({ rows: baggedEntries } = await readAllPages(
+        () => getSupabase()
+          .from('commander_tournament_entries')
+          .select('id, player_id, player_name, status, current_chips, metadata')
+          .eq('tournament_id', tournamentId)
+          .eq('status', 'bagged'),
+        { maxRows: 50000 }
+      ));
+    } catch (eErr) {
       console.error('[resume-day] bagged entries read failed', {
         tournamentId, code: eErr.code, message: eErr.message, details: eErr.details
       });
@@ -211,14 +215,17 @@ export default async function handler(req, res) {
     // LIVE_SEAT_STATUSES mirrors uq_commander_entries_live_seat: a re-entry
     // registered this morning is 'registered' and holds a chair, so omitting
     // it made the resume draw hand that chair to somebody else.
-    const { data: liveSeated, error: seatErr } = await getSupabase()
-      .from('commander_tournament_entries')
-      .select('id, table_number, seat_number, player_name')
-      .eq('tournament_id', tournamentId)
-      .in('status', LIVE_SEAT_STATUSES)
-      .limit(5000);
-
-    if (seatErr) {
+    let liveSeated;
+    try {
+      ({ rows: liveSeated } = await readAllPages(
+        () => getSupabase()
+          .from('commander_tournament_entries')
+          .select('id, table_number, seat_number, player_name')
+          .eq('tournament_id', tournamentId)
+          .in('status', LIVE_SEAT_STATUSES),
+        { maxRows: 50000 }
+      ));
+    } catch (seatErr) {
       console.error('[resume-day] occupancy read failed', {
         tournamentId, code: seatErr.code, message: seatErr.message, details: seatErr.details
       });

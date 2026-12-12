@@ -34,6 +34,7 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 /**
  * Whether the caller of the public clock may see full player names on the
@@ -455,15 +456,17 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         .eq('id', tournamentId)
         .maybeSingle(),
       wantsEntries
-        ? getSupabase()
-            .from('commander_tournament_entries')
-            // finish_position and payout_amount were selected here but never
-            // read: the chips list and the payout table are both derived from
-            // the columns below.
-            .select('player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount')
-            .eq('tournament_id', tournamentId)
-            .neq('status', 'cancelled')
-            .limit(5000)
+        ? readAllPages(
+            () => getSupabase()
+              .from('commander_tournament_entries')
+              // finish_position and payout_amount were selected here but never
+              // read: the chips list and the payout table are both derived from
+              // the columns below.
+              .select('id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount')
+              .eq('tournament_id', tournamentId)
+              .neq('status', 'cancelled'),
+            { maxRows: 50000 }
+          ).then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error }))
         : Promise.resolve({ data: null })
     ]);
 
@@ -567,6 +570,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     let publicPayouts;
 
     if (wantsEntries) {
+      if (entriesRes?.error) throw entriesRes.error;
       const entries = entriesRes.data || [];
 
       if (include.includes('chips')) {
@@ -1487,17 +1491,20 @@ async function handleClockAction(req, res, tournamentId, staff) {
 async function fireTournamentStartNotification(tournamentId, tournamentName) {
   if (!isOneSignalConfigured()) return;
 
-  const { data: entries, error: entriesErr } = await getSupabase()
-    .from('commander_tournament_entries')
-    .select('player_id')
-    .eq('tournament_id', tournamentId)
-    // Everyone still in the event. 'bagged' included: on a multi-day event the
-    // players who need "the tournament is starting, take your seat" MOST are
-    // the ones who bagged the night before.
-    .in('status', LIVE_ENTRY_STATUSES)
-    .limit(5000);
-
-  if (entriesErr) {
+  let entries;
+  try {
+    ({ rows: entries } = await readAllPages(
+      () => getSupabase()
+        .from('commander_tournament_entries')
+        .select('id, player_id')
+        .eq('tournament_id', tournamentId)
+        // Everyone still in the event. 'bagged' included: on a multi-day event the
+        // players who need "the tournament is starting, take your seat" MOST are
+        // the ones who bagged the night before.
+        .in('status', LIVE_ENTRY_STATUSES),
+      { maxRows: 50000 }
+    ));
+  } catch (entriesErr) {
     console.error('[clock] Start notification entries lookup error:', entriesErr.message || entriesErr);
     return;
   }

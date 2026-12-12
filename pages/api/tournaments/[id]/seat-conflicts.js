@@ -25,6 +25,7 @@ import { rowConflict, countCollisions, isUniqueViolation, conflictError } from '
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -45,16 +46,16 @@ function getSupabase() {
 const LIVE_STATUSES = ['registered', 'seated', 'active'];
 
 async function loadConflicts(tournamentId) {
-  const { data, error } = await getSupabase()
-    .from('commander_tournament_entries')
-    .select('id, player_name, table_number, seat_number, status, current_chips, registered_at, created_at')
-    .eq('tournament_id', tournamentId)
-    .in('status', LIVE_STATUSES)
-    .not('table_number', 'is', null)
-    .not('seat_number', 'is', null)
-    .limit(5000);
-
-  if (error) throw error;
+  const { rows: data } = await readAllPages(
+    () => getSupabase()
+      .from('commander_tournament_entries')
+      .select('id, player_name, table_number, seat_number, status, current_chips, registered_at, created_at')
+      .eq('tournament_id', tournamentId)
+      .in('status', LIVE_STATUSES)
+      .not('table_number', 'is', null)
+      .not('seat_number', 'is', null),
+    { maxRows: 50000 }
+  );
 
   const bySeat = new Map();
   for (const e of data || []) {

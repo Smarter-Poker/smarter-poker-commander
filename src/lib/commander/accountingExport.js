@@ -47,7 +47,7 @@ function resolveDateKey(summary, opts) {
   if (candidate && isDateKey(String(candidate))) {
     return String(candidate);
   }
-  return businessDateKey(new Date(), opts?.timeZone);
+  return businessDateKey(new Date(), opts?.timeZone, opts?.rolloverHour);
 }
 
 function resolveAccounts(opts) {

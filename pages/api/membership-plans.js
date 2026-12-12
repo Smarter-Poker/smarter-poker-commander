@@ -16,6 +16,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { isEarnedRewardPlan } from '../../src/lib/commander/venueRewards';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -102,16 +103,14 @@ function sanitizeCustomPerks(val) {
 async function fetchActiveMemberCounts(venueId) {
   const counts = {};
   try {
-    const { data: rows, error: rowsErr } = await getSupabase()
-      .from('commander_members')
-      .select('membership_tier')
-      .eq('venue_id', venueId)
-      .eq('membership_status', 'active')
-      .limit(10000);
-    if (rowsErr) {
-      console.error('[membership-plans] Active member counts error:', rowsErr.message || rowsErr);
-      return counts;
-    }
+    const { rows } = await readAllPages(
+      () => getSupabase()
+        .from('commander_members')
+        .select('id, membership_tier')
+        .eq('venue_id', venueId)
+        .eq('membership_status', 'active'),
+      { maxRows: 100000 }
+    );
     if (Array.isArray(rows)) {
       for (const r of rows) {
         const tier = String(r.membership_tier || '').toLowerCase();
@@ -120,7 +119,7 @@ async function fetchActiveMemberCounts(venueId) {
       }
     }
   } catch (err) {
-    console.warn('[membership-plans] member counts warning:', err);
+    console.error('[membership-plans] Active member counts error:', err?.message || err);
   }
   return counts;
 }

@@ -10,7 +10,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayStartISO } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import {
   DEFAULT_BREAK_POLICY,
   computeDealerFairnessMetrics,
@@ -224,9 +224,9 @@ async function handleGet(req, res, staff) {
     const sb = getSupabase();
     const nowDate = new Date();
     const nowMs = nowDate.getTime();
-    const timeZone = await fetchVenueTimeZone(sb, venueId);
-    const businessDate = businessDateKey(nowDate, timeZone);
-    const todayStartIso = businessDayStartISO(nowDate, timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+    const businessDate = businessDateKey(nowDate, timeZone, rolloverHour);
+    const todayStartIso = businessDayStartISO(nowDate, timeZone, rolloverHour);
     const policy = buildPolicyOverride(req.query);
 
     const { dealers, rotations, tables, games, activeTables } = await loadVenueFairnessContext(
@@ -303,9 +303,9 @@ async function handlePost(req, res, staff) {
     const nowDate = new Date();
     const nowMs = nowDate.getTime();
     const nowIso = nowDate.toISOString();
-    const timeZone = await fetchVenueTimeZone(sb, venueId);
-    const businessDate = businessDateKey(nowDate, timeZone);
-    const todayStartIso = businessDayStartISO(nowDate, timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+    const businessDate = businessDateKey(nowDate, timeZone, rolloverHour);
+    const todayStartIso = businessDayStartISO(nowDate, timeZone, rolloverHour);
     const policy = buildPolicyOverride(requestedPolicy);
 
     const { dealers, rotations, tables, games, activeTables } = await loadVenueFairnessContext(

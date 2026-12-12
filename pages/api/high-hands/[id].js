@@ -15,7 +15,7 @@ import { normalizeHandRank, stripPaidTag } from '../../../src/lib/commander/hand
 import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
 import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
 import { resolveHighHandIntervalStart, isPaidHighHand } from '../../../src/lib/commander/highHandInterval';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
@@ -213,11 +213,12 @@ async function updateHighHand(req, res, id, staff) {
       // Close Period pays the interval's winner once. When a hand in this
       // interval was already paid (from its row), refuse a second payout (O-9).
       if (req.body?.close_period) {
-        const timeZone = await fetchVenueTimeZone(getSupabase(), existing.venue_id);
+        const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), existing.venue_id);
         const intervalStart = await resolveHighHandIntervalStart(getSupabase(), {
           venueId: existing.venue_id,
           promotionId: targetPromoId,
           timeZone,
+          rolloverHour,
         });
         let paidQ = getSupabase()
           .from('commander_high_hands')

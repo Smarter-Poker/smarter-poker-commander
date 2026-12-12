@@ -15,6 +15,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
 import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../../src/lib/commander/venueSettings';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -455,13 +456,17 @@ export default async function handler(req, res) {
       // excluded player says only to see the desk.
       // The member row is found by the last ten digits, as everywhere else in
       // this route: the stored phone is rarely in the format the carrier sends.
-      const { data: roomMembers, error: roomMembersErr } = await supabase
-        .from('commander_members')
-        .select('id, phone')
-        .eq('venue_id', matchedGame.venue_id)
-        .limit(5000);
-      if (roomMembersErr) {
-        console.warn('[twilio-inbound] Member lookup for exclusion check failed:', roomMembersErr.message);
+      let roomMembers;
+      try {
+        ({ rows: roomMembers } = await readAllPages(
+          () => supabase
+            .from('commander_members')
+            .select('id, phone')
+            .eq('venue_id', matchedGame.venue_id),
+          { maxRows: 100000 }
+        ));
+      } catch (roomMembersErr) {
+        console.warn('[twilio-inbound] Member lookup for exclusion check failed:', roomMembersErr?.message || roomMembersErr);
         return sendTwiml(res, 'We Could Not Add You To The Waitlist Right Now. Please See The Front Desk.');
       }
       const roomMember = (roomMembers || []).find((m) => normalizePhoneLast10(m.phone) === last10) || null;

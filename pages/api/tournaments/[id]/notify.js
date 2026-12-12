@@ -19,6 +19,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -163,17 +164,20 @@ export default async function handler(req, res) {
               // list, so in any field over 100 entries most players were never
               // told the tournament was starting and the response still said
               // the broadcast succeeded.
-              const { data: entries, error: eErr } = await getSupabase()
-                  .from('commander_tournament_entries')
-                  .select('player_id')
-                  .eq('tournament_id', tournamentId)
-                  // Everyone still in the event, including 'bagged'. A bagged
-                  // player is between days, not out: the resume-time
-                  // announcement is aimed squarely at them.
-                  .in('status', LIVE_ENTRY_STATUSES)
-                  .limit(5000);
-
-              if (eErr) {
+              let entries;
+              try {
+                  ({ rows: entries } = await readAllPages(
+                      () => getSupabase()
+                          .from('commander_tournament_entries')
+                          .select('id, player_id')
+                          .eq('tournament_id', tournamentId)
+                          // Everyone still in the event, including 'bagged'. A bagged
+                          // player is between days, not out: the resume-time
+                          // announcement is aimed squarely at them.
+                          .in('status', LIVE_ENTRY_STATUSES),
+                      { maxRows: 50000 }
+                  ));
+              } catch (eErr) {
                   console.error('[notify.js] entries read failed', {
                       tournamentId, code: eErr.code, message: eErr.message, details: eErr.details,
                   });

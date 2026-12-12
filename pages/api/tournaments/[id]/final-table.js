@@ -11,6 +11,7 @@ import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbEr
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -84,17 +85,20 @@ export default async function handler(req, res) {
 
       // Everyone still in the tournament. FIELD list, including 'registered'
       // (players seated prior to clock start) and 'bagged' (multi-day returners).
-      const { data: activeEntries, error: eErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .select('*')
-        .eq('tournament_id', tournamentId)
-        .in('status', ['registered', 'active', 'seated', 'bagged'])
-        .order('current_chips', { ascending: false })
-        .limit(5000);
-
-      // A discarded read error used to look identical to an empty field and the
-      // TD was told there were "No Active Players" at the final table.
-      if (eErr) {
+      let activeEntries;
+      try {
+        const { rows } = await readAllPages(
+          () => getSupabase()
+            .from('commander_tournament_entries')
+            .select('*')
+            .eq('tournament_id', tournamentId)
+            .in('status', ['registered', 'active', 'seated', 'bagged']),
+          { maxRows: 50000 }
+        );
+        activeEntries = sortRows(rows, [['current_chips', 'desc']]);
+      } catch (eErr) {
+        // A discarded read error used to look identical to an empty field and the
+        // TD was told there were "No Active Players" at the final table.
         console.error('[tournaments/final-table] entries read failed', {
           tournamentId, code: eErr.code, message: eErr.message, details: eErr.details,
         });

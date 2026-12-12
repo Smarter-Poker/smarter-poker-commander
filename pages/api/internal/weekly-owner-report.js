@@ -28,7 +28,8 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyRelayTicket, RELAY_PURPOSE_WEEKLY_REPORT } from '../../../src/lib/relay/relayTicket.js';
 import { computePeriodMetrics } from '../../../src/lib/commander/periodMetrics';
-import { businessDateKey, businessDayRange, normalizeRolloverHour, venueTimeZone } from '../../../src/lib/commander/businessDate';
+import { periodInstants } from '../../../src/lib/commander/periodComparison';
+import { businessDateKey, normalizeRolloverHour, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import {
   WEEKLY_EMAIL_ACTION, OWNER_EMAIL_SETTING, lastFullWeek, weekHasActivity, fetchOwnerEmails, buildWeeklyOwnerEmail,
   fetchAuditChainFingerprint,
@@ -82,7 +83,7 @@ export function weeklyReportWindows(venue, tcConfig, now = new Date()) {
   const h = raw === undefined || raw === null || raw === '' ? 0 : normalizeRolloverHour(raw);
   const rolloverHour = h <= 12 ? h : 0;
   const week = lastFullWeek(businessDateKey(now, tz, rolloverHour));
-  const span = (a, b) => ({ start: businessDayRange(a, tz, rolloverHour).start, end: businessDayRange(b, tz, rolloverHour).end });
+  const span = (a, b) => periodInstants(a, b, tz, rolloverHour);
   return { tz, rolloverHour, week, current: span(week.start, week.end), previous: span(week.prevStart, week.prevEnd) };
 }
 
@@ -116,9 +117,9 @@ async function runVenues(sb, venues, { dry, resend }) {
         if (already && already.length) { row.skipped = 'already_sent'; results.push(row); continue; }
       }
 
-      const cur = await computePeriodMetrics(sb, venue.id, windows.current.start, windows.current.end);
+      const cur = await computePeriodMetrics(sb, venue.id, windows.current.start, windows.current.endInclusive);
       if (!weekHasActivity(cur)) { row.skipped = 'no_activity'; results.push(row); continue; }
-      const prev = await computePeriodMetrics(sb, venue.id, windows.previous.start, windows.previous.end);
+      const prev = await computePeriodMetrics(sb, venue.id, windows.previous.start, windows.previous.endInclusive);
 
       const recipients = await fetchOwnerEmails(sb, venue.id, ext.owner_report_emails);
       row.recipients = recipients.length;

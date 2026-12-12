@@ -10,6 +10,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDateKey, dayOfWeekOfKey, zonedParts } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -53,6 +54,7 @@ export default async function handler(req, res) {
       const dayOfWeek = todayKey ? dayOfWeekOfKey(todayKey) : 0;
 
       // Get current waitlist counts, active games, and 30d history in parallel
+      const historySinceIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
       const [waitlistRes, gamesRes, historyRes] = await Promise.all([
         getSupabase()
           .from('commander_waitlist')
@@ -66,12 +68,14 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('status', 'running')
           .limit(200),
-        getSupabase()
-          .from('commander_waitlist_history')
-          .select('game_type, stakes, wait_time_minutes, was_seated, created_at')
-          .eq('venue_id', venueId)
-          .gte('created_at', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
-          .limit(2000),
+        readAllPages(
+          () => getSupabase()
+            .from('commander_waitlist_history')
+            .select('id, game_type, stakes, wait_time_minutes, was_seated, created_at')
+            .eq('venue_id', venueId)
+            .gte('created_at', historySinceIso),
+          { maxRows: 50000 }
+        ).then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error })),
       ]);
 
       if (waitlistRes.error) throw waitlistRes.error;

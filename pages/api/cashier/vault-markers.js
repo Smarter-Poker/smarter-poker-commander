@@ -20,7 +20,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { computeAuditEntryHash } from '../../../src/lib/commander/auditChain';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import {
   DEFAULT_VAULT_DENOMINATIONS,
   DEFAULT_DROP_TOLERANCE_USD,
@@ -298,8 +298,8 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id }, 'Vault And Markers')) return;
 
     const supabase = getSupabase();
-    const venueTimeZone = await fetchVenueTimeZone(supabase, venue_id);
-    const businessDate = businessDateKey(new Date(), venueTimeZone);
+    const { timeZone: venueTimeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venue_id);
+    const businessDate = businessDateKey(new Date(), venueTimeZone, rolloverHour);
 
     const { data: settingsRow, error: fetchErr } = await supabase
       .from('commander_venue_settings')

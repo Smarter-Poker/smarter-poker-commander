@@ -25,6 +25,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -118,20 +119,22 @@ async function getTableData(tournamentId, venueId) {
   // whole query and the error was discarded, so auto-break saw zero players and
   // never suggested a break. There is no venue-member id on this table, so the
   // field is dropped rather than substituted.
-  const { data: entries, error: entriesError } = await getSupabase()
-    .from('commander_tournament_entries')
-    .select('id, player_name, table_number, seat_number, current_chips, player_id')
-    .eq('tournament_id', tournamentId)
-    // SEAT OCCUPANCY: LIVE_SEAT_STATUSES mirrors the uq_commander_entries_live_seat
-    // index exactly. 'registered' holds a chair - omitting it made this probe
-    // report a taken seat as free, and the index then raised a 23505 the floor
-    // saw as a phantom "another device filled it first". 'bagged' holds none.
-        .in('status', LIVE_SEAT_STATUSES)
-    .order('table_number')
-    .order('seat_number')
-    .limit(5000);
-
-  if (entriesError) {
+  let entries;
+  try {
+    const { rows } = await readAllPages(
+      () => getSupabase()
+        .from('commander_tournament_entries')
+        .select('id, player_name, table_number, seat_number, current_chips, player_id')
+        .eq('tournament_id', tournamentId)
+        // SEAT OCCUPANCY: LIVE_SEAT_STATUSES mirrors the uq_commander_entries_live_seat
+        // index exactly. 'registered' holds a chair - omitting it made this probe
+        // report a taken seat as free, and the index then raised a 23505 the floor
+        // saw as a phantom "another device filled it first". 'bagged' holds none.
+        .in('status', LIVE_SEAT_STATUSES),
+      { maxRows: 50000 }
+    );
+    entries = sortRows(rows, [['table_number', 'asc'], ['seat_number', 'asc']]);
+  } catch (entriesError) {
     console.error('[tournaments/auto-break] commander_tournament_entries read failed', {
       tournamentId, code: entriesError.code,
       message: entriesError.message, details: entriesError.details,

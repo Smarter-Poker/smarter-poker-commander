@@ -17,6 +17,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -76,20 +77,23 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, _g, tournament)) return;
 
       // Get all active entries with table/seat info
-      const { data: entries, error: eErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .select('id, player_name, table_number, seat_number, status, current_chips, metadata')
-        .eq('tournament_id', tournamentId)
-        // SEAT OCCUPANCY: LIVE_SEAT_STATUSES mirrors the uq_commander_entries_live_seat
-        // index exactly. 'registered' holds a chair - omitting it made this probe
-        // report a taken seat as free, and the index then raised a 23505 the floor
-        // saw as a phantom "another device filled it first". 'bagged' holds none.
-        .in('status', LIVE_SEAT_STATUSES)
-        .limit(5000);
-
-      // A discarded read error here used to look identical to "no players" and
-      // the TD was told the tables were balanced when nothing had been read.
-      if (eErr) {
+      let entries;
+      try {
+        ({ rows: entries } = await readAllPages(
+          () => getSupabase()
+            .from('commander_tournament_entries')
+            .select('id, player_name, table_number, seat_number, status, current_chips, metadata')
+            .eq('tournament_id', tournamentId)
+            // SEAT OCCUPANCY: LIVE_SEAT_STATUSES mirrors the uq_commander_entries_live_seat
+            // index exactly. 'registered' holds a chair - omitting it made this probe
+            // report a taken seat as free, and the index then raised a 23505 the floor
+            // saw as a phantom "another device filled it first". 'bagged' holds none.
+            .in('status', LIVE_SEAT_STATUSES),
+          { maxRows: 50000 }
+        ));
+      } catch (eErr) {
+        // A discarded read error here used to look identical to "no players" and
+        // the TD was told the tables were balanced when nothing had been read.
         console.error('[tournaments/balance-suggest] entries read failed', {
           tournamentId, code: eErr.code, message: eErr.message, details: eErr.details,
         });

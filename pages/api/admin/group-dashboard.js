@@ -17,6 +17,7 @@ import {
   DEFAULT_TIME_ZONE,
 } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 const ACTIVE_GAME_STATUSES = new Set(['waiting', 'running', 'active']);
 const ACTIVE_WAITLIST_STATUSES = new Set(['waiting', 'called']);
@@ -266,32 +267,31 @@ export default async function handler(req, res) {
       }
     }
 
+    const paged = (buildQuery, maxRows = 50000) => readAllPages(buildQuery, { maxRows })
+      .then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error }));
+
     const [gamesRes, waitlistRes, tournamentsRes, cageRes] = await Promise.all([
-      supabase
+      paged(() => supabase
         .from('commander_games')
         .select('id, venue_id, status, current_players, table_id')
         .in('venue_id', venueIds)
-        .in('status', ['waiting', 'running'])
-        .limit(5000),
-      supabase
+        .in('status', ['waiting', 'running'])),
+      paged(() => supabase
         .from('commander_waitlist')
         .select('id, venue_id, status')
         .in('venue_id', venueIds)
-        .in('status', ['waiting', 'called'])
-        .limit(5000),
-      supabase
+        .in('status', ['waiting', 'called'])),
+      paged(() => supabase
         .from('commander_tournaments')
         .select('id, venue_id, status, current_entries, players_remaining')
         .in('venue_id', venueIds)
-        .in('status', ['registration', 'running', 'paused', 'final_table'])
-        .limit(2000),
-      supabase
+        .in('status', ['registration', 'running', 'paused', 'final_table'])),
+      paged(() => supabase
         .from('commander_cash_transactions')
         .select('id, venue_id, amount, type, voided_at, created_at')
         .in('venue_id', venueIds)
         .in('type', ['buy_in', 'add_on', 'time_purchase', 'membership'])
-        .gte('created_at', earliestStartIso)
-        .limit(5000),
+        .gte('created_at', earliestStartIso)),
     ]);
 
     const { data: activeGames, error: gamesErr } = gamesRes;
