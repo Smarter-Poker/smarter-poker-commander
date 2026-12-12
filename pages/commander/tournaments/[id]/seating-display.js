@@ -216,7 +216,7 @@ export default function SeatingDisplay() {
         <div className="cmd-device-band bg-[#0C55C0] px-6 py-3 flex items-center justify-between gap-4 flex-shrink-0">
           <div className="min-w-0">
             <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament'} - Seating Chart</h1>
-            <p className="text-sm text-[#E0F2FE]">
+            <p className="text-sm text-[#F2F7FF]">
               {active.length} {active.length === 1 ? 'Player' : 'Players'} · {tableNumbers.filter(t => t !== 'Unassigned').length} {tableNumbers.filter(t => t !== 'Unassigned').length === 1 ? 'Table' : 'Tables'}
               {totalPages > 1 ? ` · Page ${currentPage + 1} Of ${totalPages}` : ''}
             </p>
@@ -232,7 +232,7 @@ export default function SeatingDisplay() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Find Player Or Table..."
                 aria-label="Find Player Or Table"
-                className="pl-9 pr-3 py-1.5 w-52 rounded-lg bg-[#040D18]/80 border border-[#86DAFF]/40 text-sm text-white placeholder-[#BDD0E2] focus:border-[#86DAFF] focus:outline-none"
+                className="pl-9 pr-3 py-1.5 w-52 rounded-lg bg-[#040D18]/80 border border-[#1054AE]/40 text-sm text-white placeholder-[#BDD0E2] focus:border-[#1054AE] focus:outline-none"
               />
             </div>
 
@@ -248,7 +248,7 @@ export default function SeatingDisplay() {
                   onClick={() => setViewMode(m.key)}
                   aria-pressed={viewMode === m.key}
                   className={`px-3 py-1.5 text-xs font-bold transition-colors ${
-                    viewMode === m.key ? 'bg-[#1981EC] text-white' : 'text-[#BDD0E2] hover:text-white'
+                    viewMode === m.key ? 'bg-[#1054AE] text-white' : 'text-[#BDD0E2] hover:text-white'
                   }`}
                 >
                   {m.label}
@@ -262,14 +262,14 @@ export default function SeatingDisplay() {
                   type="button"
                   aria-label="Previous Page"
                   onClick={() => setCurrentPage((p) => (p - 1 + totalPages) % totalPages)}
-                  className="p-1 text-white hover:text-[#86DAFF]"
+                  className="p-1 text-white hover:text-[#F2F7FF]"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setAutoPage((prev) => !prev)}
-                  className="px-2 py-0.5 text-xs font-bold text-[#86DAFF] inline-flex items-center gap-1"
+                  className="px-2 py-0.5 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1"
                 >
                   {autoPage ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                   {autoPage ? 'Auto' : 'Hold'}
@@ -278,7 +278,7 @@ export default function SeatingDisplay() {
                   type="button"
                   aria-label="Next Page"
                   onClick={() => setCurrentPage((p) => (p + 1) % totalPages)}
-                  className="p-1 text-white hover:text-[#86DAFF]"
+                  className="p-1 text-white hover:text-[#F2F7FF]"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -353,7 +353,7 @@ export default function SeatingDisplay() {
                   className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#0A1829] border border-[#445E77]"
                 >
                   <span className="text-lg font-bold text-white truncate">{getPlayerLabel(p)}</span>
-                  <span className="px-3 py-1 rounded-lg bg-[#0C55C0]/30 border border-[#1981EC] text-[#86DAFF] text-base font-extrabold whitespace-nowrap">
+                  <span className="px-3 py-1 rounded-lg bg-[#0C55C0]/30 border border-[#1054AE] text-[#F2F7FF] text-base font-extrabold whitespace-nowrap">
                     {p.table_number ? `T${p.table_number} · S${p.seat_number || '-'}` : 'Unassigned'}
                   </span>
                 </div>
@@ -372,14 +372,14 @@ export default function SeatingDisplay() {
                 })}
               </div>
               <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col overflow-hidden">
-                <h2 className="text-lg font-bold text-[#86DAFF] uppercase tracking-wider mb-3 border-b border-[#445E77] pb-2">
+                <h2 className="text-lg font-bold text-[#F2F7FF] uppercase tracking-wider mb-3 border-b border-[#445E77] pb-2">
                   Player Index (A-Z)
                 </h2>
                 <div className="space-y-1.5 overflow-y-auto flex-1 pr-1">
                   {alphaPlayers.map((p, idx) => (
                     <div key={p.id || p.entry_id || idx} className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#132A42]/60">
                       <span className="text-base font-semibold text-white truncate">{getPlayerLabel(p)}</span>
-                      <span className="text-sm font-bold text-[#22D3EE] whitespace-nowrap">
+                      <span className="text-sm font-bold text-[#F2F7FF] whitespace-nowrap">
                         {p.table_number ? `T${p.table_number}-S${p.seat_number || '-'}` : 'Unassigned'}
                       </span>
                     </div>
@@ -406,7 +406,7 @@ export default function SeatingDisplay() {
 
         {/* Dealer Push/Break + Promo Ticker */}
         <DealerTicker
-          accentColor="#1981EC"
+          accentColor="#1054AE"
           bgColor="#040D18"
           fontSize={16}
           borderColor="rgba(255,255,255,0.12)"
@@ -428,11 +428,11 @@ function TableCard({ tableNum, players, isUnassigned }) {
   return (
     <div
       className={`rounded-xl p-4 border ${
-        isUnassigned ? 'bg-[#22D3EE]/10 border-[#22D3EE]/40' : 'bg-[#0A1829] border-[#445E77]'
+        isUnassigned ? 'bg-[#1054AE]/10 border-[#1054AE]/40' : 'bg-[#0A1829] border-[#445E77]'
       }`}
     >
       <div className="flex items-center justify-between mb-3 pb-2 border-b border-white/10">
-        <h3 className={`text-xl font-extrabold ${isUnassigned ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`}>
+        <h3 className={`text-xl font-extrabold ${isUnassigned ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
           {isUnassigned ? 'Unassigned' : `Table ${tableNum}`}
         </h3>
         <span className="text-sm font-semibold text-[#BDD0E2]">{players.length} Players</span>
@@ -440,12 +440,12 @@ function TableCard({ tableNum, players, isUnassigned }) {
       <div className="space-y-1.5">
         {players.map((p, idx) => (
           <div key={p.id || p.entry_id || idx} className="flex items-center gap-3 px-3 py-1.5 rounded-lg bg-[#132A42]/60">
-            <span className="text-sm font-bold text-[#86DAFF] w-7 text-right">S{p.seat_number || '-'}</span>
+            <span className="text-sm font-bold text-[#F2F7FF] w-7 text-right">S{p.seat_number || '-'}</span>
             <span className="text-base font-semibold text-white flex-1 truncate">
               {getPlayerLabel(p)}
             </span>
             {Number(p.current_chips) > 0 && (
-              <span className="text-sm font-bold text-[#5AA9FF] tabular-nums">
+              <span className="text-sm font-bold text-[#F2F7FF] tabular-nums">
                 {Number(p.current_chips).toLocaleString()}
               </span>
             )}

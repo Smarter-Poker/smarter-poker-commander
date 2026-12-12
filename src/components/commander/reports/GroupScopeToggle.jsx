@@ -19,7 +19,7 @@ export function GroupScopeToggle({
   return (
     <div className={`flex flex-wrap items-center gap-2 ${className}`} data-group-scope-toggle="">
       <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#BDD0E2]">
-        <Building2 className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+        <Building2 className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
         <span>Scope</span>
       </div>
       <SatinChip

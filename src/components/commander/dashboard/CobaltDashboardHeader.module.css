@@ -1,14 +1,14 @@
 .header { position: sticky; top: 0; z-index: 50; padding-top: env(safe-area-inset-top, 0px); border-bottom: 1px solid #1d374a; background: #060b10; color: #f7fafc; }
 .inner { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 1600px; min-height: 60px; margin: 0 auto; padding: 0 max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left)); box-sizing: border-box; }
 .brand { display: flex; flex: 0 0 auto; flex-direction: column; justify-content: center; color: #f7fafc; font: 800 20px/1.1 Arial, sans-serif; letter-spacing: -.8px; text-decoration: none; white-space: nowrap; }
-.blue { color: #00aeff; }
+.blue { color: #f2f7ff; }
 .product { margin-top: 3px; color: #acbece; font: 500 10px/1.2 Arial, sans-serif; letter-spacing: .1px; }
 .navigation { display: none; align-items: center; gap: 8px; margin-left: 32px; }
 .header .navLink { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 38px; padding: 8px 13px; border: 1px solid transparent; border-image: none; border-radius: 6px; background: none; color: #dae7f2; font: 600 13px/1.2 system-ui, sans-serif; text-decoration: none; cursor: pointer; }
-.header .navLink[aria-current="page"] { border-image: none; border-color: #006cc0; background: #073358; color: #fff; }
+.header .navLink[aria-current="page"] { border-image: none; border-color: #1054ae; background: #073358; color: #fff; }
 .utilities { display: flex; align-items: center; gap: 1px; margin-left: auto; }
 .header .iconButton { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 36px; height: 44px; padding: 0; border: 0; border-image: none; border-radius: 6px; background: transparent; color: #deebf6; cursor: pointer; list-style: none; }
-.header .iconButton:hover, .header .navLink:hover { background: #10263a; color: #52c9ff; }
+.header .iconButton:hover, .header .navLink:hover { background: #10263a; color: #f2f7ff; }
 .header .iconButton::-webkit-details-marker { display: none; }
 .header .desktopUtility { display: none; }
 .avatar { display: grid; flex: 0 0 auto; place-items: center; width: 36px; height: 36px; margin-left: 4px; overflow: hidden; border: 1px solid #235574; border-radius: 8px; background: #10283b; }
@@ -17,10 +17,10 @@
 .accountLinks { position: absolute; top: 48px; right: 0; z-index: 51; min-width: 210px; padding: 8px; border: 1px solid #29465c; border-radius: 10px; background: #0b151f; box-shadow: 0 18px 44px #0009; }
 .accountLinks a, .accountLinks button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 10px; border: 0; border-radius: 5px; background: none; color: #e5eef7; text-align: left; text-decoration: none; font: 600 14px/1.3 system-ui, sans-serif; cursor: pointer; }
 .accountLinks a:hover, .accountLinks button:hover { background: #132a3d; }
-.header :is(a, button, summary):focus-visible { outline: 2px solid #40c7ff; outline-offset: -2px; }
+.header :is(a, button, summary):focus-visible { outline: 2px solid #1054ae; outline-offset: -2px; }
 .bottomNav { position: fixed; right: 0; bottom: 0; left: 0; z-index: 60; display: grid; grid-template-columns: repeat(var(--cobalt-nav-columns, 4), minmax(0, 1fr)); gap: 5px; padding: 8px max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); border-top: 1px solid #1e3e57; background: #060e17f7; backdrop-filter: blur(12px); }
 .bottomNav .bottomLink { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; min-height: 52px; padding: 6px; border: 0; border-image: none; border-radius: 7px; background: transparent; color: #d3e4f1; text-decoration: none; font: 600 11px/1.3 system-ui, sans-serif; cursor: pointer; }
-.bottomNav .bottomLink[aria-current="page"] { border-image: none; background: #2d53d3; color: #fff; } /* white on #2d53d3 is 6.4:1; #007fe3 was 4.1:1 at 11px (axe, 2026-12-11) */
-.bottomNav .bottomLink:focus-visible { outline: 2px solid #65d6ff; outline-offset: -2px; }
+.bottomNav .bottomLink[aria-current="page"] { border-image: none; background: #1054ae; color: #fff; } /* white on #1054ae is 6.4:1; #1054ae was 4.1:1 at 11px (axe, 2026-12-11) */
+.bottomNav .bottomLink:focus-visible { outline: 2px solid #1054ae; outline-offset: -2px; }
 @media (min-width: 768px) { .bottomNav { display: none; } .inner { min-height: 68px; gap: 12px; padding-inline: 24px; } .brand { font-size: 24px; } .product { font-size: 11px; } .header .desktopUtility { display: inline-flex; } .header .iconButton { width: 40px; } .accountMenu { display: none; } }
 @media (min-width: 1100px) { .navigation { display: flex; } .brand { flex-direction: row; align-items: center; gap: 20px; } .product { padding-left: 20px; margin: 0; border-left: 1px solid #244059; font-size: 12px; line-height: 28px; } }

@@ -25,10 +25,10 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 
 const VIBE_STYLES = {
   'Action Game': { bg: 'rgba(239, 68, 68, 0.16)', text: '#EF4444', border: 'rgba(239, 68, 68, 0.5)', icon: Flame },
-  'Social Game': { bg: 'rgba(90, 169, 255, 0.16)', text: '#5AA9FF', border: 'rgba(90, 169, 255, 0.5)', icon: Smile },
-  'Grinder Table': { bg: 'rgba(134, 218, 255, 0.14)', text: '#86DAFF', border: 'rgba(134, 218, 255, 0.45)', icon: Snowflake },
-  'Fast Game': { bg: 'rgba(25, 129, 236, 0.18)', text: '#5AA9FF', border: 'rgba(25, 129, 236, 0.5)', icon: Zap },
-  'Relaxed Pace': { bg: 'rgba(34, 211, 238, 0.14)', text: '#22D3EE', border: 'rgba(34, 211, 238, 0.45)', icon: Clock },
+  'Social Game': { bg: 'rgba(16, 84, 174, 0.16)', text: '#1054AE', border: 'rgba(16, 84, 174, 0.5)', icon: Smile },
+  'Grinder Table': { bg: 'rgba(16, 84, 174, 0.14)', text: '#1054AE', border: 'rgba(16, 84, 174, 0.45)', icon: Snowflake },
+  'Fast Game': { bg: 'rgba(16, 84, 174, 0.18)', text: '#1054AE', border: 'rgba(16, 84, 174, 0.5)', icon: Zap },
+  'Relaxed Pace': { bg: 'rgba(16, 84, 174, 0.14)', text: '#1054AE', border: 'rgba(16, 84, 174, 0.45)', icon: Clock },
   'Aggressive Game': { bg: 'rgba(239, 68, 68, 0.16)', text: '#EF4444', border: 'rgba(239, 68, 68, 0.5)', icon: TrendingUp },
   'Standard Game': { bg: 'rgba(189, 208, 226, 0.12)', text: '#BDD0E2', border: 'rgba(68, 94, 119, 0.7)', icon: Spade },
 };
@@ -268,7 +268,7 @@ export default function TableVibes() {
             <div className={`rounded-xl px-4 py-3 text-sm font-semibold border ${
               toast.type === 'error'
                 ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
-                : 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                : 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
             }`}>
               {toast.text}
             </div>
@@ -283,7 +283,7 @@ export default function TableVibes() {
                   onClick={() => setDays(r.v)}
                   className={`flex-1 min-h-[40px] px-2 rounded-xl border text-xs font-bold transition-colors ${
                     days === r.v
-                      ? 'bg-[#0C55C0] border-[#22D3EE] text-white'
+                      ? 'bg-[#0C55C0] border-[#1054AE] text-white'
                       : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
@@ -297,7 +297,7 @@ export default function TableVibes() {
                 onClick={togglePublishToTv}
                 className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${
                   publishToTv
-                    ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
+                    ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
                     : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
                 }`}
               >
@@ -310,7 +310,7 @@ export default function TableVibes() {
                 disabled={vibes.length === 0}
                 className="min-h-[40px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-40"
               >
-                <Download className="w-4 h-4 text-[#86DAFF]" />
+                <Download className="w-4 h-4 text-[#F2F7FF]" />
                 Export CSV
               </button>
             </div>
@@ -330,11 +330,11 @@ export default function TableVibes() {
                 </div>
                 <div className="bg-[#040D18] border border-[#445E77]/60 rounded-xl p-3">
                   <p className="text-xs font-semibold text-[#BDD0E2]">Avg Friendly</p>
-                  <p className="text-2xl font-black text-[#5AA9FF] mt-0.5 font-mono">{summary.avgFriendly.toFixed(1)}</p>
+                  <p className="text-2xl font-black text-[#F2F7FF] mt-0.5 font-mono">{summary.avgFriendly.toFixed(1)}</p>
                 </div>
                 <div className="bg-[#040D18] border border-[#445E77]/60 rounded-xl p-3">
                   <p className="text-xs font-semibold text-[#BDD0E2]">Avg Pace</p>
-                  <p className="text-2xl font-black text-[#38BDF8] mt-0.5 font-mono">{summary.avgPace.toFixed(1)}</p>
+                  <p className="text-2xl font-black text-[#F2F7FF] mt-0.5 font-mono">{summary.avgPace.toFixed(1)}</p>
                 </div>
               </div>
 
@@ -346,7 +346,7 @@ export default function TableVibes() {
                   </div>
                   <Link
                     href="/commander/tables"
-                    className="text-xs font-bold text-[#86DAFF] inline-flex items-center gap-1 hover:underline"
+                    className="text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1 hover:underline"
                   >
                     Open Live Floor <ExternalLink className="w-3.5 h-3.5" />
                   </Link>
@@ -358,7 +358,7 @@ export default function TableVibes() {
           {/* Table Cards */}
           {loading ? (
             <div className="text-center py-16">
-              <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto" />
+              <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto" />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchVibes()} />
@@ -404,7 +404,7 @@ export default function TableVibes() {
 
                       <Link
                         href="/commander/tables"
-                        className="px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#86DAFF] inline-flex items-center gap-1.5 shrink-0"
+                        className="px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5 shrink-0"
                       >
                         Floor <ExternalLink className="w-3.5 h-3.5" />
                       </Link>
@@ -413,14 +413,14 @@ export default function TableVibes() {
                     {/* Rating Bars */}
                     <div className="space-y-2">
                       {renderBar(v.avg_action, 'Action', '#EF4444')}
-                      {renderBar(v.avg_friendliness, 'Friendly', '#5AA9FF')}
-                      {renderBar(v.avg_pace, 'Pace', '#3B82F6')}
+                      {renderBar(v.avg_friendliness, 'Friendly', '#1054AE')}
+                      {renderBar(v.avg_pace, 'Pace', '#1054AE')}
                     </div>
 
                     {/* Comments */}
                     {comments.length > 0 && (
                       <div className="pt-2.5 border-t border-[#445E77]/50 space-y-1">
-                        <div className="text-xs font-bold text-[#86DAFF] flex items-center gap-1.5 uppercase tracking-wider">
+                        <div className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 uppercase tracking-wider">
                           <MessageSquare className="w-3.5 h-3.5" /> Recent Comments
                         </div>
                         {comments.map((c, i) => (

@@ -327,10 +327,10 @@ export default function VenueQRCodePage() {
         <h1 className="text-4xl font-black text-[#F2F7FF] tracking-wide text-center mb-2">
           {displayName}
         </h1>
-        <p className="text-2xl font-bold text-[#86DAFF] mb-8 text-center">
+        <p className="text-2xl font-bold text-[#F2F7FF] mb-8 text-center">
           {activeMode.headline}
         </p>
-        <div className="bg-white rounded-3xl p-8 shadow-2xl border-4 border-[#22D3EE]">
+        <div className="bg-white rounded-3xl p-8 shadow-2xl border-4 border-[#1054AE]">
           <img
             src={qrImage}
             alt={`${activeMode.label} QR Code`}
@@ -392,7 +392,7 @@ export default function VenueQRCodePage() {
             {toast && (
               <div className={`rounded-xl px-4 py-3 text-sm font-semibold border ${
                 toast.type === 'success'
-                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                  ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
                   : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
               }`}>
                 {toast.text}
@@ -410,7 +410,7 @@ export default function VenueQRCodePage() {
                     onClick={() => setModeId(m.id)}
                     className={`min-w-0 min-h-[48px] px-1 sm:px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 transition-colors ${
                       active
-                        ? 'bg-[#0C55C0] border-[#22D3EE] text-white'
+                        ? 'bg-[#0C55C0] border-[#1054AE] text-white'
                         : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'
                     }`}
                   >
@@ -423,8 +423,8 @@ export default function VenueQRCodePage() {
 
             {/* QR Code Display Card */}
             <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 sm:p-8 text-center">
-              <div className="w-16 h-16 bg-[#0C55C0]/20 border border-[#1981EC]/40 rounded-2xl flex items-center justify-center mx-auto mb-3">
-                <QrCode className="w-8 h-8 text-[#86DAFF]" />
+              <div className="w-16 h-16 bg-[#0C55C0]/20 border border-[#1054AE]/40 rounded-2xl flex items-center justify-center mx-auto mb-3">
+                <QrCode className="w-8 h-8 text-[#F2F7FF]" />
               </div>
 
               <h2 className="text-2xl font-extrabold text-white mb-1">
@@ -435,7 +435,7 @@ export default function VenueQRCodePage() {
               </p>
 
               {/* High-Contrast White QR Container */}
-              <div className="bg-white rounded-2xl p-5 mb-6 inline-block border-2 border-[#86DAFF]/50 shadow-lg">
+              <div className="bg-white rounded-2xl p-5 mb-6 inline-block border-2 border-[#1054AE]/50 shadow-lg">
                 {qrUrl ? (
                   <img
                     src={qrImage}
@@ -450,7 +450,7 @@ export default function VenueQRCodePage() {
               {/* URL Display + Copy */}
               <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-3 mb-6 flex items-center gap-3 text-left">
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs text-[#86DAFF] font-semibold mb-0.5">{activeMode.label} URL</p>
+                  <p className="text-xs text-[#F2F7FF] font-semibold mb-0.5">{activeMode.label} URL</p>
                   <p className="text-xs sm:text-sm text-white font-mono break-all">{qrUrl}</p>
                 </div>
                 <button
@@ -458,7 +458,7 @@ export default function VenueQRCodePage() {
                   aria-label="Copy URL"
                   className="shrink-0 min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
                 >
-                  {copied ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4 text-[#86DAFF]" />}
+                  {copied ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4 text-[#F2F7FF]" />}
                   {copied ? 'Copied' : 'Copy'}
                 </button>
               </div>
@@ -470,7 +470,7 @@ export default function VenueQRCodePage() {
                   disabled={downloading || !qrUrl}
                   className="min-h-[46px] rounded-xl bg-[#132A42] border border-[#445E77] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" />
+                  <Download className="w-4 h-4 text-[#F2F7FF]" />
                   {downloading ? 'Saving...' : 'Download PNG'}
                 </button>
                 <button
@@ -478,7 +478,7 @@ export default function VenueQRCodePage() {
                   disabled={!qrUrl}
                   className="min-h-[46px] rounded-xl bg-[#132A42] border border-[#445E77] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
                 >
-                  <Printer className="w-4 h-4 text-[#22D3EE]" />
+                  <Printer className="w-4 h-4 text-[#F2F7FF]" />
                   Print Poster
                 </button>
                 <button
@@ -500,8 +500,8 @@ export default function VenueQRCodePage() {
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-[#132240] border border-[#1981EC]/50 flex items-center justify-center shrink-0">
-                    <Code2 className="w-5 h-5 text-[#22D3EE]" />
+                  <div className="w-11 h-11 rounded-xl bg-[#132240] border border-[#1054AE]/50 flex items-center justify-center shrink-0">
+                    <Code2 className="w-5 h-5 text-[#F2F7FF]" />
                   </div>
                   <div className="min-w-0">
                     <h2 className="text-lg font-extrabold text-[#F2F7FF]">
@@ -522,14 +522,14 @@ export default function VenueQRCodePage() {
                   onClick={() => setEmbedCompact((prev) => !prev)}
                   className={`shrink-0 min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-2.5 transition-colors ${
                     embedCompact
-                      ? 'bg-[#132240] border-[#22D3EE] text-[#22D3EE]'
+                      ? 'bg-[#132240] border-[#1054AE] text-[#F2F7FF]'
                       : 'bg-[#0D192E] border-[#445E77] text-[#A9BDD1]'
                   }`}
                 >
                   <span>Compact Mode</span>
                   <span
                     className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors ${
-                      embedCompact ? 'bg-[#1981EC] justify-end' : 'bg-[#1E3A5F] justify-start'
+                      embedCompact ? 'bg-[#1054AE] justify-end' : 'bg-[#1E3A5F] justify-start'
                     }`}
                   >
                     <span className="w-4 h-4 rounded-full bg-[#F2F7FF] block" />
@@ -540,7 +540,7 @@ export default function VenueQRCodePage() {
               {/* Embed URL Preview */}
               <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 flex flex-wrap sm:flex-nowrap items-center gap-3">
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-bold text-[#86DAFF] mb-0.5">
+                  <p className="text-xs font-bold text-[#F2F7FF] mb-0.5">
                     {embedCompact ? 'Compact Embed URL' : 'Standard Dark Embed URL'}
                   </p>
                   <p className="text-xs sm:text-sm text-[#F2F7FF] font-mono break-all">
@@ -555,7 +555,7 @@ export default function VenueQRCodePage() {
                     aria-label="Copy Embed URL"
                     className="min-h-[38px] px-3 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
                   >
-                    {embedUrlCopied ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4 text-[#86DAFF]" />}
+                    {embedUrlCopied ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4 text-[#F2F7FF]" />}
                     {embedUrlCopied ? 'Copied' : 'Copy URL'}
                   </button>
                   {embedPreviewHref && (
@@ -563,7 +563,7 @@ export default function VenueQRCodePage() {
                       href={embedPreviewHref}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="min-h-[38px] px-3 rounded-lg bg-[#132240] border border-[#1981EC]/60 text-xs font-bold text-[#86DAFF] flex items-center gap-1.5"
+                      className="min-h-[38px] px-3 rounded-lg bg-[#132240] border border-[#1054AE]/60 text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       Preview
@@ -575,7 +575,7 @@ export default function VenueQRCodePage() {
               {/* Ready-To-Paste Iframe Snippet */}
               <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-[#86DAFF]">
+                  <p className="text-xs font-bold text-[#F2F7FF]">
                     Ready-To-Paste Embed Code
                   </p>
                   <button
@@ -583,7 +583,7 @@ export default function VenueQRCodePage() {
                     onClick={handleCopyEmbedSnippet}
                     disabled={!embedSnippet}
                     aria-label="Copy Embed Code"
-                    className="min-h-[36px] px-3.5 rounded-lg bg-[#1981EC] text-xs font-bold text-white flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
+                    className="min-h-[36px] px-3.5 rounded-lg bg-[#1054AE] text-xs font-bold text-white flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
                   >
                     {embedCodeCopied ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4 text-[#F2F7FF]" />}
                     {embedCodeCopied ? 'Copied Snippet' : 'Copy Embed Code'}

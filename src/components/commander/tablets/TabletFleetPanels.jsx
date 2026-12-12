@@ -198,7 +198,7 @@ export function QrPairingWizardModal({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <QrCode size={18} color="#86DAFF" aria-hidden="true" />
+            <QrCode size={18} color="#F2F7FF" aria-hidden="true" />
             <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>QR Pairing Wizard</h3>
           </div>
           <SatinButton
@@ -279,8 +279,8 @@ export function QrPairingWizardModal({
           </SatinButton>
 
           {minted && (
-            <div style={{ marginTop: 10, padding: 10, borderRadius: 8, border: '1px solid rgba(134,218,255,0.45)', background: 'rgba(90,169,255,0.1)' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
+            <div style={{ marginTop: 10, padding: 10, borderRadius: 8, border: '1px solid rgba(16, 84, 174,0.45)', background: 'rgba(16, 84, 174,0.1)' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
                 Token Ready · Tablet {String(minted.pairing_id || '').slice(-8).toUpperCase()}
               </div>
               <div style={{ marginTop: 4, fontSize: 11, color: '#BDD0E2', fontFamily: 'monospace', wordBreak: 'break-all' }}>
@@ -401,7 +401,7 @@ export function ReassignTabletModal({ target, tables, busy, onConfirm, onClose }
         style={{ maxWidth: 420, width: '100%', padding: 20 }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-          <ArrowRightLeft size={18} color="#86DAFF" aria-hidden="true" />
+          <ArrowRightLeft size={18} color="#F2F7FF" aria-hidden="true" />
           <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>
             Reassign Table {target.from_table} Tablet
           </h3>
@@ -531,7 +531,7 @@ export function FullscreenTableChrome({
             title="Lock Tablet To This Table (Manager PIN Required To Unlock)"
             style={{ minHeight: 44 }}
           >
-            <Lock size={16} color="#86DAFF" aria-hidden="true" /> Lock Table
+            <Lock size={16} color="#F2F7FF" aria-hidden="true" /> Lock Table
           </SatinButton>
           <SatinButton
             variant="secondary"
@@ -630,24 +630,24 @@ export function FullscreenTableChrome({
             </SatinButton>
 
             <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'chip_fill', 'Chip Runner'); }}>
-              <Coins size={16} color="#22D3EE" aria-hidden="true" /> Chip Runner
+              <Coins size={16} color="#F2F7FF" aria-hidden="true" /> Chip Runner
             </SatinButton>
 
             <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'table_change', 'Brush'); }}>
-              <Users size={16} color="#86DAFF" aria-hidden="true" /> Brush
+              <Users size={16} color="#F2F7FF" aria-hidden="true" /> Brush
             </SatinButton>
 
             <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFoodRequest(n); }}>
-              <UtensilsCrossed size={16} color="#5AA9FF" aria-hidden="true" /> Food / Drink
+              <UtensilsCrossed size={16} color="#F2F7FF" aria-hidden="true" /> Food / Drink
             </SatinButton>
 
             <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} onClick={() => { haptic(); setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}>
-              <Sparkles size={16} color="#22D3EE" aria-hidden="true" /> High Hand
+              <Sparkles size={16} color="#F2F7FF" aria-hidden="true" /> High Hand
             </SatinButton>
 
             {!isTournamentTable(fullscreenTable) && (
               <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'time_collection', 'Time Collection'); }}>
-                <Clock size={16} color="#86DAFF" aria-hidden="true" /> Time Collect
+                <Clock size={16} color="#F2F7FF" aria-hidden="true" /> Time Collect
               </SatinButton>
             )}
 
@@ -671,7 +671,7 @@ export function FullscreenTableChrome({
                   setShowTournamentClock(true);
                 }}
               >
-                <Trophy size={17} color="#22D3EE" aria-hidden="true" /> Tournament Clock
+                <Trophy size={17} color="#F2F7FF" aria-hidden="true" /> Tournament Clock
               </SatinButton>
             )}
 
@@ -771,7 +771,7 @@ export function FullscreenTableChrome({
               onClick={() => { haptic(); setShowTournamentClock(false); setLockedTournamentId(null); }}
               style={{ position: 'absolute', top: 12, left: 12, zIndex: 10002, minHeight: 44 }}
             >
-              <ArrowLeft size={18} color="#86DAFF" aria-hidden="true" /> Back To Table
+              <ArrowLeft size={18} color="#F2F7FF" aria-hidden="true" /> Back To Table
             </SatinButton>
             <iframe
               src={'/commander/tournaments/' + lockedTournamentId + '/clock-display'}
@@ -810,7 +810,7 @@ export function FullscreenTableChrome({
                 <circle cx="140" cy="140" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="10" />
                 <circle
                   cx="140" cy="140" r={radius} fill="none"
-                  stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#3B82F6'}
+                  stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#1054AE'}
                   strokeWidth="10" strokeLinecap="round"
                   strokeDasharray={circumference} strokeDashoffset={dashOffset}
                   style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.5s' }}
@@ -820,7 +820,7 @@ export function FullscreenTableChrome({
                 <span style={{
                   fontSize: isExpired ? 72 : 96, fontWeight: 900, fontVariantNumeric: 'tabular-nums',
                   color: isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#FFFFFF',
-                  textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(59,130,246,0.3)',
+                  textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(16, 84, 174,0.3)',
                   lineHeight: 1, transition: 'color 0.5s',
                 }}>{secs}</span>
                 <span style={{ fontSize: 18, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginTop: 4, letterSpacing: 2 }}>SECONDS</span>
@@ -853,7 +853,7 @@ export function FullscreenTableChrome({
                 zIndex: 9999, width: 80, height: 50,
                 background: isUrgent ? 'rgba(239,68,68,0.95)' : 'rgba(10,20,40,0.92)',
                 borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                cursor: 'pointer', border: `2px solid ${isUrgent ? '#EF4444' : '#3B82F6'}`,
+                cursor: 'pointer', border: `2px solid ${isUrgent ? '#EF4444' : '#1054AE'}`,
                 boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
                 animation: isUrgent ? 'pulse 0.5s infinite alternate' : 'none',
               }}
@@ -880,7 +880,7 @@ export function FullscreenTableChrome({
                 <circle cx="130" cy="130" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
                 <circle
                   cx="130" cy="130" r={radius} fill="none"
-                  stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#3B82F6'}
+                  stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#1054AE'}
                   strokeWidth="8" strokeLinecap="round"
                   strokeDasharray={circumference} strokeDashoffset={dashOffset}
                   style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.5s' }}
@@ -890,7 +890,7 @@ export function FullscreenTableChrome({
                 <span style={{
                   fontSize: isExpired ? 64 : 88, fontWeight: 900, fontVariantNumeric: 'tabular-nums',
                   color: isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#FFFFFF',
-                  textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(59,130,246,0.3)',
+                  textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(16, 84, 174,0.3)',
                   lineHeight: 1, transition: 'color 0.5s',
                 }}>{secs}</span>
                 <span style={{ fontSize: 16, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginTop: 4, letterSpacing: 2 }}>SECONDS</span>
@@ -934,7 +934,7 @@ export function FullscreenTableChrome({
         <div style={{
           position: 'absolute', top: 80, left: '50%', transform: 'translateX(-50%)', zIndex: 10001,
           padding: '12px 24px', borderRadius: 14,
-          background: toast.type === 'success' ? 'rgba(90, 169, 255,0.95)' : 'rgba(239,68,68,0.95)',
+          background: toast.type === 'success' ? 'rgba(16, 84, 174,0.95)' : 'rgba(239,68,68,0.95)',
           color: '#fff', fontSize: 15, fontWeight: 700, boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
         }}>
           {toast.text}
@@ -945,7 +945,7 @@ export function FullscreenTableChrome({
         <div style={{
           position: 'absolute', top: 80, left: '50%', transform: 'translateX(-50%)', zIndex: 10001,
           padding: '10px 20px', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 12,
-          background: 'rgba(25, 129, 236,0.95)', color: '#fff', fontSize: 14, fontWeight: 700,
+          background: 'rgba(16, 84, 174,0.95)', color: '#fff', fontSize: 14, fontWeight: 700,
           boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
         }}>
           Moving {movingPlayer.player_name} - Tap An Empty Seat
@@ -1039,7 +1039,7 @@ export default function TabletFleetPanels({
           </div>
           {displayStatus && (
             <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(90,169,255,0.14)', border: '1px solid rgba(134,218,255,0.45)', color: '#86DAFF' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(16, 84, 174,0.14)', border: '1px solid rgba(16, 84, 174,0.45)', color: '#F2F7FF' }}>
                 <Wifi size={12} aria-hidden="true" /> {fleetCounts.online} Online
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(148,163,184,0.12)', border: '1px solid rgba(148,163,184,0.35)', color: '#BDD0E2' }}>
@@ -1106,8 +1106,8 @@ export default function TabletFleetPanels({
                 flexDirection: 'column',
                 gap: 10,
                 padding: '12px 14px',
-                border: isFocused ? '2px solid #1981EC' : undefined,
-                boxShadow: isFocused ? '0 0 0 3px rgba(25, 129, 236, 0.35)' : undefined,
+                border: isFocused ? '2px solid #1054AE' : undefined,
+                boxShadow: isFocused ? '0 0 0 3px rgba(16, 84, 174, 0.35)' : undefined,
               }}
             >
               <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
@@ -1124,9 +1124,9 @@ export default function TabletFleetPanels({
                           borderRadius: 999,
                           fontSize: 11,
                           fontWeight: 700,
-                          background: isOnline ? 'rgba(90,169,255,0.16)' : 'rgba(239,68,68,0.16)',
-                          border: `1px solid ${isOnline ? 'rgba(134,218,255,0.5)' : 'rgba(248,113,113,0.5)'}`,
-                          color: isOnline ? '#86DAFF' : '#FCA5A5',
+                          background: isOnline ? 'rgba(16, 84, 174,0.16)' : 'rgba(239,68,68,0.16)',
+                          border: `1px solid ${isOnline ? 'rgba(16, 84, 174,0.5)' : 'rgba(248,113,113,0.5)'}`,
+                          color: isOnline ? '#F2F7FF' : '#FCA5A5',
                         }}
                       >
                         {isOnline ? <Wifi size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}
@@ -1175,8 +1175,8 @@ export default function TabletFleetPanels({
                                     borderRadius: 999,
                                     fontSize: 11,
                                     fontWeight: 600,
-                                    background: 'rgba(56,189,248,0.12)',
-                                    border: '1px solid rgba(134,218,255,0.35)',
+                                    background: 'rgba(16, 84, 174,0.12)',
+                                    border: '1px solid rgba(16, 84, 174,0.35)',
                                     color: '#BDD0E2',
                                   }}
                                 >
@@ -1189,7 +1189,7 @@ export default function TabletFleetPanels({
                         );
                       }) : (registryError ? 'No Paired Tablet Has Checked In · Status Refresh Failed' : 'No Paired Tablet Has Checked In')}
                     {lastPingAt && (
-                      <div style={{ fontSize: 11, color: '#86DAFF', marginTop: 2 }}>
+                      <div style={{ fontSize: 11, color: '#F2F7FF', marginTop: 2 }}>
                         Ping Sent · {formatLastSeen(lastPingAt)}
                       </div>
                     )}

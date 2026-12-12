@@ -24,12 +24,12 @@ function getSupabase() {
 
 // Tournament-themed gradient backgrounds
 const TOURNAMENT_GRADIENTS = {
-    registered: 'linear-gradient(135deg, #1981EC 0%, #0A5DC2 100%)',
-    chip_update: 'linear-gradient(135deg, #22D3EE 0%, #0EA5C6 100%)',
-    itm: 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)',
+    registered: 'var(--sd-cobalt, #1054AE)',
+    chip_update: 'var(--sd-cobalt, #1054AE)',
+    itm: 'var(--sd-cobalt, #1054AE)',
     final_table: 'linear-gradient(135deg, #EF4444 0%, #B91C1C 100%)',
-    winner: 'linear-gradient(135deg, #22D3EE 0%, #22D3EE 50%, #22D3EE 100%)',
-    bubble: 'linear-gradient(135deg, #3B82F6 0%, #2563EB 100%)',
+    winner: 'var(--sd-cobalt, #1054AE)',
+    bubble: 'var(--sd-cobalt, #1054AE)',
     custom: 'linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%)'
 };
 

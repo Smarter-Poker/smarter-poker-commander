@@ -41,6 +41,8 @@ const BANNED = [
   '#EC4899', '#F472B6', '#DB2777', '#D946EF', '#FF00FF', '#FFC0CB', '#1A0A2E', '#1A1508', '#ffd700',
   '#31A24C', '#0A3D0A', '#0f09', 'green', 'teal', 'hsl(122 70% 42% / 25%)', 'rgb(10% 80% 15%)',
   '#fc0', 'gold', 'purple', 'magenta', 'rgba(212, 175, 55, 0.3)', '#D4AF3780',
+  // Unauthorized baby blues (owner direction 2026-12-12)
+  '#3A8FC0', '#86DAFF', '#22D3EE', '#38BDF8', '#5AA9FF', '#1981EC', '#00AEFF', '#00D4FF',
 ];
 
 describe('sdPalette: the approved set and the normaliser', () => {
@@ -52,9 +54,12 @@ describe('sdPalette: the approved set and the normaliser', () => {
       expect(s.label).toMatch(/^[A-Z][a-z]*( [A-Z][a-z]*)*$/);
       expect(isBannedColor(s.hex), s.hex).toBe(false);
     }
-    // the semantic pair and the core tokens are offered
-    for (const hex of ['#FFFFFF', '#BDD0E2', '#86DAFF', '#22D3EE', '#1981EC', '#0C55C0', '#040D18', '#122B46', '#EF4444']) {
+    // the semantic pair and the core tokens are offered (zero baby blue swatches)
+    for (const hex of ['#FFFFFF', '#BDD0E2', '#1054AE', '#0C55C0', '#040D18', '#122B46', '#EF4444']) {
       expect(APPROVED.has(hex), hex).toBe(true);
+    }
+    for (const baby of ['#3A8FC0', '#86DAFF', '#22D3EE', '#38BDF8', '#5AA9FF', '#1981EC']) {
+      expect(APPROVED.has(baby), baby).toBe(false);
     }
   });
 
@@ -70,18 +75,20 @@ describe('sdPalette: the approved set and the normaliser', () => {
     expect(normalizeSdColor('color(srgb 0 1 0)')).toBe('#132A42');
     expect(normalizeSdColor('#D4AF3780')).toMatch(/^#[0-9A-F]{6}80$/);
     expect(normalizeSdColor('rgba(212, 175, 55, 0.3)')).toMatch(/^rgba\(\d+, \d+, \d+, 0\.3\)$/);
-    // pale gold stays pale, dark purple stays dark
-    expect(normalizeSdColor('#FFD700')).toBe('#86DAFF');
+    // pale gold and baby blue normalize to the approved Add Player blue; dark purple stays dark
+    expect(normalizeSdColor('#FFD700')).toBe('#1054AE');
+    expect(normalizeSdColor('#3A8FC0')).toBe('#1054AE');
+    expect(normalizeSdColor('#86DAFF')).toBe('#1054AE');
     expect(['#0A1829', '#040D18', '#0D192E']).toContain(normalizeSdColor('#1A0A2E'));
   });
 
   it('passes approved and non-banned colours through unchanged', () => {
     for (const s of SD_SWATCHES) expect(normalizeSdColor(s.hex)).toBe(s.hex);
-    for (const c of ['#ffffff', '#1981ec', '#EF4444', '#F87171', '#6366F1', '#3B82F6', '#E0F2FE', '#666666', '#333', 'rgba(0,0,0,0.3)', 'linear-gradient(#000, #fff)']) {
+    for (const c of ['#ffffff', '#1054ae', '#EF4444', '#F87171', '#6366F1', '#666666', '#333', 'rgba(0,0,0,0.3)', 'linear-gradient(#000, #fff)']) {
       expect(normalizeSdColor(c), c).toBe(c);
     }
-    expect(normalizeSdColor(undefined, '#1981EC')).toBe('#1981EC');
-    expect(normalizeSdColor('', '#1981EC')).toBe('#1981EC');
+    expect(normalizeSdColor(undefined, '#1054AE')).toBe('#1054AE');
+    expect(normalizeSdColor('', '#1054AE')).toBe('#1054AE');
     expect(normalizeSdColor(null)).toBe(null);
   });
 
@@ -164,14 +171,14 @@ describe('every read and write of a saved colour goes through the normaliser', (
   it('game types and membership plans read their colour through normalizeSdColor', () => {
     expect(read('pages/commander/game-types.js')).toMatch(/setGameTypes\(\(json\.data \|\| \[\]\)\.map\(gt => \(\{ \.\.\.gt, color: normalizeSdColor\(gt\.color/);
     const cashier = read('src/components/commander/cashier/cashierUtils.js');
-    expect(cashier).toMatch(/color: normalizeSdColor\(plan\.color, '#1981EC'\)/);
+    expect(cashier).toMatch(/color: normalizeSdColor\(plan\.color, '#1054AE'\)/);
     expect(cashier).not.toMatch(/plan\.color \|\|/);
   });
 
   it('every API that stores a colour normalises it on write', () => {
-    expect(read('pages/api/game-types.js')).toMatch(/color: normalizeSdColor\(color, '#1981EC'\)/);
+    expect(read('pages/api/game-types.js')).toMatch(/color: normalizeSdColor\(color, '#1054AE'\)/);
     expect(read('pages/api/game-types.js')).toMatch(/key === 'color' \? normalizeSdColor\(req\.body\[key\]/);
-    expect(read('pages/api/membership-plans.js')).toMatch(/color: normalizeSdColor\(color, '#1981EC'\)/);
+    expect(read('pages/api/membership-plans.js')).toMatch(/color: normalizeSdColor\(color, '#1054AE'\)/);
     expect(read('pages/api/membership-plans.js')).toMatch(/updates\.color = normalizeSdColor\(updates\.color/);
     expect(read('pages/api/settings.js')).toMatch(/normalizeSdColors\(filtered\.desk_customization, DESK_COLOR_KEYS\)/);
     const cp = read('pages/api/clock-presets.js');

@@ -106,8 +106,7 @@ for (const width of [320, 390, 1440]) {
     if (width === 320) {
       await page.goBack();
     } else {
-      const header = page.locator('[data-cobalt-global-header]');
-      if (width < 768) await header.locator('summary[aria-label="Account Tools"]').click();
+      const header = page.locator('[data-artwork="approved-global-header"]');
       await header.getByRole('button', { name: 'Go Back', exact: true }).click();
     }
     await expect(search).toHaveValue('Alexandria');

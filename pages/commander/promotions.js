@@ -1371,7 +1371,7 @@ export default function PromotionsPage() {
     return (
       <CommanderLayout title="Promotions | Commander" backHref="/commander/dashboard?card=displays">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -1446,7 +1446,7 @@ export default function PromotionsPage() {
                   fontSize: 13, fontWeight: 600,
                 }}
               >
-                <Tv size={14} color="#22D3EE" />
+                <Tv size={14} color="#1054AE" />
                 Preview TV
               </a>
 
@@ -1468,7 +1468,7 @@ export default function PromotionsPage() {
                 onClick={() => setShowRoomEconomics((prev) => !prev)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-[13px] font-semibold"
               >
-                <BarChart3 size={14} color="#86DAFF" />
+                <BarChart3 size={14} color="#1054AE" />
                 Room Economics &amp; VIP Win-Back
               </SatinButton>
 
@@ -1478,7 +1478,7 @@ export default function PromotionsPage() {
                     variant="secondary"
                     size="sm"
                     onClick={() => { setUseWizard(true); setShowCreateModal(true); }}
-                    className="flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-[13px] font-semibold text-[#86DAFF]"
+                    className="flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-[13px] font-semibold text-[#F2F7FF]"
                   >
                     <Zap size={15} />
                     Wizard
@@ -1549,12 +1549,12 @@ export default function PromotionsPage() {
             display: 'flex', gap: 0, borderTop: '1px solid #2A4560', overflowX: 'auto',
           }}>
             {[
-              { key: 'promotions', label: 'Promotions', icon: Gift, color: '#1981EC' },
-              { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#22D3EE' },
-              { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#5AA9FF' },
-              { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#5AA9FF' },
-              { key: 'ledger', label: 'Ledger', icon: DollarSign, color: '#5AA9FF' },
-              { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#5AA9FF' },
+              { key: 'promotions', label: 'Promotions', icon: Gift, color: '#F2F7FF' },
+              { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#F2F7FF' },
+              { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#F2F7FF' },
+              { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#F2F7FF' },
+              { key: 'ledger', label: 'Ledger', icon: DollarSign, color: '#F2F7FF' },
+              { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#F2F7FF' },
             ].map(tab => {
               const isActive = activeTab === tab.key;
               const TabIcon = tab.icon;
@@ -1764,8 +1764,8 @@ export default function PromotionsPage() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
-          color: toast.type === 'success' ? '#040D18' : '#fff',
+          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+          color: '#fff',
           fontSize: 13, fontWeight: 700,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 380,

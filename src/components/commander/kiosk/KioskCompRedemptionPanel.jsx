@@ -259,7 +259,7 @@ export default function KioskCompRedemptionPanel({
   if (receipt) {
     return (
       <SatinPanel className="w-full max-w-lg mx-auto rounded-2xl p-6 text-center space-y-4" data-testid="kiosk-comp-receipt">
-        <CheckCircle2 className="w-14 h-14 text-[#5AA9FF] mx-auto" aria-hidden="true" />
+        <CheckCircle2 className="w-14 h-14 text-[#F2F7FF] mx-auto" aria-hidden="true" />
         <h2 className="text-2xl font-bold text-[#F2F7FF]">Comp Voucher Issued</h2>
         <p className="text-sm text-[#BDD0E2]">
           {receipt.member_name} · {receipt.redemption_label}
@@ -267,14 +267,14 @@ export default function KioskCompRedemptionPanel({
 
         <SatinPanel depth="inset" className="rounded-xl p-4 space-y-2">
           <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">Voucher Code</p>
-          <p className="text-3xl font-mono font-extrabold text-[#86DAFF] tracking-widest break-all" data-testid="kiosk-voucher-code">
+          <p className="text-3xl font-mono font-extrabold text-[#F2F7FF] tracking-widest break-all" data-testid="kiosk-voucher-code">
             {receipt.voucher_code}
           </p>
           <p className="text-3xl font-black text-[#F2F7FF] font-mono">
             ${asNumber(receipt.amount, 0).toFixed(2)}
           </p>
           {asNumber(receipt.time_minutes_added, 0) > 0 && (
-            <p className="text-sm font-semibold text-[#86DAFF]">
+            <p className="text-sm font-semibold text-[#F2F7FF]">
               +{formatMinutes(receipt.time_minutes_added)} Added To Prepaid Table Time
             </p>
           )}
@@ -282,7 +282,7 @@ export default function KioskCompRedemptionPanel({
             Remaining Comp Balance: <strong className="text-white font-mono">${asNumber(receipt.new_balance, 0).toFixed(2)}</strong>
           </p>
           {receipt.print_job_id && (
-            <p className="text-xs font-semibold text-[#5AA9FF]">
+            <p className="text-xs font-semibold text-[#F2F7FF]">
               Voucher Queued At Print Station
             </p>
           )}
@@ -328,7 +328,7 @@ export default function KioskCompRedemptionPanel({
           Back
         </SatinButton>
         <div className="flex items-center gap-2 min-w-0">
-          <Gift className="w-5 h-5 text-[#86DAFF] shrink-0" aria-hidden="true" />
+          <Gift className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
           <h2 className="text-lg font-bold text-[#F2F7FF] truncate">Redeem Comps</h2>
         </div>
         <div className="w-12 shrink-0" />
@@ -348,7 +348,7 @@ export default function KioskCompRedemptionPanel({
         >
           <div className="text-center space-y-1">
             <div className="w-14 h-14 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-2">
-              <QrCode className="w-7 h-7 text-[#86DAFF]" aria-hidden="true" />
+              <QrCode className="w-7 h-7 text-[#F2F7FF]" aria-hidden="true" />
             </div>
             <p className="text-base font-semibold text-[#F2F7FF]">Scan Your Member Card</p>
             <p className="text-sm text-[#BDD0E2]">
@@ -363,7 +363,7 @@ export default function KioskCompRedemptionPanel({
             placeholder="Scan QR Or Enter Member Number..."
             aria-label="Member QR Code Or Member Number"
             autoFocus
-            className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#040D18] border border-[#5A7590] text-white text-lg text-center placeholder-[#93A9C0] focus:outline-none focus:border-[#86DAFF]"
+            className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#040D18] border border-[#5A7590] text-white text-lg text-center placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
           />
 
           <SatinButton
@@ -391,7 +391,7 @@ export default function KioskCompRedemptionPanel({
             </div>
             <div className="text-right">
               <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">Available Comps</p>
-              <p className="text-2xl font-black text-[#86DAFF] font-mono" data-testid="kiosk-comp-balance">
+              <p className="text-2xl font-black text-[#F2F7FF] font-mono" data-testid="kiosk-comp-balance">
                 ${availableBalance.toFixed(2)}
               </p>
             </div>
@@ -428,7 +428,7 @@ export default function KioskCompRedemptionPanel({
                         onClick={() => selectCategory(item.key)}
                         className="w-full min-h-[64px] p-3.5 text-left flex items-center gap-3 justify-start"
                       >
-                        <Icon className="w-5 h-5 text-[#86DAFF] shrink-0" aria-hidden="true" />
+                        <Icon className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
                         <div className="min-w-0">
                           <p className="text-sm font-bold text-white truncate">{item.label}</p>
                           <p className="text-xs text-[#BDD0E2] line-clamp-2">{item.description}</p>
@@ -475,7 +475,7 @@ export default function KioskCompRedemptionPanel({
                     onChange={(e) => selectAmount(e.target.value)}
                     placeholder="Enter Custom Amount ($)"
                     aria-label="Custom Comp Redemption Amount"
-                    className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#040D18] border border-[#5A7590] text-white text-xl font-mono text-center placeholder-[#93A9C0] focus:outline-none focus:border-[#86DAFF]"
+                    className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#040D18] border border-[#5A7590] text-white text-xl font-mono text-center placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
                   />
 
                   {exceedsBalance && (
@@ -485,7 +485,7 @@ export default function KioskCompRedemptionPanel({
                   )}
 
                   {selectedCategory === 'cash_time' && parsedAmount > 0 && timeBillingRate > 0 && (
-                    <p className="text-xs text-[#86DAFF] text-center font-semibold">
+                    <p className="text-xs text-[#F2F7FF] text-center font-semibold">
                       Adds {formatMinutes(cashTimeMinutes(parsedAmount, timeBillingRate))} Of Prepaid Table Time At ${timeBillingRate.toFixed(2)}/hr
                     </p>
                   )}

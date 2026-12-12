@@ -383,7 +383,7 @@ export default function FloorWallboardDisplay() {
             <SatinButton
               variant="secondary"
               onClick={() => router.push('/commander/floor').catch(() => {})}
-              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back To Floor Map
             </SatinButton>
@@ -391,7 +391,7 @@ export default function FloorWallboardDisplay() {
               <h1 className="text-xl sm:text-2xl font-black tracking-wide text-white">
                 PIT BOSS COMMAND WALLBOARD
               </h1>
-              {venueName && <p className="text-xs font-semibold text-[#86DAFF]">{venueName}</p>}
+              {venueName && <p className="text-xs font-semibold text-[#F2F7FF]">{venueName}</p>}
             </div>
           </div>
 
@@ -400,7 +400,7 @@ export default function FloorWallboardDisplay() {
               variant="secondary"
               pressed={autoCycle}
               onClick={() => { setAutoCycle((v) => !v); setCycleIndex(0); }}
-              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: autoCycle ? '#FFFFFF' : '#86DAFF' }}
+              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: autoCycle ? '#FFFFFF' : '#F2F7FF' }}
             >
               {autoCycle ? <Pause className="w-4 h-4" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />}
               {autoCycle ? `Auto-Cycle: ${titleWords(activeView)}` : 'Auto-Cycle Off'}
@@ -409,7 +409,7 @@ export default function FloorWallboardDisplay() {
               variant="secondary"
               onClick={toggleFullscreen}
               aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}
             >
               {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
               {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
@@ -426,7 +426,7 @@ export default function FloorWallboardDisplay() {
         <section aria-label="Room Summary KPIs" className="bg-[#0A1829]/80 border-b border-[#2A4560] px-4 sm:px-6 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3 flex-shrink-0">
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Active Tables</p>
-            <p className="text-2xl sm:text-3xl font-black text-[#5AA9FF] tabular-nums">
+            <p className="text-2xl sm:text-3xl font-black text-[#F2F7FF] tabular-nums">
               {model.kpis.active_tables}
               <span className="text-sm font-semibold text-[#9FB3C8]"> / {model.kpis.total_tables}</span>
             </p>
@@ -435,18 +435,18 @@ export default function FloorWallboardDisplay() {
             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Seat Occupancy</p>
             <p className="text-2xl sm:text-3xl font-black text-white tabular-nums">
               {model.kpis.occupied_seats}/{model.kpis.active_seat_capacity}
-              <span className="text-sm font-bold text-[#86DAFF] ml-1.5">{model.kpis.occupancy_pct}%</span>
+              <span className="text-sm font-bold text-[#F2F7FF] ml-1.5">{model.kpis.occupancy_pct}%</span>
             </p>
           </div>
           <div className={`rounded-xl border px-4 py-2.5 ${model.kpis.active_calls > 0 ? 'border-[#EF4444] bg-[#EF4444]/15' : 'border-[#2A4560] bg-[#040D18]'}`}>
             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Active Floor Calls</p>
-            <p className={`text-2xl sm:text-3xl font-black tabular-nums ${model.kpis.active_calls > 0 ? 'text-[#EF4444]' : 'text-[#86DAFF]'}`}>
+            <p className={`text-2xl sm:text-3xl font-black tabular-nums ${model.kpis.active_calls > 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
               {model.kpis.active_calls}
             </p>
           </div>
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Waitlist Players</p>
-            <p className="text-2xl sm:text-3xl font-black text-[#22D3EE] tabular-nums">{model.kpis.total_waiting}</p>
+            <p className="text-2xl sm:text-3xl font-black text-[#F2F7FF] tabular-nums">{model.kpis.total_waiting}</p>
           </div>
           <div className={`rounded-xl border px-4 py-2.5 ${model.kpis.maintenance_tables > 0 ? 'border-[#EF4444]/60 bg-[#EF4444]/10' : 'border-[#2A4560] bg-[#040D18]'}`}>
             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Maintenance</p>
@@ -466,7 +466,7 @@ export default function FloorWallboardDisplay() {
         <main className="flex-1 p-4 sm:p-6 grid grid-cols-1 xl:grid-cols-12 gap-4 min-h-0">
           {loading ? (
             <div className="xl:col-span-12 flex items-center justify-center py-20">
-              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" aria-hidden="true" />
+              <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" aria-hidden="true" />
             </div>
           ) : (
             <>
@@ -477,7 +477,7 @@ export default function FloorWallboardDisplay() {
                   className={`${activeView === 'tables' ? 'xl:col-span-12' : 'xl:col-span-8'} rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex flex-col`}
                 >
                   <div className="mb-3 flex items-center justify-between gap-2">
-                    <h2 className="text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#86DAFF] flex items-center gap-2">
+                    <h2 className="text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-2">
                       <Layers className="w-5 h-5" aria-hidden="true" />
                       Active Tables &amp; Dealer Countdowns ({model.activeTables.length})
                     </h2>
@@ -497,7 +497,7 @@ export default function FloorWallboardDisplay() {
                             t.push_due || t.has_urgent_call
                               ? 'border-[#EF4444] bg-[#EF4444]/12 wb-push-due'
                               : t.push_warning
-                                ? 'border-[#22D3EE] bg-[#22D3EE]/12'
+                                ? 'border-[#1054AE] bg-[#1054AE]/12'
                                 : 'border-[#2A4560] bg-[#040D18]'
                           }`}
                         >
@@ -505,7 +505,7 @@ export default function FloorWallboardDisplay() {
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
                                 <span className="text-2xl font-black text-white">T{t.table_number}</span>
-                                <span className="text-lg font-extrabold text-[#86DAFF] truncate">
+                                <span className="text-lg font-extrabold text-[#F2F7FF] truncate">
                                   {t.game_type} {t.stakes}
                                 </span>
                               </div>
@@ -521,8 +521,8 @@ export default function FloorWallboardDisplay() {
                               ) : t.mins_left !== null ? (
                                 <span className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-base font-mono font-black ${
                                   t.push_warning
-                                    ? 'border-[#22D3EE] bg-[#22D3EE]/20 text-[#22D3EE]'
-                                    : 'border-[#445E77] bg-[#132A42] text-[#86DAFF]'
+                                    ? 'border-[#1054AE] bg-[#1054AE]/20 text-[#F2F7FF]'
+                                    : 'border-[#445E77] bg-[#132A42] text-[#F2F7FF]'
                                 }`}>
                                   <Clock className="w-4 h-4" aria-hidden="true" /> {t.mins_left}m Left
                                 </span>
@@ -536,14 +536,14 @@ export default function FloorWallboardDisplay() {
                           <div>
                             <div className="mb-1 flex items-center justify-between text-sm font-bold">
                               <span className="flex items-center gap-1.5 text-white">
-                                <Users className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
+                                <Users className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                                 {t.seated} / {t.max_seats} Seated
                               </span>
-                              <span className="text-[#86DAFF]">{t.max_seats - t.seated} Open</span>
+                              <span className="text-[#F2F7FF]">{t.max_seats - t.seated} Open</span>
                             </div>
                             <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#132A42]">
                               <div
-                                className="h-full rounded-full bg-[#1981EC]"
+                                className="h-full rounded-full bg-[#1054AE]"
                                 style={{ width: `${Math.min(100, t.occupancy_pct)}%` }}
                               />
                             </div>
@@ -598,7 +598,7 @@ export default function FloorWallboardDisplay() {
                                   isUrgent
                                     ? 'border-[#EF4444] bg-[#EF4444]/18'
                                     : isHigh
-                                      ? 'border-[#22D3EE] bg-[#22D3EE]/12'
+                                      ? 'border-[#1054AE] bg-[#1054AE]/12'
                                       : 'border-[#445E77] bg-[#040D18]'
                                 }`}
                               >
@@ -608,8 +608,8 @@ export default function FloorWallboardDisplay() {
                                       isUrgent
                                         ? 'bg-[#EF4444] text-white'
                                         : isHigh
-                                          ? 'bg-[#22D3EE]/25 text-[#22D3EE]'
-                                          : 'bg-[#132A42] text-[#86DAFF]'
+                                          ? 'bg-[#1054AE]/25 text-[#F2F7FF]'
+                                          : 'bg-[#132A42] text-[#F2F7FF]'
                                     }`}>
                                       {isUrgent ? (
                                         <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
@@ -645,7 +645,7 @@ export default function FloorWallboardDisplay() {
                       aria-label="Waitlist Depth By Stakes"
                       className="rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex-1"
                     >
-                      <h2 className="mb-3 text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#22D3EE] flex items-center gap-2">
+                      <h2 className="mb-3 text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-2">
                         <Users className="w-5 h-5" aria-hidden="true" />
                         Waitlist Depth By Stakes ({model.kpis.total_waiting})
                       </h2>
@@ -666,7 +666,7 @@ export default function FloorWallboardDisplay() {
                                   {grp.running_tables} Active {grp.running_tables === 1 ? 'Table' : 'Tables'}
                                 </p>
                               </div>
-                              <span className="rounded-xl bg-[#0C55C0]/25 border border-[#5AA9FF]/50 px-3 py-1 text-xl font-black text-[#86DAFF] tabular-nums">
+                              <span className="rounded-xl bg-[#0C55C0]/25 border border-[#1054AE]/50 px-3 py-1 text-xl font-black text-[#F2F7FF] tabular-nums">
                                 {grp.waiting_count}
                               </span>
                             </li>

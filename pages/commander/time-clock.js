@@ -601,7 +601,7 @@ export default function TimeClock() {
               variant="secondary"
               size="sm"
               onClick={() => setShowTokePoolModal(true)}
-              className="px-3 py-1.5 text-[#22D3EE] text-xs font-semibold flex items-center gap-1.5"
+              className="px-3 py-1.5 text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
             >
               <DollarSign className="w-3.5 h-3.5" />
               Toke Pool
@@ -622,22 +622,22 @@ export default function TimeClock() {
           {/* Summary Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="cmd-panel p-3 text-center">
-              <Users className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />
+              <Users className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
               <div className="text-xl font-bold text-white">{summary.on_shift}</div>
               <div className="text-xs text-[#BDD0E2]">On Shift</div>
             </div>
             <div className="cmd-panel p-3 text-center">
-              <Coffee className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
+              <Coffee className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
               <div className="text-xl font-bold text-white">{summary.on_break || 0}</div>
               <div className="text-xs text-[#BDD0E2]">On Break</div>
             </div>
             <div className="cmd-panel p-3 text-center">
-              <Timer className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
+              <Timer className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
               <div className="text-xl font-bold text-white">{summary.total_hours}h</div>
               <div className="text-xs text-[#BDD0E2]">Total Hours</div>
             </div>
             <div className="cmd-panel p-3 text-center">
-              <UserCheck className="w-5 h-5 text-[#38BDF8] mx-auto mb-1" />
+              <UserCheck className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
               <div className="text-xl font-bold text-white">
                 {summary.overtime_hours > 0 ? (
                   <span className="text-[#EF4444]">{summary.overtime_hours}h</span>
@@ -657,18 +657,18 @@ export default function TimeClock() {
               role="status"
               className={`p-4 rounded-xl border-2 flex items-center gap-3 ${
                 isPositiveResult
-                  ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/50'
+                  ? 'bg-[#1054AE]/10 border-[#1054AE]/50'
                   : scanResult.action === 'break_start'
-                    ? 'bg-[#22D3EE]/10 border-[#22D3EE]/50'
+                    ? 'bg-[#1054AE]/10 border-[#1054AE]/50'
                     : 'bg-[#EF4444]/10 border-[#EF4444]/50'
               }`}
             >
               <CheckCircle
                 className={`w-8 h-8 flex-shrink-0 ${
                   isPositiveResult
-                    ? 'text-[#5AA9FF]'
+                    ? 'text-[#F2F7FF]'
                     : scanResult.action === 'break_start'
-                      ? 'text-[#22D3EE]'
+                      ? 'text-[#F2F7FF]'
                       : 'text-[#EF4444]'
                 }`}
               />
@@ -677,9 +677,9 @@ export default function TimeClock() {
                 <div
                   className={`text-sm font-semibold ${
                     isPositiveResult
-                      ? 'text-[#5AA9FF]'
+                      ? 'text-[#F2F7FF]'
                       : scanResult.action === 'break_start'
-                        ? 'text-[#22D3EE]'
+                        ? 'text-[#F2F7FF]'
                         : 'text-[#FCA5A5]'
                   }`}
                 >
@@ -784,7 +784,7 @@ export default function TimeClock() {
                       key={idx}
                       className={`w-4 h-4 rounded-full border-2 transition-all ${
                         pinDigits.length > idx
-                          ? 'bg-[#86DAFF] border-[#86DAFF] scale-110'
+                          ? 'bg-[#1054AE] border-[#1054AE] scale-110'
                           : 'bg-[#040D18] border-[#5A7590]'
                       }`}
                     />
@@ -832,7 +832,7 @@ export default function TimeClock() {
                 </div>
 
                 {submitting && (
-                  <p className="text-xs text-[#86DAFF] font-semibold animate-pulse">Verifying PIN...</p>
+                  <p className="text-xs text-[#F2F7FF] font-semibold animate-pulse">Verifying PIN...</p>
                 )}
               </div>
             ) : (
@@ -848,11 +848,11 @@ export default function TimeClock() {
                         className="w-full max-w-sm rounded-xl bg-black mx-auto"
                       />
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                        <div className="w-48 h-48 border-2 border-[#5AA9FF] rounded-xl" />
+                        <div className="w-48 h-48 border-2 border-[#1054AE] rounded-xl" />
                       </div>
                     </div>
                     {barcodeUnsupported ? (
-                      <p className="text-xs text-[#22D3EE] max-w-sm mx-auto">
+                      <p className="text-xs text-[#F2F7FF] max-w-sm mx-auto">
                         Auto QR Detection Is Not Supported In This Browser. Use The PIN Keypad Or Enter The QR Code Below.
                       </p>
                     ) : (
@@ -868,8 +868,8 @@ export default function TimeClock() {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    <div className="w-14 h-14 bg-[#5AA9FF]/10 rounded-full flex items-center justify-center mx-auto border border-[#5AA9FF]/30">
-                      <ScanLine className="w-7 h-7 text-[#5AA9FF]" />
+                    <div className="w-14 h-14 bg-[#1054AE]/10 rounded-full flex items-center justify-center mx-auto border border-[#1054AE]/30">
+                      <ScanLine className="w-7 h-7 text-[#F2F7FF]" />
                     </div>
                     <div>
                       <h2 className="text-base font-bold text-white">Scan Staff QR Badge</h2>
@@ -896,7 +896,7 @@ export default function TimeClock() {
                       onChange={(e) => setManualQR(e.target.value)}
                       placeholder="STAFF-1996-abc123"
                       aria-label="Manual Staff QR Code"
-                      className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#5AA9FF] focus:outline-none"
+                      className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                     />
                     <button
                       type="submit"
@@ -935,7 +935,7 @@ export default function TimeClock() {
               <button
                 type="button"
                 onClick={() => fetchEntries()}
-                className="text-xs text-[#86DAFF] hover:underline inline-flex items-center gap-1 font-semibold"
+                className="text-xs text-[#F2F7FF] hover:underline inline-flex items-center gap-1 font-semibold"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Refresh
@@ -971,7 +971,7 @@ export default function TimeClock() {
             <div className="cmd-panel overflow-hidden">
               <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
                 <h3 className="font-bold text-white text-sm flex items-center gap-2">
-                  <Timer className="w-4 h-4 text-[#86DAFF]" />
+                  <Timer className="w-4 h-4 text-[#F2F7FF]" />
                   Payroll &amp; Overtime Summary (&gt;40h/Wk)
                 </h3>
                 <span className="text-xs text-[#BDD0E2]">
@@ -1009,7 +1009,7 @@ export default function TimeClock() {
                             <span className="text-[#9FB3C8]">0h</span>
                           )}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-bold text-[#86DAFF]">{emp.total_hours}h</td>
+                        <td className="py-2.5 px-4 text-right font-bold text-[#F2F7FF]">{emp.total_hours}h</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1022,7 +1022,7 @@ export default function TimeClock() {
           <div className="cmd-panel">
             <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
               <h3 className="font-bold text-white text-sm flex items-center gap-2">
-                <Clock className="w-4 h-4 text-[#5AA9FF]" />
+                <Clock className="w-4 h-4 text-[#F2F7FF]" />
                 {rangeMode === 'today' ? "Today's Time Log" : 'Time Log Entries'}
               </h3>
               <span className="text-xs text-[#9FB3C8]">{entries.length} Entries</span>
@@ -1047,16 +1047,16 @@ export default function TimeClock() {
                           entry.clock_out
                             ? 'bg-[#132A42]'
                             : entry.on_break
-                              ? 'bg-[#22D3EE]/15'
-                              : 'bg-[#5AA9FF]/15'
+                              ? 'bg-[#1054AE]/15'
+                              : 'bg-[#1054AE]/15'
                         }`}
                       >
                         {entry.clock_out ? (
                           <LogOut className="w-4 h-4 text-[#BDD0E2]" />
                         ) : entry.on_break ? (
-                          <Coffee className="w-4 h-4 text-[#22D3EE]" />
+                          <Coffee className="w-4 h-4 text-[#F2F7FF]" />
                         ) : (
-                          <LogIn className="w-4 h-4 text-[#5AA9FF]" />
+                          <LogIn className="w-4 h-4 text-[#F2F7FF]" />
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
@@ -1065,12 +1065,12 @@ export default function TimeClock() {
                             {entry.staff_name}
                           </span>
                           {entry.is_overnight && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#0C55C0]/25 text-[#86DAFF] border border-[#86DAFF]/30">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#0C55C0]/25 text-[#F2F7FF] border border-[#1054AE]/30">
                               <Moon className="w-3 h-3" /> Overnight
                             </span>
                           )}
                           {entry.on_break && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40">
                               <Coffee className="w-3 h-3" /> On Break
                             </span>
                           )}
@@ -1078,7 +1078,7 @@ export default function TimeClock() {
                         <div className="flex flex-wrap items-center gap-2 text-xs text-[#BDD0E2] mt-0.5">
                           <span>{formatRole(entry.staff_role)}</span>
                           {entry.break_minutes > 0 && (
-                            <span className="text-[#22D3EE]">Break: {entry.break_minutes}m</span>
+                            <span className="text-[#F2F7FF]">Break: {entry.break_minutes}m</span>
                           )}
                           {entry.clean_notes && (
                             <span className="text-[#9FB3C8] truncate max-w-[200px]">{entry.clean_notes}</span>
@@ -1098,8 +1098,8 @@ export default function TimeClock() {
                             entry.clock_out
                               ? 'text-[#BDD0E2]'
                               : entry.on_break
-                                ? 'text-[#22D3EE]'
-                                : 'text-[#5AA9FF]'
+                                ? 'text-[#F2F7FF]'
+                                : 'text-[#F2F7FF]'
                           }`}
                         >
                           {entry.clock_out

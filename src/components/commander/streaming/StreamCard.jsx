@@ -21,8 +21,8 @@ import {
 
 const PLATFORMS = [
   { id: 'youtube', label: 'YouTube', icon: Youtube, color: '#EF4444' },
-  { id: 'twitch', label: 'Twitch', icon: Twitch, color: '#38BDF8' },
-  { id: 'facebook', label: 'Facebook', icon: Facebook, color: '#1981EC' },
+  { id: 'twitch', label: 'Twitch', icon: Twitch, color: '#F2F7FF' },
+  { id: 'facebook', label: 'Facebook', icon: Facebook, color: '#F2F7FF' },
 ];
 
 export default function StreamCard({
@@ -45,7 +45,7 @@ export default function StreamCard({
   return (
     <SatinPanel
       depth="raised"
-      className={`overflow-hidden border transition-colors ${isSelected ? 'border-[#00D4FF]' : 'border-[#2A4560]'}`}
+      className={`overflow-hidden border transition-colors ${isSelected ? 'border-[#1054AE]' : 'border-[#2A4560]'}`}
     >
       <div
         onClick={() => onSelect(stream.table_id)}
@@ -57,11 +57,11 @@ export default function StreamCard({
         }`}
       >
         <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-          <span className="px-2.5 py-1 rounded-md bg-[#040D18]/90 border border-[#2A4560] text-xs font-semibold text-[#86DAFF]">
+          <span className="px-2.5 py-1 rounded-md bg-[#040D18]/90 border border-[#2A4560] text-xs font-semibold text-[#F2F7FF]">
             {roster.length}/{stream.max_seats || 9} Seated
           </span>
           {securityLocked && (
-            <span className="px-2.5 py-1 rounded-md bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-xs font-semibold text-[#5AA9FF] flex items-center gap-1">
+            <span className="px-2.5 py-1 rounded-md bg-[#1054AE]/15 border border-[#1054AE]/40 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1">
               <Shield className="w-3.5 h-3.5" />
               RFID {delayMinutes}m Lock
             </span>
@@ -128,7 +128,7 @@ export default function StreamCard({
             );
           })}
           <span className="px-2 py-1 rounded-md bg-[#040D18] border border-[#2A4560] text-xs text-[#BDD0E2] flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" />
             {delayMinutes === 0 ? 'No Delay' : `${delayMinutes}m Delay`}
           </span>
         </div>
@@ -140,7 +140,7 @@ export default function StreamCard({
             target="_blank"
             rel="noopener noreferrer"
             aria-label={`Preview Overlay For Table ${stream.table_number}`}
-            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#040D18] border border-[#2A4560] hover:border-[#38BDF8] text-[#BDD0E2] hover:text-white flex items-center justify-center transition-colors"
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#040D18] border border-[#2A4560] hover:border-[#1054AE] text-[#BDD0E2] hover:text-white flex items-center justify-center transition-colors"
           >
             <ExternalLink className="w-4 h-4" />
           </a>

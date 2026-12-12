@@ -161,7 +161,7 @@ export default function MyPromosPage() {
         <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-bold text-[#F2F7FF] flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-[#86DAFF] flex-shrink-0" aria-hidden="true" />
+              <Sparkles className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
               <span className="truncate">My Promos &amp; Comps</span>
             </h1>
             <p className="text-xs text-[#BDD0E2]">
@@ -176,7 +176,7 @@ export default function MyPromosPage() {
               disabled={refreshing || loading}
               className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             >
-              <RefreshCw className={`w-4 h-4 text-[#86DAFF] ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <RefreshCw className={`w-4 h-4 text-[#F2F7FF] ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
               <span>Refresh</span>
             </SatinButton>
             <SatinButton
@@ -194,13 +194,13 @@ export default function MyPromosPage() {
       <main className="max-w-5xl mx-auto px-4 py-5 space-y-5">
         {loading && authState === 'checking' ? (
           <div className="py-20 flex flex-col items-center justify-center gap-3">
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
             <p className="text-sm text-[#BDD0E2]">Loading Your Rewards...</p>
           </div>
         ) : authState === 'logged_out' ? (
           <SatinPanel depth="raised" className="rounded-2xl p-6 sm:p-8 text-center space-y-4 max-w-lg mx-auto" data-testid="my-promos-signin-gate">
-            <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 border border-[#5AA9FF]/40 flex items-center justify-center mx-auto">
-              <LogIn className="w-6 h-6 text-[#86DAFF]" aria-hidden="true" />
+            <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/40 flex items-center justify-center mx-auto">
+              <LogIn className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
             </div>
             <div className="space-y-1.5">
               <h2 className="text-lg font-bold text-[#F2F7FF]">Sign In To View Your Rewards</h2>
@@ -219,7 +219,7 @@ export default function MyPromosPage() {
               </SatinButton>
               <Link
                 href="/commander/lobby"
-                className="min-h-[44px] px-4 py-2.5 inline-flex items-center text-xs font-semibold text-[#86DAFF] hover:underline"
+                className="min-h-[44px] px-4 py-2.5 inline-flex items-center text-xs font-semibold text-[#F2F7FF] hover:underline"
               >
                 Return To Live Lobby
               </Link>
@@ -242,7 +242,7 @@ export default function MyPromosPage() {
         ) : venues.length === 0 ? (
           <SatinPanel depth="raised" className="rounded-2xl p-6 sm:p-8 text-center space-y-4 max-w-lg mx-auto" data-testid="my-promos-empty-state">
             <div className="w-12 h-12 rounded-full bg-[#132A42] border border-[#445E77] flex items-center justify-center mx-auto">
-              <Link2 className="w-6 h-6 text-[#86DAFF]" aria-hidden="true" />
+              <Link2 className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
             </div>
             <div className="space-y-1.5">
               <h2 className="text-lg font-bold text-[#F2F7FF]">No Club Membership Linked Yet</h2>
@@ -266,7 +266,7 @@ export default function MyPromosPage() {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3" data-testid="my-promos-summary">
               <SatinPanel depth="raised" className="rounded-xl p-3.5 min-w-0">
                 <p className="text-xs text-[#9FB3C8] font-medium">Total Live Comps</p>
-                <p className="text-xl font-bold text-[#5AA9FF] mt-1 truncate">{formatMoney(stats.totalComps)}</p>
+                <p className="text-xl font-bold text-[#F2F7FF] mt-1 truncate">{formatMoney(stats.totalComps)}</p>
               </SatinPanel>
               <SatinPanel depth="raised" className="rounded-xl p-3.5 min-w-0">
                 <p className="text-xs text-[#9FB3C8] font-medium">Active Promos</p>
@@ -274,11 +274,11 @@ export default function MyPromosPage() {
               </SatinPanel>
               <SatinPanel depth="raised" className="rounded-xl p-3.5 min-w-0">
                 <p className="text-xs text-[#9FB3C8] font-medium">Leaderboards</p>
-                <p className="text-xl font-bold text-[#22D3EE] mt-1">{stats.lbCount}</p>
+                <p className="text-xl font-bold text-[#F2F7FF] mt-1">{stats.lbCount}</p>
               </SatinPanel>
               <SatinPanel depth="raised" className="rounded-xl p-3.5 min-w-0">
                 <p className="text-xs text-[#9FB3C8] font-medium">Recent Wins</p>
-                <p className="text-xl font-bold text-[#86DAFF] mt-1">{stats.awardCount}</p>
+                <p className="text-xl font-bold text-[#F2F7FF] mt-1">{stats.awardCount}</p>
               </SatinPanel>
             </div>
 
@@ -336,7 +336,7 @@ export default function MyPromosPage() {
                         )}
                         {membership && (
                           <div className="flex flex-wrap items-center gap-2 mt-2">
-                            <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#0C55C0]/20 border border-[#5AA9FF]/40 text-[#86DAFF] font-semibold">
+                            <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF] font-semibold">
                               {formatTier(membership.membership_tier)}
                             </span>
                             <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#BDD0E2] font-medium">
@@ -353,10 +353,10 @@ export default function MyPromosPage() {
 
                       <SatinPanel depth="inset" className="rounded-xl px-4 py-3 text-left sm:text-right min-w-[140px]">
                         <p className="text-[11px] uppercase tracking-wide text-[#9FB3C8] font-semibold flex items-center sm:justify-end gap-1">
-                          <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" aria-hidden="true" />
+                          <DollarSign className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                           <span>Live Comp Balance</span>
                         </p>
-                        <p className="text-2xl font-extrabold text-[#5AA9FF] mt-0.5">
+                        <p className="text-2xl font-extrabold text-[#F2F7FF] mt-0.5">
                           {formatMoney(comps.live_balance)}
                         </p>
                         <p className="text-[11px] text-[#9FB3C8] mt-0.5">
@@ -371,7 +371,7 @@ export default function MyPromosPage() {
                         <SatinPanel depth="inset" className="rounded-xl p-3 text-center min-w-0">
                           <p className="text-[11px] text-[#9FB3C8]">Prepaid Time</p>
                           <p className="text-sm font-bold text-[#F2F7FF] mt-0.5 flex items-center justify-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                            <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                             <span>{formatMinutes(membership.time_balance_minutes)}</span>
                           </p>
                         </SatinPanel>
@@ -389,7 +389,7 @@ export default function MyPromosPage() {
                     {/* Current High Hands & Active Promotions */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2.5 min-w-0">
-                        <h3 className="text-xs font-bold uppercase tracking-wider text-[#22D3EE] flex items-center gap-1.5">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
                           <Trophy className="w-4 h-4" aria-hidden="true" />
                           <span>Current High Hands</span>
                         </h3>
@@ -410,7 +410,7 @@ export default function MyPromosPage() {
                                   </p>
                                 </div>
                                 {hh.prize_amount != null && (
-                                  <span className="text-sm font-bold text-[#5AA9FF] flex-shrink-0">
+                                  <span className="text-sm font-bold text-[#F2F7FF] flex-shrink-0">
                                     {formatMoney(hh.prize_amount)}
                                   </span>
                                 )}
@@ -421,7 +421,7 @@ export default function MyPromosPage() {
                       </div>
 
                       <div className="space-y-2.5 min-w-0">
-                        <h3 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF] flex items-center gap-1.5">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
                           <Gift className="w-4 h-4" aria-hidden="true" />
                           <span>Active Promotions</span>
                         </h3>
@@ -436,7 +436,7 @@ export default function MyPromosPage() {
                                 <div className="flex items-start justify-between gap-2">
                                   <p className="text-sm font-semibold text-[#F2F7FF] [overflow-wrap:anywhere]">{p.name}</p>
                                   {p.prize_value != null && Number(p.prize_value) > 0 && (
-                                    <span className="text-xs font-bold text-[#22D3EE] flex-shrink-0">
+                                    <span className="text-xs font-bold text-[#F2F7FF] flex-shrink-0">
                                       {formatMoney(p.prize_value)}
                                     </span>
                                   )}
@@ -455,7 +455,7 @@ export default function MyPromosPage() {
 
                     {/* Live Leaderboard Standings */}
                     <div className="space-y-2.5 min-w-0">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#5AA9FF] flex items-center gap-1.5">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
                         <ShieldCheck className="w-4 h-4" aria-hidden="true" />
                         <span>My Leaderboard Standings</span>
                       </h3>
@@ -474,7 +474,7 @@ export default function MyPromosPage() {
                                 </p>
                               </div>
                               <div className="text-right flex-shrink-0">
-                                <span className="inline-block px-2.5 py-1 rounded-lg bg-[#0C55C0]/25 border border-[#5AA9FF]/40 text-xs font-extrabold text-[#86DAFF]">
+                                <span className="inline-block px-2.5 py-1 rounded-lg bg-[#0C55C0]/25 border border-[#1054AE]/40 text-xs font-extrabold text-[#F2F7FF]">
                                   {lb.rank != null ? `Rank #${lb.rank}` : 'Ranked'}
                                 </span>
                               </div>
@@ -486,7 +486,7 @@ export default function MyPromosPage() {
 
                     {/* Recent Promotion Payouts & Drawing Wins */}
                     <div className="space-y-2.5 min-w-0">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF] flex items-center gap-1.5">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
                         <Award className="w-4 h-4" aria-hidden="true" />
                         <span>Recent Promotion Payouts &amp; Drawing Wins</span>
                       </h3>
@@ -508,7 +508,7 @@ export default function MyPromosPage() {
                                 </p>
                               </div>
                               {a.prize_value != null && (
-                                <span className="text-sm font-bold text-[#5AA9FF] flex-shrink-0">
+                                <span className="text-sm font-bold text-[#F2F7FF] flex-shrink-0">
                                   {formatMoney(a.prize_value)}
                                 </span>
                               )}
@@ -522,7 +522,7 @@ export default function MyPromosPage() {
                     {notifications.length > 0 && (
                       <div className="space-y-2.5 min-w-0">
                         <h3 className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2] flex items-center gap-1.5">
-                          <Bell className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                          <Bell className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                           <span>Recent Room Alerts</span>
                         </h3>
                         <div className="space-y-2">

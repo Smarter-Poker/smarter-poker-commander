@@ -295,11 +295,11 @@ export default function DealerRotationDisplay() {
 
         {(onDeck.length > 0 || pushSlots.length > 0) && (
           <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77]/60 px-4 sm:px-8 py-3 flex items-center gap-3 overflow-x-auto flex-shrink-0" aria-label="Dealer Push String">
-            <span className="text-lg font-extrabold text-[#86DAFF] shrink-0">Push String</span>
+            <span className="text-lg font-extrabold text-[#F2F7FF] shrink-0">Push String</span>
             {onDeck[0] && <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-lg font-bold whitespace-nowrap">On Deck: {onDeck[0].name}</span>}
             {pushSlots.map(slot => (
               <span key={slot.table_id} className="inline-flex items-center gap-2 shrink-0">
-                <ArrowRight className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                <ArrowRight className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                 <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-lg font-bold">
                   T{slot.table_number} · {slot.dealer_name || 'Unassigned'}
                 </span>
@@ -312,14 +312,14 @@ export default function DealerRotationDisplay() {
         <div className="cmd-tv-split-row flex-1 flex flex-col md:flex-row overflow-y-auto min-h-0">
           {loading ? (
             <div className="flex-1 flex items-center justify-center">
-              <Loader2 className="w-12 h-12 text-[#22D3EE] animate-spin" />
+              <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
             </div>
           ) : (
             <>
               {/* LEFT: Currently Dealing */}
               <div className="md:flex-1 cmd-tv-panel m-3 p-4 sm:p-6 md:overflow-y-auto">
                 <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-[#86DAFF]" /> At Tables ({dealing.length})
+                  <Clock className="w-5 h-5 text-[#F2F7FF]" /> At Tables ({dealing.length})
                 </h2>
                 <div className="cmd-tv-dealer-grid grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {dealing.map(d => {
@@ -337,12 +337,12 @@ export default function DealerRotationDisplay() {
                           isOverdue
                             ? 'bg-[#EF4444]/15 border-[#EF4444] push-due'
                             : isWarning
-                              ? 'bg-[#22D3EE]/15 border-[#22D3EE]'
-                              : 'bg-[#0C55C0]/15 border-[#1981EC]/40'
+                              ? 'bg-[#1054AE]/15 border-[#1054AE]'
+                              : 'bg-[#0C55C0]/15 border-[#1054AE]/40'
                         }`}
                       >
                         <div className="w-14 h-14 rounded-2xl bg-[#0A1829] border border-[#445E77] flex items-center justify-center shrink-0">
-                          <span className="text-2xl font-black text-[#86DAFF]">T{d.table_number}</span>
+                          <span className="text-2xl font-black text-[#F2F7FF]">T{d.table_number}</span>
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="text-2xl font-bold text-white truncate">{d.name}</p>
@@ -356,7 +356,7 @@ export default function DealerRotationDisplay() {
                               PUSH DUE
                             </span>
                           ) : (
-                            <p className={`text-2xl font-mono font-black ${isWarning ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`}>
+                            <p className={`text-2xl font-mono font-black ${isWarning ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                               {elapsedMin}m
                             </p>
                           )}
@@ -378,7 +378,7 @@ export default function DealerRotationDisplay() {
                 {/* On Break */}
                 <div className="mb-8">
                   <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
-                    <Coffee className="w-5 h-5 text-[#22D3EE]" /> On Break ({onBreak.length})
+                    <Coffee className="w-5 h-5 text-[#F2F7FF]" /> On Break ({onBreak.length})
                   </h2>
                   {onBreak.length === 0 ? (
                     <p className="text-[#DCE8F5] text-lg">No Dealers On Break</p>
@@ -389,13 +389,13 @@ export default function DealerRotationDisplay() {
                           ? Math.max(0, Math.floor((nowMs - new Date(d.break_started_at).getTime()) / 60000))
                           : null;
                         return (
-                          <div key={d.id} className="bg-[#22D3EE]/12 border border-[#22D3EE]/40 rounded-xl p-3.5 flex items-center gap-3 break-pulse">
-                            <div className="w-10 h-10 rounded-full bg-[#22D3EE]/20 flex items-center justify-center shrink-0">
-                              <span className="text-lg font-black text-[#22D3EE]">B</span>
+                          <div key={d.id} className="bg-[#1054AE]/12 border border-[#1054AE]/40 rounded-xl p-3.5 flex items-center gap-3 break-pulse">
+                            <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center shrink-0">
+                              <span className="text-lg font-black text-[#F2F7FF]">B</span>
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="text-lg font-bold text-white truncate">{d.name}</p>
-                              <p className="text-lg font-semibold text-[#22D3EE]">
+                              <p className="text-lg font-semibold text-[#F2F7FF]">
                                 {breakMin !== null ? `On Break · ${breakMin}m` : 'On Break'}
                               </p>
                             </div>
@@ -409,7 +409,7 @@ export default function DealerRotationDisplay() {
                 {/* Standby */}
                 <div>
                   <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
-                    <Users className="w-5 h-5 text-[#5AA9FF]" /> Standby ({standby.length})
+                    <Users className="w-5 h-5 text-[#F2F7FF]" /> Standby ({standby.length})
                   </h2>
                   {standby.length === 0 ? (
                     <p className="text-[#DCE8F5] text-lg">No Dealers On Standby</p>
@@ -422,7 +422,7 @@ export default function DealerRotationDisplay() {
                             <p className="text-lg font-semibold text-white truncate">{d.name}</p>
                           </div>
                           {idx === 0 && (
-                            <span className="text-lg font-bold px-2 py-0.5 rounded-full bg-[#5AA9FF]/20 text-[#9CCBFF] shrink-0">
+                            <span className="text-lg font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/20 text-[#9CCBFF] shrink-0">
                               Next Up
                             </span>
                           )}
@@ -439,7 +439,7 @@ export default function DealerRotationDisplay() {
         {/* Dealer Push & Break Ticker */}
         <div className="flex-shrink-0">
           <DealerTicker
-            accentColor="#22D3EE"
+            accentColor="#1054AE"
             bgColor="#000"
             fontSize={22}
             borderColor="rgba(255,255,255,0.1)"

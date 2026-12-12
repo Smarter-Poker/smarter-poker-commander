@@ -31,7 +31,7 @@ export default function GroupComparisonPanel({
   if (loading) {
     return (
       <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl py-12 flex items-center justify-center">
-        <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+        <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" />
       </div>
     );
   }
@@ -57,7 +57,7 @@ export default function GroupComparisonPanel({
   return (
     <div className="space-y-4" data-group-comparison-panel="">
       {/* Consolidated Group Totals Banner */}
-      <div className="bg-[#0A1829] border border-[#1981EC]/50 rounded-2xl p-4 space-y-3">
+      <div className="bg-[#0A1829] border border-[#1054AE]/50 rounded-2xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-[#F2F7FF]">
@@ -96,17 +96,17 @@ export default function GroupComparisonPanel({
           </div>
           <div className="bg-[#132A42]/60 border border-[#445E77]/70 rounded-xl p-3">
             <p className="text-xs text-[#BDD0E2]">Table-Open Hours</p>
-            <p className="text-lg font-bold text-[#86DAFF] mt-0.5">{asNumber(cUtil.table_hours).toLocaleString()}h</p>
+            <p className="text-lg font-bold text-[#F2F7FF] mt-0.5">{asNumber(cUtil.table_hours).toLocaleString()}h</p>
             <p className="text-xs text-[#93A9C0]">{asNumber(cUtil.avg_seat_occupancy_percent)}% Occupancy</p>
           </div>
           <div className="bg-[#132A42]/60 border border-[#445E77]/70 rounded-xl p-3">
             <p className="text-xs text-[#BDD0E2]">Rev / Table-Hr</p>
-            <p className="text-lg font-bold text-[#5AA9FF] mt-0.5">{fmtMoney(cUtil.revenue_per_table_hour)}</p>
+            <p className="text-lg font-bold text-[#F2F7FF] mt-0.5">{fmtMoney(cUtil.revenue_per_table_hour)}</p>
             <p className="text-xs text-[#93A9C0]">{asNumber(cUtil.active_tables)}/{asNumber(cUtil.total_tables)} Active</p>
           </div>
           <div className="bg-[#132A42]/60 border border-[#445E77]/70 rounded-xl p-3">
             <p className="text-xs text-[#BDD0E2]">Waitlist Conv</p>
-            <p className="text-lg font-bold text-[#22D3EE] mt-0.5">{asNumber(cWl.conversion_rate)}%</p>
+            <p className="text-lg font-bold text-[#F2F7FF] mt-0.5">{asNumber(cWl.conversion_rate)}%</p>
             <p className="text-xs text-[#93A9C0]">{asNumber(cWl.total_entries)} Joins · {asNumber(cWl.avg_wait_minutes)}m Avg</p>
           </div>
           <div className="bg-[#132A42]/60 border border-[#445E77]/70 rounded-xl p-3">
@@ -127,7 +127,7 @@ export default function GroupComparisonPanel({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-[#132A42]/70 border-b border-[#445E77] text-xs uppercase text-[#86DAFF]">
+              <tr className="bg-[#132A42]/70 border-b border-[#445E77] text-xs uppercase text-[#F2F7FF]">
                 <th className="px-3 py-2.5 font-semibold">Venue</th>
                 {focus === 'revenue' ? (
                   <>
@@ -185,24 +185,24 @@ export default function GroupComparisonPanel({
                         <td className="px-3 py-2.5 text-right font-mono text-[#BDD0E2]">{fmtMoney(vr.tournament_fees)}</td>
                         <td className="px-3 py-2.5 text-right font-mono font-bold text-[#F2F7FF]">{fmtMoney(vr.total_revenue)}</td>
                         <td className="px-3 py-2.5 text-right font-mono text-[#EF4444]">{fmtMoney(vr.comps_net)}</td>
-                        <td className="px-3 py-2.5 text-right font-mono font-bold text-[#86DAFF]">{fmtMoney(vr.net_after_comps)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono font-bold text-[#F2F7FF]">{fmtMoney(vr.net_after_comps)}</td>
                       </>
                     ) : focus === 'utilization' ? (
                       <>
                         <td className="px-3 py-2.5 text-right font-mono text-[#BDD0E2]">{asNumber(vu.active_tables)}/{asNumber(vu.total_tables)}</td>
                         <td className="px-3 py-2.5 text-right font-mono font-bold text-[#F2F7FF]">{asNumber(vu.table_hours)}h</td>
-                        <td className="px-3 py-2.5 text-right font-mono text-[#86DAFF]">{asNumber(vu.seat_hours)}h</td>
-                        <td className="px-3 py-2.5 text-right font-mono text-[#5AA9FF]">{asNumber(vu.avg_seat_occupancy_percent)}%</td>
-                        <td className="px-3 py-2.5 text-right font-mono text-[#22D3EE]">{fmtMoney(vu.revenue_per_table_hour)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{asNumber(vu.seat_hours)}h</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{asNumber(vu.avg_seat_occupancy_percent)}%</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{fmtMoney(vu.revenue_per_table_hour)}</td>
                         <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{fmtMoney(vr.total_revenue)}</td>
                       </>
                     ) : (
                       <>
                         <td className="px-3 py-2.5 text-right font-mono font-bold text-[#F2F7FF]">{fmtMoney(vr.total_revenue)}</td>
-                        <td className="px-3 py-2.5 text-right font-mono text-[#86DAFF]">{fmtMoney(vr.net_after_comps)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{fmtMoney(vr.net_after_comps)}</td>
                         <td className="px-3 py-2.5 text-right font-mono text-[#BDD0E2]">{asNumber(vd.total_players).toLocaleString()}</td>
                         <td className="px-3 py-2.5 text-right font-mono text-[#BDD0E2]">{asNumber(vu.table_hours)}h</td>
-                        <td className="px-3 py-2.5 text-right font-mono text-[#22D3EE]">{asNumber(vw.conversion_rate)}%</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{asNumber(vw.conversion_rate)}%</td>
                         <td className="px-3 py-2.5 text-right font-mono text-[#BDD0E2]">{asNumber(vt.w2g_pending)} W-2G · {asNumber(vt.ctr_open_count)} CTR</td>
                       </>
                     )}
@@ -219,24 +219,24 @@ export default function GroupComparisonPanel({
                       <td className="px-3 py-2.5 text-right font-mono">{fmtMoney(cRev.tournament_fees)}</td>
                       <td className="px-3 py-2.5 text-right font-mono">{fmtMoney(cRev.total_revenue)}</td>
                       <td className="px-3 py-2.5 text-right font-mono text-[#EF4444]">{fmtMoney(cRev.comps_net)}</td>
-                      <td className="px-3 py-2.5 text-right font-mono text-[#86DAFF]">{fmtMoney(cRev.net_after_comps)}</td>
+                      <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{fmtMoney(cRev.net_after_comps)}</td>
                     </>
                   ) : focus === 'utilization' ? (
                     <>
                       <td className="px-3 py-2.5 text-right font-mono">{asNumber(cUtil.active_tables)}/{asNumber(cUtil.total_tables)}</td>
                       <td className="px-3 py-2.5 text-right font-mono">{asNumber(cUtil.table_hours)}h</td>
-                      <td className="px-3 py-2.5 text-right font-mono text-[#86DAFF]">{asNumber(cUtil.seat_hours)}h</td>
-                      <td className="px-3 py-2.5 text-right font-mono text-[#5AA9FF]">{asNumber(cUtil.avg_seat_occupancy_percent)}%</td>
-                      <td className="px-3 py-2.5 text-right font-mono text-[#22D3EE]">{fmtMoney(cUtil.revenue_per_table_hour)}</td>
+                      <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{asNumber(cUtil.seat_hours)}h</td>
+                      <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{asNumber(cUtil.avg_seat_occupancy_percent)}%</td>
+                      <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{fmtMoney(cUtil.revenue_per_table_hour)}</td>
                       <td className="px-3 py-2.5 text-right font-mono">{fmtMoney(cRev.total_revenue)}</td>
                     </>
                   ) : (
                     <>
                       <td className="px-3 py-2.5 text-right font-mono">{fmtMoney(cRev.total_revenue)}</td>
-                      <td className="px-3 py-2.5 text-right font-mono text-[#86DAFF]">{fmtMoney(cRev.net_after_comps)}</td>
+                      <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{fmtMoney(cRev.net_after_comps)}</td>
                       <td className="px-3 py-2.5 text-right font-mono">{asNumber(cDaily.total_players).toLocaleString()}</td>
                       <td className="px-3 py-2.5 text-right font-mono">{asNumber(cUtil.table_hours)}h</td>
-                      <td className="px-3 py-2.5 text-right font-mono text-[#22D3EE]">{asNumber(cWl.conversion_rate)}%</td>
+                      <td className="px-3 py-2.5 text-right font-mono text-[#F2F7FF]">{asNumber(cWl.conversion_rate)}%</td>
                       <td className="px-3 py-2.5 text-right font-mono">{asNumber(cTax.w2g_pending)} W-2G · {asNumber(cTax.ctr_open_count)} CTR</td>
                     </>
                   )}

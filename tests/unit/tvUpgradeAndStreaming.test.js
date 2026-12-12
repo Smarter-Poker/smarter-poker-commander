@@ -406,13 +406,18 @@ describe('7. Waitlist #SmarterDesign Default vs Saved Custom Theme', () => {
     expect(defaultResolved.isDefault).toBe(true);
     expect(defaultResolved).toMatchObject(SMARTERDESIGN_WAITLIST_PALETTE);
 
-    const customInput = { headerColor: '#1981EC', accentColor: '#22D3EE', bgColor: '#0A1829' };
+    const customInput = { headerColor: '#0C55C0', accentColor: '#1054AE', bgColor: '#0A1829' };
     expect(hasSavedWaitlistColors(customInput)).toBe(true);
     const customResolved = resolveWaitlistThemeColors(customInput);
     expect(customResolved.isDefault).toBe(false);
-    expect(customResolved.headerColor).toBe('#1981EC');
-    expect(customResolved.accentColor).toBe('#22D3EE');
+    expect(customResolved.headerColor).toBe('#0C55C0');
+    expect(customResolved.accentColor).toBe('#1054AE');
     expect(customResolved.bgColor).toBe('#0A1829');
+
+    // Legacy baby blues normalize to Add Player royal blue (#1054AE)
+    const legacyBabyBlue = resolveWaitlistThemeColors({ headerColor: '#3A8FC0', accentColor: '#22D3EE', bgColor: '#0A1829' });
+    expect(legacyBabyBlue.headerColor).toBe('#1054AE');
+    expect(legacyBabyBlue.accentColor).toBe('#1054AE');
   });
 });
 

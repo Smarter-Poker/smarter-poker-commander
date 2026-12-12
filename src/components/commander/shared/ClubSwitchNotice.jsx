@@ -16,7 +16,7 @@ export default function ClubSwitchNotice({ notice, onDone, durationMs = 6000 }) 
     <div
       role="status"
       data-club-switch-notice=""
-      className="fixed top-20 left-1/2 -translate-x-1/2 z-[75] max-w-[92vw] px-4 py-3 bg-[#0A1829] border border-[#1981EC] rounded-lg text-sm font-semibold text-[#F2F7FF] shadow-2xl print:hidden"
+      className="fixed top-20 left-1/2 -translate-x-1/2 z-[75] max-w-[92vw] px-4 py-3 bg-[#0A1829] border border-[#1054AE] rounded-lg text-sm font-semibold text-[#F2F7FF] shadow-2xl print:hidden"
     >
       {notice}
     </div>

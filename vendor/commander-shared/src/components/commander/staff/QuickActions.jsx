@@ -22,7 +22,7 @@ export default function QuickActions({
       label: 'Open Game',
       icon: Plus,
       onClick: onOpenGame,
-      color: 'bg-[#22D3EE]',
+      color: 'bg-[#1054AE]',
       show: permissions.manage_games !== false
     },
     {
@@ -54,7 +54,7 @@ export default function QuickActions({
       label: 'Announce',
       icon: Bell,
       onClick: onSendAnnouncement,
-      color: 'bg-[#22D3EE]',
+      color: 'bg-[#1054AE]',
       show: permissions.send_notifications !== false
     },
     {
@@ -62,7 +62,7 @@ export default function QuickActions({
       label: 'New Member',
       icon: Contact,
       onClick: onNewMember,
-      color: 'bg-[#5AA9FF]',
+      color: 'bg-[#1054AE]',
       show: true
     },
     {
@@ -70,7 +70,7 @@ export default function QuickActions({
       label: 'Scan Card',
       icon: ScanLine,
       onClick: onScanMember,
-      color: 'bg-[#0EA5E9]',
+      color: 'bg-[#1054AE]',
       show: true
     },
     {
@@ -89,7 +89,7 @@ export default function QuickActions({
         <button
           key={action.id}
           onClick={action.onClick}
-          className="flex flex-col items-center gap-2 p-4 cmd-panel hover:border-[#22D3EE] hover:shadow-md transition-all min-h-[80px]"
+          className="flex flex-col items-center gap-2 p-4 cmd-panel hover:border-[#1054AE] hover:shadow-md transition-all min-h-[80px]"
         >
           <div className={`p-2 rounded-lg ${action.color} text-white`}>
             <action.icon className="w-5 h-5" />

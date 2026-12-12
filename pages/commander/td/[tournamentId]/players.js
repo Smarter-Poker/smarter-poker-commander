@@ -293,7 +293,7 @@ export default function TDPlayers() {
       type: 'rebuy', player,
       message: `Rebuy For ${player.player_name}?`,
       detail: floor?.tournament?.rebuy_cost ? `Cost: $${floor.tournament.rebuy_cost}, Chips: ${formatChips(floor.tournament.rebuy_chips || floor.tournament.starting_chips)}` : 'Process Rebuy For This Player.',
-      color: '#5AA9FF' });
+      color: '#F2F7FF' });
   };
 
   // Rebuy / add-on card, rendered by the shared template module.
@@ -461,7 +461,7 @@ export default function TDPlayers() {
           type: 'restore_force', player,
           message: `Void Payout And Force Restore ${player.player_name}?`,
           detail: 'A Payout Is Already Recorded For This Player. Forcing The Undo Will Clear That Payout. Continue?',
-          color: '#22D3EE' });
+          color: '#F2F7FF' });
       } else {
         setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Undo Elimination.') });
       }
@@ -667,7 +667,7 @@ export default function TDPlayers() {
       type: 'addon', player,
       message: `Add-On For ${player.player_name}?`,
       detail: floor?.tournament?.addon_cost ? `Cost: $${floor.tournament.addon_cost}, Chips: ${formatChips(floor.tournament.addon_chips || floor.tournament.starting_chips)}` : 'Process Add-On For This Player.',
-      color: '#5AA9FF' });
+      color: '#F2F7FF' });
   };
 
   const handleUpdateChips = async () => {
@@ -803,7 +803,7 @@ export default function TDPlayers() {
     return (
       <CommanderLayout title="Commander - Players" backHref={`/commander/td/${tournamentId}`}>
         <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -835,10 +835,10 @@ export default function TDPlayers() {
         {/* Floor Advisory: Alternate Already Replaced Restored Player */}
         {replacedByAlert && (
           <div className="px-4 pt-3">
-            <div className="bg-[#22D3EE]/15 border-2 border-[#22D3EE]/50 rounded-xl p-3 flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-[#22D3EE] flex-shrink-0 mt-0.5" />
+            <div className="bg-[#1054AE]/15 border-2 border-[#1054AE]/50 rounded-xl p-3 flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-[#22D3EE]">Alternate Seat Advisory</p>
+                <p className="text-sm font-bold text-[#F2F7FF]">Alternate Seat Advisory</p>
                 <p className="text-xs text-[#F2F7FF] mt-0.5">
                   {replacedByAlert.restoredPlayer} Was Restored, But Alternate {replacedByAlert.alternateName} Already Took
                   {replacedByAlert.tableNumber && replacedByAlert.seatNumber
@@ -857,11 +857,11 @@ export default function TDPlayers() {
         {/* Post-Bustout 1-Tap Seat Next Alternate Prompt Banner */}
         {bustoutAlternatePrompt && nextAlternate && (
           <div className="px-4 pt-3">
-            <div className="bg-[#5AA9FF]/15 border-2 border-[#5AA9FF]/50 rounded-xl p-3.5 flex items-center justify-between gap-3 flex-wrap">
+            <div className="bg-[#1054AE]/15 border-2 border-[#1054AE]/50 rounded-xl p-3.5 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                <Zap className="w-5 h-5 text-[#5AA9FF] flex-shrink-0 mt-0.5" />
+                <Zap className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
                 <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#5AA9FF]">
+                  <p className="text-sm font-bold text-[#F2F7FF]">
                     Seat Open After Bustout: {bustoutAlternatePrompt.bustedPlayerName}
                   </p>
                   <p className="text-xs text-[#F2F7FF] mt-0.5">
@@ -900,13 +900,13 @@ export default function TDPlayers() {
         {/* 1-Tap Auto-Seat Next Alternate Action Bar */}
         {nextAlternate && !bustoutAlternatePrompt && (
           <div className="px-4 pt-3">
-            <div className="bg-[#0A1829] border border-[#22D3EE]/50 rounded-xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="bg-[#0A1829] border border-[#1054AE]/50 rounded-xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 flex items-center justify-center flex-shrink-0">
-                  <UserPlus className="w-4 h-4 text-[#22D3EE]" />
+                <div className="w-9 h-9 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 flex items-center justify-center flex-shrink-0">
+                  <UserPlus className="w-4 h-4 text-[#F2F7FF]" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">
+                  <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                     {alternateCount} Alternate{alternateCount === 1 ? '' : 's'} Waiting In Queue
                   </p>
                   <p className="text-sm font-semibold text-[#F2F7FF] truncate">
@@ -938,7 +938,7 @@ export default function TDPlayers() {
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder="Search Players Or Ticket Number"
-              className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-10 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
+              className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-10 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
             />
             {search && (
               <button onClick={() => setSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2">
@@ -958,12 +958,12 @@ export default function TDPlayers() {
                 }`}>
               {f.label}
               {f.key === 'alternate' && alternateCount > 0 && (
-                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filter === f.key ? 'bg-white/25 text-white' : 'bg-[#22D3EE]/20 text-[#22D3EE]'}`}>
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filter === f.key ? 'bg-white/25 text-white' : 'bg-[#1054AE]/20 text-[#F2F7FF]'}`}>
                   {alternateCount}
                 </span>
               )}
               {f.key === 'bagged' && baggedCount > 0 && (
-                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filter === f.key ? 'bg-white/25 text-white' : 'bg-[#22D3EE]/20 text-[#22D3EE]'}`}>
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filter === f.key ? 'bg-white/25 text-white' : 'bg-[#1054AE]/20 text-[#F2F7FF]'}`}>
                   {baggedCount}
                 </span>
               )}
@@ -979,7 +979,7 @@ export default function TDPlayers() {
             <button
               onClick={performNotifyAlternates}
               disabled={actionLoading === 'notify-alternates'}
-              className="w-full min-h-[44px] rounded-xl bg-[#0C55C0]/10 border border-[#1981EC]/30 text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0C55C0]/20 disabled:opacity-50">
+              className="w-full min-h-[44px] rounded-xl bg-[#0C55C0]/10 border border-[#1054AE]/30 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0C55C0]/20 disabled:opacity-50">
               {actionLoading === 'notify-alternates'
                 ? <Loader2 className="w-4 h-4 animate-spin" />
                 : <Bell className="w-4 h-4" />}
@@ -1001,9 +1001,9 @@ export default function TDPlayers() {
               {player.avatar_url ? (
                 <img src={player.avatar_url} alt="" width={36} height={36} loading="lazy" decoding="async" className="w-9 h-9 rounded-full object-cover flex-shrink-0 border-2 border-[#445E77]" />
               ) : (
-                <div className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${player.status === 'active' ? 'bg-[#0C55C0]/20 text-[#86DAFF]' :
+                <div className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${player.status === 'active' ? 'bg-[#0C55C0]/20 text-[#F2F7FF]' :
                   player.status === 'eliminated' ? 'bg-[#EF4444]/20 text-[#EF4444]' :
-                    player.status === 'alternate' || player.status === 'bagged' ? 'bg-[#22D3EE]/20 text-[#22D3EE]' :
+                    player.status === 'alternate' || player.status === 'bagged' ? 'bg-[#1054AE]/20 text-[#F2F7FF]' :
                       'bg-[#BDD0E2]/20 text-[#BDD0E2]'
                   }`}>
                   {player.player_name?.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || '??'}
@@ -1028,8 +1028,8 @@ export default function TDPlayers() {
               </div>
               {player.status === 'alternate' && player.queue_position && (
                 <span className={`flex-shrink-0 px-2 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border ${player.queue_position === 1
-                  ? 'bg-[#22D3EE]/20 border-[#22D3EE]/50 text-[#22D3EE]'
-                  : 'bg-[#22D3EE]/10 border-[#22D3EE]/30 text-[#22D3EE]'
+                  ? 'bg-[#1054AE]/20 border-[#1054AE]/50 text-[#F2F7FF]'
+                  : 'bg-[#1054AE]/10 border-[#1054AE]/30 text-[#F2F7FF]'
                   }`}>
                   {player.queue_position === 1 ? '#1 Next Up' : `#${player.queue_position}`}
                 </span>
@@ -1049,16 +1049,16 @@ export default function TDPlayers() {
         {selectedPlayer && !chipModal && !moveModal && (
           <DirectorActionSheet label="Player Actions" onClose={() => setSelectedPlayer(null)} busy={Boolean(actionLoading)}>
               <div className="flex items-center gap-3 mb-4">
-                <div className={`w-10 h-10 rounded-full flex items-center justify-center ${['alternate', 'bagged'].includes(selectedPlayer.status) ? 'bg-[#22D3EE]/20' : 'bg-[#0C55C0]/20'}`}>
+                <div className={`w-10 h-10 rounded-full flex items-center justify-center ${['alternate', 'bagged'].includes(selectedPlayer.status) ? 'bg-[#1054AE]/20' : 'bg-[#0C55C0]/20'}`}>
                   {selectedPlayer.status === 'bagged'
-                    ? <Package className="w-5 h-5 text-[#22D3EE]" />
-                    : <Users className={`w-5 h-5 ${selectedPlayer.status === 'alternate' ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`} />}
+                    ? <Package className="w-5 h-5 text-[#F2F7FF]" />
+                    : <Users className={`w-5 h-5 ${selectedPlayer.status === 'alternate' ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`} />}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h3 className="text-lg font-bold text-white truncate">{selectedPlayer.player_name}</h3>
                     {selectedPlayer.status === 'alternate' && selectedPlayer.queue_position && (
-                      <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#22D3EE]/20 border border-[#22D3EE]/50 text-[#22D3EE] text-[11px] font-bold whitespace-nowrap">
+                      <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] text-[11px] font-bold whitespace-nowrap">
                         {selectedPlayer.queue_position === 1 ? '#1 Next Up' : `#${selectedPlayer.queue_position}`}
                       </span>
                     )}
@@ -1083,7 +1083,7 @@ export default function TDPlayers() {
               {selectedPlayer.last_moved_from && <p className="text-sm mb-2">Moved From {assignmentLabel(selectedPlayer.last_moved_from.table, selectedPlayer.last_moved_from.seat)}</p>}
               {!selectedPlayer.user_id && ['registered','seated','active','alternate','bagged'].includes(selectedPlayer.status) && (
                 ticketName === null
-                  ? <button onClick={() => setTicketName(selectedPlayer.player_name)} className="py-2 text-[#86DAFF]">Correct Ticket Name</button>
+                  ? <button onClick={() => setTicketName(selectedPlayer.player_name)} className="py-2 text-[#F2F7FF]">Correct Ticket Name</button>
                   : <div className="space-y-2 mb-3">
                     <label className="block text-sm">Ticket Name
                       <input value={ticketName} maxLength={80} onChange={e => setTicketName(e.target.value)}
@@ -1098,19 +1098,19 @@ export default function TDPlayers() {
               <div className="space-y-2">
                 {selectedPlayer.status === 'active' && (
                   <>
-                    <ActionBtn icon={ArrowRightLeft} label="Move Player" color="#1981EC"
+                    <ActionBtn icon={ArrowRightLeft} label="Move Player" color="#F2F7FF"
                       onClick={() => openMovePlayer(selectedPlayer)} />
-                    <ActionBtn icon={UserPlus} label="Assign Exact Seat" color="#1981EC"
+                    <ActionBtn icon={UserPlus} label="Assign Exact Seat" color="#F2F7FF"
                       onClick={() => openAssignSeat(selectedPlayer)} />
-                    <ActionBtn icon={Coins} label="Update Chips" color="#22D3EE"
+                    <ActionBtn icon={Coins} label="Update Chips" color="#F2F7FF"
                       onClick={() => { setChipModal(selectedPlayer); setChipValue(String(selectedPlayer.current_chips || '')); }} />
-                    <ActionBtn icon={RotateCcw} label="Rebuy" color="#5AA9FF"
+                    <ActionBtn icon={RotateCcw} label="Rebuy" color="#F2F7FF"
                       loading={actionLoading === 'rebuy'}
                       onClick={() => handleRebuy(selectedPlayer)} />
                     <ActionBtn icon={Star} label="Add-On" color="#BDD0E2"
                       loading={actionLoading === 'addon'}
                       onClick={() => handleAddon(selectedPlayer)} />
-                    <ActionBtn icon={Printer} label="Print Seat Card" color="#86DAFF"
+                    <ActionBtn icon={Printer} label="Print Seat Card" color="#F2F7FF"
                       loading={actionLoading === 'print-seat'}
                       onClick={() => performPrintSeatCard(selectedPlayer)} />
                     <ActionBtn icon={UserX} label="Eliminate" color="#EF4444" danger
@@ -1120,12 +1120,12 @@ export default function TDPlayers() {
                 )}
                 {selectedPlayer.status === 'eliminated' && (
                   <>
-                    <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#5AA9FF"
+                    <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#F2F7FF"
                       loading={actionLoading === 'reentry'}
                       onClick={() => performQuickReentry(selectedPlayer)} />
-                    <ActionBtn icon={UserPlus} label="Re-Enter With Payment Options" color="#1981EC"
+                    <ActionBtn icon={UserPlus} label="Re-Enter With Payment Options" color="#F2F7FF"
                       onClick={() => navigateTo(`/register?reentry=${selectedPlayer.entry_id}`)} />
-                    <ActionBtn icon={Undo2} label="Undo Elimination" color="#22D3EE"
+                    <ActionBtn icon={Undo2} label="Undo Elimination" color="#F2F7FF"
                       loading={actionLoading === 'restore'}
                       onClick={() => performRestore(selectedPlayer)} />
                   </>
@@ -1135,12 +1135,12 @@ export default function TDPlayers() {
                     way the floor can put a named player in a named seat
                     (accessibility, a feature table, or fixing a manual mistake). */}
                 {selectedPlayer.status === 'registered' && (
-                  <ActionBtn icon={UserPlus} label="Assign Seat" color="#5AA9FF"
+                  <ActionBtn icon={UserPlus} label="Assign Seat" color="#F2F7FF"
                     loading={actionLoading === 'move'}
                     onClick={() => openAssignSeat(selectedPlayer)} />
                 )}
                 {selectedPlayer.status === 'alternate' && (
-                  <ActionBtn icon={UserPlus} label="Seat Alternate" color="#5AA9FF"
+                  <ActionBtn icon={UserPlus} label="Seat Alternate" color="#F2F7FF"
                     loading={actionLoading === 'promote'}
                     onClick={() => performPromote(selectedPlayer)} />
                 )}
@@ -1151,10 +1151,10 @@ export default function TDPlayers() {
                     and a player who forfeits without returning. */}
                 {selectedPlayer.status === 'bagged' && (
                   <>
-                    <ActionBtn icon={UserPlus} label="Assign Exact Seat" color="#5AA9FF"
+                    <ActionBtn icon={UserPlus} label="Assign Exact Seat" color="#F2F7FF"
                       loading={actionLoading === 'move'}
                       onClick={() => openAssignSeat(selectedPlayer)} />
-                    <ActionBtn icon={Coins} label="Correct Bagged Chips" color="#22D3EE"
+                    <ActionBtn icon={Coins} label="Correct Bagged Chips" color="#F2F7FF"
                       onClick={() => { setChipModal(selectedPlayer); setChipValue(String(selectedPlayer.current_chips || '')); }} />
                     <ActionBtn icon={UserX} label="Eliminate" color="#EF4444" danger
                       loading={actionLoading === 'eliminate'}
@@ -1182,7 +1182,7 @@ export default function TDPlayers() {
                 value={chipValue}
                 onChange={e => setChipValue(e.target.value)}
                 placeholder="Enter Chip Count"
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-2xl font-mono text-center focus:outline-none focus:border-[#1981EC] mb-4"
+                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-2xl font-mono text-center focus:outline-none focus:border-[#1054AE] mb-4"
                 autoFocus
               />
               <div className="flex gap-2 flex-wrap mb-4">
@@ -1242,13 +1242,13 @@ export default function TDPlayers() {
                       <label className="text-xs text-[#BDD0E2] mb-1 block">Table</label>
                       <input type="number" value={moveTable} onChange={e => setMoveTable(e.target.value)}
                         placeholder="Table #"
-                        className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1981EC]" />
+                        className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1054AE]" />
                     </div>
                     <div>
                       <label className="text-xs text-[#BDD0E2] mb-1 block">Seat</label>
                       <input type="number" value={moveSeat} onChange={e => setMoveSeat(e.target.value)}
                         placeholder="Seat #"
-                        className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1981EC]" />
+                        className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1054AE]" />
                     </div>
                   </div>
                 );
@@ -1264,9 +1264,9 @@ export default function TDPlayers() {
                         return (
                           <button key={s} onClick={() => !isOccupied && setMoveSeat(String(s))}
                             disabled={isOccupied}
-                            className={`relative rounded-xl p-2 text-center border-2 transition-all ${isSelected ? 'bg-[#0C55C0]/20 border-[#1981EC] text-[#86DAFF]' :
+                            className={`relative rounded-xl p-2 text-center border-2 transition-all ${isSelected ? 'bg-[#0C55C0]/20 border-[#1054AE] text-[#F2F7FF]' :
                               isOccupied ? 'bg-[#132240]/40 border-[#445E77] text-[#9FB3C8]/50 cursor-not-allowed' :
-                                'bg-[#5AA9FF]/10 border-[#5AA9FF]/40 text-[#5AA9FF] active:bg-[#5AA9FF]/20'
+                                'bg-[#1054AE]/10 border-[#1054AE]/40 text-[#F2F7FF] active:bg-[#1054AE]/20'
                               }`}>
                             <div className="text-lg font-bold">{s}</div>
                             <div className="text-[9px] truncate">
@@ -1285,14 +1285,14 @@ export default function TDPlayers() {
                     <label className="text-xs text-[#BDD0E2] mb-1 block">Table</label>
                     <input type="number" value={moveTable} onChange={e => setMoveTable(e.target.value)}
                       placeholder="Table #"
-                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1981EC]"
+                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1054AE]"
                       autoFocus />
                   </div>
                   <div>
                     <label className="text-xs text-[#BDD0E2] mb-1 block">Seat</label>
                     <input type="number" value={moveSeat} onChange={e => setMoveSeat(e.target.value)}
                       placeholder="Seat #"
-                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1981EC]" />
+                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg text-center focus:outline-none focus:border-[#1054AE]" />
                   </div>
                 </div>
               )}
@@ -1342,7 +1342,7 @@ export default function TDPlayers() {
                       : `Eliminated By, Awards $${Number(floor.stats.bounty_per_entry).toLocaleString()} Bounty`}
                   </label>
                   <select value={eliminatorId} onChange={e => setEliminatorId(e.target.value)}
-                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-[#1981EC]">
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-[#1054AE]">
                     <option value="">Unknown, No Bounty Awarded</option>
                     {allPlayers
                       .filter(p => p.status === 'active' && p.entry_id !== confirmAction.player.entry_id)
@@ -1367,7 +1367,7 @@ export default function TDPlayers() {
                   className="flex-1 py-3 rounded-xl font-bold active:opacity-80"
                   style={{
                     backgroundColor: confirmAction.color,
-                    color: confirmAction.color === '#22D3EE' ? '#040D18' : '#fff'
+                    color: confirmAction.color === '#F2F7FF' ? '#040D18' : '#fff'
                   }}>
                   Confirm
                 </button>
@@ -1383,7 +1383,7 @@ export default function TDPlayers() {
               const isActive = item.key === 'players';
               return (
                 <button key={item.key} onClick={() => navigateTo(item.path)}
-                  className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#86DAFF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
+                  className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
                     }`}>
                   <Icon className="w-5 h-5" />
                   <span className="text-[10px] font-medium capitalize">{item.key}</span>
@@ -1402,8 +1402,8 @@ export default function TDPlayers() {
           // 'warning' (cyan) is used for advisories such as an add-on sold
           // outside the scheduled add-on break: the action DID succeed, so
           // painting it error-red would read as a failed sale.
-          background: toast.type === 'success' ? '#5AA9FF'
-            : toast.type === 'warning' ? '#22D3EE'
+          background: toast.type === 'success' ? '#1054AE'
+            : toast.type === 'warning' ? '#1054AE'
               : '#EF4444',
           color: toast.type === 'warning' ? '#040D18' : '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',

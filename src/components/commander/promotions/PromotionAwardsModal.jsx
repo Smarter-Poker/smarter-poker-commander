@@ -152,7 +152,7 @@ export default function PromotionAwardsModal({
 
         {awardsLoading ? (
           <div className="flex justify-center py-8">
-            <Loader2 className="w-6 h-6 animate-spin text-[#86DAFF]" />
+            <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
           </div>
         ) : awardsError ? (
           <LoadError message={`Awards Did Not Load: ${awardsError}`} onRetry={onRetry} />
@@ -181,7 +181,7 @@ export default function PromotionAwardsModal({
                         {award.profiles?.avatar_url ? (
                           <img src={award.profiles.avatar_url} alt="" className="w-8 h-8 rounded-full object-cover" />
                         ) : (
-                          <User className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                          <User className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                         )}
                       </div>
                       <span className="font-semibold text-white text-sm truncate">
@@ -196,12 +196,12 @@ export default function PromotionAwardsModal({
                     </div>
                     <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
                       award.status === 'paid'
-                        ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
+                        ? 'bg-[#1054AE]/15 text-[#F2F7FF]'
                         : award.status === 'approved'
-                          ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                          ? 'bg-[#1054AE]/15 text-[#F2F7FF]'
                           : award.status === 'void'
                             ? 'bg-[#EF4444]/15 text-[#EF4444]'
-                            : 'bg-[#22D3EE]/15 text-[#22D3EE]'
+                            : 'bg-[#1054AE]/15 text-[#F2F7FF]'
                     }`}>
                       {statusLabel}
                     </span>
@@ -209,12 +209,12 @@ export default function PromotionAwardsModal({
 
                   <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2]">
                     <span className="flex items-center gap-1 font-bold text-white">
-                      <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" aria-hidden="true" />
+                      <DollarSign className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                       ${Number(award.prize_value || 0).toLocaleString()}
                     </span>
                     {award.prize_description && <span>{award.prize_description}</span>}
                     {approverName && (
-                      <span className="text-[#86DAFF]">
+                      <span className="text-[#F2F7FF]">
                         {`Dual-Custody: ${approverName}`}
                       </span>
                     )}
@@ -229,7 +229,7 @@ export default function PromotionAwardsModal({
                         })}
                         className="min-h-[36px] px-2 text-xs flex items-center gap-1"
                       >
-                        <Camera className="w-3.5 h-3.5 text-[#22D3EE]" aria-hidden="true" />
+                        <Camera className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                         View Photo
                       </SatinButton>
                     )}

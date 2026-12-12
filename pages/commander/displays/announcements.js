@@ -74,8 +74,8 @@ function playUrgentChime() {
 
 const PRIORITY_CONFIG = {
   urgent: { color: '#EF4444', label: 'Urgent', bg: 'rgba(239,68,68,0.15)', border: 'rgba(239,68,68,0.5)', text: '#FF9C9C', pulse: true },
-  high: { color: '#22D3EE', label: 'Important', bg: 'rgba(34, 211, 238,0.12)', border: 'rgba(34, 211, 238,0.4)', text: '#67E8F9', pulse: false },
-  normal: { color: '#1981EC', label: 'Normal', bg: 'rgba(25, 129, 236,0.08)', border: 'rgba(25, 129, 236,0.25)', text: '#1981EC', pulse: false },
+  high: { color: '#F2F7FF', label: 'Important', bg: 'rgba(16, 84, 174,0.12)', border: 'rgba(16, 84, 174,0.4)', text: '#F2F7FF', pulse: false },
+  normal: { color: '#F2F7FF', label: 'Normal', bg: 'rgba(16, 84, 174,0.08)', border: 'rgba(16, 84, 174,0.25)', text: '#F2F7FF', pulse: false },
   low: { color: '#93A9C0', label: 'Low', bg: 'rgba(255,255,255,0.04)', border: 'rgba(255,255,255,0.08)', text: '#93A9C0', pulse: false },
 };
 
@@ -501,20 +501,20 @@ export default function AnnouncementsDisplay() {
           backgroundColor: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
         }}>
           <div className="announcements-title" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <Megaphone size={26} style={{ color: '#1981EC' }} />
+            <Megaphone size={26} style={{ color: '#F2F7FF' }} />
             <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', margin: 0, color: '#F2F7FF' }}>
               Announcements
             </h1>
             {roomOpen !== null && <span style={{
               padding: '4px 14px', borderRadius: 20, fontSize: 18, fontWeight: 700, letterSpacing: 1,
-              background: roomOpen ? 'rgba(90, 169, 255,0.2)' : 'rgba(239,68,68,0.2)',
+              background: roomOpen ? 'rgba(16, 84, 174,0.2)' : 'rgba(239,68,68,0.2)',
               color: roomOpen ? '#9CCBFF' : '#FF9C9C',
-              border: `1px solid ${roomOpen ? 'rgba(90, 169, 255,0.35)' : 'rgba(239,68,68,0.35)'}`,
+              border: `1px solid ${roomOpen ? 'rgba(16, 84, 174,0.35)' : 'rgba(239,68,68,0.35)'}`,
             }}>
               {roomOpen ? 'ROOM OPEN' : 'ROOM CLOSED'}
             </span>}
             {announcements.length > 0 && (
-              <span style={{ padding: '4px 12px', borderRadius: 20, background: '#132A42', fontSize: 18, fontWeight: 700, color: '#86DAFF' }}>
+              <span style={{ padding: '4px 12px', borderRadius: 20, background: '#132A42', fontSize: 18, fontWeight: 700, color: '#F2F7FF' }}>
                 {announcements.length} Active
               </span>
             )}
@@ -549,7 +549,7 @@ export default function AnnouncementsDisplay() {
                   aria-expanded={showPanel}
                   style={{
                     padding: '10px 18px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer',
-                    background: showPanel ? '#1981EC' : '#132A42', color: showPanel ? '#fff' : '#BDD0E2',
+                    background: showPanel ? '#1054AE' : '#132A42', color: showPanel ? '#fff' : '#BDD0E2',
                     display: 'flex', alignItems: 'center', gap: 8, fontSize: 18, fontWeight: 600,
                   }}
                 >
@@ -581,7 +581,7 @@ export default function AnnouncementsDisplay() {
                       <button
                         onClick={(e) => { e.stopPropagation(); setShowPanel(true); }}
                         style={{
-                          padding: '12px 24px', borderRadius: 10, backgroundColor: '#1981EC', border: 'none',
+                          padding: '12px 24px', borderRadius: 10, backgroundColor: '#1054AE', border: 'none',
                           color: '#fff', cursor: 'pointer', fontSize: 18, fontWeight: 600,
                           display: 'inline-flex', alignItems: 'center', gap: 8,
                         }}
@@ -642,8 +642,8 @@ export default function AnnouncementsDisplay() {
                             {expiryLabel && (
                               <span style={{
                                 display: 'inline-flex', alignItems: 'center', gap: 4,
-                                fontSize: 18, fontWeight: 700, color: '#86DAFF',
-                                background: 'rgba(134, 218, 255, 0.12)', padding: '2px 10px', borderRadius: 8,
+                                fontSize: 18, fontWeight: 700, color: '#F2F7FF',
+                                background: 'rgba(16, 84, 174, 0.12)', padding: '2px 10px', borderRadius: 8,
                               }}>
                                 <Clock size={16} /> {expiryLabel}
                               </span>
@@ -667,7 +667,7 @@ export default function AnnouncementsDisplay() {
                         key={i}
                         style={{
                           width: currentPage === i ? 24 : 8, height: 8, borderRadius: 4, transition: 'all 0.3s',
-                          background: currentPage === i ? '#1981EC' : '#2A4560',
+                          background: currentPage === i ? '#1054AE' : '#2A4560',
                         }}
                       />
                     ))}
@@ -702,7 +702,7 @@ export default function AnnouncementsDisplay() {
                   </button>
                   <button
                     onClick={openCreate}
-                    style={{ padding: '6px 14px', borderRadius: 8, backgroundColor: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600 }}
+                    style={{ padding: '6px 14px', borderRadius: 8, backgroundColor: '#1054AE', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600 }}
                   >
                     <Plus size={13} /> New
                   </button>
@@ -748,7 +748,7 @@ export default function AnnouncementsDisplay() {
 
               {/* COUNTS AND EXPIRED TOGGLE */}
               <div style={{ padding: '10px 16px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                <span role="status" style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
+                <span role="status" style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
                   {now ? announcementCountLabel(allAnnouncements, now.getTime()) : ''}
                 </span>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#BDD0E2', cursor: 'pointer', minHeight: 32 }}>
@@ -756,7 +756,7 @@ export default function AnnouncementsDisplay() {
                     type="checkbox"
                     checked={showExpired}
                     onChange={(e) => setShowExpired(e.target.checked)}
-                    style={{ width: 16, height: 16, accentColor: '#1981EC' }}
+                    style={{ width: 16, height: 16, accentColor: '#1054AE' }}
                   />
                   Show Expired
                 </label>
@@ -770,7 +770,7 @@ export default function AnnouncementsDisplay() {
                     <p style={{ fontSize: 13, color: '#93A9C0', margin: 0 }}>{showExpired ? 'No Announcements Yet' : 'No Live Or Scheduled Announcements'}</p>
                     <button
                       onClick={openCreate}
-                      style={{ padding: '10px 20px', borderRadius: 10, backgroundColor: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}
+                      style={{ padding: '10px 20px', borderRadius: 10, backgroundColor: '#1054AE', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}
                     >
                       <Plus size={14} /> Create First Announcement
                     </button>
@@ -786,7 +786,7 @@ export default function AnnouncementsDisplay() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
                           <span style={{ fontSize: 12, fontWeight: 700, color: pcfg.color, textTransform: 'uppercase', letterSpacing: 0.5, padding: '2px 6px', borderRadius: 4, background: pcfg.bg }}>{pcfg.label}</span>
                           {isScheduled && (
-                            <span style={{ fontSize: 12, fontWeight: 700, color: '#5AA9FF', textTransform: 'uppercase', padding: '2px 6px', borderRadius: 4, background: 'rgba(90, 169, 255,0.15)' }}>Scheduled</span>
+                            <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', textTransform: 'uppercase', padding: '2px 6px', borderRadius: 4, background: 'rgba(16, 84, 174,0.15)' }}>Scheduled</span>
                           )}
                           {isExpired && (
                             <span style={{ fontSize: 12, fontWeight: 700, color: '#93A9C0', textTransform: 'uppercase', padding: '2px 6px', borderRadius: 4, background: 'rgba(147, 169, 192,0.15)' }}>Expired</span>
@@ -805,7 +805,7 @@ export default function AnnouncementsDisplay() {
                           {isExpired ? (
                             <button
                               onClick={() => openRunAgain(a)}
-                              style={{ flex: 1, padding: '8px', borderRadius: 6, backgroundColor: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
+                              style={{ flex: 1, padding: '8px', borderRadius: 6, backgroundColor: '#1054AE', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
                             >
                               <RefreshCw size={12} /> Run Again
                             </button>
@@ -839,7 +839,7 @@ export default function AnnouncementsDisplay() {
         <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
         <TvEmergencyOverlay venueId={venueId} />
         {/* Dealer Ticker */}
-        <DealerTicker accentColor="#86DAFF" bgColor="#0A1829" fontSize={22} borderColor="#2A4560" speed={60} showBorder={true} />
+        <DealerTicker accentColor="#1054AE" bgColor="#0A1829" fontSize={22} borderColor="#2A4560" speed={60} showBorder={true} />
 
         {/* Bottom bar */}
         <div className="cmd-device-band" style={{ borderTop: '1px solid #2A4560', padding: '10px 32px', backgroundColor: '#0A1829', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
@@ -866,7 +866,7 @@ export default function AnnouncementsDisplay() {
                 <div>
                   <button
                     onClick={() => setShowTemplates(!showTemplates)}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, background: showTemplates ? '#1981EC' : '#132A42', border: 'none', color: showTemplates ? '#fff' : '#BDD0E2', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, background: showTemplates ? '#1054AE' : '#132A42', border: 'none', color: showTemplates ? '#fff' : '#BDD0E2', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                   >
                     {showTemplates ? 'Hide Templates' : 'Use A Template'}
                     <ChevronDown size={14} style={{ transform: showTemplates ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
@@ -983,7 +983,7 @@ export default function AnnouncementsDisplay() {
               <button
                 onClick={saveAnnouncement}
                 disabled={saving}
-                style={{ flex: 1, padding: '12px', borderRadius: 10, backgroundColor: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: saving ? 0.6 : 1 }}
+                style={{ flex: 1, padding: '12px', borderRadius: 10, backgroundColor: '#1054AE', border: 'none', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: saving ? 0.6 : 1 }}
               >
                 {saving ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} />}
                 {editingAnnouncement ? 'Save Changes' : (formData.starts_at ? 'Schedule' : 'Publish')}
@@ -998,7 +998,7 @@ export default function AnnouncementsDisplay() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360,

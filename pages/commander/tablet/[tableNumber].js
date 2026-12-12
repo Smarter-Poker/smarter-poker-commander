@@ -94,11 +94,11 @@ function formatTime(seconds) {
 }
 
 function getTimerColor(seconds, status) {
-    if (status === 'paused' || status === 'meal_break') return '#22D3EE';
+    if (status === 'paused' || status === 'meal_break') return '#1054AE';
     if (seconds <= 0) return '#EF4444';
     if (seconds <= 300) return '#EF4444';
-    if (seconds <= 900) return '#22D3EE';
-    return '#5AA9FF';
+    if (seconds <= 900) return '#1054AE';
+    return '#1054AE';
 }
 
 function extractErr(json, fallback) {
@@ -977,7 +977,7 @@ export default function TabletDisplay() {
         <div style={screenStyle}>
             <Head><title>Table {tableNumber} | Tablet</title></Head>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
-                <div style={{ width: 48, height: 48, border: '4px solid #1981EC', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                <div style={{ width: 48, height: 48, border: '4px solid #1054AE', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
                 <div style={{ color: '#9FB3C8', fontSize: 16.5, fontWeight: 600 }}>Loading Table {tableNumber}...</div>
             </div>
             <InlineStyle css={`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`} />
@@ -1016,9 +1016,9 @@ export default function TabletDisplay() {
                                 aria-pressed={active}
                                 style={{
                                     padding: '6px 10px', borderRadius: 999,
-                                    backgroundColor: active ? 'rgba(34,211,238,0.2)' : 'rgba(10,24,41,0.88)',
-                                    border: `1px solid ${active ? '#22D3EE' : '#445E77'}`,
-                                    color: active ? '#22D3EE' : '#BDD0E2',
+                                    backgroundColor: active ? 'rgba(16, 84, 174,0.2)' : 'rgba(10,24,41,0.88)',
+                                    border: `1px solid ${active ? '#1054AE' : '#445E77'}`,
+                                    color: active ? '#F2F7FF' : '#BDD0E2',
                                     fontSize: 11, fontWeight: 700, cursor: 'pointer',
                                 }}
                             >
@@ -1038,16 +1038,16 @@ export default function TabletDisplay() {
                         style={{
                             padding: '8px 12px', borderRadius: 10,
                             backgroundColor: conciergeCount > 0 ? 'rgba(12,85,192,0.88)' : 'rgba(10,24,41,0.88)',
-                            border: `1px solid ${conciergeCount > 0 ? '#22D3EE' : '#445E77'}`,
+                            border: `1px solid ${conciergeCount > 0 ? '#1054AE' : '#445E77'}`,
                             color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                             display: 'flex', alignItems: 'center', gap: 6
                         }}
                     >
-                        <QrCode size={14} color="#22D3EE" /> QR Table Concierge
+                        <QrCode size={14} color="#1054AE" /> QR Table Concierge
                         {conciergeCount > 0 && (
                             <span style={{
                                 padding: '1px 6px', borderRadius: 999,
-                                background: '#22D3EE', color: '#040D18',
+                                background: '#1054AE', color: '#FFFFFF',
                                 fontSize: 11, fontWeight: 900
                             }}>
                                 {conciergeCount}
@@ -1062,11 +1062,11 @@ export default function TabletDisplay() {
                         style={{
                             padding: '8px 12px', borderRadius: 10,
                             backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
-                            color: '#22D3EE', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                            color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                             display: 'flex', alignItems: 'center', gap: 6, opacity: printingSlip ? 0.6 : 1
                         }}
                     >
-                        <Printer size={14} color="#22D3EE" /> Print Seat Slip
+                        <Printer size={14} color="#1054AE" /> Print Seat Slip
                     </button>
                     <button
                         type="button"
@@ -1078,7 +1078,7 @@ export default function TabletDisplay() {
                             display: 'flex', alignItems: 'center', gap: 6
                         }}
                     >
-                        <UtensilsCrossed size={14} color="#86DAFF" /> Service
+                        <UtensilsCrossed size={14} color="#1054AE" /> Service
                     </button>
                     <button
                         type="button"
@@ -1103,8 +1103,8 @@ export default function TabletDisplay() {
                             title="This Tablet Is Not Paired - Names Are Shortened Until A Staff PIN Pairs It"
                             style={{
                                 padding: '8px 12px', borderRadius: 10,
-                                backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #22D3EE',
-                                color: '#22D3EE', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                                backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #1054AE',
+                                color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                                 display: 'flex', alignItems: 'center', gap: 6
                             }}
                         >
@@ -1118,14 +1118,14 @@ export default function TabletDisplay() {
                     <div style={{
                         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                         gap: 16, padding: '10px 24px',
-                        background: 'rgba(10,24,41,0.95)', borderBottom: '1px solid rgba(34,211,238,0.25)',
+                        background: 'rgba(10,24,41,0.95)', borderBottom: '1px solid rgba(16, 84, 174,0.25)',
                         flexShrink: 0, zIndex: 10
                     }}>
                         <div style={{ minWidth: 0 }}>
                             <div style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 2 }}>
                                 {venueName || 'Poker Room'} · Table {tableNum}
                             </div>
-                            <div style={{ fontSize: 22, fontWeight: 900, color: '#22D3EE', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <div style={{ fontSize: 22, fontWeight: 900, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {tournamentName || 'Tournament'}
                             </div>
                         </div>
@@ -1144,7 +1144,7 @@ export default function TabletDisplay() {
                             )}
                             <div style={{ textAlign: 'center' }}>
                                 <div style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1.5 }}>Time Left</div>
-                                <div style={{ fontSize: 22, fontWeight: 900, color: '#5AA9FF', fontFamily: 'monospace' }}>
+                                <div style={{ fontSize: 22, fontWeight: 900, color: '#F2F7FF', fontFamily: 'monospace' }}>
                                     {levelRemaining === null ? '--:--' : formatTime(levelRemaining)}
                                 </div>
                             </div>
@@ -1165,21 +1165,21 @@ export default function TabletDisplay() {
                             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                             gap: 16, padding: '10px 24px',
                             background: 'rgba(10,24,41,0.96)',
-                            borderBottom: '2px solid rgba(34,211,238,0.55)',
+                            borderBottom: '2px solid rgba(16, 84, 174,0.55)',
                             flexShrink: 0, zIndex: 26, flexWrap: 'wrap'
                         }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <Hand size={20} color="#22D3EE" />
-                                    <span style={{ fontSize: 14, fontWeight: 800, color: '#22D3EE', textTransform: 'uppercase', letterSpacing: 1 }}>
+                                    <Hand size={20} color="#1054AE" />
+                                    <span style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 1 }}>
                                         Hand-For-Hand · Round #{roundNumber}
                                     </span>
                                 </div>
                                 <span style={{
                                     padding: '5px 12px', borderRadius: 999,
-                                    background: allTablesComplete ? 'rgba(90, 169, 255,0.2)' : '#132A42',
-                                    border: `1px solid ${allTablesComplete ? '#5AA9FF' : '#445E77'}`,
-                                    color: allTablesComplete ? '#5AA9FF' : '#86DAFF',
+                                    background: allTablesComplete ? 'rgba(16, 84, 174,0.2)' : '#132A42',
+                                    border: `1px solid ${allTablesComplete ? '#1054AE' : '#445E77'}`,
+                                    color: allTablesComplete ? '#F2F7FF' : '#F2F7FF',
                                     fontSize: 13, fontWeight: 800
                                 }}>
                                     {completedCount} Of {totalTables} Tables Complete
@@ -1192,8 +1192,8 @@ export default function TabletDisplay() {
                                 style={{
                                     minHeight: 64, minWidth: 260, padding: '12px 24px',
                                     borderRadius: 16, cursor: h4hBusy ? 'wait' : 'pointer',
-                                    background: isThisTableComplete ? '#5AA9FF' : '#0C55C0',
-                                    border: `2px solid ${isThisTableComplete ? '#F2F7FF' : '#86DAFF'}`,
+                                    background: isThisTableComplete ? '#1054AE' : '#0C55C0',
+                                    border: `2px solid ${isThisTableComplete ? '#F2F7FF' : '#1054AE'}`,
                                     color: '#FFFFFF', fontSize: 18, fontWeight: 900,
                                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
                                     opacity: h4hBusy ? 0.65 : 1,
@@ -1289,7 +1289,7 @@ export default function TabletDisplay() {
                                     </div>
                                     {isTournamentTable ? (
                                         <>
-                                            <div style={{ fontSize: sp(30, 14), fontWeight: 900, color: '#22D3EE', letterSpacing: 0.5 }}>
+                                            <div style={{ fontSize: sp(30, 14), fontWeight: 900, color: '#F2F7FF', letterSpacing: 0.5 }}>
                                                 {tournamentName || 'Tournament'}
                                             </div>
                                             <div style={{ fontSize: sp(22, 11), color: 'rgba(255,255,255,0.8)', marginTop: 4, fontWeight: 700 }}>
@@ -1313,7 +1313,7 @@ export default function TabletDisplay() {
                                                 {stakes}
                                             </div>
                                             {!isActive && (
-                                                <div style={{ fontSize: sp(14, 9), color: '#86DAFF', fontWeight: 700, marginTop: 6, textTransform: 'uppercase', letterSpacing: 1 }}>
+                                                <div style={{ fontSize: sp(14, 9), color: '#F2F7FF', fontWeight: 700, marginTop: 6, textTransform: 'uppercase', letterSpacing: 1 }}>
                                                     Table Open
                                                 </div>
                                             )}
@@ -1322,8 +1322,8 @@ export default function TabletDisplay() {
                                                     <span style={{
                                                         display: 'inline-flex', alignItems: 'center', gap: 5,
                                                         padding: '4px 10px', borderRadius: 999,
-                                                        background: 'rgba(34,211,238,0.16)', border: '1px solid rgba(34,211,238,0.45)',
-                                                        fontSize: sp(12, 9), fontWeight: 700, color: '#22D3EE'
+                                                        background: 'rgba(16, 84, 174,0.16)', border: '1px solid rgba(16, 84, 174,0.45)',
+                                                        fontSize: sp(12, 9), fontWeight: 700, color: '#F2F7FF'
                                                     }}>
                                                         <Trophy size={12} /> High Hand: {highHand.notes || highHand.cards || 'Active'}{highHand.prize_amount ? ` ($${Number(highHand.prize_amount).toLocaleString()})` : ''}
                                                     </span>
@@ -1332,8 +1332,8 @@ export default function TabletDisplay() {
                                                     <span style={{
                                                         display: 'inline-flex', alignItems: 'center', gap: 5,
                                                         padding: '4px 10px', borderRadius: 999,
-                                                        background: 'rgba(25,129,236,0.2)', border: '1px solid rgba(134,218,255,0.4)',
-                                                        fontSize: sp(12, 9), fontWeight: 700, color: '#86DAFF'
+                                                        background: 'rgba(16, 84, 174,0.2)', border: '1px solid rgba(16, 84, 174,0.4)',
+                                                        fontSize: sp(12, 9), fontWeight: 700, color: '#F2F7FF'
                                                     }}>
                                                         <Users size={12} /> {waitlistCount} Waiting
                                                     </span>
@@ -1353,7 +1353,7 @@ export default function TabletDisplay() {
                                         <div className="ca-seat__avatar" style={{
                                             width: sp(76, 24), height: sp(76, 24), borderRadius: '50%', margin: '0 auto 6px',
                                             border: '3px solid #F2F7FF',
-                                            boxShadow: '0 2px 16px rgba(0,0,0,0.6), 0 0 20px rgba(25, 129, 236,0.3)',
+                                            boxShadow: '0 2px 16px rgba(0,0,0,0.6), 0 0 20px rgba(16, 84, 174,0.3)',
                                             overflow: 'hidden'
                                         }}>
                                             <img src={dealer.photo_url} alt={dealer.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -1361,7 +1361,7 @@ export default function TabletDisplay() {
                                     ) : (
                                         <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(64, 22), { margin: '0 auto 6px', opacity: dealer ? 1 : 0.6 })}>D</div>
                                     )}
-                                    <div className="ca-seat__name" style={{ fontSize: sp(13, 8), fontWeight: 700, color: dealer ? '#86DAFF' : '#9FB3C8', maxWidth: sp(110, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    <div className="ca-seat__name" style={{ fontSize: sp(13, 8), fontWeight: 700, color: dealer ? '#F2F7FF' : '#9FB3C8', maxWidth: sp(110, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                         {dealer?.name || 'No Dealer'}
                                     </div>
                                 </div>
@@ -1404,9 +1404,9 @@ export default function TabletDisplay() {
                                     const borderColor = seatAwayExpired
                                         ? '#EF4444'
                                         : seatAwayTimer
-                                            ? '#22D3EE'
+                                            ? '#1054AE'
                                             : isOccupied
-                                                ? (isExpired ? '#EF4444' : isPaused ? '#22D3EE' : isMealBreak ? '#5AA9FF' : isCritical ? '#22D3EE' : 'rgba(25, 129, 236,0.55)')
+                                                ? (isExpired ? '#EF4444' : isPaused ? '#1054AE' : isMealBreak ? '#1054AE' : isCritical ? '#1054AE' : 'rgba(16, 84, 174,0.55)')
                                                 : 'rgba(68,94,119,0.5)';
 
                                     return (
@@ -1433,7 +1433,7 @@ export default function TabletDisplay() {
                                                 width: sp(60, 20), height: sp(60, 20), borderRadius: '50%', flexShrink: 0,
                                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                                                 background: isOccupied
-                                                    ? 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)'
+                                                    ? 'var(--sd-cobalt, #1054AE)'
                                                     : 'rgba(255,255,255,0.06)',
                                                 border: `2px solid ${borderColor}`
                                             }}>
@@ -1467,7 +1467,7 @@ export default function TabletDisplay() {
                                                 {isOccupied && (isPaused || isMealBreak) && (
                                                     <div className="ca-seat__meta" style={{
                                                         fontSize: sp(11, 8), fontWeight: 800,
-                                                        color: isMealBreak ? '#5AA9FF' : '#22D3EE',
+                                                        color: isMealBreak ? '#F2F7FF' : '#F2F7FF',
                                                         textTransform: 'uppercase', letterSpacing: 0.5, lineHeight: 1.2
                                                     }}>
                                                         {isMealBreak ? 'Meal Break' : 'Paused'}
@@ -1476,7 +1476,7 @@ export default function TabletDisplay() {
                                                 {seatAwayTimer && seatAwayRem !== null && (
                                                     <div className="ca-seat__meta" style={{
                                                         fontSize: sp(11, 8), fontWeight: 900, fontFamily: 'monospace',
-                                                        color: seatAwayExpired ? '#EF4444' : '#22D3EE',
+                                                        color: seatAwayExpired ? '#EF4444' : '#F2F7FF',
                                                         letterSpacing: 0.3, lineHeight: 1.2
                                                     }}>
                                                         {seatAwayExpired ? 'PICK UP 0:00' : `${seatAwayTimer.shortLabel} ${formatTime(seatAwayRem)}`}
@@ -1484,7 +1484,7 @@ export default function TabletDisplay() {
                                                 )}
                                                 {isOccupied && seat.player?.is_tournament_player && (
                                                     <div className="ca-seat__meta" style={{
-                                                        fontSize: sp(14, 8), fontWeight: 700, color: '#22D3EE',
+                                                        fontSize: sp(14, 8), fontWeight: 700, color: '#F2F7FF',
                                                         fontFamily: 'monospace', lineHeight: 1.3
                                                     }}>
                                                         {Number(seat.player.current_chips || 0).toLocaleString()}
@@ -1499,7 +1499,7 @@ export default function TabletDisplay() {
                                                     </div>
                                                 )}
                                                 {isOccupied && seat.player?.membership_tier && (
-                                                    <div className="ca-seat__meta" style={{ fontSize: sp(11, 8), color: '#5AA9FF', fontWeight: 600 }}>
+                                                    <div className="ca-seat__meta" style={{ fontSize: sp(11, 8), color: '#F2F7FF', fontWeight: 600 }}>
                                                         {seat.player.membership_tier}
                                                     </div>
                                                 )}
@@ -1540,7 +1540,7 @@ export default function TabletDisplay() {
                     <div style={{
                         position: 'absolute', top: toolsBarH + 64, left: '50%', transform: 'translateX(-50%)',
                         padding: '10px 20px', borderRadius: 12, zIndex: 30,
-                        background: toastMsg.type === 'success' ? '#5AA9FF' : '#EF4444',
+                        background: toastMsg.type === 'success' ? '#1054AE' : '#EF4444',
                         color: '#fff', fontSize: 14, fontWeight: 700, boxShadow: '0 8px 24px rgba(0,0,0,0.5)'
                     }}>
                         {toastMsg.text}

@@ -31,9 +31,7 @@
   border: 1px solid #46627d;
   border-radius: 14px;
   background-color: var(--sd-surface);
-  background-image:
-    radial-gradient(ellipse at 12% 45%, #1f6fd63d, transparent 46%),
-    var(--sd-navy);
+  background-image: var(--sd-navy);
   box-shadow: var(--sd-panel-depth), 0 14px 30px #010813b3;
 }
 .hero::after {
@@ -42,8 +40,8 @@
   inset: auto 6% 0 6%;
   height: 2px;
   z-index: -1;
-  background: linear-gradient(90deg, transparent, #3aa5ff, #9fe2ff, #3aa5ff, transparent);
-  box-shadow: 0 0 12px 1px #2b97ffb3;
+  background: linear-gradient(90deg, transparent, #1054ae, #46627d, #1054ae, transparent);
+  box-shadow: 0 0 12px 1px #1054aeb3;
   opacity: .85;
 }
 
@@ -82,8 +80,8 @@
   position: absolute;
   inset: 11%;
   border-radius: 50%;
-  border: 2px solid #49b1ff;
-  box-shadow: 0 0 9px 1px #1e8fffd9, inset 0 0 9px 1px #1e8fff99;
+  border: 2px solid #1054ae;
+  box-shadow: 0 0 9px 1px #1054aed9, inset 0 0 9px 1px #1054ae99;
   animation: emblemPulse 3.6s ease-in-out infinite;
 }
 .emblemGlass {
@@ -111,7 +109,7 @@
   pointer-events: none;
 }
 @keyframes emblemSweep { to { transform: rotate(360deg); } }
-@keyframes emblemPulse { 50% { box-shadow: 0 0 16px 3px #3aa5ff, inset 0 0 12px 2px #1e8fffcc; } }
+@keyframes emblemPulse { 50% { box-shadow: 0 0 16px 3px #1054ae, inset 0 0 12px 2px #1054aecc; } }
 
 .heroCopy { min-width: 0; display: grid; gap: .55rem; }
 .wordmark {
@@ -140,15 +138,15 @@
   font-size: .92rem;
   letter-spacing: .34em;
   text-transform: uppercase;
-  color: #9fe2ff;
-  text-shadow: 0 0 9px #2b97ffcc;
+  color: #f2f7ff;
+  text-shadow: 0 0 9px #1054aecc;
 }
 .edition::before {
   content: "";
   width: 1.75rem;
   height: 2px;
-  background: #49b1ff;
-  box-shadow: 0 0 8px #2b97ff;
+  background: #1054ae;
+  box-shadow: 0 0 8px #1054ae;
 }
 .meta { display: flex; flex-wrap: wrap; gap: .4rem; }
 .chip {
@@ -159,13 +157,13 @@
   padding: .15rem .65rem;
   border: 1px solid #3b5773;
   border-radius: 999px;
-  background: linear-gradient(180deg, #14304b, #071627);
-  box-shadow: inset 0 1px 0 #a9cdea59, 0 1px 2px #000a;
+  background: var(--sd-control);
+  box-shadow: var(--sd-row-depth);
   color: #dbe8f5;
   font-size: .78rem;
   font-weight: 600;
 }
-.chipLive { border-color: #3d93e0; color: #bfe6ff; }
+.chipLive { border-color: #1054ae; color: #f2f7ff; }
 
 /* The download well. */
 .well {
@@ -238,14 +236,14 @@
   text-align: center;
   text-decoration: none;
 }
-.secondary.secondary:hover { border-color: #86daff; }
+.secondary.secondary:hover { border-color: #f2f7ff; }
 .fileLine { margin: 0; color: var(--sd-silver); font-size: .85rem; text-align: center; overflow-wrap: anywhere; }
 
 .fold {
   border: 1px solid #2f4962;
   border-radius: 10px;
-  background: linear-gradient(180deg, #0c2035, #06121f);
-  box-shadow: inset 0 1px 0 #7fa6c840, 0 2px 3px #000a;
+  background: var(--sd-navy);
+  box-shadow: var(--sd-panel-depth);
 }
 .fold > summary {
   display: flex;
@@ -267,8 +265,8 @@
   flex: none;
   width: .55rem;
   height: .55rem;
-  border-right: 2px solid #9fe2ff;
-  border-bottom: 2px solid #9fe2ff;
+  border-right: 2px solid #f2f7ff;
+  border-bottom: 2px solid #f2f7ff;
   transform: rotate(45deg) translateY(-2px);
   transition: transform .15s ease;
 }
@@ -287,9 +285,9 @@
   background: #040d18;
   box-shadow: var(--sd-field-depth);
 }
-.altLink { color: #9fe2ff; font-weight: 700; font-size: .92rem; text-decoration: none; }
+.altLink { color: #f2f7ff; font-weight: 700; font-size: .92rem; text-decoration: none; }
 .altLink:hover { text-decoration: underline; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: #9fe2ff; overflow-wrap: anywhere; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: #bdd0e2; overflow-wrap: anywhere; }
 
 /* Floor stations and tablet install. */
 .sectionTitle { margin: 0; color: #f2f7ff; font-size: 1.2rem; font-weight: 700; }
@@ -302,8 +300,8 @@
   padding: .7rem;
   border: 1px solid #3b5773;
   border-radius: 11px;
-  background: linear-gradient(160deg, #1a3653, #0b1c30 42%, #050f1c);
-  box-shadow: var(--sd-key-depth);
+  background: var(--sd-navy);
+  box-shadow: var(--sd-panel-depth);
 }
 .artWell {
   display: grid;

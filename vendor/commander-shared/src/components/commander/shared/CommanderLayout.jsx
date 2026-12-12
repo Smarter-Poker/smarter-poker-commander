@@ -908,8 +908,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           color: #fff;
         }
         .cmd-menu-item.active {
-          color: #22D3EE;
-          background: rgba(34,211,238,0.05);
+          color: #F2F7FF;
+          background: rgba(16, 84, 174,0.05);
         }
         .cmd-menu-item.locked {
           color: #555;
@@ -935,7 +935,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           align-items: center;
           gap: 4px;
           font-size: 10px;
-          color: #22D3EE;
+          color: #F2F7FF;
           font-weight: 600;
           text-transform: uppercase;
           letter-spacing: 0.5px;
@@ -946,9 +946,9 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           border-radius: 8px;
           font-size: 11px;
           font-weight: 600;
-          color: #22D3EE;
-          background: rgba(34,211,238,0.08);
-          border: 2px solid rgba(34,211,238,0.2);
+          color: #F2F7FF;
+          background: rgba(16, 84, 174,0.08);
+          border: 2px solid rgba(16, 84, 174,0.2);
           text-align: center;
           letter-spacing: 0.5px;
           text-transform: uppercase;
@@ -978,11 +978,11 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         .cmd-override-bar {
           display: flex; align-items: center; justify-content: space-between; gap: 12px;
           flex-wrap: wrap; margin: 8px 16px 0; padding: 10px 14px; border-radius: 12px;
-          background: #0C2A4A; border: 1px solid #22D3EE; color: #F2F7FF;
+          background: #0C2A4A; border: 1px solid #1054AE; color: #F2F7FF;
           font-size: 13px; font-weight: 700;
         }
         .cmd-override-end {
-          min-height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid #86DAFF;
+          min-height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid #1054AE;
           background: #040D18; color: #F2F7FF; font-weight: 700; font-size: 13px; cursor: pointer;
         }
         .cmd-plan-lock { display: flex; justify-content: center; padding: 32px 16px 48px; }
@@ -1058,7 +1058,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           transition: border-color 0.2s;
         }
         .cmd-pin-gate-input:focus {
-          border-color: #22D3EE;
+          border-color: #1054AE;
         }
         .cmd-pin-gate-input::placeholder {
           color: #444;
@@ -1077,7 +1077,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           padding: 12px;
           border-radius: 10px;
           border: none;
-          background: linear-gradient(135deg, #22D3EE, #06B6D4);
+          background: linear-gradient(135deg, #1054AE, #1054AE);
           color: #000;
           font-size: 14px;
           font-weight: 700;
@@ -1200,7 +1200,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           background: #000;
         }
         .cmd-approved-header__profile:focus-visible {
-          background: radial-gradient(closest-side, rgba(54, 186, 255, 0.32), rgba(54, 186, 255, 0) 78%), #000;
+          background: radial-gradient(closest-side, rgba(16, 84, 174, 0.32), rgba(16, 84, 174, 0) 78%), #000;
         }
         .cmd-approved-header__wallet { left: 73.2%; width: 7.1%; }
         .cmd-approved-header__vip { left: 79.9%; width: 6.5%; }
@@ -1328,19 +1328,19 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         {/* ── SESSION EXPIRY WARNING BANNER ── */}
         {sessionExpiring && !isOffline && (
           <div style={{
-            background: 'linear-gradient(90deg, #22D3EE22, #EF444422)',
-            borderBottom: '1px solid #22D3EE44',
+            background: 'linear-gradient(90deg, #1054AE22, #EF444422)',
+            borderBottom: '1px solid #1054AE44',
             padding: '8px 16px',
             display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <AlertCircle size={16} color="#22D3EE" />
-              <span style={{ fontSize: 12, color: '#22D3EE', fontWeight: 600 }}>
+              <AlertCircle size={16} color="#F2F7FF" />
+              <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
                 Session Expires In ~{sessionExpiring.minutesLeft} Min - Save Your Work
               </span>
             </div>
             <button onClick={() => setSessionExpiring(null)} style={{
-              background: 'none', border: 'none', color: '#22D3EE', cursor: 'pointer', padding: 4,
+              background: 'none', border: 'none', color: '#F2F7FF', cursor: 'pointer', padding: 4,
               fontSize: 16, lineHeight: 1,
             }}>×</button>
           </div>
@@ -1374,7 +1374,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
               <AccountSwitcher />
               <button
                 className="cmd-menu-item"
-                style={{ color: '#22D3EE', fontWeight: 600 }}
+                style={{ color: '#F2F7FF', fontWeight: 600 }}
                 onClick={() => { setMenuOpen(false); router.push('/hub'); }}
               >
                 <Globe size={18} /> Back To Hub
@@ -1417,7 +1417,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
               {/* Dynamic Club Page Link */}
               <button
                 className="cmd-menu-item"
-                style={{ color: clubPageId ? '#1981EC' : '#86DAFF', fontWeight: 600 }}
+                style={{ color: clubPageId ? '#1054AE' : '#1054AE', fontWeight: 600 }}
                 onClick={() => {
                   setMenuOpen(false);
                   if (clubPageId) {

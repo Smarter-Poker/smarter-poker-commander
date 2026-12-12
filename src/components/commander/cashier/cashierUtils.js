@@ -394,12 +394,12 @@ export function buildMemberCardHtml(member, venueName = 'SMARTER.POKER') {
   @page { margin: 0; size: 86mm 54mm; }
   body { margin: 0; padding: 0; font-family: 'Inter', 'Segoe UI', Arial, sans-serif; }
   .card { width: 86mm; height: 54mm; background: linear-gradient(135deg, #040D18, #0A1829, #132A42); color: #F2F7FF; position: relative; overflow: hidden; box-sizing: border-box; padding: 4mm; display: flex; flex-direction: column; justify-content: space-between; }
-  .card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #00D4FF, transparent); }
-  .card::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #00D4FF, transparent); }
-  .logo { font-size: 13px; font-weight: 800; letter-spacing: 0.1em; color: #00D4FF; }
+  .card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #1054AE, transparent); }
+  .card::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #1054AE, transparent); }
+  .logo { font-size: 13px; font-weight: 800; letter-spacing: 0.1em; color: #F2F7FF; }
   .name { font-size: 16px; font-weight: 700; margin: 2mm 0 1mm; max-width: 50mm; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tier { font-size: 10px; font-weight: 600; color: #BDD0E2; text-transform: uppercase; letter-spacing: 0.15em; }
-  .id { font-size: 9px; color: #86DAFF; margin-top: 1mm; }
+  .id { font-size: 9px; color: #F2F7FF; margin-top: 1mm; }
   .qr { position: absolute; right: 4mm; top: 50%; transform: translateY(-50%); }
   .qr img { width: 22mm; height: 22mm; border-radius: 2px; background: #FFFFFF; padding: 1mm; }
 </style></head><body>
@@ -441,7 +441,7 @@ export function pricedMembershipTiers(membershipPlans) {
       return {
         tier: plan.tier,
         label: plan.name || (plan.tier ? plan.tier.charAt(0).toUpperCase() + plan.tier.slice(1) : 'Plan'),
-        color: normalizeSdColor(plan.color, '#1981EC'),
+        color: normalizeSdColor(plan.color, '#1054AE'),
         duration: durationMap[plan.tier] || fallbackDuration,
         price: Number(plan[priceField]) || 0,
         planId: plan.id,

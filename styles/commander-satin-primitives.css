@@ -30,7 +30,7 @@
 :where(.cmd-satin-btn[data-variant="card"]) { display: block; min-height: 0; padding: 14px; text-align: left; font-weight: 400; }
 :where(.cmd-satin-btn[data-variant="primary"]) { color: #fff; }
 :where(.cmd-satin-btn[data-variant="danger"]) { color: #fff4f5; }
-:where(.cmd-satin-btn[data-variant="ghost"]) { color: var(--sd-ice, #86daff); }
+:where(.cmd-satin-btn[data-variant="ghost"]) { color: var(--sd-text, #f2f7ff); }
 
 .cmd-satin-btn[data-variant] {
   border: 1px solid #46627d;
@@ -175,7 +175,7 @@
 
 /* ── Focus: always visible, never only a colour change ───────────────── */
 :is(.cmd-satin-btn, .cmd-satin-chip):focus-visible {
-  outline: 2px solid #9ee3ff;
+  outline: 2px solid #f2f7ff;
   outline-offset: 2px;
 }
 

@@ -168,8 +168,8 @@ export default function TestPushPanel({ venueId }) {
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 border border-[#5AA9FF]/40 flex items-center justify-center flex-shrink-0">
-            <Smartphone className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+          <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 border border-[#1054AE]/40 flex items-center justify-center flex-shrink-0">
+            <Smartphone className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -178,7 +178,7 @@ export default function TestPushPanel({ venueId }) {
                 data-testid="webpush-config-badge"
                 className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
                   webPushConfigured === true
-                    ? 'bg-[#0C55C0]/20 text-[#86DAFF] border border-[#5AA9FF]/40'
+                    ? 'bg-[#0C55C0]/20 text-[#F2F7FF] border border-[#1054AE]/40'
                     : webPushConfigured === false
                       ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
                       : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
@@ -212,7 +212,7 @@ export default function TestPushPanel({ venueId }) {
               onClick={handleEnableBrowserPush}
               className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
             >
-              {subscribing ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Bell className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />}
+              {subscribing ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Bell className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />}
               <span>Enable Browser Push</span>
             </SatinButton>
           )}
@@ -235,12 +235,12 @@ export default function TestPushPanel({ venueId }) {
           data-testid="test-push-feedback"
           className={`rounded-lg px-3 py-2 text-xs font-medium flex items-center gap-2 border ${
             result.ok
-              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#86DAFF]'
+              ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
               : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#FCA5A5]'
           }`}
         >
           {result.ok ? (
-            <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" aria-hidden="true" />
+            <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
           ) : (
             <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" aria-hidden="true" />
           )}

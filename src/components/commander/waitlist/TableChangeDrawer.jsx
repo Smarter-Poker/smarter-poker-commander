@@ -40,7 +40,7 @@ export default function TableChangeDrawer({
   onRemove,
   onReorder
 }) {
-  const accent = custom.accentColor || '#86DAFF';
+  const accent = custom.accentColor || '#1054AE';
   const border = custom.borderColor || '#2A4560';
   const text = custom.textColor || '#F2F7FF';
 
@@ -69,7 +69,7 @@ export default function TableChangeDrawer({
           background: '#0F2236'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <ArrowRightLeft size={18} color="#22D3EE" />
+            <ArrowRightLeft size={18} color="#F2F7FF" />
             <div>
               <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: text }}>
                 Table Change Queue ({entries.length})
@@ -135,7 +135,7 @@ export default function TableChangeDrawer({
                 key={entry.id}
                 style={{
                   background: '#0F2236',
-                  border: `1px solid ${isCalled ? '#22D3EE' : border}`,
+                  border: `1px solid ${isCalled ? '#1054AE' : border}`,
                   borderRadius: '10px', padding: '12px'
                 }}
               >
@@ -143,7 +143,7 @@ export default function TableChangeDrawer({
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
                     <span style={{
                       width: '24px', height: '24px', borderRadius: '6px', flexShrink: 0,
-                      background: idx === 0 ? '#22D3EE' : '#132A42',
+                      background: idx === 0 ? '#1054AE' : '#132A42',
                       color: idx === 0 ? '#040D18' : '#BDD0E2',
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                       fontSize: '12px', fontWeight: 800
@@ -154,7 +154,7 @@ export default function TableChangeDrawer({
                       <div style={{ fontSize: '15px', fontWeight: 700, color: text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {titleCase(entry.player_name || 'Player')}
                       </div>
-                      <div style={{ fontSize: '12px', color: '#86DAFF', fontWeight: 600 }}>
+                      <div style={{ fontSize: '12px', color: '#F2F7FF', fontWeight: 600 }}>
                         {origin ? `${origin} → ` : ''}{(entry.game_type || '').toUpperCase()} {entry.stakes || ''}
                       </div>
                     </div>

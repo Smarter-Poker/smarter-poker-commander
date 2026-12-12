@@ -55,7 +55,7 @@ export default function FloorTableActionSheet({
 
   const tNum = table.table_number ?? table.number;
   const status = table.status || 'available';
-  const cfg = (statusConfig && statusConfig[status]) || { color: '#1981EC', label: 'Open' };
+  const cfg = (statusConfig && statusConfig[status]) || { color: '#F2F7FF', label: 'Open' };
   const isActive = status === 'in_use';
   const activeGameType = (table.game_type || '').toUpperCase();
   const gameColor = (gameColors && gameColors[activeGameType]) || '#BDD0E2';
@@ -220,12 +220,12 @@ export default function FloorTableActionSheet({
           <Users size={14} color="#BDD0E2" />
           <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>{occupied}/{maxSeats}</span>
           {occupied < maxSeats && (
-            <span style={{ fontSize: 11, color: '#5AA9FF', fontWeight: 600 }}>{maxSeats - occupied} Open</span>
+            <span style={{ fontSize: 11, color: '#F2F7FF', fontWeight: 600 }}>{maxSeats - occupied} Open</span>
           )}
         </div>
         {elapsed && (
           <div style={{ background: '#132A42', border: '1px solid #2A4560', borderRadius: 10, padding: '6px 12px', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Clock size={14} color="#86DAFF" />
+            <Clock size={14} color="#F2F7FF" />
             <span style={{ fontSize: 12, color: '#BDD0E2' }}>Running {elapsed}</span>
           </div>
         )}
@@ -242,7 +242,7 @@ export default function FloorTableActionSheet({
       {/* Inline Sub-Panels */}
       {panel === 'assign_dealer' && (
         <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12, marginBottom: 12 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', marginBottom: 8 }}>Assign Dealer To Table {tNum}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', marginBottom: 8 }}>Assign Dealer To Table {tNum}</div>
           {dealers.length === 0 ? (
             <div style={{ fontSize: 12, color: '#9FB3C8', marginBottom: 8 }}>No Active Dealers Found</div>
           ) : (
@@ -266,7 +266,7 @@ export default function FloorTableActionSheet({
 
       {panel === 'floor_call' && (
         <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12, marginBottom: 12 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: '#22D3EE', marginBottom: 8 }}>Trigger Floor Call For Table {tNum}</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', marginBottom: 8 }}>Trigger Floor Call For Table {tNum}</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
             {CALL_REASONS.map((r) => (
               <button
@@ -290,14 +290,14 @@ export default function FloorTableActionSheet({
         </div>
       )}
 
-      {heldSeats.length > 0 && <p className="mb-3 text-sm font-semibold text-[#86DAFF]">Held Seats: {heldSeats.join(', ')}</p>}
+      {heldSeats.length > 0 && <p className="mb-3 text-sm font-semibold text-[#F2F7FF]">Held Seats: {heldSeats.join(', ')}</p>}
       <TableToolLinks table={table} onMap />
       {/* Primary Action Buttons */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
         <button
           type="button"
           onClick={() => router.push(`/commander/table/${table.id}`)}
-          style={sheetBtn('#0C55C0', '#fff', '#1981EC', false)}
+          style={sheetBtn('#0C55C0', '#fff', '#1054AE', false)}
         >
           <ExternalLink size={15} /> View Table
         </button>
@@ -306,7 +306,7 @@ export default function FloorTableActionSheet({
           <button
             type="button"
             onClick={() => router.push(`/commander/dealer/${tNum}`)}
-            style={sheetBtn('#132A42', '#86DAFF', '#2A4560', false)}
+            style={sheetBtn('#132A42', '#1054AE', '#2A4560', false)}
           >
             <ExternalLink size={15} /> Dealer View
           </button>
@@ -316,7 +316,7 @@ export default function FloorTableActionSheet({
           <button
             type="button"
             onClick={() => router.push({ pathname: '/commander/open-game', query: { tableId: table.id } })}
-            style={sheetBtn('rgba(90,169,255,0.18)', '#5AA9FF', '#5AA9FF50', false)}
+            style={sheetBtn('rgba(16, 84, 174,0.18)', '#1054AE', '#1054AE50', false)}
           >
             <Play size={15} /> Open Game
           </button>
@@ -328,13 +328,13 @@ export default function FloorTableActionSheet({
           onClick={() => setPanel(panel === 'assign_dealer' ? null : 'assign_dealer')}
           style={sheetBtn('#132A42', '#F2F7FF', '#2A4560', false)}
         >
-          <UserCheck size={15} color="#86DAFF" /> Assign Dealer
+          <UserCheck size={15} color="#F2F7FF" /> Assign Dealer
         </button>
 
         <button
           type="button"
           onClick={() => setPanel(panel === 'floor_call' ? null : 'floor_call')}
-          style={sheetBtn('#132A42', '#22D3EE', '#22D3EE40', false)}
+          style={sheetBtn('#132A42', '#1054AE', '#1054AE40', false)}
         >
           <Bell size={15} /> Floor Call
         </button>
@@ -360,7 +360,7 @@ function pillBtn(active) {
     padding: '0 12px',
     borderRadius: 8,
     background: active ? '#0C55C0' : '#132A42',
-    border: `1px solid ${active ? '#1981EC' : '#2A4560'}`,
+    border: `1px solid ${active ? '#1054AE' : '#2A4560'}`,
     color: active ? '#fff' : '#BDD0E2',
     fontSize: 12,
     fontWeight: 700,

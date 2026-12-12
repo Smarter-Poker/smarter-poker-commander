@@ -3,7 +3,7 @@
   --sd-surface: #0a1829;
   --sd-text: #f2f7ff;
   --sd-silver: #bdd0e2;
-  --sd-ice: #86daff;
+  --sd-ice: #f2f7ff;
   --sd-line: #445e77;
 
   --sd-type: var(--font-rajdhani, 'Arial Narrow'), 'Arial Narrow', sans-serif;
@@ -26,7 +26,7 @@
 .sd-masthead {
   position: relative;
   padding: clamp(9px, 2vw, 18px) clamp(13px, 3vw, 30px);
-  background: radial-gradient(ellipse at 22% 110%, #153b64, transparent 63%), linear-gradient(115deg, #0c2035, #071322 58%, #040b14);
+  background: var(--sd-navy, #0a1829);
 }
 .sd-masthead h1, h1.sd-masthead {
   color: #f1f7ff;
@@ -88,7 +88,7 @@
   position: absolute;
   inset: 4px;
   border-radius: 50%;
-  box-shadow: 0 0 0 2px #94deff;
+  box-shadow: 0 0 0 2px #f2f7ff;
   opacity: 0;
   pointer-events: none;
 }
@@ -117,7 +117,7 @@
   .sd-header-help::after {
     inset: 4px !important;
     border-radius: 50% !important;
-    box-shadow: 0 0 0 2px #94deff !important;
+    box-shadow: 0 0 0 2px #f2f7ff !important;
   }
 }
 /* "Back To Dashboard" is never inside an image header: it sits directly above
@@ -154,15 +154,15 @@
 .sd-tabs > :is(.active, [aria-current="page"], [aria-selected="true"], [aria-pressed="true"]),
 .bankroll-sidebar .bankroll-sidebar-item.sd-button.active {
   color: #fff;
-  border-color: #3987ca;
-  background: var(--sd-cobalt, #0c4ea9);
+  border-color: #46627d;
+  background: var(--sd-cobalt, #1054ae);
   background-clip: padding-box;
 }
 .sd-button:active, .sd-tabs > :is(a,button):active { filter: brightness(.89); }
 .sd-button:disabled { color: #a7b7c8; background: #13202c; cursor: default; }
 .smarterdesign :is(button, a, input, textarea, select, summary, [tabindex]):focus-visible,
 .bankroll-modal :is(button, a, input, textarea, select, summary):focus-visible {
-  outline: 2px solid #9ee3ff;
+  outline: 2px solid #f2f7ff;
   outline-offset: 2px;
 }
 .sd-metric {

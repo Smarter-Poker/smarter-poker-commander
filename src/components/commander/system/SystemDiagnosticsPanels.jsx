@@ -49,7 +49,7 @@ function formatOfflineDuration(lastHeartbeat, serverTime) {
 function StatusBadge({ status }) {
   if (status === 'healthy') {
     return (
-      <span className="flex items-center gap-1.5 text-[#5AA9FF] text-sm font-medium">
+      <span className="flex items-center gap-1.5 text-[#F2F7FF] text-sm font-medium">
         <CheckCircle className="w-4 h-4" /> Healthy
       </span>
     );
@@ -63,13 +63,13 @@ function StatusBadge({ status }) {
   }
   if (status === 'checking') {
     return (
-      <span className="flex items-center gap-1.5 text-[#86DAFF] text-sm font-medium">
+      <span className="flex items-center gap-1.5 text-[#F2F7FF] text-sm font-medium">
         <Loader2 className="w-4 h-4 animate-spin" /> Checking
       </span>
     );
   }
   return (
-    <span className="flex items-center gap-1.5 text-[#22D3EE] text-sm font-medium">
+    <span className="flex items-center gap-1.5 text-[#F2F7FF] text-sm font-medium">
       <AlertTriangle className="w-4 h-4" /> Warning
     </span>
   );
@@ -286,8 +286,8 @@ export default function SystemDiagnosticsPanels({
       <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
         <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-[#0C55C0]/15 border border-[#38BDF8]/30 rounded-lg flex items-center justify-center shrink-0">
-              <Cpu className="w-5 h-5 text-[#86DAFF]" />
+            <div className="w-10 h-10 bg-[#0C55C0]/15 border border-[#1054AE]/30 rounded-lg flex items-center justify-center shrink-0">
+              <Cpu className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <div>
               <h2 className="font-semibold text-white">5-Minute Room Hardware Checkup</h2>
@@ -331,9 +331,9 @@ export default function SystemDiagnosticsPanels({
               {checkupRanOnce ? (
                 <span className={`px-3 py-1 rounded-full text-xs font-bold border ${
                   hardwareCheckup.status === 'ready'
-                    ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/50 text-[#5AA9FF]'
+                    ? 'bg-[#1054AE]/15 border-[#1054AE]/50 text-[#F2F7FF]'
                     : hardwareCheckup.status === 'degraded'
-                      ? 'bg-[#22D3EE]/15 border-[#22D3EE]/50 text-[#22D3EE]'
+                      ? 'bg-[#1054AE]/15 border-[#1054AE]/50 text-[#F2F7FF]'
                       : 'bg-[#2A0A0A] border-red-500/50 text-red-400'
                 }`}>
                   {hardwareCheckup.status === 'ready'
@@ -343,7 +343,7 @@ export default function SystemDiagnosticsPanels({
                       : 'Action Required'}
                 </span>
               ) : (
-                <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#132A42] border border-[#445E77] text-[#86DAFF]">
+                <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
                   Awaiting Run
                 </span>
               )}
@@ -361,7 +361,7 @@ export default function SystemDiagnosticsPanels({
                   : hardwareCheckup.status === 'ready'
                     ? 'bg-[#0C55C0]'
                     : hardwareCheckup.status === 'degraded'
-                      ? 'bg-[#22D3EE]'
+                      ? 'bg-[#1054AE]'
                       : 'bg-red-500'
               }`}
               style={{ width: `${checkupRanOnce ? hardwareCheckup.readinessScore : 0}%` }}
@@ -389,9 +389,9 @@ export default function SystemDiagnosticsPanels({
                     : HardDrive;
 
             const badgeCls = item.status === 'pass'
-              ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
               : item.status === 'warn'
-                ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
                 : item.status === 'fail'
                   ? 'bg-[#2A0A0A] border-red-500/40 text-red-400'
                   : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]';
@@ -408,7 +408,7 @@ export default function SystemDiagnosticsPanels({
               <div key={item.id} className="p-4 space-y-2">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
-                    <StepIcon className="w-5 h-5 text-[#86DAFF] shrink-0 mt-0.5" />
+                    <StepIcon className="w-5 h-5 text-[#F2F7FF] shrink-0 mt-0.5" />
                     <div>
                       <p className="text-sm font-semibold text-white">{item.title}</p>
                       <p className="text-xs text-[#BDD0E2] mt-0.5">{item.detail}</p>
@@ -420,7 +420,7 @@ export default function SystemDiagnosticsPanels({
                 </div>
                 {checkupRanOnce && item.remediation && (
                   <div className="ml-8 rounded-lg bg-[#040D18] border border-[#132A42] px-3 py-2 text-xs text-[#BDD0E2]">
-                    <span className="font-semibold text-[#22D3EE]">Remediation: </span>
+                    <span className="font-semibold text-[#F2F7FF]">Remediation: </span>
                     {item.remediation}
                   </div>
                 )}
@@ -436,8 +436,8 @@ export default function SystemDiagnosticsPanels({
       <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
         <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-[#22D3EE]/10 rounded-lg flex items-center justify-center">
-              <Activity className="w-5 h-5 text-[#22D3EE]" />
+            <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
+              <Activity className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <h2 className="font-semibold text-white">Health Checks</h2>
           </div>
@@ -445,7 +445,7 @@ export default function SystemDiagnosticsPanels({
             variant="secondary"
             size="sm"
             onClick={() => runRealtimeProbe()}
-            className="min-h-[44px] px-3 text-xs font-medium text-[#86DAFF]"
+            className="min-h-[44px] px-3 text-xs font-medium text-[#F2F7FF]"
           >
             Re-Test Realtime
           </SatinButton>
@@ -454,7 +454,7 @@ export default function SystemDiagnosticsPanels({
           {/* Live Client-Side Supabase Realtime WebSocket Probe */}
           <div className="p-4 flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <Wifi className="w-5 h-5 text-[#86DAFF]" />
+              <Wifi className="w-5 h-5 text-[#F2F7FF]" />
               <div>
                 <p className="font-medium text-white">Supabase Realtime WebSocket</p>
                 <p className="text-xs text-[#BDD0E2]">{realtimeProbe.detail}</p>
@@ -497,7 +497,7 @@ export default function SystemDiagnosticsPanels({
         <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
-              <Monitor className="w-5 h-5 text-[#86DAFF]" />
+              <Monitor className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <div>
               <h2 className="font-semibold text-white">Display Fleet &amp; Print Station</h2>
@@ -517,13 +517,13 @@ export default function SystemDiagnosticsPanels({
             </SatinButton>
             <Link
               href="/commander/displays"
-              className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#86DAFF]"
+              className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#F2F7FF]"
             >
               Open Displays
             </Link>
             <Link
               href="/commander/print-station"
-              className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#86DAFF]"
+              className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#F2F7FF]"
             >
               Open Print Station
             </Link>
@@ -532,7 +532,7 @@ export default function SystemDiagnosticsPanels({
         {fleetNotice && (
           <div className={`px-4 py-2.5 text-xs font-semibold border-b ${
             fleetNotice.type === 'success'
-              ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
               : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
           }`}>
             {fleetNotice.text}
@@ -588,7 +588,7 @@ export default function SystemDiagnosticsPanels({
         )}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#445E77]">
           <div className="bg-[#0A1829] p-4 text-center">
-            <p className="text-2xl font-bold text-[#5AA9FF]">{info.displays.online}</p>
+            <p className="text-2xl font-bold text-[#F2F7FF]">{info.displays.online}</p>
             <p className="text-xs text-[#BDD0E2] mt-1">Displays Online</p>
           </div>
           <div className="bg-[#0A1829] p-4 text-center">
@@ -598,7 +598,7 @@ export default function SystemDiagnosticsPanels({
             <p className="text-xs text-[#BDD0E2] mt-1">Displays Offline</p>
           </div>
           <div className="bg-[#0A1829] p-4 text-center">
-            <p className="text-2xl font-bold text-[#86DAFF]">{info.print_queue.pending}</p>
+            <p className="text-2xl font-bold text-[#F2F7FF]">{info.print_queue.pending}</p>
             <p className="text-xs text-[#BDD0E2] mt-1">Pending Prints</p>
           </div>
           <div className="bg-[#0A1829] p-4 text-center">
@@ -619,7 +619,7 @@ export default function SystemDiagnosticsPanels({
                   <span className="text-[#9FB3C8]">
                     {dev.last_heartbeat ? safeFormatDateTime(dev.last_heartbeat, { hour: 'numeric', minute: '2-digit' }) : 'Never Seen'}
                   </span>
-                  <span className={dev.online ? 'text-[#5AA9FF] font-semibold' : 'text-[#EF4444] font-semibold'}>
+                  <span className={dev.online ? 'text-[#F2F7FF] font-semibold' : 'text-[#EF4444] font-semibold'}>
                     {dev.online ? 'Online' : 'Offline'}
                   </span>
                 </div>

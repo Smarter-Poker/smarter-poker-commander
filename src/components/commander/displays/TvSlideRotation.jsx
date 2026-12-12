@@ -80,7 +80,7 @@ export default function TvSlideRotation({ slide, compact = false }) {
 
       <div
         className={`inline-flex items-center gap-2.5 rounded-full ${compact ? 'px-4 py-1.5 mb-3' : 'px-7 py-2.5 mb-5'}`}
-        style={{ backgroundColor: '#0A1829', border: '2px solid rgba(34, 211, 238, 0.65)' }}
+        style={{ backgroundColor: '#0A1829', border: '2px solid rgba(16, 84, 174, 0.65)' }}
       >
         <Icon className="w-5 h-5 text-[#67E8F9]" aria-hidden="true" />
         <span className="text-lg font-extrabold tracking-[0.22em] uppercase text-[#67E8F9]">

@@ -50,7 +50,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
       <div className="w-full max-w-lg bg-[#0A1829] border-l border-[#445E77] h-full flex flex-col">
         <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <ShieldCheck className="w-5 h-5 text-[#22D3EE]" />
+            <ShieldCheck className="w-5 h-5 text-[#F2F7FF]" />
             <div>
               <h2 className="text-sm font-bold text-white">Waitlist Fairness &amp; Anti-Bump Audit</h2>
               <p className="text-xs text-[#BDD0E2]">7-Day Queue Telemetry &amp; Redacted Event Trail</p>
@@ -62,7 +62,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
               onClick={loadAudit}
               disabled={loading}
               aria-label="Refresh Audit Trail"
-              className="p-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#86DAFF]"
+              className="p-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF]"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
             </button>
@@ -87,7 +87,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
           <div className="grid grid-cols-3 gap-2.5">
             <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
               <div className="flex items-center gap-1 text-xs text-[#9FB3C8]">
-                <Clock className="w-3.5 h-3.5 text-[#86DAFF]" /> Call-To-Seat
+                <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" /> Call-To-Seat
               </div>
               <p className="text-lg font-bold text-white mt-1">
                 {data?.avg_call_to_seat_minutes ?? 0}m
@@ -95,7 +95,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
             </div>
             <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
               <div className="flex items-center gap-1 text-xs text-[#9FB3C8]">
-                <AlertTriangle className="w-3.5 h-3.5 text-[#22D3EE]" /> Manual Skips
+                <AlertTriangle className="w-3.5 h-3.5 text-[#F2F7FF]" /> Manual Skips
               </div>
               <p className="text-lg font-bold text-white mt-1">
                 {data?.manual_skip_count ?? 0}
@@ -103,7 +103,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
             </div>
             <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
               <div className="flex items-center gap-1 text-xs text-[#9FB3C8]">
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#5AA9FF]" /> Priority Rate
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#F2F7FF]" /> Priority Rate
               </div>
               <p className="text-lg font-bold text-white mt-1">
                 {data?.checked_in_priority_rate ?? 100}%
@@ -132,7 +132,7 @@ export default function WaitlistFairnessDrawer({ isOpen, onClose }) {
                         className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
                           item.is_manual_skip
                             ? 'bg-[#EF4444]/15 text-[#EF4444]'
-                            : 'bg-[#132A42] text-[#86DAFF]'
+                            : 'bg-[#132A42] text-[#F2F7FF]'
                         }`}
                       >
                         {item.action}

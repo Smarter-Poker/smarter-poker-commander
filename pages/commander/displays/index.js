@@ -778,7 +778,7 @@ export default function DisplayManagement() {
             ['Tournament Clocks', '#display-clocks', 'Find A Clock By Event'],
             ['Combined Screens', '#display-combined', 'Show Multiple Boards Together'],
           ].map(([label, href, description]) => (
-            <a key={href} href={href} className="rounded-xl border border-[#445E77] bg-[#0A1829] px-4 py-3 focus-visible:outline focus-visible:outline-[#86DAFF]">
+            <a key={href} href={href} className="rounded-xl border border-[#445E77] bg-[#0A1829] px-4 py-3 focus-visible:outline focus-visible:outline-[#1054AE]">
               <span className="block font-bold text-[#F2F7FF]">{label}</span>
               <span className="block text-xs text-[#BDD0E2]">{description}</span>
             </a>
@@ -788,7 +788,7 @@ export default function DisplayManagement() {
           <div className="fixed bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-[9999]">
             <div role={toast.type === 'success' ? 'status' : 'alert'} className={`rounded-xl px-4 py-3 text-sm font-semibold border bg-[#0A1829] shadow-2xl ${
               toast.type === 'success'
-                ? 'border-[#5AA9FF]/60 text-[#5AA9FF]'
+                ? 'border-[#1054AE]/60 text-[#F2F7FF]'
                 : 'border-[#EF4444]/60 text-[#EF4444]'
             }`}>
               {toast.text}
@@ -800,7 +800,7 @@ export default function DisplayManagement() {
         {/* Room-Wide TV Takeover & Fleet Control */}
         <div className="px-4 pb-4">
           <details className="cmd-hub-group bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
-            <summary className="cursor-pointer font-bold text-[#F2F7FF]">Room-Wide TV Controls {activeEmergency?.id && <span className="text-[#EF4444]">· Emergency Notice Active</span>} {activeTakeover?.id && <span className="text-[#86DAFF]">· Takeover Active</span>}</summary>
+            <summary className="cursor-pointer font-bold text-[#F2F7FF]">Room-Wide TV Controls {activeEmergency?.id && <span className="text-[#EF4444]">· Emergency Notice Active</span>} {activeTakeover?.id && <span className="text-[#F2F7FF]">· Takeover Active</span>}</summary>
             {activeEmergency?.id && (
               <div
                 role="alert"
@@ -834,8 +834,8 @@ export default function DisplayManagement() {
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-[#132A42] border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
-                  <Radio className="w-4 h-4 text-[#22D3EE]" />
+                <div className="w-9 h-9 rounded-lg bg-[#132A42] border border-[#1054AE]/40 flex items-center justify-center shrink-0">
+                  <Radio className="w-4 h-4 text-[#F2F7FF]" />
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-[#F2F7FF]">
@@ -847,7 +847,7 @@ export default function DisplayManagement() {
                 </div>
               </div>
               {activeTakeover?.id && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/50 text-xs font-bold text-[#22D3EE]">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/50 text-xs font-bold text-[#F2F7FF]">
                   Live: {activeTakeover.headline}
                 </span>
               )}
@@ -863,7 +863,7 @@ export default function DisplayManagement() {
                   subtext: 'Congratulations To Our New Live High Hand Leader',
                   duration_seconds: 15,
                 })}
-                className="px-3 py-2.5 rounded-lg bg-[#132A42] border border-[#22D3EE]/50 text-[#22D3EE] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
+                className="px-3 py-2.5 rounded-lg bg-[#132A42] border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
               >
                 <Trophy className="w-4 h-4 shrink-0" />
                 {takeoverBusy === 'high_hand' ? 'Sending...' : 'High Hand Winner'}
@@ -893,7 +893,7 @@ export default function DisplayManagement() {
                   subtext: 'Please Return To Your Seats When Play Resumes',
                   duration_seconds: 15,
                 })}
-                className="px-3 py-2.5 rounded-lg bg-[#132A42] border border-[#1981EC]/50 text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
+                className="px-3 py-2.5 rounded-lg bg-[#132A42] border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
               >
                 <Clock className="w-4 h-4 shrink-0" />
                 {takeoverBusy === 'break' ? 'Sending...' : 'Tournament Break'}
@@ -905,7 +905,7 @@ export default function DisplayManagement() {
                 onClick={() => setShowCustomAlert(v => !v)}
                 className={`px-3 py-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 ${
                   showCustomAlert
-                    ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                    ? 'bg-[#0C55C0] border-[#1054AE] text-white'
                     : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:bg-[#193554]'
                 }`}
               >
@@ -989,7 +989,7 @@ export default function DisplayManagement() {
                   <button
                     type="submit"
                     disabled={Boolean(takeoverBusy)}
-                    className="px-4 py-1.5 rounded-lg bg-[#1981EC] text-white text-xs font-bold disabled:opacity-50"
+                    className="px-4 py-1.5 rounded-lg bg-[#1054AE] text-white text-xs font-bold disabled:opacity-50"
                   >
                     {takeoverBusy === 'announcement' ? 'Launching...' : 'Broadcast Custom Alert'}
                   </button>
@@ -1011,7 +1011,7 @@ export default function DisplayManagement() {
                 type="button"
                 disabled={Boolean(takeoverBusy) || !venueId}
                 onClick={handleRemoteReloadAll}
-                className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
               >
                 <RotateCw className={`w-4 h-4 ${takeoverBusy === 'reload_all' ? 'animate-spin' : ''}`} />
                 {takeoverBusy === 'reload_all' ? 'Reloading Displays...' : 'Remote Reload All Displays'}
@@ -1112,7 +1112,7 @@ export default function DisplayManagement() {
                 <ul role="status" aria-label="TV Reset Results" className="text-xs space-y-1">
                   {resetState.devices.length === 0 && <li className="text-[#BDD0E2]">No Paired TVs To Reset</li>}
                   {resetState.devices.map(r => (
-                    <li key={r.device_id} className={`flex items-center gap-1.5 ${r.ok ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+                    <li key={r.device_id} className={`flex items-center gap-1.5 ${r.ok ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
                       {r.ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
                       {r.device_name}: {r.ok ? `Reset To ${modeLabel(r.standard)}` : (r.error || 'Could Not Be Reset')}
                     </li>
@@ -1130,7 +1130,7 @@ export default function DisplayManagement() {
               <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
                 Connected TVs &amp; Devices
               </h2>
-              <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF] font-semibold">
+              <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF] font-semibold">
                 {onlineCount}/{devices.length} Online
               </span>
               {devices.length > 0 && offlineCount > 0 && (
@@ -1229,7 +1229,7 @@ export default function DisplayManagement() {
                           aria-pressed={active}
                           className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
                             active
-                              ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                              ? 'bg-[#0C55C0] border-[#1054AE] text-white'
                               : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
                           }`}
                         >
@@ -1267,7 +1267,7 @@ export default function DisplayManagement() {
           ) : devices.length === 0 ? (
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <Sliders className="w-5 h-5 text-[#86DAFF] shrink-0" />
+                <Sliders className="w-5 h-5 text-[#F2F7FF] shrink-0" />
                 <div>
                   <p className="text-sm font-semibold text-white">No Paired TV Devices Yet</p>
                   <p className="text-xs text-[#BDD0E2]">Pair HDMI Sticks Or Room TVs To Track Online Heartbeats And Push Playlist Changes Remotely.</p>
@@ -1300,7 +1300,7 @@ export default function DisplayManagement() {
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-bold text-white truncate">{dev.device_name || dev.device_id}</p>
                             {isTv && verState === 'current' && (
-                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/45 text-[#5AA9FF]">
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/45 text-[#F2F7FF]">
                                 Current
                               </span>
                             )}
@@ -1312,14 +1312,14 @@ export default function DisplayManagement() {
                           </div>
                           <p className="text-xs text-[#BDD0E2] flex flex-wrap items-center gap-1.5">
                             {dev.is_online
-                              ? <><Wifi className="w-3.5 h-3.5 text-[#5AA9FF]" /> Online</>
+                              ? <><Wifi className="w-3.5 h-3.5 text-[#F2F7FF]" /> Online</>
                               : <><WifiOff className="w-3.5 h-3.5 text-[#EF4444]" /> <span className="text-[#EF4444] font-semibold">{formatSeen(dev.last_heartbeat) ? `Offline Since ${formatSeen(dev.last_heartbeat)}` : 'Offline: Never Connected'}</span></>}
                             <span>&middot;</span>
                             <span className="font-mono">{dev.device_id}</span>
                             {telemetry?.viewport && (
                               <>
                                 <span>&middot;</span>
-                                <span className="font-mono text-[#86DAFF]">{telemetry.viewport}</span>
+                                <span className="font-mono text-[#F2F7FF]">{telemetry.viewport}</span>
                               </>
                             )}
                             {(dev.reported_screen || dev.display_mode) && (
@@ -1341,7 +1341,7 @@ export default function DisplayManagement() {
                             aria-label={`Force Reload ${dev.device_name || dev.device_id}`}
                             className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                           >
-                            <RotateCw className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                            <RotateCw className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                             Force Reload
                           </SatinButton>
                         )}
@@ -1360,7 +1360,7 @@ export default function DisplayManagement() {
                           value={dev.rotation_interval || 30}
                           disabled={isBusy}
                           onChange={e => handleUpdateDeviceConfig(dev.device_id, { rotation_interval: Number(e.target.value) })}
-                          className="px-2 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#86DAFF]"
+                          className="px-2 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
                         >
                           <option value={15}>15s</option>
                           <option value={30}>30s</option>
@@ -1391,7 +1391,7 @@ export default function DisplayManagement() {
                               aria-pressed={on}
                               className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
                                 on
-                                  ? 'bg-[#0C55C0]/30 border-[#1981EC] text-[#86DAFF]'
+                                  ? 'bg-[#0C55C0]/30 border-[#1054AE] text-[#F2F7FF]'
                                   : 'bg-[#040D18] border-[#445E77]/60 text-[#7F97B0]'
                               }`}
                             >
@@ -1425,7 +1425,7 @@ export default function DisplayManagement() {
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs text-[#BDD0E2] inline-flex items-center gap-1">
-                            <Smartphone className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                            <Smartphone className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                             Orientation:
                           </span>
                           <SatinChip
@@ -1495,7 +1495,7 @@ export default function DisplayManagement() {
             copied={copied}
             onCopy={copyUrl}
             onOpen={openDisplay}
-            color="#1981EC"
+            color="#1054AE"
           />
           <WaitlistThemeSwatchPreview venueId={venueId} />
         </div>
@@ -1546,7 +1546,7 @@ export default function DisplayManagement() {
           </h2>
 
           {loading ? (
-            <div className="py-8 text-center"><Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" /></div>
+            <div className="py-8 text-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" /></div>
           ) : activeTournaments.length > 0 ? (
             <div className="space-y-2">
               {activeTournaments.map(t => (
@@ -1561,7 +1561,7 @@ export default function DisplayManagement() {
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
-                  color="#5AA9FF"
+                  color="#1054AE"
                 />
               ))}
             </div>
@@ -1591,7 +1591,7 @@ export default function DisplayManagement() {
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
-              color="#1981EC"
+              color="#1054AE"
             />
             <DisplayCard
               icon={Megaphone}
@@ -1603,7 +1603,7 @@ export default function DisplayManagement() {
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
-              color="#22D3EE"
+              color="#1054AE"
             />
             <DisplayCard
               icon={Monitor}
@@ -1615,7 +1615,7 @@ export default function DisplayManagement() {
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
-              color="#5AA9FF"
+              color="#1054AE"
             />
           </div>
         </div>
@@ -1654,7 +1654,7 @@ export default function DisplayManagement() {
                     copied={copied}
                     onCopy={copyUrl}
                     onOpen={openDisplay}
-                    color="#5AA9FF"
+                    color="#1054AE"
                   />
                 );
               })}
@@ -1679,7 +1679,7 @@ export default function DisplayManagement() {
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
-              color="#22D3EE"
+              color="#1054AE"
             />
           </div>
         </div>
@@ -1700,7 +1700,7 @@ export default function DisplayManagement() {
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
-              color="#1981EC"
+              color="#1054AE"
             />
             <DisplayCard
               icon={Trophy}
@@ -1712,7 +1712,7 @@ export default function DisplayManagement() {
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
-              color="#22D3EE"
+              color="#1054AE"
             />
           </div>
         </div>
@@ -1736,7 +1736,7 @@ export default function DisplayManagement() {
                     copied={copied}
                     onCopy={copyUrl}
                     onOpen={openDisplay}
-                    color="#5AA9FF"
+                    color="#1054AE"
                   />
                   <div className="h-2" />
                   <DisplayCard
@@ -1794,7 +1794,7 @@ export default function DisplayManagement() {
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
-                  color="#22D3EE"
+                  color="#1054AE"
                 />
                 <DisplayCard
                   icon={Tv}
@@ -1806,7 +1806,7 @@ export default function DisplayManagement() {
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
-                  color="#1981EC"
+                  color="#1054AE"
                 />
                 <DisplayCard
                   icon={Tv}
@@ -1818,7 +1818,7 @@ export default function DisplayManagement() {
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
-                  color="#22D3EE"
+                  color="#1054AE"
                 />
                 <DisplayCard
                   icon={Tv}
@@ -1830,7 +1830,7 @@ export default function DisplayManagement() {
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
-                  color="#5AA9FF"
+                  color="#1054AE"
                 />
               </>
             )}
@@ -1844,7 +1844,7 @@ export default function DisplayManagement() {
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
-              color="#22D3EE"
+              color="#1054AE"
             />
             <DisplayCard
               icon={Tv}
@@ -1856,7 +1856,7 @@ export default function DisplayManagement() {
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
-              color="#1981EC"
+              color="#1054AE"
             />
           </div>
         </div>
@@ -1903,7 +1903,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy
           className="h-9 px-3 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
         >
           {isCopied
-            ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
+            ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />
             : <Copy className="w-4 h-4" />}
           {isCopied ? 'Copied' : 'Copy Link'}
         </button>

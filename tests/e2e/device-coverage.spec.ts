@@ -163,7 +163,7 @@ test.describe('staff pages on a tablet', () => {
               expect.soft(report.overflow, `${where}: the page scrolls sideways by ${report.overflow}px`).toBeLessThanOrEqual(0);
               if (report.masthead) {
                 expect.soft(report.masthead, `${where}: masthead and its whole scene are on screen`).toMatchObject({
-                  inViewport: true, sceneDrawn: true, sceneInsideBezel: true, fit: 'contain', headerScrolls: false,
+                  inViewport: true, sceneDrawn: true, sceneInsideBezel: true, fit: 'cover', headerScrolls: false,
                 });
               } else {
                 expect.soft(report.gate || gated, `${where}: neither a masthead nor a PIN/admin gate`).toBe(true);
@@ -226,7 +226,7 @@ test.describe('room TV outputs at 1920x1080', () => {
           const s = getComputedStyle(el);
           return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none';
         });
-        const headerControls = shown('[data-cobalt-global-header] button, [data-cobalt-global-header] a[href], [data-cobalt-global-header] summary')
+        const headerControls = shown('[data-artwork="approved-global-header"] button, [data-artwork="approved-global-header"] a[href], [data-artwork="approved-global-header"] summary')
           .map((el) => (el.getAttribute('aria-label') || (el as HTMLElement).innerText || el.tagName).trim().slice(0, 40));
         return {
           scrollX: document.documentElement.scrollWidth - document.documentElement.clientWidth,

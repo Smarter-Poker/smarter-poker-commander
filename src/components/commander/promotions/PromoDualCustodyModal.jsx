@@ -46,8 +46,8 @@ export default function PromoDualCustodyModal({
     >
       <div className="flex items-start justify-between gap-3 border-b border-[#2A4560] pb-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-5 h-5 text-[#22D3EE]" aria-hidden="true" />
+          <div className="w-10 h-10 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/40 flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
           </div>
           <div>
             <h3 id="promo-dual-custody-title" className="text-base font-bold text-[#F2F7FF]">
@@ -73,7 +73,7 @@ export default function PromoDualCustodyModal({
       <SatinPanel depth="inset" className="p-3.5 space-y-1.5 text-sm">
         {detail && <p className="text-[#F2F7FF] font-semibold">{detail}</p>}
         {formattedAmount && (
-          <p className="text-xs text-[#86DAFF] font-bold">
+          <p className="text-xs text-[#F2F7FF] font-bold">
             {`Payout Amount: ${formattedAmount}`}
           </p>
         )}

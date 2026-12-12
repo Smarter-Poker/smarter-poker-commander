@@ -26,8 +26,8 @@ import {
 
 const PLATFORMS = [
   { id: 'youtube', label: 'YouTube', icon: Youtube, color: '#EF4444' },
-  { id: 'twitch', label: 'Twitch', icon: Twitch, color: '#38BDF8' },
-  { id: 'facebook', label: 'Facebook', icon: Facebook, color: '#1981EC' },
+  { id: 'twitch', label: 'Twitch', icon: Twitch, color: '#F2F7FF' },
+  { id: 'facebook', label: 'Facebook', icon: Facebook, color: '#F2F7FF' },
 ];
 
 export default function StreamConfigureModal({
@@ -260,7 +260,7 @@ export default function StreamConfigureModal({
               {securityViolation ? (
                 <ShieldAlert className="w-5 h-5 text-[#EF4444]" />
               ) : (
-                <Shield className="w-5 h-5 text-[#5AA9FF]" />
+                <Shield className="w-5 h-5 text-[#F2F7FF]" />
               )}
               <span className="text-sm font-semibold text-white">RFID / Hole-Card Security Lock</span>
             </div>
@@ -270,7 +270,7 @@ export default function StreamConfigureModal({
               onChange={(e) => updateOverlayField('holeCardSecurityLock', e.target.checked)}
               disabled={lockToggleBlocked}
               aria-label="Enable Hole-Card Security Lock"
-              className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF] disabled:opacity-50"
+              className="w-5 h-5 rounded border-[#445E77] text-[#F2F7FF] disabled:opacity-50"
             />
           </div>
           {lockToggleBlocked && (
@@ -286,7 +286,7 @@ export default function StreamConfigureModal({
                 updateOverlayField('showHoleCards', e.target.checked);
                 updateOverlayField('rfidEnabled', e.target.checked);
               }}
-              className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF]"
+              className="w-5 h-5 rounded border-[#445E77] text-[#F2F7FF]"
             />
           </label>
 
@@ -332,7 +332,7 @@ export default function StreamConfigureModal({
           </div>
 
           {rfidActive && config.overlay_config.holeCardSecurityLock && (
-            <p className="text-xs text-[#5AA9FF]">
+            <p className="text-xs text-[#F2F7FF]">
               Security Lock Active: Minimum 15-Minute Delay Enforced While Hole Cards Are Broadcast.
             </p>
           )}
@@ -340,7 +340,7 @@ export default function StreamConfigureModal({
 
         <SatinPanel depth="inset" className="p-3.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#86DAFF] uppercase tracking-wide">
+            <span className="text-xs font-semibold text-[#F2F7FF] uppercase tracking-wide">
               OBS / vMix Browser-Source Overlay URL
             </span>
             <SatinButton
@@ -380,7 +380,7 @@ export default function StreamConfigureModal({
                   type="checkbox"
                   checked={Boolean(config.overlay_config[option.key])}
                   onChange={(e) => updateOverlayField(option.key, e.target.checked)}
-                  className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF]"
+                  className="w-5 h-5 rounded border-[#445E77] text-[#F2F7FF]"
                 />
               </label>
             ))}

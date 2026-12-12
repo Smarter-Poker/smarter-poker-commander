@@ -48,7 +48,7 @@ export default function ReportFreshnessBar({
       data-report-freshness-bar=""
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-        <Clock className="w-3.5 h-3.5 text-[#86DAFF] shrink-0" aria-hidden="true" />
+        <Clock className="w-3.5 h-3.5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
         <span className="font-semibold text-[#F2F7FF]">
           Data As Of {formattedStamp}
         </span>
@@ -68,7 +68,7 @@ export default function ReportFreshnessBar({
             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label="Refresh Report Data"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#86DAFF] ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#F2F7FF] ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Refresh</span>
           </SatinButton>
         )}

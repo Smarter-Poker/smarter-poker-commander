@@ -113,12 +113,12 @@ function formatClockMMSS(sec) {
 }
 
 const STATUS_COLORS = {
-    running: { bg: 'bg-[#5AA9FF]/10', text: 'text-[#5AA9FF]', label: 'Running' },
-    break: { bg: 'bg-[#22D3EE]/10', text: 'text-[#22D3EE]', label: 'On Break' },
-    paused: { bg: 'bg-[#22D3EE]/10', text: 'text-[#22D3EE]', label: 'Paused' },
-    final_table: { bg: 'bg-[#5AA9FF]/10', text: 'text-[#5AA9FF]', label: 'Final Table' },
-    registration: { bg: 'bg-[#0C55C0]/10', text: 'text-[#86DAFF]', label: 'Registration' },
-    registering: { bg: 'bg-[#0C55C0]/10', text: 'text-[#86DAFF]', label: 'Registration' },
+    running: { bg: 'bg-[#1054AE]/10', text: 'text-[#F2F7FF]', label: 'Running' },
+    break: { bg: 'bg-[#1054AE]/10', text: 'text-[#F2F7FF]', label: 'On Break' },
+    paused: { bg: 'bg-[#1054AE]/10', text: 'text-[#F2F7FF]', label: 'Paused' },
+    final_table: { bg: 'bg-[#1054AE]/10', text: 'text-[#F2F7FF]', label: 'Final Table' },
+    registration: { bg: 'bg-[#0C55C0]/10', text: 'text-[#F2F7FF]', label: 'Registration' },
+    registering: { bg: 'bg-[#0C55C0]/10', text: 'text-[#F2F7FF]', label: 'Registration' },
     hand_for_hand: { bg: 'bg-[#EF4444]/10', text: 'text-[#EF4444]', label: 'Hand For Hand' },
     scheduled: { bg: 'bg-[#BDD0E2]/10', text: 'text-[#BDD0E2]', label: 'Scheduled' }
 };
@@ -325,7 +325,7 @@ export default function TournamentDirector() {
                         <LoadError message={loadError} onRetry={() => fetchTournaments(undefined, true)} />
                     ) : loading ? (
                         <div className="py-20 text-center">
-                            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto" />
+                            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto" />
                         </div>
                     ) : displayList.length === 0 ? (
                         <div className="cmd-panel p-8 text-center">
@@ -342,7 +342,7 @@ export default function TournamentDirector() {
                                 </button>
                                 <button
                                     onClick={() => router.push('/commander/tournament-settings')}
-                                    className="px-4 py-2.5 bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] rounded-lg text-sm font-medium"
+                                    className="px-4 py-2.5 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium"
                                 >
                                     Launch From Template
                                 </button>
@@ -361,12 +361,12 @@ export default function TournamentDirector() {
                                 const playersLeft = t.players_remaining ?? t.current_entries ?? 0;
 
                                 return (
-                                    <div key={t.id} className={`cmd-panel overflow-hidden ${isLive ? 'border-[#1981EC]/40' : ''}`}>
+                                    <div key={t.id} className={`cmd-panel overflow-hidden ${isLive ? 'border-[#1054AE]/40' : ''}`}>
                                         {/* Tournament Info Header */}
                                         <div className="p-4 pb-3">
                                             <div className="flex items-start gap-3">
                                                 <div className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${isLive ? 'bg-[#0C55C0]/15' : 'bg-[#0A1829]'}`}>
-                                                    <Trophy className={`w-5 h-5 ${isLive ? 'text-[#86DAFF]' : 'text-[#BDD0E2]'}`} />
+                                                    <Trophy className={`w-5 h-5 ${isLive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`} />
                                                 </div>
                                                 <div className="flex-1 min-w-0">
                                                     <p className="font-semibold text-white truncate">{t.name || 'Tournament'}</p>
@@ -389,7 +389,7 @@ export default function TournamentDirector() {
                                                             <Users className="w-3 h-3" /> {playersLeft}/{t.current_entries || 0}
                                                         </span>
                                                         {prizePool > 0 && (
-                                                            <span className="text-xs text-[#5AA9FF] font-semibold flex items-center gap-0.5">
+                                                            <span className="text-xs text-[#F2F7FF] font-semibold flex items-center gap-0.5">
                                                                 <DollarSign className="w-3 h-3" />{prizePool.toLocaleString()}
                                                             </span>
                                                         )}
@@ -398,7 +398,7 @@ export default function TournamentDirector() {
 
                                                 <div className="flex items-center gap-2 flex-shrink-0">
                                                     {isLive && (
-                                                        <span className="flex items-center gap-1 text-xs font-medium text-[#5AA9FF]">
+                                                        <span className="flex items-center gap-1 text-xs font-medium text-[#F2F7FF]">
                                                             <span className="w-2 h-2 bg-[#0C55C0] rounded-full animate-pulse" />
                                                             LIVE
                                                         </span>
@@ -411,7 +411,7 @@ export default function TournamentDirector() {
                                                             aria-label={isPaused ? 'Resume Clock' : 'Pause Clock'}
                                                             className={`min-h-[36px] px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${isPaused
                                                                 ? 'bg-[#0C55C0] text-white'
-                                                                : 'bg-[#132A42] text-[#22D3EE] border border-[#22D3EE]/30 hover:bg-[#1B3753]'
+                                                                : 'bg-[#132A42] text-[#F2F7FF] border border-[#1054AE]/30 hover:bg-[#1B3753]'
                                                                 }`}
                                                         >
                                                             {clockBusyId === t.id ? (
@@ -430,11 +430,11 @@ export default function TournamentDirector() {
                                             {(isLive || isPaused || clockStr) && (
                                                 <div className="mt-3 px-3 py-2 rounded-lg bg-[#040D18] border border-[#2A4560] flex items-center justify-between gap-3 flex-wrap">
                                                     <div className="flex items-center gap-3">
-                                                        <span className="text-xs font-bold text-[#86DAFF]">{levelLabel(t)}</span>
+                                                        <span className="text-xs font-bold text-[#F2F7FF]">{levelLabel(t)}</span>
                                                         {blinds && <span className="text-xs text-[#F2F7FF] font-semibold">Blinds {blinds}</span>}
                                                     </div>
                                                     {clockStr && (
-                                                        <span className={`text-sm font-mono font-bold flex items-center gap-1 ${isPaused ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
+                                                        <span className={`text-sm font-mono font-bold flex items-center gap-1 ${isPaused ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                                                             <Clock className="w-3.5 h-3.5" /> {clockStr}
                                                         </span>
                                                     )}
@@ -448,14 +448,14 @@ export default function TournamentDirector() {
                                                 onClick={() => router.push(`/commander/td/${t.id}`)}
                                                 className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
                                             >
-                                                <Play className="w-4 h-4 text-[#86DAFF]" />
+                                                <Play className="w-4 h-4 text-[#F2F7FF]" />
                                                 <span className="text-[#F2F7FF] font-medium">Live Controls</span>
                                             </button>
                                             <button
                                                 onClick={() => router.push(`/commander/td/${t.id}/register`)}
                                                 className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
                                             >
-                                                <UserPlus className="w-4 h-4 text-[#5AA9FF]" />
+                                                <UserPlus className="w-4 h-4 text-[#F2F7FF]" />
                                                 <span className="text-[#F2F7FF] font-medium">Entries &amp; Tickets</span>
                                             </button>
                                             <button onClick={() => router.push(`/commander/td/${t.id}/players`)} className="min-h-[48px] text-sm text-[#D2E4F4]">Player Corrections</button>
@@ -464,7 +464,7 @@ export default function TournamentDirector() {
                                                 onClick={() => window.open(`/commander/tournaments/${t.id}/clock-display`, '_blank')}
                                                 className="min-h-[48px] flex items-center justify-center gap-2 py-3 px-2 hover:bg-[#132A42] transition-colors text-sm"
                                             >
-                                                <Monitor className="w-4 h-4 text-[#22D3EE]" />
+                                                <Monitor className="w-4 h-4 text-[#F2F7FF]" />
                                                 <span className="text-[#F2F7FF] font-medium">Launch Clock</span>
                                             </button>
                                             <button

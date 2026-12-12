@@ -52,10 +52,10 @@ const NAV_ITEMS = [
 ];
 
 const COLOR_MAP = {
-  green: { bg: 'bg-[#5AA9FF]/15', border: 'border-[#5AA9FF]/40', dot: 'bg-[#0C55C0]', text: 'text-[#5AA9FF]' },
-  yellow: { bg: 'bg-[#22D3EE]/15', border: 'border-[#22D3EE]/40', dot: 'bg-[#22D3EE]', text: 'text-[#22D3EE]' },
+  green: { bg: 'bg-[#1054AE]/15', border: 'border-[#1054AE]/40', dot: 'bg-[#0C55C0]', text: 'text-[#F2F7FF]' },
+  yellow: { bg: 'bg-[#1054AE]/15', border: 'border-[#1054AE]/40', dot: 'bg-[#1054AE]', text: 'text-[#F2F7FF]' },
   red: { bg: 'bg-[#EF4444]/15', border: 'border-[#EF4444]/40', dot: 'bg-[#EF4444]', text: 'text-[#EF4444]' },
-  blue: { bg: 'bg-[#0C55C0]/15', border: 'border-[#1981EC]/40', dot: 'bg-[#0C55C0]', text: 'text-[#86DAFF]' },
+  blue: { bg: 'bg-[#0C55C0]/15', border: 'border-[#1054AE]/40', dot: 'bg-[#0C55C0]', text: 'text-[#F2F7FF]' },
   grey: { bg: 'bg-[#132A42]/30', border: 'border-[#445E77]', dot: 'bg-[#132A42]', text: 'text-[#BDD0E2]' } };
 
 function formatChips(n) {
@@ -745,7 +745,7 @@ export default function TDTablesMap() {
       type: 'seat_draw',
       message: `Randomly Seat ${count} Registered Player${count === 1 ? '' : 's'}?`,
       detail: 'Every Unseated Registered Player Will Be Assigned A Random Seat.',
-      color: '#1981EC',
+      color: '#F2F7FF',
       onConfirm: async () => {
         setActionLoading('seat_draw');
         try {
@@ -875,7 +875,7 @@ export default function TDTablesMap() {
     return (
       <CommanderLayout title="Commander - Tables" backHref={`/commander/td/${tournamentId}`}>
         <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -951,9 +951,9 @@ export default function TDTablesMap() {
             <button
               type="button"
               onClick={() => setFlightModalOpen(true)}
-              className="min-h-[44px] px-3 rounded-xl bg-[#0C55C0]/25 border border-[#1981EC]/50 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 active:bg-[#0C55C0]/40"
+              className="min-h-[44px] px-3 rounded-xl bg-[#0C55C0]/25 border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#0C55C0]/40"
             >
-              <GitMerge className="w-4 h-4 text-[#22D3EE]" /> Flights &amp; Satellites
+              <GitMerge className="w-4 h-4 text-[#F2F7FF]" /> Flights &amp; Satellites
             </button>
             <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Refresh">
               <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
@@ -968,17 +968,17 @@ export default function TDTablesMap() {
               const pillTheme =
                 overlayRadar.status === 'covered'
                   ? {
-                      wrap: 'bg-[#5AA9FF]/15 border-[#5AA9FF]/45 text-[#5AA9FF]',
+                      wrap: 'bg-[#1054AE]/15 border-[#1054AE]/45 text-[#F2F7FF]',
                       label: 'Guarantee Covered',
                     }
                   : overlayRadar.status === 'on_track'
                     ? {
-                        wrap: 'bg-[#0C55C0]/20 border-[#1981EC]/50 text-[#86DAFF]',
+                        wrap: 'bg-[#0C55C0]/20 border-[#1054AE]/50 text-[#F2F7FF]',
                         label: 'On Track',
                       }
                     : overlayRadar.status === 'at_risk'
                       ? {
-                          wrap: 'bg-[#22D3EE]/15 border-[#22D3EE]/50 text-[#22D3EE]',
+                          wrap: 'bg-[#1054AE]/15 border-[#1054AE]/50 text-[#F2F7FF]',
                           label: 'At Risk',
                         }
                       : {
@@ -1008,9 +1008,9 @@ export default function TDTablesMap() {
             })()}
 
             {waitingAlternatesCount > 0 && nextAlternate && (
-              <div className="flex-1 min-w-[240px] px-3.5 py-2 rounded-xl bg-[#0A1829] border border-[#22D3EE]/50 flex items-center justify-between gap-2.5">
+              <div className="flex-1 min-w-[240px] px-3.5 py-2 rounded-xl bg-[#0A1829] border border-[#1054AE]/50 flex items-center justify-between gap-2.5">
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider truncate">
+                  <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider truncate">
                     {waitingAlternatesCount} Alternate{waitingAlternatesCount === 1 ? '' : 's'} Waiting
                   </p>
                   <p className="text-xs text-[#F2F7FF] truncate">
@@ -1035,11 +1035,11 @@ export default function TDTablesMap() {
 
         {/* Auto-Break Alert */}
         {autoBreak?.should_break && (
-          <div className="mx-4 mt-3 p-4 bg-[#22D3EE]/10 border-2 border-[#22D3EE]/40 rounded-2xl">
+          <div className="mx-4 mt-3 p-4 bg-[#1054AE]/10 border-2 border-[#1054AE]/40 rounded-2xl">
             <div className="flex items-start gap-3 mb-3">
-              <AlertTriangle className="w-6 h-6 text-[#22D3EE] flex-shrink-0 mt-0.5" />
+              <AlertTriangle className="w-6 h-6 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
               <div className="flex-1">
-                <h3 className="text-base font-bold text-[#22D3EE]">Break Table {autoBreak.break_table}</h3>
+                <h3 className="text-base font-bold text-[#F2F7FF]">Break Table {autoBreak.break_table}</h3>
                 <p className="text-xs text-[#BDD0E2] mt-0.5">{autoBreak.reason}</p>
               </div>
             </div>
@@ -1049,8 +1049,8 @@ export default function TDTablesMap() {
                 <div key={i} className="flex items-center gap-2 px-3 py-1.5 bg-[#040D18]/60 rounded-lg text-xs">
                   <span className="text-white flex-1 truncate">{a.player_name}</span>
                   <span className="text-[#BDD0E2] font-mono">T{a.from_table}-S{a.from_seat}</span>
-                  <span className="text-[#22D3EE]">→</span>
-                  <span className="text-[#5AA9FF] font-bold font-mono">T{a.to_table}-S{a.to_seat}</span>
+                  <span className="text-[#F2F7FF]">→</span>
+                  <span className="text-[#F2F7FF] font-bold font-mono">T{a.to_table}-S{a.to_seat}</span>
                 </div>
               ))}
             </div>
@@ -1058,7 +1058,7 @@ export default function TDTablesMap() {
               type="button"
               onClick={handleExecuteAutoBreakAndPrint}
               disabled={breakExecuting}
-              className="w-full py-3.5 rounded-xl bg-[#22D3EE] text-[#040D18] text-sm font-bold flex items-center justify-center gap-2 active:bg-[#86DAFF] disabled:opacity-50"
+              className="w-full py-3.5 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
             >
               {breakExecuting
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Executing Break...</>
@@ -1071,11 +1071,11 @@ export default function TDTablesMap() {
         {/* Balance Tables. Prominent alert card while floor-view reports an
             imbalance, otherwise a quiet button in the action stack below. */}
         {floor?.alerts?.imbalanced && (
-          <div className="mx-4 mt-3 p-4 bg-[#0C55C0]/10 border-2 border-[#1981EC]/40 rounded-2xl">
+          <div className="mx-4 mt-3 p-4 bg-[#0C55C0]/10 border-2 border-[#1054AE]/40 rounded-2xl">
             <div className="flex items-start gap-3 mb-3">
-              <Scale className="w-6 h-6 text-[#86DAFF] flex-shrink-0 mt-0.5" />
+              <Scale className="w-6 h-6 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
               <div className="flex-1">
-                <h3 className="text-base font-bold text-[#86DAFF]">Tables Are Out Of Balance</h3>
+                <h3 className="text-base font-bold text-[#F2F7FF]">Tables Are Out Of Balance</h3>
                 <p className="text-xs text-[#BDD0E2] mt-0.5">
                   Two Or More Seats Between The Fullest And Emptiest Table.
                 </p>
@@ -1117,7 +1117,7 @@ export default function TDTablesMap() {
             onClick={() => navigateTo('/chips')}
             className="w-full py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:bg-[#132A42] transition-colors"
           >
-            <Coins className="w-4 h-4 text-[#22D3EE]" /> Chip Counts
+            <Coins className="w-4 h-4 text-[#F2F7FF]" /> Chip Counts
           </button>
           {!floor?.alerts?.imbalanced && (
             <button
@@ -1127,7 +1127,7 @@ export default function TDTablesMap() {
             >
               {balanceLoading
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Checking...</>
-                : <><Scale className="w-4 h-4 text-[#86DAFF]" /> Balance Tables</>
+                : <><Scale className="w-4 h-4 text-[#F2F7FF]" /> Balance Tables</>
               }
             </button>
           )}
@@ -1139,11 +1139,11 @@ export default function TDTablesMap() {
             <button
               onClick={handleFinalTableRedraw}
               disabled={actionLoading === 'final_table'}
-              className="w-full py-3.5 rounded-xl bg-[#0C55C0] border border-[#86DAFF]/40 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
+              className="w-full py-3.5 rounded-xl bg-[#0C55C0] border border-[#1054AE]/40 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
             >
               {actionLoading === 'final_table'
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Redrawing Final Table...</>
-                : <><Star className="w-4 h-4 text-[#00D4FF]" /> Final Table Redraw ({floor?.stats?.players_remaining} Remaining)</>
+                : <><Star className="w-4 h-4 text-[#F2F7FF]" /> Final Table Redraw ({floor?.stats?.players_remaining} Remaining)</>
               }
             </button>
           </div>
@@ -1152,10 +1152,10 @@ export default function TDTablesMap() {
         {/* Break Order Queue Strip */}
         {breakOrder.length > 0 && (
           <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-xl bg-[#0A1829] border border-[#445E77] flex items-center gap-2 flex-wrap">
-            <ListOrdered className="w-4 h-4 text-[#00D4FF] flex-shrink-0" />
+            <ListOrdered className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
             <span className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Break Order:</span>
             {breakOrder.map((tn, idx) => (
-              <span key={tn} className="px-2 py-0.5 rounded-md bg-[#00D4FF]/15 border border-[#00D4FF]/40 text-[#00D4FF] text-xs font-bold font-mono">
+              <span key={tn} className="px-2 py-0.5 rounded-md bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold font-mono">
                 {idx + 1}. T{tn}
               </span>
             ))}
@@ -1180,7 +1180,7 @@ export default function TDTablesMap() {
                   className={`relative rounded-2xl border-2 p-4 aspect-[4/3] flex flex-col items-center justify-center ${colors.bg} ${colors.border} active:scale-[0.98] transition-transform ${hasConflict ? 'ring-2 ring-[#EF4444] ring-offset-2 ring-offset-[#040D18]' : ''}`}
                 >
                   {breakRank > 0 && (
-                    <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-[#00D4FF]/20 border border-[#00D4FF]/50 text-[#00D4FF] text-xs font-bold z-10">
+                    <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold z-10">
                       {formatBreakOrdinal(breakRank)}
                     </span>
                   )}
@@ -1330,7 +1330,7 @@ export default function TDTablesMap() {
 
               {/* Seat layout visual */}
               <div className="px-5 py-4">
-                <div className="relative w-full aspect-[2/1] bg-[#5AA9FF]/10 rounded-[50%] border-2 border-[#5AA9FF]/30 mx-auto max-w-xs">
+                <div className="relative w-full aspect-[2/1] bg-[#1054AE]/10 rounded-[50%] border-2 border-[#1054AE]/30 mx-auto max-w-xs">
                   {getSeatPositions(selectedTable.max_seats || 9).map(pos => {
                     const player = selectedTable.players.find(p => p.seat_number === pos.seat);
                     const posConflicted = conflictSeatKeys.has(`${selectedTable.table_number}:${pos.seat}`);
@@ -1363,7 +1363,7 @@ export default function TDTablesMap() {
                   <button
                     onClick={() => updateBreakOrder(selectedTable.table_number, 'first')}
                     disabled={breakOrderBusy}
-                    className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#00D4FF]/15 border border-[#00D4FF]/40 text-[#00D4FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#00D4FF]/25 disabled:opacity-50"
+                    className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#1054AE]/25 disabled:opacity-50"
                   >
                     <ListOrdered className="w-3.5 h-3.5" />
                     Set Break 1st
@@ -1396,9 +1396,9 @@ export default function TDTablesMap() {
                       <div key={player.entry_id}
                         className={`flex items-center gap-3 px-3 py-3 rounded-xl ${seatConflicted ? 'bg-[#EF4444]/15 ring-1 ring-[#EF4444]/50' : 'bg-[#132A42]/50'}`}>
                         {player.avatar_url ? (
-                          <img src={player.avatar_url} alt="" width={28} height={28} loading="lazy" decoding="async" className="w-7 h-7 rounded-full object-cover border-2 border-[#1981EC]/40 flex-shrink-0" />
+                          <img src={player.avatar_url} alt="" width={28} height={28} loading="lazy" decoding="async" className="w-7 h-7 rounded-full object-cover border-2 border-[#1054AE]/40 flex-shrink-0" />
                         ) : (
-                          <span className="w-7 h-7 rounded-full bg-[#0C55C0]/20 text-[#86DAFF] flex items-center justify-center text-xs font-bold flex-shrink-0">
+                          <span className="w-7 h-7 rounded-full bg-[#0C55C0]/20 text-[#F2F7FF] flex items-center justify-center text-xs font-bold flex-shrink-0">
                             {player.seat_number}
                           </span>
                         )}
@@ -1532,7 +1532,7 @@ export default function TDTablesMap() {
               onClick={e => e.stopPropagation()}>
               <div className="px-5 py-4 border-b border-[#445E77] flex items-start gap-3">
                 <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center flex-shrink-0">
-                  <Scale className="w-5 h-5 text-[#86DAFF]" />
+                  <Scale className="w-5 h-5 text-[#F2F7FF]" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <h3 className="text-lg font-bold text-white">
@@ -1591,7 +1591,7 @@ export default function TDTablesMap() {
                           const badgeClass = isBreak || delta < 0
                             ? 'bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444]'
                             : delta > 0
-                              ? 'bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF]'
+                              ? 'bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]'
                               : 'bg-[#132240] border border-[#1E3A5F] text-[#9FB3C8]';
                           return (
                             <span key={tn} className={`px-2.5 py-1 rounded-lg text-xs font-bold font-mono ${badgeClass}`}>
@@ -1623,8 +1623,8 @@ export default function TDTablesMap() {
                       <span className="px-2 py-0.5 rounded bg-[#EF4444]/15 text-[#EF4444] text-xs font-bold font-mono flex-shrink-0">
                         T{m.from_table}-S{m.from_seat ?? '-'} (-1)
                       </span>
-                      <ArrowRightLeft className="w-3.5 h-3.5 text-[#22D3EE] flex-shrink-0" />
-                      <span className="px-2 py-0.5 rounded bg-[#5AA9FF]/15 text-[#5AA9FF] text-xs font-bold font-mono flex-shrink-0">
+                      <ArrowRightLeft className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
+                      <span className="px-2 py-0.5 rounded bg-[#1054AE]/15 text-[#F2F7FF] text-xs font-bold font-mono flex-shrink-0">
                         T{m.to_table}-S{m.to_seat} (+1)
                       </span>
                     </div>
@@ -1675,9 +1675,9 @@ export default function TDTablesMap() {
             <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-hidden flex flex-col"
               onClick={e => e.stopPropagation()}>
               <div className="px-5 py-4 border-b border-[#445E77] flex items-start gap-3">
-                <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${conflictResult ? 'bg-[#5AA9FF]/20' : 'bg-[#EF4444]/20'}`}>
+                <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${conflictResult ? 'bg-[#1054AE]/20' : 'bg-[#EF4444]/20'}`}>
                   {conflictResult
-                    ? <CheckCircle2 className="w-5 h-5 text-[#5AA9FF]" />
+                    ? <CheckCircle2 className="w-5 h-5 text-[#F2F7FF]" />
                     : <Wrench className="w-5 h-5 text-[#EF4444]" />
                   }
                 </div>
@@ -1714,22 +1714,22 @@ export default function TDTablesMap() {
                       </span>
                     </div>
                     <div className="px-3 py-2 flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                       <span className="flex-1 min-w-0 text-sm font-medium text-[#F2F7FF] truncate">
                         {c.keeps_seat?.player_name || 'Player'}
                       </span>
-                      <span className="text-xs text-[#5AA9FF] font-bold flex-shrink-0">Keeps The Seat</span>
+                      <span className="text-xs text-[#F2F7FF] font-bold flex-shrink-0">Keeps The Seat</span>
                     </div>
                     {(c.must_move || []).map(m => (
                       <div key={m.entry_id} className="px-3 py-2 flex items-center gap-2 border-t border-[#445E77]/60">
-                        <ArrowRightLeft className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                        <ArrowRightLeft className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                         <span className="flex-1 min-w-0 text-sm font-medium text-[#F2F7FF] truncate">
                           {m.player_name || 'Player'}
                         </span>
                         <span className="text-xs text-[#BDD0E2] font-mono flex-shrink-0">
                           {formatChips(m.current_chips)}
                         </span>
-                        <span className="text-xs text-[#22D3EE] font-bold flex-shrink-0">Moves</span>
+                        <span className="text-xs text-[#F2F7FF] font-bold flex-shrink-0">Moves</span>
                       </div>
                     ))}
                   </div>
@@ -1746,8 +1746,8 @@ export default function TDTablesMap() {
                         <span className="text-xs text-[#BDD0E2] font-mono flex-shrink-0">
                           T{r.from_table}-S{r.from_seat ?? '-'}
                         </span>
-                        <ArrowRightLeft className="w-3.5 h-3.5 text-[#86DAFF] flex-shrink-0" />
-                        <span className="text-xs font-bold text-[#5AA9FF] font-mono flex-shrink-0">
+                        <ArrowRightLeft className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
+                        <span className="text-xs font-bold text-[#F2F7FF] font-mono flex-shrink-0">
                           T{r.to_table}-S{r.to_seat}
                         </span>
                       </div>
@@ -1776,8 +1776,8 @@ export default function TDTablesMap() {
                 )}
 
                 {conflictResult?.print_job_id && (
-                  <div className="flex items-center gap-2 px-3 py-2.5 bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl">
-                    <Printer className="w-4 h-4 text-[#86DAFF] flex-shrink-0" />
+                  <div className="flex items-center gap-2 px-3 py-2.5 bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-xl">
+                    <Printer className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                     <p className="text-xs text-[#F2F7FF]">
                       Seat Change Cards Queued At The Print Station.
                     </p>
@@ -1821,8 +1821,8 @@ export default function TDTablesMap() {
               onClick={e => e.stopPropagation()}>
               <div className="px-5 py-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center flex-shrink-0">
-                    <Shuffle className="w-5 h-5 text-[#5AA9FF]" />
+                  <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center flex-shrink-0">
+                    <Shuffle className="w-5 h-5 text-[#F2F7FF]" />
                   </div>
                   <div>
                     <h3 className="text-lg font-bold text-white">Seat Draw Complete</h3>
@@ -1850,7 +1850,7 @@ export default function TDTablesMap() {
                       <div className="space-y-1">
                         {groups[tn].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0)).map(a => (
                           <div key={a.entry_id} className="flex items-center gap-3 px-3 py-2.5 bg-[#132A42]/50 rounded-xl">
-                            <span className="w-7 h-7 rounded-full bg-[#0C55C0]/20 text-[#86DAFF] flex items-center justify-center text-xs font-bold flex-shrink-0">
+                            <span className="w-7 h-7 rounded-full bg-[#0C55C0]/20 text-[#F2F7FF] flex items-center justify-center text-xs font-bold flex-shrink-0">
                               {a.seat_number}
                             </span>
                             <span className="flex-1 text-sm font-medium text-[#F2F7FF] truncate">{a.player_name || 'Player'}</span>
@@ -1895,8 +1895,8 @@ export default function TDTablesMap() {
                   <div key={i} className="flex items-center gap-2 px-3 py-2.5 bg-[#132A42]/50 rounded-xl">
                     <span className="flex-1 min-w-0 text-sm font-medium text-[#F2F7FF] truncate">{r.player_name || 'Player'}</span>
                     <span className="text-xs text-[#BDD0E2] font-mono">T{r.from_table ?? '-'}-S{r.from_seat ?? '-'}</span>
-                    <ArrowRightLeft className="w-3.5 h-3.5 text-[#86DAFF]" />
-                    <span className="text-xs font-bold text-[#5AA9FF] font-mono">T{r.to_table}-S{r.to_seat}</span>
+                    <ArrowRightLeft className="w-3.5 h-3.5 text-[#F2F7FF]" />
+                    <span className="text-xs font-bold text-[#F2F7FF] font-mono">T{r.to_table}-S{r.to_seat}</span>
                   </div>
                 ))}
               </div>
@@ -1949,7 +1949,7 @@ export default function TDTablesMap() {
               const isActive = item.key === 'tables';
               return (
                 <button key={item.key} onClick={() => navigateTo(item.path)}
-                  className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#86DAFF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
+                  className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
                     }`}>
                   <Icon className="w-5 h-5" />
                   <span className="text-[10px] font-medium">{item.label}</span>
@@ -1965,7 +1965,7 @@ export default function TDTablesMap() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

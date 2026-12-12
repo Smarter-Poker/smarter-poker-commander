@@ -176,7 +176,7 @@ export default function ObsBridgePanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-white flex items-center gap-2">
-            <Radio className="w-5 h-5 text-[#86DAFF]" />
+            <Radio className="w-5 h-5 text-[#F2F7FF]" />
             OBS / Broadcast Bridge Config
           </h2>
           <p className="text-xs text-[#93A9C0] mt-0.5">
@@ -185,9 +185,9 @@ export default function ObsBridgePanel({
         </div>
         <span
           data-obs-encoder-badge=""
-          className="px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#2A4560] text-xs font-semibold text-[#86DAFF] inline-flex items-center gap-1.5"
+          className="px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#2A4560] text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1.5"
         >
-          <CheckCircle2 className="w-3.5 h-3.5 text-[#5AA9FF]" />
+          <CheckCircle2 className="w-3.5 h-3.5 text-[#F2F7FF]" />
           External Encoder (OBS / vMix)
         </span>
       </div>
@@ -196,7 +196,7 @@ export default function ObsBridgePanel({
         {/* One-Tap Push Feature Table Overlay To TV */}
         <SatinPanel depth="inset" className="p-4 space-y-3">
           <div className="flex items-center gap-2">
-            <Tv className="w-4 h-4 text-[#86DAFF]" />
+            <Tv className="w-4 h-4 text-[#F2F7FF]" />
             <h3 className="text-sm font-bold text-white">Push Feature Table Overlay To TV</h3>
           </div>
           <p className="text-xs text-[#93A9C0]">

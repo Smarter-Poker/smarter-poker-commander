@@ -255,10 +255,10 @@ export function FloorWriteRecoveryBanner({ state, onRetry, onDismiss, className 
   const isInterrupted = status === WRITE_RECOVERY_STATUS.INTERRUPTED;
 
   const borderClass = isConfirmed
-    ? 'border-[#5AA9FF]/60'
+    ? 'border-[#1054AE]/60'
     : isNeedsRetry
       ? 'border-[#EF4444]/60'
-      : 'border-[#22D3EE]/60';
+      : 'border-[#1054AE]/60';
 
   const headingText = isConfirmed
     ? 'Action Confirmed'
@@ -269,10 +269,10 @@ export function FloorWriteRecoveryBanner({ state, onRetry, onDismiss, className 
         : 'Connection Interrupted';
 
   const headingColor = isConfirmed
-    ? 'text-[#5AA9FF]'
+    ? 'text-[#F2F7FF]'
     : isNeedsRetry
       ? 'text-[#FCA5A5]'
-      : 'text-[#86DAFF]';
+      : 'text-[#F2F7FF]';
 
   const bodyText = state.message
     || (isConfirmed

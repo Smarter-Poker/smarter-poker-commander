@@ -52,7 +52,7 @@ export default function FeltPhotoPickerField({
     <SatinPanel depth="inset" className="p-3 space-y-2.5">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-xs font-semibold text-[#BDD0E2] flex items-center gap-1.5">
-          <Camera className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
+          <Camera className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
           {label}
         </span>
         <div className="flex items-center gap-2">
@@ -121,7 +121,7 @@ export default function FeltPhotoPickerField({
             data-testid="felt-photo-field-preview"
             className="w-16 h-12 object-cover rounded-lg border border-[#445E77]"
           />
-          <span className="text-xs text-[#86DAFF] font-medium">
+          <span className="text-xs text-[#F2F7FF] font-medium">
             Photo Proof Attached
           </span>
         </div>

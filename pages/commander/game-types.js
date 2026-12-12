@@ -24,14 +24,14 @@ import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { apiError } from '../../src/lib/commander/apiShape';
 
 const PRESET_GAMES = [
-  { name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', min_buyin: 100, max_buyin: 500, max_players: 9, color: '#1981EC' },
-  { name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '$1/$2', min_buyin: 200, max_buyin: 1000, max_players: 9, color: '#22D3EE' },
+  { name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', min_buyin: 100, max_buyin: 500, max_players: 9, color: '#F2F7FF' },
+  { name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '$1/$2', min_buyin: 200, max_buyin: 1000, max_players: 9, color: '#F2F7FF' },
   { name: 'Omaha Hi-Lo', short_code: 'PLO8', stakes: '$2/$4', min_buyin: 200, max_buyin: 1000, max_players: 9, color: '#EF4444' },
-  { name: "Limit Hold'em", short_code: 'LHE', stakes: '$4/$8', min_buyin: 100, max_buyin: 0, max_players: 10, color: '#5AA9FF' },
-  { name: '5-Card PLO', short_code: 'PLO5', stakes: '$2/$5', min_buyin: 300, max_buyin: 1500, max_players: 8, color: '#5AA9FF' },
-  { name: '7-Card Stud', short_code: 'STUD', stakes: '$3/$6', min_buyin: 100, max_buyin: 0, max_players: 8, color: '#38BDF8' },
-  { name: 'Mixed Game', short_code: 'MIXED', stakes: '$4/$8', min_buyin: 200, max_buyin: 0, max_players: 8, color: '#3A8FC0' },
-  { name: 'Big O', short_code: 'BIGO', stakes: '$1/$2', min_buyin: 200, max_buyin: 1000, max_players: 8, color: '#86DAFF' },
+  { name: "Limit Hold'em", short_code: 'LHE', stakes: '$4/$8', min_buyin: 100, max_buyin: 0, max_players: 10, color: '#F2F7FF' },
+  { name: '5-Card PLO', short_code: 'PLO5', stakes: '$2/$5', min_buyin: 300, max_buyin: 1500, max_players: 8, color: '#F2F7FF' },
+  { name: '7-Card Stud', short_code: 'STUD', stakes: '$3/$6', min_buyin: 100, max_buyin: 0, max_players: 8, color: '#F2F7FF' },
+  { name: 'Mixed Game', short_code: 'MIXED', stakes: '$4/$8', min_buyin: 200, max_buyin: 0, max_players: 8, color: '#F2F7FF' },
+  { name: 'Big O', short_code: 'BIGO', stakes: '$1/$2', min_buyin: 200, max_buyin: 1000, max_players: 8, color: '#F2F7FF' },
   { name: 'Short Deck', short_code: 'SD', stakes: '$2/$5', min_buyin: 300, max_buyin: 0, max_players: 9, color: '#0C55C0' },
 ];
 
@@ -64,7 +64,7 @@ const EMPTY_FORM = {
   rake_percent: 5,
   rake_cap: 15,
   time_rate: 0,
-  color: '#1981EC',
+  color: '#F2F7FF',
   notes: '',
 };
 
@@ -129,7 +129,7 @@ export default function GameTypesPage() {
       setLoadError(null);
       // Saved colours are read through normalizeSdColor (#SMARTERDESIGN).
       if (Array.isArray(json.data)) {
-        setGameTypes((json.data || []).map(gt => ({ ...gt, color: normalizeSdColor(gt.color, '#1981EC') })));
+        setGameTypes((json.data || []).map(gt => ({ ...gt, color: normalizeSdColor(gt.color, '#1054AE') })));
       } else {
         setGameTypes([]);
       }
@@ -170,7 +170,7 @@ export default function GameTypesPage() {
       rake_percent: gt.rake_percent ?? 5,
       rake_cap: gt.rake_cap ?? 15,
       time_rate: gt.time_rate ?? 0,
-      color: normalizeSdColor(gt.color, '#1981EC'),
+      color: normalizeSdColor(gt.color, '#1054AE'),
       notes: gt.notes || '',
     });
     setEditingId(gt.id);
@@ -434,7 +434,7 @@ export default function GameTypesPage() {
                   onChange={e => setSearchQuery(e.target.value)}
                   placeholder="Search Games Or Stakes"
                   aria-label="Search Games Or Stakes"
-                  className="w-full pl-9 pr-3 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                  className="w-full pl-9 pr-3 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
                 />
               </div>
             </div>
@@ -477,7 +477,7 @@ export default function GameTypesPage() {
                       value={form.name}
                       onChange={e => setForm(p => ({ ...p, name: e.target.value }))}
                       placeholder="No Limit Hold'em"
-                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
                     />
                   </div>
                   <div className="col-span-6 sm:col-span-3">
@@ -487,7 +487,7 @@ export default function GameTypesPage() {
                       onChange={e => setForm(p => ({ ...p, short_code: e.target.value.toUpperCase() }))}
                       placeholder="NLH"
                       maxLength={10}
-                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
                     />
                   </div>
                   <div className="col-span-6 sm:col-span-3">
@@ -496,7 +496,7 @@ export default function GameTypesPage() {
                       value={form.stakes}
                       onChange={e => setForm(p => ({ ...p, stakes: e.target.value }))}
                       placeholder="$1/$3"
-                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
                     />
                   </div>
                 </div>
@@ -516,7 +516,7 @@ export default function GameTypesPage() {
                       min={0}
                       value={form.min_buyin}
                       onChange={e => setForm(p => ({ ...p, min_buyin: parseInt(e.target.value, 10) || 0 }))}
-                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1981EC]"
+                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1054AE]"
                     />
                   </div>
                   <div>
@@ -528,7 +528,7 @@ export default function GameTypesPage() {
                       min={0}
                       value={form.max_buyin}
                       onChange={e => setForm(p => ({ ...p, max_buyin: parseInt(e.target.value, 10) || 0 }))}
-                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1981EC]"
+                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1054AE]"
                     />
                   </div>
                   <div>
@@ -551,7 +551,7 @@ export default function GameTypesPage() {
                           setForm(p => ({ ...p, max_players: parsed }));
                         }
                       }}
-                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1981EC]"
+                      className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1054AE]"
                     />
                   </div>
                 </div>
@@ -570,7 +570,7 @@ export default function GameTypesPage() {
                         onClick={() => setForm(p => ({ ...p, rake_type: opt.v }))}
                         className={`flex-1 py-2.5 rounded-xl text-sm font-medium border transition-colors flex items-center justify-center gap-2 ${
                           form.rake_type === opt.v
-                            ? 'bg-[#0C55C0]/15 border-[#1981EC] text-[#86DAFF]'
+                            ? 'bg-[#0C55C0]/15 border-[#1054AE] text-[#F2F7FF]'
                             : 'border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'
                         }`}
                       >
@@ -589,7 +589,7 @@ export default function GameTypesPage() {
                           step="0.5"
                           value={form.rake_percent}
                           onChange={e => setForm(p => ({ ...p, rake_percent: parseFloat(e.target.value) || 0 }))}
-                          className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1981EC]"
+                          className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                       <div>
@@ -600,7 +600,7 @@ export default function GameTypesPage() {
                           step="1"
                           value={form.rake_cap}
                           onChange={e => setForm(p => ({ ...p, rake_cap: parseFloat(e.target.value) || 0 }))}
-                          className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1981EC]"
+                          className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                     </div>
@@ -614,7 +614,7 @@ export default function GameTypesPage() {
                         step="1"
                         value={form.time_rate}
                         onChange={e => setForm(p => ({ ...p, time_rate: parseFloat(e.target.value) || 0 }))}
-                        className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1981EC]"
+                        className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1054AE]"
                       />
                     </div>
                   )}
@@ -632,7 +632,7 @@ export default function GameTypesPage() {
                           onClick={() => toggleRuleChip(chip)}
                           className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
                             active
-                              ? 'bg-[#22D3EE]/15 border-[#22D3EE] text-[#22D3EE]'
+                              ? 'bg-[#1054AE]/15 border-[#1054AE] text-[#F2F7FF]'
                               : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:border-[#5A7590]'
                           }`}
                         >
@@ -646,7 +646,7 @@ export default function GameTypesPage() {
                     onChange={e => setForm(p => ({ ...p, notes: e.target.value }))}
                     rows={2}
                     placeholder="Special Rules, Straddle Rules, Promo Drop"
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC] resize-none"
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE] resize-none"
                   />
                 </div>
 
@@ -675,7 +675,7 @@ export default function GameTypesPage() {
           {/* Game Types List */}
           {loading ? (
             <div className="py-16 text-center">
-              <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF] mx-auto" />
+              <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF] mx-auto" />
             </div>
           ) : filteredGameTypes.length === 0 ? (
             <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-12 text-center">
@@ -734,7 +734,7 @@ export default function GameTypesPage() {
                     {/* Color Badge */}
                     <div
                       className="w-12 h-12 rounded-xl flex items-center justify-center text-xs font-bold flex-shrink-0"
-                      style={{ backgroundColor: `${gt.color || '#1981EC'}20`, color: '#C7E8FF' }}
+                      style={{ backgroundColor: `${gt.color || '#1054AE'}20`, color: '#C7E8FF' }}
                     >
                       {gt.short_code}
                     </div>
@@ -743,7 +743,7 @@ export default function GameTypesPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="font-semibold text-white break-words">{gt.name}</h3>
-                        <span className="text-lg font-bold" style={{ color: gt.color || '#1981EC' }}>
+                        <span className="text-lg font-bold" style={{ color: gt.color || '#F2F7FF' }}>
                           {gt.stakes}
                         </span>
                         {!gt.is_active && (
@@ -772,7 +772,7 @@ export default function GameTypesPage() {
                           title={gt.is_active ? 'Archive Game Type' : 'Restore Game Type'}
                         >
                           {gt.is_active
-                            ? <ToggleRight className="w-5 h-5 text-[#5AA9FF]" />
+                            ? <ToggleRight className="w-5 h-5 text-[#F2F7FF]" />
                             : <ToggleLeft className="w-5 h-5 text-[#BDD0E2]" />}
                         </button>
                         <button
@@ -788,21 +788,21 @@ export default function GameTypesPage() {
                           <button
                             type="button"
                             onClick={() => handleArchiveOrDelete(gt, false)}
-                            className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#22D3EE]/10 rounded-lg"
+                            className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#1054AE]/10 rounded-lg"
                             aria-label={`Archive ${gt.name} ${gt.stakes}`}
                             title="Archive Game Type"
                           >
-                            <Archive className="w-4 h-4 text-[#22D3EE]" />
+                            <Archive className="w-4 h-4 text-[#F2F7FF]" />
                           </button>
                         ) : (
                           <button
                             type="button"
                             onClick={() => handleToggleActive(gt)}
-                            className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#5AA9FF]/10 rounded-lg"
+                            className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#1054AE]/10 rounded-lg"
                             aria-label={`Restore ${gt.name} ${gt.stakes}`}
                             title="Restore Game Type"
                           >
-                            <RotateCcw className="w-4 h-4 text-[#5AA9FF]" />
+                            <RotateCcw className="w-4 h-4 text-[#F2F7FF]" />
                           </button>
                         )}
                         <button
@@ -835,7 +835,7 @@ export default function GameTypesPage() {
           role="status"
           className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 max-w-sm border ${
             toast.type === 'success'
-              ? 'bg-[#0A1829] border-[#5AA9FF] text-[#5AA9FF]'
+              ? 'bg-[#0A1829] border-[#1054AE] text-[#F2F7FF]'
               : 'bg-[#0A1829] border-[#EF4444] text-[#EF4444]'
           }`}
         >

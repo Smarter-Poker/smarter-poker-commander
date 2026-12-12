@@ -1407,9 +1407,9 @@ export default function Cashier() {
 
   const toastClasses =
     message?.type === 'success'
-      ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
+      ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
       : message?.type === 'warning'
-        ? 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/30'
+        ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
         : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30';
 
   return (
@@ -1434,7 +1434,7 @@ export default function Cashier() {
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" aria-hidden="true" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" aria-hidden="true" />
           </div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={fetchData} />
@@ -1465,8 +1465,8 @@ export default function Cashier() {
               {selectedPlayer ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-full bg-[#0C55C0]/25 border border-[#1981EC]/40 flex items-center justify-center shrink-0">
-                      <span className="text-sm font-bold text-[#86DAFF]">
+                    <div className="w-9 h-9 rounded-full bg-[#0C55C0]/25 border border-[#1054AE]/40 flex items-center justify-center shrink-0">
+                      <span className="text-sm font-bold text-[#F2F7FF]">
                         {(selectedPlayer.player_name?.[0] || '?').toUpperCase()}
                       </span>
                     </div>
@@ -1474,7 +1474,7 @@ export default function Cashier() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="text-sm font-bold text-[#F2F7FF] truncate">{selectedPlayer.player_name}</p>
                         {selectedPlayer.member_number && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#132A42] text-[#86DAFF]">
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]">
                             #{selectedPlayer.member_number}
                           </span>
                         )}
@@ -1483,7 +1483,7 @@ export default function Cashier() {
                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${
                               selectedMembershipInfo.isSuspended || selectedMembershipInfo.isExpired
                                 ? 'bg-[#EF4444]/15 text-[#EF4444]'
-                                : 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
+                                : 'bg-[#1054AE]/15 text-[#F2F7FF]'
                             }`}
                           >
                             {selectedMembershipInfo.isSuspended
@@ -1496,12 +1496,12 @@ export default function Cashier() {
                       </div>
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#BDD0E2] mt-0.5">
                         <span>
-                          Time: <strong className="text-[#22D3EE]">
+                          Time: <strong className="text-[#F2F7FF]">
                             {Math.floor((selectedPlayer.time_balance_minutes || 0) / 60)}h {(selectedPlayer.time_balance_minutes || 0) % 60}m
                           </strong>
                         </span>
                         <span>
-                          Comps: <strong className="text-[#5AA9FF]">
+                          Comps: <strong className="text-[#F2F7FF]">
                             {formatCurrency(selectedPlayer.comp_balance || 0)}
                           </strong>
                         </span>
@@ -1514,7 +1514,7 @@ export default function Cashier() {
                       variant="secondary"
                       size="sm"
                       onClick={loadPlayerHistory}
-                      className="px-2.5 py-1.5 text-xs font-semibold text-[#86DAFF] flex items-center gap-1"
+                      className="px-2.5 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
                     >
                       <History className="w-3.5 h-3.5" aria-hidden="true" /> History
                     </SatinButton>
@@ -1522,7 +1522,7 @@ export default function Cashier() {
                       variant="secondary"
                       size="sm"
                       onClick={() => openPrintCardFor(selectedPlayer)}
-                      className="px-2.5 py-1.5 text-xs font-semibold text-[#22D3EE] flex items-center gap-1"
+                      className="px-2.5 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
                     >
                       <Printer className="w-3.5 h-3.5" aria-hidden="true" /> Print Card
                     </SatinButton>
@@ -1589,7 +1589,7 @@ export default function Cashier() {
                 pressed={nfcListening}
                 onClick={handleNfcTap}
                 className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 ${
-                  nfcListening ? 'text-[#22D3EE] animate-pulse' : 'text-[#86DAFF]'
+                  nfcListening ? 'text-[#F2F7FF] animate-pulse' : 'text-[#F2F7FF]'
                 }`}
               >
                 <Nfc className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1601,7 +1601,7 @@ export default function Cashier() {
                 pressed={thermalConnected}
                 onClick={handleThermalToolbarPrint}
                 className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 ${
-                  thermalConnected ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]'
+                  thermalConnected ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'
                 }`}
               >
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
