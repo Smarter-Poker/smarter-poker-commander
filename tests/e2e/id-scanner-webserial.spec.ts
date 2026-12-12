@@ -156,6 +156,10 @@ async function setupMembersScannerFixture(
         configurable: true,
         value: undefined,
       });
+      Object.defineProperty(navigator, 'usb', {
+        configurable: true,
+        value: undefined,
+      });
     }
   }, { enableSerial: withWebSerial, simulateNoCamera: noCamera });
 
@@ -283,6 +287,115 @@ test('Web Serial scanner connects in AddMemberModal, fills PDF417 fields, flags 
   const reopenStats = await page.evaluate(() => (window as unknown as { __mockScannerStats: () => { openCount: number; closeCount: number } }).__mockScannerStats());
   expect(reopenStats.openCount).toBe(1);
   expect(reopenStats.closeCount).toBe(0);
+});
+
+test('E-Seek M280v2 WebUSB flatbed connects, hides wedge box, scans on button click, and triggers on physical button press', async ({ page, context, baseURL }) => {
+  await setupMembersScannerFixture(context, baseURL, { withWebSerial: true });
+  page.on('dialog', (dialog) => dialog.accept());
+
+  await context.addInitScript(() => {
+    let statusWord = 0x0011;
+    let sentOffset = 0;
+    let captureCount = 0;
+    let authorized = false;
+    const totalBytes = 1024 * 768 * 2;
+    const calHex = '00310069037c0234018e0000017c011000000000';
+    const calBytes = new Uint8Array(calHex.match(/.{2}/g)!.map((h) => parseInt(h, 16)));
+    let nextBarcodePayload = '@\n\x1e\rANSI 636014080001DL00410099DLDAQM280FLAT1\nDCSHARPER\nDACNINA\nDBB08201993\nDBA08202031\nDAG500 GLASS AVE\nDAIRENO\nDAJNV\nDAK895010000\r';
+
+    const mockDevice = {
+      vendorId: 0x28A6,
+      productId: 0x0282,
+      productName: 'M280V2',
+      opened: false,
+      configuration: null as { configurationValue: number } | null,
+      open: async () => { mockDevice.opened = true; },
+      close: async () => { mockDevice.opened = false; },
+      selectConfiguration: async () => { mockDevice.configuration = { configurationValue: 1 }; },
+      claimInterface: async () => {},
+      releaseInterface: async () => {},
+      controlTransferIn: async (setup: { request: number }) => {
+        if (setup.request === 0xEE) return { status: 'ok', data: new DataView(calBytes.buffer.slice(0)) };
+        if (setup.request === 0xEA) {
+          const st = new Uint8Array([statusWord & 0xFF, (statusWord >> 8) & 0xFF]);
+          return { status: 'ok', data: new DataView(st.buffer) };
+        }
+        return { status: 'ok', data: new DataView(new ArrayBuffer(2)) };
+      },
+      controlTransferOut: async (setup: { request: number }) => {
+        if (setup.request === 0xDA) {
+          captureCount += 1;
+          sentOffset = 0;
+        }
+        return { status: 'ok' };
+      },
+      transferIn: async (_ep: number, want: number) => {
+        const len = Math.min(want, totalBytes - sentOffset);
+        const buf = new Uint8Array(len).fill(0xFF);
+        sentOffset += len;
+        return { status: 'ok', data: new DataView(buf.buffer) };
+      },
+    };
+
+    Object.defineProperty(navigator, 'usb', {
+      configurable: true,
+      value: {
+        requestDevice: async () => { authorized = true; return mockDevice; },
+        getDevices: async () => (authorized ? [mockDevice] : []),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+    });
+
+    // Deterministic native BarcodeDetector mock for flatbed canvas verification
+    (window as unknown as Record<string, unknown>).BarcodeDetector = class MockBarcodeDetector {
+      static async getSupportedFormats() { return ['pdf417']; }
+      async detect() { return [{ rawValue: nextBarcodePayload }]; }
+    };
+
+    (window as unknown as Record<string, unknown>).__setFlatbedPayload = (p: string) => { nextBarcodePayload = p; };
+    (window as unknown as Record<string, unknown>).__pressPhysicalFlatbedButton = () => {
+      statusWord = 0x0019;
+      setTimeout(() => { statusWord = 0x0011; }, 400);
+    };
+    (window as unknown as Record<string, unknown>).__flatbedCaptureCount = () => captureCount;
+  });
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto('/commander/members');
+
+  await page.getByRole('button', { name: 'Add Member' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /ID Scanner/i }).click();
+
+  await dialog.getByRole('button', { name: 'Connect M280 Flatbed Glass' }).click();
+  await expect(dialog.getByText('Connected: E-Seek M280v2 Flatbed')).toBeVisible();
+  // Confusing keyboard-wedge textarea is hidden once flatbed is connected
+  await expect(dialog.getByLabel('ID Scanner Input')).toHaveCount(0);
+
+  // Click prominent "Scan ID On Flatbed" button -> captures 1024x768 RGB565 & populates member fields
+  await dialog.getByTestId('scan-flatbed-button').click();
+  await expect(dialog.locator('input[placeholder="John"]')).toHaveValue('Nina');
+  await expect(dialog.locator('input[placeholder="Smith"]')).toHaveValue('Harper');
+  await expect(dialog.locator('input[placeholder="DL12345678"]')).toHaveValue('M280FLAT1');
+  expect(await page.evaluate(() => (window as unknown as { __flatbedCaptureCount: () => number }).__flatbedCaptureCount())).toBe(1);
+
+  // Close Add Member -> Members toolbar shows "Scan Flatbed" + "Scanner Ready"
+  await dialog.getByRole('button', { name: 'Close Add Member' }).click();
+  await expect(page.getByRole('button', { name: 'Scan Flatbed' })).toBeVisible();
+
+  // Press the physical button on the M280v2 housing -> auto-scans and opens AddMemberModal pre-filled!
+  await page.evaluate(() => {
+    (window as unknown as { __setFlatbedPayload: (p: string) => void }).__setFlatbedPayload(
+      '@\n\x1e\rANSI 636015080001DL00410099DLDAQM280BTN2\nDCSCROSS\nDACDEVON\nDBB02141987\nDBA02142030\nDAJTX\r'
+    );
+    (window as unknown as { __pressPhysicalFlatbedButton: () => void }).__pressPhysicalFlatbedButton();
+  });
+  await expect(page.getByRole('heading', { name: 'New Club Member' })).toBeVisible();
+  const dialog2 = page.getByRole('dialog');
+  await expect(dialog2.locator('input[placeholder="John"]')).toHaveValue('Devon');
+  await expect(dialog2.locator('input[placeholder="Smith"]')).toHaveValue('Cross');
+  await expect(dialog2.locator('input[placeholder="DL12345678"]')).toHaveValue('M280BTN2');
 });
 
 test('Members toolbar ID Scanner connects, opens existing member on MagStripe swipe, and pre-fills Add Member on new ID', async ({ page, context, baseURL }) => {
