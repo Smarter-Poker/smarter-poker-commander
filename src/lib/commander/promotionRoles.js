@@ -104,6 +104,7 @@ export const PROMOTION_ACTIONS = Object.freeze({
   'leaderboard.delete': { roles: OWNER_MANAGER, reason: 'An Owner Or Manager Adds, Adjusts And Removes Entries, Finalizes And Deletes Boards' },
 
   // Comps.
+  'comp.view': { roles: ['owner', 'manager', 'admin', 'gm', 'dualrate', 'floor', 'cashier'], reason: 'Comp Records Are Not Available For Your Role' },
   'comp.issue': { roles: COMP_STAFF, reason: 'Comp Issuance Requires Owner, Manager, Or Dual Rate Role' },
   'comp.void': { roles: COMP_STAFF, reason: 'Void Or Revoke Requires Owner, Manager, Or Dual Rate Role' },
   'comp.rates': { roles: COMP_STAFF, reason: 'Owner, Manager, Or Dual Rate Role Required' },

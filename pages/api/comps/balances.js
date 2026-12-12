@@ -17,10 +17,10 @@ import {
   isDateKey,
   zonedDayStart,
 } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { membershipAfterCompVoid, membershipCompDays, membershipCompNotes } from '../../../src/lib/commander/compRules';
-import { canDo } from '../../../src/lib/commander/promotionRoles';
+import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
@@ -251,6 +251,7 @@ async function awardComp(req, res, terminalStaff) {
         .from('commander_staff')
         .select('id, venue_id, display_name, user_id, role')
         .eq('id', member_id)
+        .eq('venue_id', staffRecord.venue_id)
         .maybeSingle();
       if (staffMemberErr) throw staffMemberErr;
 
@@ -519,11 +520,14 @@ async function getBalances(req, res) {
       if (denyCrossVenue(res, historySession.staff, { venue_id }, 'Venue')) {
         return;
       }
+      if (denyUnless(res, historySession.staff, 'comp.view')) {
+        return;
+      }
 
       const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 50, 1), 500);
       const offset = Math.max(parseInt(rawOffset, 10) || 0, 0);
       const searchTerm = search && String(search).trim() ? String(search).trim().toLowerCase() : '';
-      const venueTz = await fetchVenueTimeZone(getSupabase(), venue_id);
+      const { timeZone: venueTz, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
 
       // 1. Filtered log query
       let logQuery = getSupabase()
@@ -539,7 +543,7 @@ async function getBalances(req, res) {
       if (date_from) {
         const rawFrom = String(date_from).trim();
         if (isDateKey(rawFrom)) {
-          const range = businessDayRange(rawFrom, venueTz);
+          const range = businessDayRange(rawFrom, venueTz, rolloverHour);
           if (range?.start) logQuery = logQuery.gte('created_at', range.start);
         } else {
           const parsedFrom = new Date(rawFrom);
@@ -553,7 +557,7 @@ async function getBalances(req, res) {
       if (date_to) {
         const rawTo = String(date_to).trim();
         if (isDateKey(rawTo)) {
-          const range = businessDayRange(rawTo, venueTz);
+          const range = businessDayRange(rawTo, venueTz, rolloverHour);
           if (range?.end) logQuery = logQuery.lt('created_at', range.end);
         } else {
           const parsedTo = new Date(rawTo);
@@ -574,10 +578,16 @@ async function getBalances(req, res) {
       // 2. Server-side KPI aggregation: prefer SQL SUM RPC (fn_commander_comp_totals),
       // falling back seamlessly to paged aggregation if the RPC is not yet installed (42883 / PGRST202).
       const now = new Date();
-      const todayKey = businessDateKey(now, venueTz);
-      const todayStart = zonedDayStart(todayKey, venueTz) || new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const todayKey = businessDateKey(now, venueTz, rolloverHour);
+      const todayRange = businessDayRange(todayKey, venueTz, rolloverHour);
+      const todayStart = todayRange?.start
+        ? new Date(todayRange.start)
+        : (zonedDayStart(todayKey, venueTz) || new Date(now.getFullYear(), now.getMonth(), now.getDate()));
       const weekKey = addDaysToKey(todayKey, -7);
-      const weekStart = zonedDayStart(weekKey, venueTz) || new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const weekRange = businessDayRange(weekKey, venueTz, rolloverHour);
+      const weekStart = weekRange?.start
+        ? new Date(weekRange.start)
+        : (zonedDayStart(weekKey, venueTz) || new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000));
       const venueIdParam = Number.isFinite(Number(venue_id)) ? Number(venue_id) : venue_id;
 
       const [pageResult, totalsRpcResult, topEarnersResult] = await Promise.all([
@@ -857,9 +867,12 @@ async function getBalances(req, res) {
       return res.status(401).json({ success: false, error: 'Authorization Required' });
     }
 
-    // Determine if caller is staff at this venue (works for PIN-only staff too)
+    // Determine if caller is authorized staff at this venue (works for PIN-only staff too).
+    // Low-privilege staff PIN sessions (e.g. dealer, brush, security) are refused 403 on venue balance dumps;
+    // Bearer users without comp.view fall through to their own self-read balance path.
     let isVenueStaff = false;
     if (verifiedStaff && String(verifiedStaff.venue_id) === String(venue_id)) {
+      if (denyUnless(res, verifiedStaff, 'comp.view')) return;
       isVenueStaff = true;
     } else if (userId) {
       const { data: staffRow, error: staffRowErr } = await getSupabase()
@@ -871,7 +884,7 @@ async function getBalances(req, res) {
         .limit(1)
         .maybeSingle();
       if (staffRowErr) throw staffRowErr;
-      if (staffRow) isVenueStaff = true;
+      if (staffRow && canDo(staffRow, 'comp.view')) isVenueStaff = true;
     }
 
     if (isVenueStaff) {
@@ -892,11 +905,13 @@ async function getBalances(req, res) {
       const { data, error, count } = await query;
       if (error) throw error;
 
-      const { data: totals, error: totalsErr } = await getSupabase()
-        .from('commander_comp_balances')
-        .select('current_balance, lifetime_earned, lifetime_redeemed')
-        .eq('venue_id', venue_id);
-      if (totalsErr) throw totalsErr;
+      const { rows: totals } = await readAllPages(
+        () => getSupabase()
+          .from('commander_comp_balances')
+          .select('id, current_balance, lifetime_earned, lifetime_redeemed')
+          .eq('venue_id', venue_id),
+        { maxRows: 100000 }
+      );
 
       const summary = (totals || []).reduce((acc, b) => ({
         total_outstanding: acc.total_outstanding + parseFloat(b.current_balance || 0),
@@ -972,6 +987,10 @@ async function voidComp(req, res, terminalStaff) {
       .maybeSingle();
 
     if (logErr || !logEntry) return res.status(404).json({ success: false, error: 'Comp Log Entry Not Found' });
+    // Enforce cross-venue isolation immediately before disclosing void state or member existence.
+    if (denyCrossVenue(res, staffAuth, logEntry, 'Comp Entry')) {
+      return;
+    }
     if (logEntry.type === 'void') return res.status(400).json({ success: false, error: 'This Is Already A Void Entry' });
 
     const { data: existingVoid, error: existingVoidErr } = await getSupabase()
@@ -990,13 +1009,10 @@ async function voidComp(req, res, terminalStaff) {
       .from('commander_members')
       .select('id, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, time_balance_minutes, membership_status, membership_expires')
       .eq('id', logEntry.member_id)
+      .eq('venue_id', logEntry.venue_id)
       .maybeSingle();
 
     if (memberErr || !member) return res.status(404).json({ success: false, error: 'Member Not Found' });
-
-    if (denyCrossVenue(res, staffAuth, logEntry, 'Comp Entry')) {
-      return;
-    }
 
     const compCategory = logEntry.comp_category || 'cash_bonus';
     const originalAmount = Math.abs(parseFloat(logEntry.amount) || 0);
@@ -1039,17 +1055,10 @@ async function voidComp(req, res, terminalStaff) {
       redeemedDelta = originalAmount;
     }
 
-    if (membershipUpdate) {
-      const { error: membershipErr } = await getSupabase()
-        .from('commander_members')
-        .update(membershipUpdate)
-        .eq('id', member.id)
-        .eq('venue_id', logEntry.venue_id);
-      if (membershipErr) throw membershipErr;
-    }
-
     const authorizerDisplayName = staffAuth.display_name || authorized_by || 'Staff';
 
+    // Claim idempotency via commander_txn_award_comp BEFORE mutating membership_expires,
+    // so two concurrent voids cannot both shorten the member's expiration date.
     const { data: voidResult, error: voidErr } = await getSupabase()
       .rpc('commander_txn_award_comp', {
         p_member_id: member.id,
@@ -1078,6 +1087,15 @@ async function voidComp(req, res, terminalStaff) {
 
     if (voidResult?.replayed === true) {
       return res.status(400).json({ success: false, error: 'This Comp Has Already Been Voided' });
+    }
+
+    if (membershipUpdate) {
+      const { error: membershipErr } = await getSupabase()
+        .from('commander_members')
+        .update(membershipUpdate)
+        .eq('id', member.id)
+        .eq('venue_id', logEntry.venue_id);
+      if (membershipErr) throw membershipErr;
     }
 
     return res.json({

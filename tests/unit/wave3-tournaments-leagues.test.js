@@ -335,8 +335,10 @@ describe('/api/tournaments/templates (P0-25)', () => {
 });
 
 describe('/api/leagues & /api/leagues/[id] (P0-12 & P1-08)', () => {
-  it('counts league standings per league without global limit(100) truncation', async () => {
+  it('counts league standings in one batched paged query without global limit(100) truncation or N+1 queries', async () => {
     const standingsQueries = [];
+    const lg1Rows = Array.from({ length: 240 }, (_, i) => ({ id: `st-1-${i + 1}`, league_id: 'lg-1' }));
+    const lg2Rows = Array.from({ length: 185 }, (_, i) => ({ id: `st-2-${i + 1}`, league_id: 'lg-2' }));
     mockState.fromImpl = (table) => {
       if (table === 'commander_leagues') {
         return makeV2Builder({
@@ -350,8 +352,7 @@ describe('/api/leagues & /api/leagues/[id] (P0-12 & P1-08)', () => {
       if (table === 'commander_league_standings') {
         return makeV2Builder((calls) => {
           standingsQueries.push(calls);
-          const eqCall = calls.find(c => c[0] === 'eq' && c[1] === 'league_id');
-          return { data: null, count: eqCall?.[2] === 'lg-1' ? 240 : 185, error: null };
+          return { data: [...lg1Rows, ...lg2Rows], error: null };
         });
       }
       return makeV2Builder({ data: [], error: null });
@@ -364,10 +365,9 @@ describe('/api/leagues & /api/leagues/[id] (P0-12 & P1-08)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.data.leagues[0].player_count).toBe(240);
     expect(res.body.data.leagues[1].player_count).toBe(185);
-    // Verify no .limit(100) was applied to standings count queries
-    for (const calls of standingsQueries) {
-      expect(calls.some(c => c[0] === 'limit')).toBe(false);
-    }
+    // Batched via single paged `.in('league_id', ...)` query (eliminates N+1 per-league queries)
+    expect(standingsQueries).toHaveLength(1);
+    expect(standingsQueries[0].some((c) => c[0] === 'in' && c[1] === 'league_id')).toBe(true);
   });
 
   it('allows venue staff to update/close a league and blocks cross-venue updates with 403', async () => {

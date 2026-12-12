@@ -90,6 +90,7 @@ vi.mock('../../src/lib/commander/auth', () => ({
     }
     return mockState.staff;
   }),
+  guardCageSecondFactor: vi.fn(async () => true),
   verifyStaffSession: vi.fn(async (req) => {
     const raw = req?.headers?.['x-staff-session'];
     if (raw && mockState.overrideStaffMap[raw]) {

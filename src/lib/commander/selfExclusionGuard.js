@@ -11,6 +11,8 @@
  * and/or a structured `[SELF_EXCLUSION:type=<type>;until=<ISO|permanent>]` tag inside `notes`.
  */
 
+import { readAllPages } from './pagedRead';
+
 const EXCLUDED_MEMBER_STATUSES = new Set(['self_excluded', 'banned', 'suspended']);
 const NOTE_EXCLUSION_RE = /\[SELF_EXCLUSION:([^\]]+)\]/i;
 
@@ -202,36 +204,38 @@ export async function checkPlayerSelfExclusion(
 }
 
 /**
- * Queries active excluded player IDs for a venue (plus network-scoped exclusions)
- * so promotional broadcasts/blasts exclude self-excluded players automatically.
+ * Queries active excluded player/member IDs for a venue (plus network-scoped exclusions)
+ * so promotional broadcasts/blasts/win-back campaigns exclude self-excluded players automatically.
+ *
+ * 2026-12-12 (R6-2): Filters in SQL to this venue or network scope, paginates
+ * via `readAllPages` (never truncated at 500), and FAILS CLOSED (throws) on
+ * database errors so callers never silently treat an outage as "nobody excluded".
  */
 export async function getExcludedPlayerIdsForVenue(supabase, venueId) {
-  if (!supabase || !venueId) return [];
+  if (!supabase || venueId === null || venueId === undefined || venueId === '') return [];
+  const safeVenueId = String(venueId).trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeVenueId) return [];
+
   const nowMs = Date.now();
-  try {
-    const { data: rows, error } = await supabase
+  const { rows } = await readAllPages(
+    () => supabase
       .from('commander_self_exclusions')
-      .select('id, player_id, venue_id, exclusion_status, scope, expires_at, lifted_at')
+      .select('id, player_id, member_id, venue_id, exclusion_status, scope, expires_at, lifted_at')
       .is('lifted_at', null)
-      .limit(500);
+      .or(`venue_id.eq.${safeVenueId},scope.eq.network`),
+    { maxRows: 50000 }
+  );
 
-    if (error) {
-      console.warn('[selfExclusionGuard] Venue exclusion list warning:', error.message || error);
-      return [];
-    }
-
-    const excludedIds = new Set();
-    for (const row of rows || []) {
-      if (!row?.player_id) continue;
-      if (!exclusionAppliesToVenue(row, venueId)) continue;
-      const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
-      if (verdict.excluded) excludedIds.add(String(row.player_id));
-    }
-    return Array.from(excludedIds);
-  } catch (err) {
-    console.warn('[selfExclusionGuard] getExcludedPlayerIdsForVenue warning:', err?.message || err);
-    return [];
+  const excludedIds = new Set();
+  for (const row of rows || []) {
+    if (!row) continue;
+    if (!exclusionAppliesToVenue(row, venueId)) continue;
+    const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
+    if (!verdict.excluded) continue;
+    if (row.player_id) excludedIds.add(String(row.player_id));
+    if (row.member_id) excludedIds.add(String(row.member_id));
   }
+  return Array.from(excludedIds);
 }
 
 export function filterExcludedPlayerIds(playerIds = [], excludedPlayerIds = []) {

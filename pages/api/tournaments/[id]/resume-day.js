@@ -33,6 +33,7 @@ import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbEr
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { resumedDayClockState } from '../../../../src/lib/commander/dayClock';
+import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
@@ -353,12 +354,12 @@ export default async function handler(req, res) {
       }
     }
 
-    // ── Apply ──
+    // ── Apply (batched concurrency of 10 so large Day 2 fields never time out) ──
     const resumedAt = new Date().toISOString();
     const seatedNow = [];
     const errors = [];
 
-    for (const a of assignments) {
+    await runInBatches(assignments, 10, async (a) => {
       const { error: uErr } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
@@ -396,7 +397,7 @@ export default async function handler(req, res) {
       } else {
         seatedNow.push(a);
       }
-    }
+    });
 
     const collided = countCollisions(errors);
 

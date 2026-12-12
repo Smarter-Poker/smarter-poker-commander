@@ -13,7 +13,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, isDateKey, yearOfKey } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
@@ -156,8 +156,8 @@ async function listTaxEvents(req, res, staff) {
   if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Tax Events')) return;
 
   try {
-    const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
-    const currentYear = yearOfKey(businessDateKey(new Date(), timeZone)) || new Date().getFullYear();
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
+    const currentYear = yearOfKey(businessDateKey(new Date(), timeZone, rolloverHour)) || new Date().getFullYear();
     const targetYear = parseInt(year, 10) || currentYear;
 
     const yearRead = readAllPages(() => getSupabase()
@@ -416,10 +416,10 @@ async function createManualTaxEvent(req, res, staff) {
   }
 
   const safeType = ALLOWED_EVENT_TYPES.includes(event_type) ? event_type : 'other';
-  const timeZone = await fetchVenueTimeZone(getSupabase(), resolvedVenueId);
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), resolvedVenueId);
   const safeDate = isDateKey(String(event_date || ''))
     ? String(event_date)
-    : businessDateKey(new Date(), timeZone);
+    : businessDateKey(new Date(), timeZone, rolloverHour);
   const net = roundMoney(Math.max(0, gross - wager));
   // 2026-12-11: the recorded TIN answer decides backup withholding. A request
   // without one keeps the old manual switch, so older screens still work.

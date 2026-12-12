@@ -21,7 +21,7 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 // rule tightened on create would simply not apply on update.
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
 import { isDateKey, businessDayRange } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
@@ -162,11 +162,13 @@ async function listTournaments(req, res) {
 
     if (from_date || to_date) {
       const needsVenueTz = (from_date && isDateKey(from_date)) || (to_date && isDateKey(to_date));
-      const tz = needsVenueTz ? await fetchVenueTimeZone(getSupabase(), venue_id) : null;
+      const { timeZone: tz, rolloverHour } = needsVenueTz
+        ? await fetchVenueBusinessContext(getSupabase(), venue_id)
+        : { timeZone: null, rolloverHour: 0 };
 
       if (from_date) {
         if (isDateKey(from_date)) {
-          const range = businessDayRange(from_date, tz);
+          const range = businessDayRange(from_date, tz, rolloverHour);
           if (range) query = query.gte('scheduled_start', range.start);
         } else {
           query = query.gte('scheduled_start', from_date);
@@ -175,7 +177,7 @@ async function listTournaments(req, res) {
 
       if (to_date) {
         if (isDateKey(to_date)) {
-          const range = businessDayRange(to_date, tz);
+          const range = businessDayRange(to_date, tz, rolloverHour);
           if (range) query = query.lt('scheduled_start', range.end);
         } else {
           query = query.lte('scheduled_start', to_date);

@@ -10,6 +10,7 @@ import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { parseBlindStructure } from '../../../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
+import { refuseIfDayClosed } from '../../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -122,7 +123,7 @@ export default async function handler(req, res) {
         .from('commander_tournaments')
         // addon_at_break/blind_structure/current_level feed the advisory
         // window check below. They never block the sale.
-        .select('id, venue_id, allows_addon, addon_amount, addon_chips, starting_chips, addon_at_break, blind_structure, current_level')
+        .select('id, venue_id, status, allows_addon, addon_amount, addon_chips, starting_chips, addon_at_break, blind_structure, current_level')
         .eq('id', tournamentId)
         .maybeSingle();
       if (tournamentErr) {
@@ -134,6 +135,15 @@ export default async function handler(req, res) {
       // Venue scope: a valid session for one room must never reach
       // another room's tournament. See src/lib/commander/venueScope.js.
       if (denyCrossVenue(res, _g, tournament)) return;
+
+      if (['completed', 'cancelled'].includes(String(tournament.status || '').toLowerCase())) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'TOURNAMENT_CLOSED', message: 'Cannot Process Add-On For A Completed Or Cancelled Tournament' }
+        });
+      }
+
+      if (await refuseIfDayClosed(getSupabase(), res, tournament.venue_id)) return;
 
 
       if (!tournament.allows_addon) {

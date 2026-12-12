@@ -17,7 +17,10 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
 import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
 import { sendWebPushToVenue } from '../../../src/lib/commander/webPushSender';
-import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
+import {
+  getExcludedPlayerIdsForVenue,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 import {
   createServerTimer,
   validateRequestBody,
@@ -107,7 +110,16 @@ export default async function handler(req, res) {
     const playerWord = players_needed === 1 ? 'Player' : 'Players';
     const headline = `Need ${players_needed} ${playerWord} To Start ${gameLabel}!`;
 
-    const excludedPlayerIds = await getExcludedPlayerIdsForVenue(supabase, venueId);
+    let excludedPlayerIds;
+    try {
+      excludedPlayerIds = await getExcludedPlayerIdsForVenue(supabase, venueId);
+    } catch (exErr) {
+      console.error('[broadcasts/fill-table] Self-exclusion lookup failed:', exErr?.message || exErr);
+      return res.status(503).json({
+        success: false,
+        error: { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE },
+      });
+    }
 
     const [socialResult, pushResult] = await Promise.all([
       publishVenueSocialEvent(supabase, {
