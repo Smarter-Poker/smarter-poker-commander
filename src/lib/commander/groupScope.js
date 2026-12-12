@@ -55,7 +55,9 @@ export async function resolveAuthorizedGroupVenues(supabase, staff) {
   const candidateIds = new Set();
   if (primaryVenueId) candidateIds.add(primaryVenueId);
 
-  const rawUserId = typeof staff.user_id === 'string' ? staff.user_id.trim() : '';
+  const rawUserId = typeof staff.user_id === 'string' && staff.user_id.trim()
+    ? staff.user_id.trim()
+    : (typeof staff.linked_user_id === 'string' ? staff.linked_user_id.trim() : '');
   if (rawUserId && SAFE_USER_ID_RE.test(rawUserId)) {
     const [staffRowsRes, claimedVenuesRes] = await Promise.all([
       supabase

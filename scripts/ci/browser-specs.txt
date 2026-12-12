@@ -38,4 +38,5 @@ tests/e2e/comps-kiosk-upgrade.spec.ts
 tests/e2e/tv-upgrade-and-streaming.spec.ts
 tests/e2e/member-player-winback.spec.ts
 tests/e2e/promotions-compliance.spec.ts
+tests/e2e/reports-systems-r4-r5-workflows.spec.ts
 tests/e2e/autoprint-star-tsp100iii.spec.ts

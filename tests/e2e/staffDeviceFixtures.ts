@@ -15,16 +15,26 @@
  * first-screen layout: the state a tablet or TV shows before a busy room
  * fills it. tests/e2e/tablet-scroll.spec.ts adds its own busy-room rows.
  */
+import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { BrowserContext, Page, Route } from '@playwright/test';
+import { expect, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { PAGE_HEADERS } from '../../src/components/commander/shared/pageHeaders.js';
 import nextConfig from '../../next.config.js';
 
 export const ROOT = join(__dirname, '..', '..');
 
 export const TOURNAMENT_ID = 'a0000000-0000-4000-8000-000000000001';
+export const MEMBER_ID = 'a0000000-0000-4000-8000-000000000010';
 export const VENUE_ID = 990001;
+
+/** Dynamic and dedicated-device routes audited alongside the static masthead routes. */
+export const DYNAMIC_STAFF_ROUTES: StaffRoute[] = [
+  { route: `/commander/members/${MEMBER_ID}`, gated: false },
+  { route: `/commander/td/${TOURNAMENT_ID}`, gated: false },
+  { route: '/commander/kiosk', gated: false },
+  { route: '/commander/tablet/1', gated: false },
+];
 
 export function assertLocalOrigin(baseURL?: string) {
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
@@ -71,17 +81,63 @@ const tournament = {
   blind_structure: blinds, settings: { clock_preset_id: 'navy' }, entries: 42, players_remaining: 18,
 };
 
+const fixtureStaff = {
+  id: 'device-fixture',
+  user_id: 'device-fixture',
+  venue_id: VENUE_ID,
+  venue_name: 'Device Test Room',
+  display_name: 'Device Test Owner',
+  role: 'owner',
+};
+
+const fixtureMember = {
+  id: MEMBER_ID,
+  venue_id: VENUE_ID,
+  first_name: 'Alex',
+  last_name: 'Rivera',
+  member_number: 'M1010',
+  email: 'alex.rivera@example.invalid',
+  phone: '(555) 555-0110',
+  status: 'active',
+  membership_status: 'active',
+  membership_tier: 'gold',
+  comp_balance: 45,
+  time_balance_minutes: 120,
+  total_visits: 18,
+  total_hours: 64.5,
+  created_at: '2026-01-15T18:00:00Z',
+};
+
+function signLocalAdminPinCookie() {
+  const secret = process.env.COMMANDER_PIN_SESSION_SECRET || process.env.SUPABASE_JWT_SECRET || 'local-commander-metrics-test-only';
+  const payload = Buffer.from(JSON.stringify({
+    userId: fixtureStaff.user_id,
+    exp: Math.floor(Date.now() / 1000) + 1800,
+  })).toString('base64url');
+  const sig = createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
 /** Synthetic room: owner session, one running tournament, empty lists elsewhere. */
 export async function fakeRoom(context: BrowserContext, baseURL?: string, extra?: (path: string, url: URL) => unknown) {
   const origin = assertLocalOrigin(baseURL);
   await context.routeWebSocket('**/*', (socket) => socket.close());
   await context.addInitScript(({ origin, venueId }) => {
     if (location.origin !== origin) return;
+    const nowSec = Math.floor(Date.now() / 1000);
     const venue = { id: venueId, name: 'Device Test Room', timezone: 'America/Chicago' };
     localStorage.setItem('commander_staff', JSON.stringify({
-      id: 'device-fixture', user_id: 'device-fixture', venue_id: venue.id, venue_name: venue.name, role: 'owner',
+      id: 'device-fixture', user_id: 'device-fixture', venue_id: venue.id, venue_name: venue.name, display_name: 'Device Test Owner', role: 'owner',
       auth_type: 'pin', pin_verified: true, sig: 'local-only-device-fixture', session_ts: Date.now(),
       expires_at: new Date(Date.now() + 6 * 864e5).toISOString(),
+    }));
+    localStorage.setItem('smarter-poker-auth', JSON.stringify({
+      access_token: 'local-fixture.access.token',
+      refresh_token: 'local-fixture-refresh',
+      token_type: 'bearer',
+      expires_in: 432000,
+      expires_at: nowSec + 432000,
+      user: { id: 'device-fixture', email: 'fixture@example.invalid' },
     }));
     localStorage.setItem('commander_venue', JSON.stringify(venue));
     localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: venue.id, tier: 'enterprise', status: 'active' }));
@@ -92,10 +148,31 @@ export async function fakeRoom(context: BrowserContext, baseURL?: string, extra?
   await context.route('**/*', async (route: Route) => {
     const req = route.request();
     const url = new URL(req.url());
-    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,PATCH,POST,OPTIONS' };
+    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,PATCH,POST,PUT,DELETE,OPTIONS' };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (url.origin === origin && url.pathname.startsWith('/api/') && url.pathname !== '/api/health') {
       const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/staff/verify-pin') {
+        return route.fulfill({
+          headers,
+          json: { success: true, verified: true, data: { valid: true, verified: true, staff: fixtureStaff } },
+        });
+      }
+      if (path === '/admin/pin-verify' || path === '/admin/pin-setup') {
+        await context.addCookies([{
+          name: 'commander_admin_session',
+          value: signLocalAdminPinCookie(),
+          url: origin,
+          httpOnly: true,
+        }]);
+        return route.fulfill({
+          headers,
+          json: { success: true, verified: true, data: { verified: true, staff: fixtureStaff } },
+        });
+      }
+      if (path === '/admin/pin-logout') {
+        return route.fulfill({ headers, json: { success: true, data: { logged_out: true } } });
+      }
       let data: unknown = extra?.(path, url);
       if (data === undefined) {
         if (path === '/tournaments') data = { tournaments: [tournament] };
@@ -106,6 +183,62 @@ export async function fakeRoom(context: BrowserContext, baseURL?: string, extra?
             clock: { current_level: 0, current_blinds: blinds[0], next_blinds: blinds[2], clock_state: { status: 'running', remaining_seconds: 540 } },
             alerts: {}, stats: { entries: 42, players_remaining: 18 },
           };
+        } else if (path === `/tournaments/${TOURNAMENT_ID}/tables`) {
+          data = {
+            tables: [{
+              table_number: 1, max_seats: 9,
+              players: [{ id: 'e-1', seat_number: 1, player_name: 'Alex Rivera', current_chips: 25000 }],
+            }],
+            stats: { active_tables: 1, players_remaining: 18 },
+          };
+        } else if (path === `/tournaments/${TOURNAMENT_ID}/hand-for-hand`) {
+          data = { active: false, completed_tables: [] };
+        } else if (path === `/members/${MEMBER_ID}`) {
+          data = { member: fixtureMember, linked_profile: null, receipts: [] };
+        } else if (path === '/tournaments/player-results') {
+          data = { results: [], summary: { played: 0, cashes: 0, total_won: 0 } };
+        } else if (path === '/comps/balances') {
+          data = { balances: [], transactions: [] };
+        } else if (path === '/time-billing/sessions') {
+          data = { sessions: [] };
+        } else if (path.startsWith('/responsible-gaming/check/')) {
+          data = { excluded: false, active_exclusion: null };
+        } else if (path === '/dealer/tablet-data') {
+          data = {
+            venue_name: 'Device Test Room',
+            table: {
+              id: 't-1', venue_id: VENUE_ID, table_number: 1, table_name: 'Table 1',
+              max_seats: 9, status: 'in_use', mode: 'cash', game_type: 'NLH', stakes: '1/3',
+            },
+            players: [
+              { id: 'p-1', seat_number: 1, player_name: 'Alex Rivera', time_remaining: 3600, status: 'active' },
+              { id: 'p-2', seat_number: 2, player_name: 'Jordan Lee', time_remaining: 1800, status: 'active' },
+            ],
+            dealer: { name: 'Sam Dealer', started_at: new Date(Date.now() - 600_000).toISOString() },
+            promotions: [], announcements: [], high_hand: null, waitlist_count: 3, paired: true,
+          };
+        } else if (path === '/player/table-concierge') {
+          data = { requests: [], pending_count: 0 };
+        } else if (path === '/game-types') {
+          data = { game_types: [{ id: 'gt-1', name: '1/3 NLH', game_type: 'NLH', stakes: '1/3', short_code: '1/3 NLH', is_active: true }] };
+        } else if (path === '/admin/venues') {
+          data = {
+            venues: [{ id: VENUE_ID, name: 'Device Test Room', city: 'Austin', state: 'TX', is_active: true, active_games: 2, waitlist_count: 4, total_tables: 10 }],
+            summary: { total_venues: 1, active_games: 2, total_waiting: 4, today_sessions: 12 },
+            is_platform_admin: true,
+          };
+        } else if (path === '/admin/telemetry') {
+          data = { venues_total: 1, active_sessions: 12, errors_24h: 0 };
+        } else if (path === '/admin/audit-logs') {
+          data = { logs: [], total: 0, has_more: false };
+        } else if (path === '/admin/leads') {
+          data = { leads: [], stats: { total: 0, new: 0, contacted: 0, demo_scheduled: 0, signed: 0, live: 0 }, total: 0 };
+        } else if (path === '/admin/pilots') {
+          data = { pilots: [], summary: { total: 0, active: 0 } };
+        } else if (path === '/exports') {
+          data = { exports: [] };
+        } else if (path === '/settings') {
+          data = { venue_id: VENUE_ID, room_open: true, security_gate_enabled: true, venue_profile: { id: VENUE_ID, name: 'Device Test Room', timezone: 'America/Chicago' } };
         } else data = {};
       }
       return route.fulfill({ headers, json: { success: true, data } });
@@ -119,7 +252,11 @@ export async function fakeRoom(context: BrowserContext, baseURL?: string, extra?
 /** Waits until the page has drawn its masthead, PIN/admin gate or screen. */
 export async function settle(page: Page) {
   await page.waitForLoadState('domcontentloaded');
-  await page.locator('.cmd-sd-header, .cmd-pin-gate-overlay, main[data-admin-pin-gate], [data-cobalt-page-header]')
+  const pathname = new URL(page.url()).pathname;
+  const readySelector = /^\/commander\/(kiosk|tablet\/)/.test(pathname)
+    ? 'main, h1, button, [data-cobalt-page-header]'
+    : '.cmd-sd-header, .cmd-pin-gate-overlay, main[data-admin-pin-gate], [data-cobalt-page-header]';
+  await page.locator(readySelector)
     .first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
   // Fonts and the scene image change the geometry; wait for both.
   await page.evaluate(async () => {
@@ -128,4 +265,28 @@ export async function settle(page: Page) {
     if (scene && !scene.complete) await new Promise((r) => { scene.addEventListener('load', r, { once: true }); scene.addEventListener('error', r, { once: true }); setTimeout(r, 5000); });
   });
   await page.waitForTimeout(300);
+}
+
+/**
+ * Unlocks Commander's PIN gates (`.cmd-pin-gate-overlay` and server-side
+ * `main[data-admin-pin-gate]`) in synthetic local mode and asserts that
+ * neither gate remains visible before the caller inspects the real page.
+ */
+export async function unlockIfGated(page: Page) {
+  const adminGate = page.locator('main[data-admin-pin-gate]');
+  if (await adminGate.isVisible().catch(() => false)) {
+    await adminGate.locator('#admin-pin-input').fill('1234');
+    await adminGate.locator('button[type="submit"]').click();
+    await expect(adminGate, 'Admin PIN gate did not unlock').toHaveCount(0, { timeout: 15_000 });
+    await settle(page);
+  }
+  const pinOverlay = page.locator('.cmd-pin-gate-overlay');
+  if (await pinOverlay.isVisible().catch(() => false)) {
+    await pinOverlay.locator('.cmd-pin-gate-input').fill('1234');
+    await pinOverlay.locator('.cmd-pin-gate-btn').click();
+    await expect(pinOverlay, 'Staff PIN gate overlay did not unlock').toHaveCount(0, { timeout: 15_000 });
+    await settle(page);
+  }
+  await expect(adminGate, 'Admin PIN gate must be gone before auditing').toHaveCount(0);
+  await expect(pinOverlay, 'Staff PIN gate overlay must be gone before auditing').toHaveCount(0);
 }

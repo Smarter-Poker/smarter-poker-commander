@@ -107,6 +107,8 @@ export function buildOwnerBoardPacketHtml(packet = {}) {
   ];
 
   // Section 2: Revenue & Comp-to-Revenue Ratio
+  const adjDelta = Number(rev.adjustments_net_delta) || 0;
+  const adjCount = Math.max(0, Math.round(Number(rev.adjustments_count) || 0));
   const revenueRows = [
     ['Time Billing Revenue', fmtMoney(rev.time_revenue)],
     ['Membership Sales', fmtMoney(rev.membership_revenue)],
@@ -116,7 +118,13 @@ export function buildOwnerBoardPacketHtml(packet = {}) {
     ['Comps Voided', fmtMoney(rev.comps_voided)],
     ['Net Comp Cost', fmtMoney(-(Math.abs(Number(rev.comps_net) || 0)))],
     ['Comp-To-Revenue Ratio', `${fmtPct(rev.comp_to_revenue_pct)} (${compStatusLabel(rev.comp_roi_status)})`],
+    ...(adjCount > 0 || adjDelta !== 0
+      ? [[`Post-Close Adjustments (${fmtNum(adjCount)})`, `${adjDelta > 0 ? '+' : ''}${fmtMoney(adjDelta)}`]]
+      : []),
     { className: 'total', cells: ['Net House Revenue After Comps', fmtMoney(rev.net_after_comps)] },
+    ...(adjCount > 0 || adjDelta !== 0
+      ? [{ className: 'total', cells: ['Adjusted Net Revenue', fmtMoney(rev.adjusted_net_revenue ?? ((Number(rev.net_after_comps) || 0) + adjDelta))] }]
+      : []),
   ];
 
   const paymentSplitEntries = Object.entries(rev.payment_split && typeof rev.payment_split === 'object' ? rev.payment_split : {})
