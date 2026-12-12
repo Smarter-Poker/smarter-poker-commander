@@ -1,0 +1,1312 @@
+/**
+ * Tablet Fleet Panels & Secondary Sub-Modals (Wave 2, 2026-12-12)
+ *
+ * Lazy-loaded via next/dynamic({ ssr: false }) from pages/commander/table-tablets.js
+ * to keep Table Tablets hydration fast and lightweight.
+ *
+ * Includes:
+ *   - TabletFleetAssignmentBody: heartbeat & low-battery (< 15%) fleet rows,
+ *     per-tablet Revoke Tablet, Ping Tablet, Reassign Table, Copy URL, QR Pair,
+ *     Preview In New Tab link, and manager-only Unpair All Devices.
+ *   - QrPairingWizardModal: table selector, pure SVG QR code (via qrcode),
+ *     kiosk & preview URL helpers, and instant staff token minting.
+ *   - RevokeConfirmationModal: per-device, per-table, or room-wide revoke dialog.
+ *   - ReassignTabletModal: revoke old pairing & mint replacement for destination table.
+ *   - FullscreenTableChrome: dealer quick-action tray, tournament clock overlay,
+ *     call clock overlay, shot clock overlay, and move-mode banner.
+ */
+import React, { useState, useEffect, useMemo } from 'react';
+import QRCode from 'qrcode';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRightLeft,
+  Battery,
+  BatteryCharging,
+  BatteryLow,
+  Bell,
+  CheckCircle,
+  Clock,
+  Coffee,
+  Coins,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Lock,
+  QrCode,
+  Radio,
+  RefreshCw,
+  ShieldOff,
+  Sparkles,
+  Timer,
+  Trophy,
+  Users,
+  UtensilsCrossed,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { SatinButton, SatinPanel } from '../shared/Satin';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { formatLastSeen } from '../../../lib/commander/floorAttention';
+
+function parseBatteryInfo(device) {
+  const cfg = device?.config && typeof device.config === 'object' ? device.config : {};
+  const rawPct = device?.battery_pct ?? cfg.battery_pct ?? device?.battery_level ?? cfg.battery_level ?? null;
+  let pct = null;
+  if (rawPct !== null && rawPct !== undefined && rawPct !== '') {
+    const n = Number(rawPct);
+    if (Number.isFinite(n) && n >= 0) {
+      pct = n > 0 && n <= 1 && device?.battery_pct === undefined && cfg.battery_pct === undefined
+        ? Math.round(n * 100)
+        : Math.min(100, Math.round(n));
+    }
+  }
+  const chargingRaw = device?.battery_charging ?? cfg.battery_charging ?? device?.is_charging ?? cfg.is_charging;
+  const charging = typeof chargingRaw === 'boolean' ? chargingRaw : null;
+  const lowBattery = pct !== null && pct < 15 && charging !== true;
+  return { pct, charging, lowBattery };
+}
+
+function TabletQrSvg({ target, size = 180 }) {
+  const symbol = useMemo(() => {
+    if (!target) return null;
+    try {
+      const { modules } = QRCode.create(target, { errorCorrectionLevel: 'M' });
+      const cells = [];
+      modules.data.forEach((dark, i) => {
+        if (dark) cells.push(`M${i % modules.size} ${Math.floor(i / modules.size)}h1v1h-1z`);
+      });
+      return { width: modules.size + 8, path: cells.join('') };
+    } catch {
+      return null;
+    }
+  }, [target]);
+
+  if (!symbol) return null;
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      width={size}
+      height={size}
+      viewBox={`-4 -4 ${symbol.width} ${symbol.width}`}
+      shapeRendering="crispEdges"
+      style={{ borderRadius: 10, display: 'block', margin: '0 auto' }}
+    >
+      <rect x="-4" y="-4" width={symbol.width} height={symbol.width} fill="#FFFFFF" />
+      <path d={symbol.path} fill="#040D18" />
+    </svg>
+  );
+}
+
+function buildTabletUrl(tableNum, venueId, preview = false) {
+  const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+  const params = new URLSearchParams();
+  if (venueId !== undefined && venueId !== null && venueId !== '') params.set('venue', String(venueId));
+  if (preview) params.set('preview', '1');
+  const qs = params.toString();
+  return `${origin}/commander/tablet/${tableNum}${qs ? `?${qs}` : ''}`;
+}
+
+export function QrPairingWizardModal({
+  open,
+  initialTable,
+  tables,
+  venueId,
+  onClose,
+  onCopyUrl,
+  onPaired,
+  setToast,
+}) {
+  const tableNumbers = useMemo(
+    () => asArray(tables).map((t) => Number(t.table_number || t.number)).filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b),
+    [tables]
+  );
+  const [selectedTable, setSelectedTable] = useState(initialTable || tableNumbers[0] || 1);
+  const [minting, setMinting] = useState(false);
+  const [minted, setMinted] = useState(null);
+  const [copiedToken, setCopiedToken] = useState(false);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    if (initialTable) setSelectedTable(initialTable);
+    setMinted(null);
+    setCopiedToken(false);
+    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, initialTable, onClose]);
+
+  if (!open) return null;
+
+  const kioskUrl = buildTabletUrl(selectedTable, venueId, false);
+  const previewUrl = `/commander/tablet/${selectedTable}?venue=${encodeURIComponent(venueId || '')}&preview=1`;
+
+  const mintPairingToken = async () => {
+    setMinting(true);
+    try {
+      const res = await commanderFetch('/api/commander/dealer/device-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'tablet', table_number: selectedTable }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        const d = apiData(json);
+        setMinted({
+          token: d.token,
+          pairing_id: d.pairing_id,
+          table_number: d.table_number || selectedTable,
+          expires_at: d.expires_at,
+        });
+        setToast?.({ type: 'success', text: `Fresh Pairing Token Issued For Table ${selectedTable}` });
+        onPaired?.();
+      } else {
+        const msg = (json?.error && typeof json.error === 'object' ? json.error.message : json?.error) || 'Could Not Issue Pairing Token';
+        setToast?.({ type: 'error', text: msg });
+      }
+    } catch {
+      setToast?.({ type: 'error', text: 'Network Error Issuing Pairing Token' });
+    }
+    setMinting(false);
+  };
+
+  const copyToken = async () => {
+    if (!minted?.token) return;
+    try {
+      await navigator.clipboard.writeText(minted.token);
+      setCopiedToken(true);
+      setTimeout(() => setCopiedToken(false), 2000);
+    } catch {
+      setToast?.({ type: 'error', text: 'Could Not Copy Pairing Token' });
+    }
+  };
+
+  return (
+    <div
+      className="cmd-satin-scrim"
+      onClick={onClose}
+      style={{ fontFamily: 'var(--sd-type, system-ui, -apple-system, sans-serif)' }}
+    >
+      <SatinPanel
+        depth="raised"
+        className="cmd-satin-sheet"
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 480, width: '100%', padding: 20 }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <QrCode size={18} color="#86DAFF" aria-hidden="true" />
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>QR Pairing Wizard</h3>
+          </div>
+          <SatinButton
+            variant="ghost"
+            size="md"
+            onClick={onClose}
+            aria-label="Close Pairing Wizard"
+            style={{ minHeight: 44, minWidth: 44, padding: '8px 10px' }}
+          >
+            <X size={18} aria-hidden="true" />
+          </SatinButton>
+        </div>
+
+        <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#BDD0E2', marginBottom: 6 }}>
+          Select Table
+          <select
+            value={selectedTable}
+            onChange={(e) => { setSelectedTable(Number(e.target.value)); setMinted(null); }}
+            style={{
+              display: 'block',
+              width: '100%',
+              marginTop: 6,
+              minHeight: 44,
+              padding: '8px 12px',
+              borderRadius: 8,
+              border: '1px solid #445E77',
+              background: '#061321',
+              color: '#F2F7FF',
+              fontSize: 14,
+              fontWeight: 700,
+            }}
+          >
+            {(tableNumbers.length ? tableNumbers : [selectedTable]).map((n) => (
+              <option key={n} value={n}>Table {n}</option>
+            ))}
+          </select>
+        </label>
+
+        <div style={{ marginTop: 14, padding: 16, borderRadius: 12, background: '#061321', border: '1px solid #2A4560', textAlign: 'center' }}>
+          <TabletQrSvg target={kioskUrl} size={180} />
+          <div style={{ marginTop: 10, fontSize: 12, color: '#BDD0E2', wordBreak: 'break-all' }}>{kioskUrl}</div>
+          <div style={{ marginTop: 6, fontSize: 11, color: '#9FB3C8' }}>
+            Scan On The Table Tablet Or Open The Link While Signed In To Pair Table {selectedTable}.
+          </div>
+        </div>
+
+        <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <SatinButton
+            variant="secondary"
+            size="md"
+            onClick={() => onCopyUrl?.(selectedTable)}
+            style={{ flex: 1, minHeight: 44 }}
+          >
+            <Copy size={15} aria-hidden="true" /> Copy Kiosk URL
+          </SatinButton>
+          <a
+            href={previewUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="cmd-satin-btn"
+            data-variant="ghost"
+            style={{ flex: 1, minHeight: 44, textDecoration: 'none' }}
+          >
+            <ExternalLink size={15} aria-hidden="true" /> Preview Kiosk
+          </a>
+        </div>
+
+        <div style={{ marginTop: 12, borderTop: '1px solid #2A4560', paddingTop: 12 }}>
+          <SatinButton
+            variant="primary"
+            size="md"
+            onClick={mintPairingToken}
+            disabled={minting}
+            style={{ width: '100%', minHeight: 44 }}
+          >
+            {minting ? <Loader2 size={15} aria-hidden="true" style={{ animation: 'spin 1s linear infinite' }} /> : <QrCode size={15} aria-hidden="true" />}
+            {minting ? 'Minting Token...' : `Mint Pairing Token For Table ${selectedTable}`}
+          </SatinButton>
+
+          {minted && (
+            <div style={{ marginTop: 10, padding: 10, borderRadius: 8, border: '1px solid rgba(134,218,255,0.45)', background: 'rgba(90,169,255,0.1)' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
+                Token Ready · Tablet {String(minted.pairing_id || '').slice(-8).toUpperCase()}
+              </div>
+              <div style={{ marginTop: 4, fontSize: 11, color: '#BDD0E2', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                {minted.token.slice(0, 48)}...
+              </div>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={copyToken}
+                style={{ marginTop: 8, minHeight: 44, width: '100%' }}
+              >
+                {copiedToken ? <CheckCircle size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                {copiedToken ? 'Token Copied' : 'Copy Pairing Token'}
+              </SatinButton>
+            </div>
+          )}
+        </div>
+      </SatinPanel>
+    </div>
+  );
+}
+
+export function RevokeConfirmModal({ target, busy, onConfirm, onClose }) {
+  useEffect(() => {
+    if (!target) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape' && !busy) onClose?.(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [target, busy, onClose]);
+
+  if (!target) return null;
+
+  const isAll = target.scope === 'all';
+  const isDevice = target.scope === 'device';
+  const title = isAll
+    ? 'Unpair All Devices?'
+    : isDevice
+      ? `Revoke Tablet ${target.pairing_label || ''}?`
+      : `Revoke All Tablets On Table ${target.table_number}?`;
+  const body = isAll
+    ? 'Every Paired Tablet And Kiosk In This Room Will Drop To Shortened Names Until Re-Paired With A Staff PIN.'
+    : isDevice
+      ? `Only Tablet ${target.pairing_label || ''} At Table ${target.table_number} Will Be Revoked. Every Other Tablet In The Room Stays Connected.`
+      : `Every Paired Tablet Bound To Table ${target.table_number} Will Be Revoked. Other Tables In The Room Stay Connected.`;
+
+  return (
+    <div
+      className="cmd-satin-scrim"
+      onClick={() => { if (!busy) onClose?.(); }}
+      style={{ fontFamily: 'var(--sd-type, system-ui, -apple-system, sans-serif)' }}
+    >
+      <SatinPanel
+        depth="raised"
+        className="cmd-satin-sheet"
+        data-tone="danger"
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 420, width: '100%', padding: 20 }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <AlertTriangle size={20} color="#FCA5A5" aria-hidden="true" />
+          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>{title}</h3>
+        </div>
+        <p style={{ margin: '0 0 18px', fontSize: 13, color: '#BDD0E2', lineHeight: 1.5 }}>{body}</p>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <SatinButton
+            variant="secondary"
+            size="md"
+            disabled={busy}
+            onClick={onClose}
+            style={{ flex: 1, minHeight: 44 }}
+          >
+            Cancel
+          </SatinButton>
+          <SatinButton
+            variant="danger"
+            size="md"
+            disabled={busy}
+            onClick={onConfirm}
+            style={{ flex: 1, minHeight: 44 }}
+          >
+            {busy ? 'Revoking...' : isAll ? 'Unpair All Devices' : 'Revoke Tablet'}
+          </SatinButton>
+        </div>
+      </SatinPanel>
+    </div>
+  );
+}
+
+export function ReassignTabletModal({ target, tables, busy, onConfirm, onClose }) {
+  const tableNumbers = useMemo(
+    () => asArray(tables).map((t) => Number(t.table_number || t.number)).filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b),
+    [tables]
+  );
+  const firstAlternative = tableNumbers.find((n) => n !== Number(target?.from_table)) || tableNumbers[0] || 1;
+  const [toTable, setToTable] = useState(firstAlternative);
+
+  useEffect(() => {
+    if (!target) return undefined;
+    const alt = tableNumbers.find((n) => n !== Number(target.from_table)) || tableNumbers[0] || 1;
+    setToTable(alt);
+    const onKey = (e) => { if (e.key === 'Escape' && !busy) onClose?.(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [target, tableNumbers, busy, onClose]);
+
+  if (!target) return null;
+
+  return (
+    <div
+      className="cmd-satin-scrim"
+      onClick={() => { if (!busy) onClose?.(); }}
+      style={{ fontFamily: 'var(--sd-type, system-ui, -apple-system, sans-serif)' }}
+    >
+      <SatinPanel
+        depth="raised"
+        className="cmd-satin-sheet"
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 420, width: '100%', padding: 20 }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <ArrowRightLeft size={18} color="#86DAFF" aria-hidden="true" />
+          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>
+            Reassign Table {target.from_table} Tablet
+          </h3>
+        </div>
+        <p style={{ margin: '0 0 14px', fontSize: 13, color: '#BDD0E2', lineHeight: 1.5 }}>
+          Revokes The Prior Pairing For Tablet {target.pairing_label || ''} And Issues A Fresh Credential For The Destination Table.
+        </p>
+        <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#BDD0E2', marginBottom: 16 }}>
+          Destination Table
+          <select
+            value={toTable}
+            onChange={(e) => setToTable(Number(e.target.value))}
+            style={{
+              display: 'block',
+              width: '100%',
+              marginTop: 6,
+              minHeight: 44,
+              padding: '8px 12px',
+              borderRadius: 8,
+              border: '1px solid #445E77',
+              background: '#061321',
+              color: '#F2F7FF',
+              fontSize: 14,
+              fontWeight: 700,
+            }}
+          >
+            {tableNumbers.map((n) => (
+              <option key={n} value={n}>Table {n}</option>
+            ))}
+          </select>
+        </label>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <SatinButton
+            variant="secondary"
+            size="md"
+            disabled={busy}
+            onClick={onClose}
+            style={{ flex: 1, minHeight: 44 }}
+          >
+            Cancel
+          </SatinButton>
+          <SatinButton
+            variant="primary"
+            size="md"
+            disabled={busy}
+            onClick={() => onConfirm?.({ ...target, to_table: toTable })}
+            style={{ flex: 1, minHeight: 44 }}
+          >
+            {busy ? 'Reassigning...' : `Move To Table ${toTable}`}
+          </SatinButton>
+        </div>
+      </SatinPanel>
+    </div>
+  );
+}
+
+/**
+ * Fullscreen Table Overlays (Quick-Action Tray, Call Clock, Shot Clock,
+ * Tournament Clock, Lock/Unlock Controls, Move Banner) extracted from
+ * pages/commander/table-tablets.js to keep initial page hydration slim.
+ */
+export function FullscreenTableChrome({
+  fullscreenTable,
+  lockedTable,
+  isTournamentTable,
+  haptic,
+  lockToTable,
+  setFullscreenTable,
+  setShowPinModal,
+  setPinValue,
+  setPinError,
+  callFloorId,
+  callFloorStatus,
+  callFloorSending,
+  setCallFloorSending,
+  setCallFloorStatus,
+  setCallFloorId,
+  prevTableNumRef,
+  venueId,
+  commanderFetchFn,
+  parseApiResponse,
+  broadcastChange,
+  setToast,
+  trayBusy,
+  sendTrayFloorCall,
+  sendTrayFoodRequest,
+  handleTrayDealerBreak,
+  setHhPlayerName,
+  setHhDescription,
+  setHighHandModal,
+  showTournamentClock,
+  lockedTournamentId,
+  setLockedTournamentId,
+  setShowTournamentClock,
+  callClockSeconds,
+  setCallClockSeconds,
+  callClockRef,
+  playClockWarning,
+  shotClockSeconds,
+  setShotClockSeconds,
+  shotClockCollapsed,
+  setShotClockCollapsed,
+  shotClockRef,
+  shotClockVoiceFired,
+  toast,
+  movingPlayer,
+  setMovingPlayer,
+  renderTableVisual,
+}) {
+  if (!fullscreenTable) return null;
+
+  const n = fullscreenTable.table_number || fullscreenTable.number;
+  const isA = Boolean(callFloorId);
+  const pickedUp = ['acknowledged', 'en_route'].includes(callFloorStatus);
+  const clockActive = callClockSeconds !== null;
+  const clockDanger = clockActive && callClockSeconds <= 10;
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
+      {!lockedTable && (
+        <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 70, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <SatinButton
+            variant="secondary"
+            size="md"
+            onClick={() => { haptic(); lockToTable(n); }}
+            aria-label="Lock Table Kiosk"
+            title="Lock Tablet To This Table (Manager PIN Required To Unlock)"
+            style={{ minHeight: 44 }}
+          >
+            <Lock size={16} color="#86DAFF" aria-hidden="true" /> Lock Table
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="md"
+            onClick={() => { haptic('light'); setFullscreenTable(null); }}
+            aria-label="Close Fullscreen"
+            style={{ minHeight: 44, minWidth: 44, borderRadius: '50%', padding: 0 }}
+          >
+            <X size={20} color="#fff" aria-hidden="true" />
+          </SatinButton>
+        </div>
+      )}
+
+      {lockedTable && (
+        <div style={{ position: 'absolute', top: 12, right: 12, zIndex: 10 }}>
+          <SatinButton
+            variant="ghost"
+            size="md"
+            onClick={() => { haptic(); setShowPinModal(true); setPinValue(''); setPinError(''); }}
+            title="Unlock - Requires Manager PIN"
+            style={{ minHeight: 44 }}
+          >
+            <Lock size={14} aria-hidden="true" /> Unlock
+          </SatinButton>
+        </div>
+      )}
+
+      <div style={{ flex: 1, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '8px 0 0 0', overflow: 'hidden', position: 'relative', background: '#1a1f22' }}>
+        <div style={{ width: '100%', maxWidth: 1100 }}>
+          {renderTableVisual(fullscreenTable, true)}
+        </div>
+
+        {/* Dealer Quick-Action Tray */}
+        <div style={{
+          position: 'fixed', bottom: 10, left: 10, right: 10, zIndex: 60,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          gap: 8, flexWrap: 'wrap',
+          background: 'rgba(4,13,24,0.92)', border: '1px solid #445E77',
+          borderRadius: 16, padding: '8px 10px', backdropFilter: 'blur(10px)',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <SatinButton
+              variant={isA ? 'danger' : 'primary'}
+              size="md"
+              disabled={callFloorSending || pickedUp}
+              style={{ minHeight: 46 }}
+              onClick={!isA ? async () => {
+                haptic('heavy');
+                setCallFloorSending(true);
+                try {
+                  const r = await commanderFetchFn('/api/commander/floor-call', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ venue_id: venueId, table_number: n, table_name: fullscreenTable.table_name || `Table ${n}` }),
+                  });
+                  const j = await parseApiResponse(r);
+                  if (j.success && prevTableNumRef.current !== n) {
+                    broadcastChange('floor_calls');
+                  } else if (j.success) {
+                    setCallFloorStatus(apiData(j).status || 'pending');
+                    setCallFloorId(apiData(j).id || null);
+                    setToast({ type: 'success', text: `Floor Called - Table ${n}` });
+                    broadcastChange('floor_calls');
+                  } else {
+                    setToast({ type: 'error', text: j.error || 'Floor Call Failed' });
+                  }
+                } catch {
+                  setToast({ type: 'error', text: 'Network Error' });
+                }
+                setCallFloorSending(false);
+              } : async () => {
+                haptic();
+                try {
+                  const r = await commanderFetchFn('/api/commander/floor-call', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'cancel', call_id: callFloorId, venue_id: venueId }),
+                  });
+                  const j = await parseApiResponse(r);
+                  if (j.success && prevTableNumRef.current !== n) {
+                    broadcastChange('floor_calls');
+                  } else if (j.success) {
+                    setToast({ type: 'success', text: 'Floor Call Cancelled' });
+                    broadcastChange('floor_calls');
+                    setCallFloorStatus(null);
+                    setCallFloorId(null);
+                  } else {
+                    setToast({ type: 'error', text: j.error || 'Cancel Failed' });
+                  }
+                } catch {
+                  setToast({ type: 'error', text: 'Network Error' });
+                }
+              }}
+            >
+              <Bell size={18} aria-hidden="true" /> {pickedUp ? (callFloorStatus === 'en_route' ? 'Floor En Route' : 'Floor Claimed') : isA ? 'Cancel Floor' : 'Call Floor'}
+            </SatinButton>
+
+            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'chip_fill', 'Chip Runner'); }}>
+              <Coins size={16} color="#22D3EE" aria-hidden="true" /> Chip Runner
+            </SatinButton>
+
+            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'table_change', 'Brush'); }}>
+              <Users size={16} color="#86DAFF" aria-hidden="true" /> Brush
+            </SatinButton>
+
+            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFoodRequest(n); }}>
+              <UtensilsCrossed size={16} color="#5AA9FF" aria-hidden="true" /> Food / Drink
+            </SatinButton>
+
+            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} onClick={() => { haptic(); setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}>
+              <Sparkles size={16} color="#22D3EE" aria-hidden="true" /> High Hand
+            </SatinButton>
+
+            {!isTournamentTable(fullscreenTable) && (
+              <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'time_collection', 'Time Collection'); }}>
+                <Clock size={16} color="#86DAFF" aria-hidden="true" /> Time Collect
+              </SatinButton>
+            )}
+
+            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); handleTrayDealerBreak(n); }}>
+              <Coffee size={16} aria-hidden="true" /> Dealer Break
+            </SatinButton>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && !showTournamentClock && (
+              <SatinButton
+                variant="secondary"
+                size="md"
+                style={{ minHeight: 46 }}
+                onClick={() => {
+                  haptic();
+                  const t = fullscreenTable.tournament_id;
+                  const U = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+                  if (!t || !U.test(t)) return;
+                  setLockedTournamentId(t);
+                  setShowTournamentClock(true);
+                }}
+              >
+                <Trophy size={17} color="#22D3EE" aria-hidden="true" /> Tournament Clock
+              </SatinButton>
+            )}
+
+            <SatinButton
+              variant={clockActive ? (clockDanger ? 'danger' : 'primary') : 'secondary'}
+              size="md"
+              style={{ minHeight: 46 }}
+              onClick={() => {
+                if (clockActive) {
+                  haptic('light');
+                  clearInterval(callClockRef.current);
+                  setCallClockSeconds(null);
+                } else {
+                  haptic();
+                  setCallClockSeconds(60);
+                  if (callClockRef.current) clearInterval(callClockRef.current);
+                  callClockRef.current = setInterval(() => {
+                    setCallClockSeconds((p) => {
+                      if (p <= 1) {
+                        clearInterval(callClockRef.current);
+                        callClockRef.current = null;
+                        playClockWarning();
+                        return 0;
+                      }
+                      return p - 1;
+                    });
+                  }, 1000);
+                }
+              }}
+            >
+              <Timer size={18} aria-hidden="true" /> {clockActive ? `${callClockSeconds}s` : 'Call Clock'}
+            </SatinButton>
+          </div>
+        </div>
+
+        {/* Shot Clock Button */}
+        {isTournamentTable(fullscreenTable) && fullscreenTable._tournamentData?.settings?.shot_clock_enabled && (() => {
+          const scDuration = fullscreenTable._tournamentData.settings.shot_clock_seconds || 30;
+          const scActive = shotClockSeconds !== null;
+          return (
+            <SatinButton
+              variant={scActive ? 'danger' : 'secondary'}
+              size="md"
+              onClick={() => {
+                haptic();
+                setShotClockSeconds(scDuration);
+                setShotClockCollapsed(false);
+                shotClockVoiceFired.current = false;
+                if (shotClockRef.current) clearInterval(shotClockRef.current);
+                shotClockRef.current = setInterval(() => {
+                  setShotClockSeconds((p) => {
+                    if (p <= 0) return p;
+                    if (p <= 1) {
+                      const dur = scDuration;
+                      setTimeout(() => {
+                        shotClockVoiceFired.current = false;
+                        setShotClockSeconds(dur);
+                      }, 1500);
+                      return 0;
+                    }
+                    if (p === 6 && !shotClockVoiceFired.current) {
+                      shotClockVoiceFired.current = true;
+                      try {
+                        const u = new SpeechSynthesisUtterance('5 seconds');
+                        u.rate = 1.1; u.pitch = 1.0; u.volume = 1.0;
+                        speechSynthesis.speak(u);
+                      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+                    }
+                    return p - 1;
+                  });
+                }, 1000);
+              }}
+              style={{
+                position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)',
+                zIndex: 60, minWidth: 72, minHeight: 48,
+              }}
+            >
+              <Timer size={18} aria-hidden="true" />
+              <span style={{ fontSize: 14, fontWeight: 800 }}>
+                {scActive ? shotClockSeconds : scDuration}
+              </span>
+            </SatinButton>
+          );
+        })()}
+      </div>
+
+      {/* Tournament Clock Overlay */}
+      {showTournamentClock
+        && lockedTournamentId
+        && fullscreenTable?.tournament_id
+        && fullscreenTable.tournament_id === lockedTournamentId
+        && isTournamentTable(fullscreenTable) && (
+          <div style={{ position: 'absolute', inset: 0, zIndex: 10001, background: '#0D192E', display: 'flex', flexDirection: 'column' }}>
+            <SatinButton
+              variant="secondary"
+              size="md"
+              onClick={() => { haptic(); setShowTournamentClock(false); setLockedTournamentId(null); }}
+              style={{ position: 'absolute', top: 12, left: 12, zIndex: 10002, minHeight: 44 }}
+            >
+              <ArrowLeft size={18} color="#86DAFF" aria-hidden="true" /> Back To Table
+            </SatinButton>
+            <iframe
+              src={'/commander/tournaments/' + lockedTournamentId + '/clock-display'}
+              style={{ flex: 1, width: '100%', border: 'none', display: 'block' }}
+              allow="autoplay; fullscreen"
+              title="Tournament Clock"
+            />
+          </div>
+        )}
+
+      {/* Call Clock Fullscreen Overlay */}
+      {callClockSeconds !== null && (() => {
+        const secs = callClockSeconds;
+        const isUrgent = secs <= 10;
+        const isExpired = secs <= 0;
+        const pct = Math.max(0, secs / 60);
+        const radius = 120;
+        const circumference = 2 * Math.PI * radius;
+        const dashOffset = circumference * (1 - pct);
+        return (
+          <div
+            onClick={() => { haptic('light'); clearInterval(callClockRef.current); callClockRef.current = null; setCallClockSeconds(null); }}
+            style={{
+              position: 'absolute', inset: 0, zIndex: 10000,
+              background: isExpired ? 'rgba(239,68,68,0.92)' : isUrgent ? 'rgba(30,10,10,0.95)' : 'rgba(10,20,40,0.95)',
+              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+              cursor: 'pointer', transition: 'background 0.5s',
+              animation: isUrgent && !isExpired ? 'pulse 0.5s infinite alternate' : 'none',
+            }}
+          >
+            <div style={{ fontSize: 22, fontWeight: 800, color: '#FFFFFF', letterSpacing: 3, textTransform: 'uppercase', marginBottom: 24, opacity: 0.9 }}>
+              {isExpired ? "TIME'S UP" : 'CALL CLOCK'}
+            </div>
+            <div style={{ position: 'relative', width: 280, height: 280, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <svg width="280" height="280" style={{ position: 'absolute', transform: 'rotate(-90deg)' }}>
+                <circle cx="140" cy="140" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="10" />
+                <circle
+                  cx="140" cy="140" r={radius} fill="none"
+                  stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#3B82F6'}
+                  strokeWidth="10" strokeLinecap="round"
+                  strokeDasharray={circumference} strokeDashoffset={dashOffset}
+                  style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.5s' }}
+                />
+              </svg>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                <span style={{
+                  fontSize: isExpired ? 72 : 96, fontWeight: 900, fontVariantNumeric: 'tabular-nums',
+                  color: isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#FFFFFF',
+                  textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(59,130,246,0.3)',
+                  lineHeight: 1, transition: 'color 0.5s',
+                }}>{secs}</span>
+                <span style={{ fontSize: 18, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginTop: 4, letterSpacing: 2 }}>SECONDS</span>
+              </div>
+            </div>
+            <div style={{ marginTop: 32, fontSize: 14, fontWeight: 500, color: 'rgba(255,255,255,0.35)', letterSpacing: 1 }}>
+              TAP ANYWHERE TO CANCEL
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Shot Clock Overlay */}
+      {shotClockSeconds !== null && (() => {
+        const secs = shotClockSeconds;
+        const scDuration = fullscreenTable?._tournamentData?.settings?.shot_clock_seconds || 30;
+        const isUrgent = secs <= 5;
+        const isExpired = secs <= 0;
+        const pct = Math.max(0, secs / scDuration);
+        const radius = 110;
+        const circumference = 2 * Math.PI * radius;
+        const dashOffset = circumference * (1 - pct);
+
+        if (shotClockCollapsed) {
+          return (
+            <div
+              onClick={() => { haptic('light'); setShotClockCollapsed(false); }}
+              style={{
+                position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)',
+                zIndex: 9999, width: 80, height: 50,
+                background: isUrgent ? 'rgba(239,68,68,0.95)' : 'rgba(10,20,40,0.92)',
+                borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                cursor: 'pointer', border: `2px solid ${isUrgent ? '#EF4444' : '#3B82F6'}`,
+                boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
+                animation: isUrgent ? 'pulse 0.5s infinite alternate' : 'none',
+              }}
+            >
+              <span style={{ fontSize: 26, fontWeight: 900, color: '#fff', fontVariantNumeric: 'tabular-nums' }}>{secs}</span>
+              <span style={{ fontSize: 10, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginLeft: 2 }}>s</span>
+            </div>
+          );
+        }
+
+        return (
+          <div style={{
+            position: 'absolute', inset: 0, zIndex: 9999,
+            background: isExpired ? 'rgba(239,68,68,0.92)' : isUrgent ? 'rgba(30,10,10,0.95)' : 'rgba(10,20,40,0.95)',
+            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+            transition: 'background 0.5s',
+            animation: isUrgent && !isExpired ? 'pulse 0.5s infinite alternate' : 'none',
+          }}>
+            <div style={{ fontSize: 20, fontWeight: 800, color: '#FFFFFF', letterSpacing: 3, textTransform: 'uppercase', marginBottom: 20, opacity: 0.9 }}>
+              {isExpired ? "TIME'S UP" : 'SHOT CLOCK'}
+            </div>
+            <div style={{ position: 'relative', width: 260, height: 260, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <svg width="260" height="260" style={{ position: 'absolute', transform: 'rotate(-90deg)' }}>
+                <circle cx="130" cy="130" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
+                <circle
+                  cx="130" cy="130" r={radius} fill="none"
+                  stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#3B82F6'}
+                  strokeWidth="8" strokeLinecap="round"
+                  strokeDasharray={circumference} strokeDashoffset={dashOffset}
+                  style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.5s' }}
+                />
+              </svg>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                <span style={{
+                  fontSize: isExpired ? 64 : 88, fontWeight: 900, fontVariantNumeric: 'tabular-nums',
+                  color: isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#FFFFFF',
+                  textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(59,130,246,0.3)',
+                  lineHeight: 1, transition: 'color 0.5s',
+                }}>{secs}</span>
+                <span style={{ fontSize: 16, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginTop: 4, letterSpacing: 2 }}>SECONDS</span>
+              </div>
+            </div>
+            <div style={{ marginTop: 28, display: 'flex', gap: 16, alignItems: 'center' }}>
+              <SatinButton variant="secondary" size="md" style={{ minHeight: 44 }} onClick={(e) => { e.stopPropagation(); haptic('light'); setShotClockCollapsed(true); }}>
+                Minimize
+              </SatinButton>
+              <SatinButton
+                variant="primary"
+                size="md"
+                style={{ minHeight: 44 }}
+                onClick={(e) => {
+                  e.stopPropagation(); haptic();
+                  shotClockVoiceFired.current = false;
+                  setShotClockSeconds(scDuration);
+                }}
+              >
+                Reset
+              </SatinButton>
+              <SatinButton
+                variant="danger"
+                size="md"
+                style={{ minHeight: 44 }}
+                onClick={(e) => {
+                  e.stopPropagation(); haptic('light');
+                  clearInterval(shotClockRef.current); shotClockRef.current = null;
+                  setShotClockSeconds(null); setShotClockCollapsed(false);
+                  shotClockVoiceFired.current = false;
+                }}
+              >
+                Stop
+              </SatinButton>
+            </div>
+          </div>
+        );
+      })()}
+
+      {toast && (
+        <div style={{
+          position: 'absolute', top: 80, left: '50%', transform: 'translateX(-50%)', zIndex: 10001,
+          padding: '12px 24px', borderRadius: 14,
+          background: toast.type === 'success' ? 'rgba(90, 169, 255,0.95)' : 'rgba(239,68,68,0.95)',
+          color: '#fff', fontSize: 15, fontWeight: 700, boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+        }}>
+          {toast.text}
+        </div>
+      )}
+
+      {movingPlayer && (
+        <div style={{
+          position: 'absolute', top: 80, left: '50%', transform: 'translateX(-50%)', zIndex: 10001,
+          padding: '10px 20px', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 12,
+          background: 'rgba(25, 129, 236,0.95)', color: '#fff', fontSize: 14, fontWeight: 700,
+          boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+        }}>
+          Moving {movingPlayer.player_name} - Tap An Empty Seat
+          <SatinButton
+            variant="ghost"
+            size="sm"
+            style={{ minHeight: 44 }}
+            onClick={() => { haptic(); setMovingPlayer(null); setToast({ type: 'success', text: 'Move Cancelled' }); }}
+          >
+            Cancel
+          </SatinButton>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Default export: Tablet Fleet Assignment Body & Secondary Modals.
+ * Rendered inside the collapsible Tablet Assignment card on /commander/table-tablets.
+ */
+export default function TabletFleetPanels({
+  tables,
+  venueId,
+  displayStatus,
+  registryError,
+  focusTableId,
+  copiedTable,
+  canUnpair,
+  canManageFleet,
+  pingTimestamps,
+  pingingTable,
+  onCopyUrl,
+  onRefreshStatus,
+  onRevokeDevice,
+  onRevokeTable,
+  onUnpairAll,
+  onPingTablet,
+  onReassignTablet,
+  setToast,
+}) {
+  const [qrWizardTable, setQrWizardTable] = useState(null);
+  const [revokeTarget, setRevokeTarget] = useState(null);
+  const [revokeBusy, setRevokeBusy] = useState(false);
+  const [reassignTarget, setReassignTarget] = useState(null);
+  const [reassignBusy, setReassignBusy] = useState(false);
+
+  const fleetCounts = useMemo(() => {
+    const allDevices = displayStatus ? Object.values(displayStatus).flat() : [];
+    const online = allDevices.filter((d) => d.is_online).length;
+    const offline = allDevices.length - online;
+    const lowBattery = allDevices.filter((d) => parseBatteryInfo(d).lowBattery).length;
+    return { total: allDevices.length, online, offline, lowBattery };
+  }, [displayStatus]);
+
+  const executeRevoke = async () => {
+    if (!revokeTarget || revokeBusy) return;
+    setRevokeBusy(true);
+    try {
+      if (revokeTarget.scope === 'all') {
+        await onUnpairAll?.();
+      } else if (revokeTarget.scope === 'device') {
+        await onRevokeDevice?.(revokeTarget.device_id, revokeTarget.table_number, revokeTarget.pairing_label);
+      } else if (revokeTarget.scope === 'table') {
+        await onRevokeTable?.(revokeTarget.table_number);
+      }
+      setRevokeTarget(null);
+    } finally {
+      setRevokeBusy(false);
+    }
+  };
+
+  const executeReassign = async (payload) => {
+    if (reassignBusy) return;
+    setReassignBusy(true);
+    try {
+      const ok = await onReassignTablet?.(payload);
+      if (ok) setReassignTarget(null);
+    } finally {
+      setReassignBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ padding: '0 16px 16px', borderTop: '1px solid #2A4560' }}>
+      {/* Fleet Summary & Top Controls */}
+      <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <div style={{ fontSize: 12, color: '#BDD0E2' }}>
+            A Tablet Shows Full Names Once It Is Paired: Open Its Link While Signed In, Or Enter Any Staff PIN On The Tablet.
+          </div>
+          {displayStatus && (
+            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(90,169,255,0.14)', border: '1px solid rgba(134,218,255,0.45)', color: '#86DAFF' }}>
+                <Wifi size={12} aria-hidden="true" /> {fleetCounts.online} Online
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(148,163,184,0.12)', border: '1px solid rgba(148,163,184,0.35)', color: '#BDD0E2' }}>
+                <WifiOff size={12} aria-hidden="true" /> {fleetCounts.offline} Offline
+              </span>
+              {fleetCounts.lowBattery > 0 && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(248,113,113,0.65)', color: '#FCA5A5' }}>
+                  <BatteryLow size={13} aria-hidden="true" /> {fleetCounts.lowBattery} Low Battery (&lt; 15%)
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <SatinButton
+            variant="secondary"
+            size="md"
+            onClick={() => setQrWizardTable(Number(tables[0]?.table_number || tables[0]?.number || 1))}
+            style={{ minHeight: 44 }}
+          >
+            <QrCode size={15} aria-hidden="true" /> QR Pairing Wizard
+          </SatinButton>
+          <SatinButton
+            variant="ghost"
+            size="md"
+            onClick={() => onRefreshStatus?.()}
+            style={{ minHeight: 44 }}
+          >
+            <RefreshCw size={15} aria-hidden="true" /> Refresh Fleet
+          </SatinButton>
+          {canUnpair && (
+            <SatinButton
+              variant="danger"
+              size="md"
+              onClick={() => setRevokeTarget({ scope: 'all' })}
+              style={{ minHeight: 44 }}
+            >
+              <ShieldOff size={15} aria-hidden="true" /> Unpair All Devices
+            </SatinButton>
+          )}
+        </div>
+      </div>
+
+      {/* Per-Table Fleet Rows */}
+      <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 10 }}>
+        {tables.map((table) => {
+          const tNum = table.table_number || table.number;
+          const devices = displayStatus?.[tNum] || [];
+          const isOnline = devices.some((d) => d.is_online);
+          const isCopied = copiedTable === tNum;
+          const isFocused = Boolean(focusTableId && String(table.id) === focusTableId);
+          const lastPingAt = pingTimestamps?.[tNum] || null;
+          const primaryDevice = devices[0] || null;
+
+          return (
+            <SatinPanel
+              key={tNum}
+              depth="row"
+              id={table.id ? `tablet-row-${table.id}` : undefined}
+              aria-current={isFocused ? 'true' : undefined}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                padding: '12px 14px',
+                border: isFocused ? '2px solid #1981EC' : undefined,
+                boxShadow: isFocused ? '0 0 0 3px rgba(25, 129, 236, 0.35)' : undefined,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Table {tNum}</span>
+                    {devices.length > 0 && (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '2px 8px',
+                          borderRadius: 999,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: isOnline ? 'rgba(90,169,255,0.16)' : 'rgba(239,68,68,0.16)',
+                          border: `1px solid ${isOnline ? 'rgba(134,218,255,0.5)' : 'rgba(248,113,113,0.5)'}`,
+                          color: isOnline ? '#86DAFF' : '#FCA5A5',
+                        }}
+                      >
+                        {isOnline ? <Wifi size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}
+                        {isOnline ? 'Online' : 'Offline'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ fontSize: 12, color: '#BDD0E2', lineHeight: 1.5, marginTop: 4 }}>
+                    {!displayStatus ? (registryError ? 'Connection Status Unavailable' : 'Checking Pairing…') :
+                      devices.length ? devices.map((d) => {
+                        const bat = parseBatteryInfo(d);
+                        return (
+                          <div key={d.device_id} style={{ marginBottom: 4 }}>
+                            <div>
+                              {d.pairing_label && `Tablet ${d.pairing_label} · `}Paired · {d.is_online ? 'Online' : 'Offline'}
+                              {' · '}{formatLastSeen(d.last_heartbeat)}
+                              {registryError ? ' · Status Refresh Failed' : ''}
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                              {bat.lowBattery ? (
+                                <span
+                                  data-testid={`low-battery-badge-${tNum}`}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    background: 'rgba(239,68,68,0.2)',
+                                    border: '1px solid rgba(248,113,113,0.65)',
+                                    color: '#FCA5A5',
+                                  }}
+                                >
+                                  <BatteryLow size={13} aria-hidden="true" /> Low Battery ({bat.pct}%)
+                                </span>
+                              ) : bat.pct !== null ? (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    background: 'rgba(56,189,248,0.12)',
+                                    border: '1px solid rgba(134,218,255,0.35)',
+                                    color: '#BDD0E2',
+                                  }}
+                                >
+                                  {bat.charging ? <BatteryCharging size={13} aria-hidden="true" /> : <Battery size={13} aria-hidden="true" />}
+                                  {bat.charging ? `Charging (${bat.pct}%)` : `Battery ${bat.pct}%`}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      }) : (registryError ? 'No Paired Tablet Has Checked In · Status Refresh Failed' : 'No Paired Tablet Has Checked In')}
+                    {lastPingAt && (
+                      <div style={{ fontSize: 11, color: '#86DAFF', marginTop: 2 }}>
+                        Ping Sent · {formatLastSeen(lastPingAt)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-Table Actions (All >= 44px Touch Targets) */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <SatinButton
+                  variant={isCopied ? 'primary' : 'secondary'}
+                  size="sm"
+                  onClick={() => onCopyUrl?.(tNum)}
+                  style={{ minHeight: 44 }}
+                >
+                  {isCopied ? <><CheckCircle size={13} aria-hidden="true" /> Copied</> : <><Copy size={13} aria-hidden="true" /> Copy URL</>}
+                </SatinButton>
+
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setQrWizardTable(tNum)}
+                  style={{ minHeight: 44 }}
+                  aria-label={`QR Pair Table ${tNum}`}
+                >
+                  <QrCode size={13} aria-hidden="true" /> QR Pair
+                </SatinButton>
+
+                <a
+                  href={`/commander/tablet/${tNum}?venue=${encodeURIComponent(venueId || '')}&preview=1`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="cmd-satin-btn"
+                  data-variant="ghost"
+                  style={{
+                    minHeight: 44,
+                    minWidth: 44,
+                    padding: '6px 10px',
+                    textDecoration: 'none',
+                  }}
+                  title="Preview In New Tab"
+                  aria-label="Preview In New Tab"
+                >
+                  <ExternalLink size={14} aria-hidden="true" />
+                </a>
+
+                {canManageFleet && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={pingingTable === tNum}
+                    onClick={() => onPingTablet?.(tNum, primaryDevice?.device_id || null)}
+                    style={{ minHeight: 44 }}
+                  >
+                    <Radio size={13} aria-hidden="true" /> {pingingTable === tNum ? 'Pinging...' : 'Ping Tablet'}
+                  </SatinButton>
+                )}
+
+                {canManageFleet && primaryDevice && (
+                  <SatinButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setReassignTarget({
+                      device_id: primaryDevice.device_id,
+                      pairing_label: primaryDevice.pairing_label,
+                      from_table: tNum,
+                    })}
+                    style={{ minHeight: 44 }}
+                  >
+                    <ArrowRightLeft size={13} aria-hidden="true" /> Reassign
+                  </SatinButton>
+                )}
+
+                {canUnpair && (
+                  <SatinButton
+                    variant="danger"
+                    size="sm"
+                    onClick={() => setRevokeTarget(
+                      primaryDevice && devices.length === 1
+                        ? { scope: 'device', device_id: primaryDevice.device_id, pairing_label: primaryDevice.pairing_label, table_number: tNum }
+                        : { scope: 'table', table_number: tNum }
+                    )}
+                    style={{ minHeight: 44 }}
+                  >
+                    <ShieldOff size={13} aria-hidden="true" /> Revoke Tablet
+                  </SatinButton>
+                )}
+              </div>
+            </SatinPanel>
+          );
+        })}
+      </div>
+
+      {/* Sub-Modals */}
+      <QrPairingWizardModal
+        open={qrWizardTable !== null}
+        initialTable={qrWizardTable}
+        tables={tables}
+        venueId={venueId}
+        onClose={() => setQrWizardTable(null)}
+        onCopyUrl={onCopyUrl}
+        onPaired={onRefreshStatus}
+        setToast={setToast}
+      />
+      <RevokeConfirmModal
+        target={revokeTarget}
+        busy={revokeBusy}
+        onConfirm={executeRevoke}
+        onClose={() => setRevokeTarget(null)}
+      />
+      <ReassignTabletModal
+        target={reassignTarget}
+        tables={tables}
+        busy={reassignBusy}
+        onConfirm={executeReassign}
+        onClose={() => setReassignTarget(null)}
+      />
+    </div>
+  );
+}

@@ -11,7 +11,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import {
     X, Camera, User, CreditCard, MapPin, Phone, Mail, Calendar,
     FileText, Shield, ChevronRight, ChevronLeft, Check, AlertCircle, Loader2,
-    ScanLine, Keyboard, ShieldCheck, Link2, Search, UserCheck
+    ScanLine, Keyboard, ShieldCheck
 } from 'lucide-react';
 import { useFormExitGuard, useFormViewport } from '../../../hooks/useFormExitGuard';
 import IdCaptureModal from './IdCaptureModal';
@@ -71,11 +71,6 @@ const TIERS = [
     { value: 'yearly', label: 'Yearly', desc: 'Full Year Membership', color: '#5AA9FF' },
 ];
 
-function profileDisplayName(profile) {
-    if (!profile) return 'Smarter.Poker Player';
-    return profile.display_name || profile.full_name || profile.username || 'Smarter.Poker Player';
-}
-
 const EMPTY_FORM = {
     first_name: '',
     last_name: '',
@@ -109,59 +104,11 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
     const wedgeRef = useRef(null);
 
     const [form, setForm] = useState(EMPTY_FORM);
-    const [selectedProfile, setSelectedProfile] = useState(null);
-    const [profileQuery, setProfileQuery] = useState('');
-    const [profileResults, setProfileResults] = useState([]);
-    const [profileSearching, setProfileSearching] = useState(false);
-    const [profileSearchError, setProfileSearchError] = useState('');
     const saving = useRef(false);
     const requestId = useRef(null);
-    const dirty = Boolean(selectedProfile) || Object.keys(EMPTY_FORM).some(key => form[key] !== EMPTY_FORM[key]);
+    const dirty = Object.keys(EMPTY_FORM).some(key => form[key] !== EMPTY_FORM[key]);
     const canLeave = useFormExitGuard(isOpen && dirty, isOpen && submitting);
     const overlay = useFormViewport(isOpen);
-
-    useEffect(() => {
-        if (!isOpen || step !== 2) return undefined;
-        const trimmed = profileQuery.trim();
-        if (trimmed.length < 2) {
-            setProfileResults([]);
-            setProfileSearchError('');
-            setProfileSearching(false);
-            return undefined;
-        }
-        const controller = new AbortController();
-        let active = true;
-        const timer = setTimeout(async () => {
-            setProfileSearching(true);
-            setProfileSearchError('');
-            try {
-                const res = await commanderFetch(
-                    `/api/commander/members/profiles-search?q=${encodeURIComponent(trimmed)}&venue_id=${encodeURIComponent(venueId || '')}&limit=8`,
-                    { signal: controller.signal }
-                );
-                const json = await res.json().catch(() => null);
-                if (!active) return;
-                if (!res.ok || !json?.success) {
-                    setProfileSearchError(extractError(json, 'Could Not Search Player Accounts'));
-                    setProfileResults([]);
-                } else {
-                    const list = Array.isArray(apiData(json).profiles) ? apiData(json).profiles : [];
-                    setProfileResults(list);
-                }
-            } catch (err) {
-                if (!active || err?.name === 'AbortError') return;
-                setProfileSearchError('Could Not Reach Player Account Search');
-                setProfileResults([]);
-            } finally {
-                if (active) setProfileSearching(false);
-            }
-        }, 250);
-        return () => {
-            active = false;
-            clearTimeout(timer);
-            controller.abort();
-        };
-    }, [isOpen, step, profileQuery, venueId]);
 
     const updateForm = (field, value) => {
         setForm(prev => ({ ...prev, [field]: value }));
@@ -331,7 +278,6 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                     },
                     membership_tier: form.membership_tier,
                     notes: form.notes.trim() || null,
-                    ...(selectedProfile?.id ? { user_id: selectedProfile.id } : {}),
                 }),
             });
 
@@ -370,11 +316,6 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
         if (wedgeRef.current) wedgeRef.current.value = '';
         setStep(1);
         setForm(EMPTY_FORM);
-        setSelectedProfile(null);
-        setProfileQuery('');
-        setProfileResults([]);
-        setProfileSearching(false);
-        setProfileSearchError('');
         setError('');
         onClose();
     };
@@ -656,113 +597,6 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none resize-none"
                                     rows={2} placeholder="Optional Notes About This Member..." />
                             </div>
-
-                            {/* Optional Smarter.Poker Player Account Link */}
-                            <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-3 space-y-2.5" data-testid="add-member-profile-picker">
-                                <div className="flex items-center justify-between gap-2">
-                                    <p className="text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5">
-                                        <Link2 className="w-3.5 h-3.5 text-[#86DAFF]" />
-                                        Smarter.Poker Player Account (Optional)
-                                    </p>
-                                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                        selectedProfile
-                                            ? 'bg-[#1981EC]/20 text-[#86DAFF] border border-[#5AA9FF]/40'
-                                            : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
-                                    }`}>
-                                        {selectedProfile ? 'Linked' : 'Unlinked'}
-                                    </span>
-                                </div>
-                                <p className="text-xs text-[#9FB3C8]">
-                                    Link Now For Push Alerts, Waitlist Updates, And Player Rewards.
-                                </p>
-
-                                {selectedProfile ? (
-                                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#132A42] border border-[#1981EC]/60">
-                                        <div className="min-w-0 flex-1">
-                                            <p className="text-xs font-semibold text-[#F2F7FF] truncate flex items-center gap-1.5">
-                                                <UserCheck className="w-3.5 h-3.5 text-[#86DAFF] flex-shrink-0" />
-                                                <span>{profileDisplayName(selectedProfile)}</span>
-                                            </p>
-                                            <p className="text-[11px] text-[#BDD0E2] truncate">
-                                                {selectedProfile.username ? `@${selectedProfile.username} · ` : ''}
-                                                ID {String(selectedProfile.id).slice(0, 8)}
-                                            </p>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => setSelectedProfile(null)}
-                                            className="min-h-[44px] px-3 text-xs font-semibold text-[#86DAFF] hover:text-white rounded-lg"
-                                        >
-                                            Remove
-                                        </button>
-                                    </div>
-                                ) : (
-                                    <div className="space-y-2">
-                                        <div className="relative">
-                                            <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                                            <input
-                                                type="text"
-                                                value={profileQuery}
-                                                onChange={(e) => setProfileQuery(e.target.value)}
-                                                placeholder="Search By Username, Display Name, Or Account ID..."
-                                                aria-label="Search Smarter.Poker Player Accounts"
-                                                className="w-full pl-9 pr-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
-                                            />
-                                        </div>
-                                        {profileSearching && (
-                                            <p className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
-                                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#86DAFF]" />
-                                                Searching Player Accounts...
-                                            </p>
-                                        )}
-                                        {profileSearchError && (
-                                            <p className="text-xs text-[#EF4444]" role="alert">{profileSearchError}</p>
-                                        )}
-                                        {!profileSearching && !profileSearchError && profileQuery.trim().length >= 2 && profileResults.length === 0 && (
-                                            <p className="text-xs text-[#9FB3C8]">No Matching Player Accounts Found.</p>
-                                        )}
-                                        {profileResults.length > 0 && (
-                                            <div className="max-h-44 overflow-y-auto space-y-1.5">
-                                                {profileResults.map((p) => {
-                                                    const taken = Boolean(p.linked_member);
-                                                    return (
-                                                        <div
-                                                            key={p.id}
-                                                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77]"
-                                                        >
-                                                            <div className="min-w-0 flex-1">
-                                                                <p className="text-xs font-semibold text-[#F2F7FF] truncate">{profileDisplayName(p)}</p>
-                                                                <p className="text-[11px] text-[#9FB3C8] truncate">
-                                                                    {p.username ? `@${p.username} · ` : ''}
-                                                                    {String(p.id).slice(0, 8)}
-                                                                </p>
-                                                            </div>
-                                                            {taken ? (
-                                                                <span className="text-[11px] text-[#9FB3C8] text-right">
-                                                                    Linked To {p.linked_member.name}
-                                                                </span>
-                                                            ) : (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        setSelectedProfile(p);
-                                                                        setProfileQuery('');
-                                                                        setProfileResults([]);
-                                                                        setProfileSearchError('');
-                                                                    }}
-                                                                    className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold"
-                                                                >
-                                                                    Link Account
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
                         </>
                     )}
 
@@ -840,9 +674,6 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                     )}
                                     {form.address_city && (
                                         <div className="col-span-2"><span className="text-[#9FB3C8]">Address:</span> <span className="text-[#F2F7FF]">{form.address_street}{form.address_street && ', '}{form.address_city}, {form.address_state} {form.address_zip}</span></div>
-                                    )}
-                                    {selectedProfile && (
-                                        <div className="col-span-2"><span className="text-[#9FB3C8]">Player Account:</span> <span className="text-[#86DAFF] font-medium">{profileDisplayName(selectedProfile)}{selectedProfile.username ? ` (@${selectedProfile.username})` : ''}</span></div>
                                     )}
                                 </div>
                             </div>

@@ -56,6 +56,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/combined': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/dealers': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/embed': 'Embeddable Broadcast Display On Chroma',
+  '/commander/displays/floor-wallboard': 'Room Pit Boss Command Wallboard, Not A Staff Page',
   '/commander/displays/leaderboard': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/promotions': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/stream-overlay': 'Broadcast Stream Overlay On Chroma',
@@ -91,6 +92,7 @@ export const SATIN_DIALOG_IDS = {
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
   'report-kpi-drilldown': 'src/components/commander/reports/KpiDrillDownDialog.jsx',
   'churn-winback-offer': 'src/components/commander/churn/WinBackOfferDialog.jsx',
+  'add-member-modal': 'src/components/commander/members/AddMemberModal.jsx',
 };
 
 /**

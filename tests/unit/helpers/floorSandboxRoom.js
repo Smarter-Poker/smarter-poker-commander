@@ -25,6 +25,7 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       last_name: `Seat ${['One', 'Two'][i] || i + 1}`, test_batch: realMember && i === 0 ? null : 'floor-sandbox',
       time_balance_minutes: 0, comp_balance: 0 })),
     games: [], seats: [], tableSeats: [], rotations: [], calls: [], waitlist: [],
+    tableChanges: [], deviceTokens: [], maintenanceIssues: new Map(),
     activity: { cash_transactions: 0, comp_transactions: 0, time_purchases: 0, card_time_receipts: 0, jackpot_ledger: 0,
       subscriptions: 0, tournaments: 0, timed_sessions: 0, ...activity },
     writes: [],
@@ -166,8 +167,75 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
           open: s.calls.filter((c) => ACTIVE_CALL.includes(c.status)).length,
           resolve: resolved.length ? { recorded: true, measured: resolved.length, median_sec: 1, p90_sec: 1 } : { recorded: false },
         },
+        dealer_breakdown: [],
+        trend_comparison: { baseline_shifts: 0, call_claim_avg_sec: null, call_resolve_avg_sec: null, on_time_push_pct: null, must_move_avg_sec: null, peak_occupied_seats: null },
         unavailable: [],
       });
+    }],
+    ['GET', /^\/api\/commander\/dealers\/undo-push$/, () => ok(200, { available: true, preview: [] })],
+    ['POST', /^\/api\/commander\/dealers\/swap$/, (b) => {
+      const rA = openRotation((r) => r.table_id === b.table_a);
+      const rB = openRotation((r) => r.table_id === b.table_b);
+      if (!rA || !rB) return fail(409, 'Both Tables Must Have Active Dealers To Swap');
+      const tick = new Date().toISOString();
+      rA.ended_at = tick;
+      rB.ended_at = tick;
+      s.rotations.push({ id: randomUUID(), venue_id: venueId, dealer_id: rB.dealer_id, table_id: rA.table_id, table_number: rA.table_number, started_at: tick, ended_at: null });
+      s.rotations.push({ id: randomUUID(), venue_id: venueId, dealer_id: rA.dealer_id, table_id: rB.table_id, table_number: rB.table_number, started_at: tick, ended_at: null });
+      return ok(200, { swapped: true });
+    }],
+    ['GET', /^\/api\/commander\/floor\/table-changes$/, () => {
+      const active = s.tableChanges.filter((x) => x.status === 'waiting');
+      return ok(200, { venue_id: venueId, requests: active, active_requests: active, recent_history: s.tableChanges.filter((x) => x.status !== 'waiting'), total_active: active.length });
+    }],
+    ['POST', /^\/api\/commander\/floor\/table-changes$/, (b) => {
+      const item = { id: randomUUID(), player_name: b.player_name, from_table: b.from_table, to_table: b.to_table, game_type: b.game_type, stakes: b.stakes, status: 'waiting', requested_at: new Date().toISOString() };
+      s.tableChanges.push(item);
+      const active = s.tableChanges.filter((x) => x.status === 'waiting');
+      return ok(201, { request: item, requests: active, active_requests: active, total_active: active.length });
+    }],
+    ['PATCH', /^\/api\/commander\/floor\/table-changes$/, (b) => {
+      const item = s.tableChanges.find((x) => x.id === b.id);
+      if (!item) return fail(404, 'Request Not Found');
+      item.status = b.action === 'complete' ? 'completed' : b.action === 'cancel' ? 'cancelled' : item.status;
+      const active = s.tableChanges.filter((x) => x.status === 'waiting');
+      return ok(200, { request: item, requests: active, active_requests: active, total_active: active.length });
+    }],
+    ['GET', /^\/api\/commander\/floor\/readiness-check$/, () => ok(200, {
+      ok: true, checked_at: new Date().toISOString(), db_latency_ms: 8, webpush_configured: true, staff_has_push: false,
+      tablets: { total_paired: 0, online: 0, offline: 0, low_battery: 0, details: [] }, overall: 'ready',
+    })],
+    ['POST', /^\/api\/commander\/dealer\/device-token$/, (b) => {
+      const tok = `sandbox-tok-${b.table_number}-${randomUUID().slice(0, 8)}`;
+      s.deviceTokens.push({ token: tok, table_number: Number(b.table_number), revoked: false });
+      return ok(201, { token: tok, table_number: Number(b.table_number), kind: b.kind || 'tablet' });
+    }],
+    ['DELETE', /^\/api\/commander\/dealer\/device-token$/, (_b, _m, q) => {
+      const tn = Number(q.get('table_number'));
+      for (const d of s.deviceTokens) {
+        if (!tn || d.table_number === tn) d.revoked = true;
+      }
+      return ok(200, { revoked: true, scope: tn ? 'table' : 'room', table_number: tn || null, revoked_before_ms: Date.now() });
+    }],
+    ['GET', /^\/api\/commander\/tables\/maintenance$/, () => {
+      const openIssues = [...s.maintenanceIssues.entries()].map(([table_id, issue]) => ({ table_id, ...issue }));
+      return ok(200, { open_issues: openIssues, tables: s.tables, recent_events: [] });
+    }],
+    ['POST', /^\/api\/commander\/tables\/maintenance$/, (b) => {
+      const t = table(b.table_id);
+      if (!t) return fail(404, 'Table Not Found');
+      if (t.current_game_id || t.status === 'in_use') return fail(409, 'Close Active Game Before Maintenance');
+      const issue = { category: b.category || 'other', note: b.note || '', reported_at: new Date().toISOString(), resolved_at: null };
+      t.status = 'maintenance';
+      s.maintenanceIssues.set(t.id, issue);
+      return ok(200, { table: t, issue });
+    }],
+    ['PATCH', /^\/api\/commander\/tables\/maintenance$/, (b) => {
+      const t = table(b.table_id);
+      if (!t) return fail(404, 'Table Not Found');
+      s.maintenanceIssues.delete(t.id);
+      if (t.status === 'maintenance') t.status = 'available';
+      return ok(200, { table: t, resolved: { resolved_at: new Date().toISOString() }, maintenance_history: [] });
     }],
     ['POST', /^\/api\/commander\/table-assignments$/, (b) => {
       const t = table(b.table_id);

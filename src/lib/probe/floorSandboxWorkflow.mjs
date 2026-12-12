@@ -119,6 +119,17 @@ export async function restoreBaseline(api, venueId) {
       expectOk(await api('PATCH', `/api/commander/waitlist/${entry.id}`, { status: 'cancelled' }), 'Remove a waitlist entry');
     }
   }
+  const tcRes = await api('GET', `/api/commander/floor/table-changes?venue_id=${venueId}`);
+  if (tcRes?.status === 200 && tcRes?.body?.success !== false) {
+    const activeTc = tcRes.body?.data?.active_requests || tcRes.body?.data?.requests || [];
+    for (const reqItem of Array.isArray(activeTc) ? activeTc : []) {
+      if (reqItem?.id) {
+        expectOk(await api('PATCH', '/api/commander/floor/table-changes', {
+          venue_id: venueId, id: reqItem.id, action: 'cancel',
+        }), 'Cancel an open sandbox table-change request');
+      }
+    }
+  }
   const { games, tables } = await listRoom(api, venueId);
   const tableNumber = new Map(tables.map((t) => [String(t.id), t.table_number]));
   // Feeders first: a main game never closes under its feeder.
@@ -141,10 +152,14 @@ export async function restoreBaseline(api, venueId) {
     audit = await readSandboxAudit(api);
   }
   if (audit.tables_not_available) {
-    // A table left reserved or in_use with no open game: release it through table-assignments.
+    // A table left in maintenance, reserved, or in_use with no open game: clear maintenance first, then release.
     const latest = await listRoom(api, venueId);
     for (const table of latest.tables) {
-      if ((table.status || 'available') !== 'available' || table.current_game_id || table.tournament_id) {
+      if (table.status === 'maintenance') {
+        expectOk(await api('PATCH', '/api/commander/tables/maintenance', {
+          venue_id: venueId, table_id: table.id, action: 'resolve', resolution_note: 'Floor Sandbox Reset',
+        }), `Resolve stuck sandbox maintenance on table ${table.table_number}`);
+      } else if ((table.status || 'available') !== 'available' || table.current_game_id || table.tournament_id) {
         expectOk(await api('POST', '/api/commander/table-assignments', { table_id: table.id, request_id: requestId() }), `Release stuck sandbox table ${table.table_number}`);
       }
     }
@@ -232,6 +247,14 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     if (onT1 !== d2.id || onT2 !== d1.id) {
       throw new Error(`The rotation did not advance (table ${t1.table_number}: ${onT1 ?? 'none'}, table ${t2.table_number}: ${onT2 ?? 'none'}, rotated ${pushed?.rotated_count})`);
     }
+    expectOk(await api('GET', `/api/commander/dealers/undo-push?venue_id=${venueId}`), 'Preview recent dealer push undo');
+    expectOk(await api('POST', '/api/commander/dealers/swap', {
+      venue_id: venueId, table_a: t1.id, table_b: t2.id, override_certification: true, request_id: requestId(),
+    }), 'Swap sandbox dealers between tables');
+    const swapped = await listOpenRotations(api, venueId);
+    if (swapped.find((r) => r.table_id === t1.id)?.dealer_id !== d1.id || swapped.find((r) => r.table_id === t2.id)?.dealer_id !== d2.id) {
+      throw new Error('Dealer swap did not exchange the two active sandbox tables');
+    }
     await checkpoint('dealer-rotation-after-push', { path: '/commander/dealer-rotation', expectText: [d1.name, d2.name] });
   });
 
@@ -264,6 +287,22 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     if (report?.floor_calls?.resolve?.recorded !== true) {
       throw new Error('Floor shift report did not record call resolution time');
     }
+    if (!Array.isArray(report?.dealer_breakdown) || !report?.trend_comparison) {
+      throw new Error('Floor shift report did not include dealer_breakdown and trend_comparison');
+    }
+    const createdTc = expectOk(await api('POST', '/api/commander/floor/table-changes', {
+      venue_id: venueId, player_name: room.playerName, from_table: t2.table_number,
+      to_table: t1.table_number, game_type: 'NLH', stakes: SANDBOX_GAME.stakes,
+    }), 'Add sandbox table-change request', [200, 201]);
+    const tcId = createdTc?.request?.id;
+    if (!tcId) throw new Error('Table-change request did not return an id');
+    const tcList = expectOk(await api('GET', `/api/commander/floor/table-changes?venue_id=${venueId}`), 'Read sandbox table-change queue');
+    if (!(tcList?.active_requests || []).some((r) => r.id === tcId)) {
+      throw new Error('Table-change queue did not return the new sandbox request');
+    }
+    expectOk(await api('PATCH', '/api/commander/floor/table-changes', {
+      venue_id: venueId, id: tcId, action: 'cancel',
+    }), 'Cancel sandbox table-change request');
   });
 
   const moved = await step(`Must-move ${room.playerName} from the feeder to the main game`, async () => {
@@ -311,6 +350,28 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
   await step('Return the dealers', () => returnDealers(api, venueId));
 
   return step('Verify the sandbox is back at its starting state', async () => {
+    const readiness = expectOk(await api('GET', `/api/commander/floor/readiness-check?venue_id=${venueId}`), 'Run floor readiness check');
+    if (readiness?.ok !== true || typeof readiness?.db_latency_ms !== 'number') {
+      throw new Error('Floor readiness check did not return ok and db_latency_ms');
+    }
+    const minted = expectOk(await api('POST', '/api/commander/dealer/device-token', {
+      kind: 'tablet', table_number: t2.table_number,
+    }), 'Mint sandbox table tablet credential', [200, 201]);
+    if (!minted?.token) throw new Error('Device token mint did not return a credential');
+    const revoked = expectOk(await api('DELETE', `/api/commander/dealer/device-token?table_number=${t2.table_number}`), 'Revoke single sandbox table tablet');
+    if (revoked?.revoked !== true || revoked?.scope !== 'table') {
+      throw new Error('Single-table device revoke did not confirm table scope');
+    }
+    expectOk(await api('POST', '/api/commander/tables/maintenance', {
+      venue_id: venueId, table_id: t2.id, category: 'shuffler_jam', note: 'Floor Sandbox Probe Check',
+    }), 'Open sandbox table maintenance issue');
+    const maint = expectOk(await api('GET', `/api/commander/tables/maintenance?venue_id=${venueId}`), 'List sandbox maintenance issues');
+    if (!(maint?.open_issues || []).some((m) => m.table_id === t2.id)) {
+      throw new Error('Maintenance log did not list the opened sandbox issue');
+    }
+    expectOk(await api('PATCH', '/api/commander/tables/maintenance', {
+      venue_id: venueId, table_id: t2.id, action: 'resolve', resolution_note: 'Floor Sandbox Probe Cleared',
+    }), 'Resolve sandbox table maintenance issue');
     const after = await readSandboxAudit(api);
     const left = baselineDifferences(after);
     const changed = compositionChanges(before, after);

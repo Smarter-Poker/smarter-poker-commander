@@ -45,6 +45,7 @@ const HEADERLESS = new Set([
   '/commander/displays/announcements', '/commander/displays/cashier-customer',
   '/commander/displays/combined',
   '/commander/displays/dealers', '/commander/displays/embed',
+  '/commander/displays/floor-wallboard',
   '/commander/displays/leaderboard',
   '/commander/displays/promotions', '/commander/displays/stream-overlay', '/commander/displays/tables',
   '/commander/displays/waitlist',
