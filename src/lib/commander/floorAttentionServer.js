@@ -18,6 +18,16 @@ import { loadVenueSettings } from './venueSettings';
 import {
   allowedFloorFeeds, floorAlertSwitches, maxSessionHours, readFloorFeed,
 } from './floorAttention';
+import { readAllPages } from './pagedRead';
+import {
+  canViewAnomalyAlerts,
+  extractHighSeverityAnomalies,
+  formatMissedHeartbeatAttentionRows,
+} from './anomalyAlerts';
+import { evaluateCronHeartbeats } from './systemHealthOps';
+
+const ANOMALY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const ANOMALY_MAX_ROWS = 5000;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LIVE_SESSION_STATUSES = ['active', 'paused', 'meal_break'];
@@ -127,25 +137,92 @@ async function viaRead(read, staff, query) {
   return res.body.data;
 }
 
+// Real-time high-severity shrinkage & anomaly signals (manager / GM / owner / admin only).
+async function readAnomalyAlerts(sb, venueId, now) {
+  const sinceIso = new Date(now - ANOMALY_WINDOW_MS).toISOString();
+  const paged = (buildQuery) => readAllPages(buildQuery, { maxRows: ANOMALY_MAX_ROWS }).then((r) => r.rows);
+  try {
+    const [cashTx, auditLogs, compLogs, timeSessions] = await Promise.all([
+      paged(() => sb
+        .from('commander_cash_transactions')
+        .select('id, type, amount, player_name, processed_by, voided_by, voided_at, notes, created_at')
+        .eq('venue_id', venueId)
+        .gte('created_at', sinceIso)),
+      paged(() => sb
+        .from('commander_audit_logs')
+        .select('id, action, action_category, actor_name, staff_id, user_id, target_type, target_id, changes, metadata, status, created_at')
+        .eq('venue_id', venueId)
+        .gte('created_at', sinceIso)),
+      paged(() => sb
+        .from('commander_member_comp_log')
+        .select('id, amount, type, authorized_by, processed_by, reason, created_at')
+        .eq('venue_id', venueId)
+        .gte('created_at', sinceIso)),
+      paged(() => sb
+        .from('commander_table_sessions')
+        .select('id, table_number, seat_number, player_name, status, started_at, ended_at, ended_by, total_charge, amount_paid, updated_at')
+        .eq('venue_id', venueId)
+        .gte('started_at', sinceIso)),
+    ]);
+    const rows = extractHighSeverityAnomalies({ cashTx, auditLogs, compLogs, timeSessions, now });
+    return { rows };
+  } catch {
+    return { unavailable: true };
+  }
+}
+
+// Critical missed-heartbeat & audit-chain alerts (manager / GM / owner / admin only).
+async function readSystemHeartbeatAlerts(sb, venueId, now) {
+  try {
+    const numericVenueId = Number(venueId);
+    const [cronLogs, anchors] = await Promise.all([
+      rowsOf(sb
+        .from('cron_execution_log')
+        .select('id, job_name, status, started_at, completed_at, duration_ms, error')
+        .order('started_at', { ascending: false })
+        .limit(100)),
+      Number.isInteger(numericVenueId) && numericVenueId > 0
+        ? rowsOf(sb
+          .from('commander_audit_chain_anchors')
+          .select('id, venue_key, anchor_date, head_seq, head_hash, verified, reason, anchored_at')
+          .eq('venue_key', numericVenueId)
+          .order('anchored_at', { ascending: false })
+          .limit(10))
+        : Promise.resolve([]),
+    ]);
+    const evaluated = evaluateCronHeartbeats(cronLogs, now, { anchors });
+    const rows = formatMissedHeartbeatAttentionRows(evaluated.alerts);
+    return { rows };
+  } catch {
+    return { unavailable: true };
+  }
+}
+
 /**
  * Build the combined answer. deps.reads = { pushString, mustMove } are the
  * route reads (handleGet) of dealers/push-string and games/must-move-status.
  */
 export async function buildFloorAttention({ sb, staff, handoff = false, now = Date.now(), reads }) {
   const venueId = staff.venue_id;
-  const [tier, settings] = await Promise.all([
+  const includeExecutiveAlerts = canViewAnomalyAlerts(staff.role);
+  const [tier, settings, anomalyAlerts, systemAlerts] = await Promise.all([
     readVenueTier(sb, venueId).catch(() => null),
     loadVenueSettings(venueId, sb),
+    includeExecutiveAlerts ? readAnomalyAlerts(sb, venueId, now) : Promise.resolve(null),
+    includeExecutiveAlerts ? readSystemHeartbeatAlerts(sb, venueId, now) : Promise.resolve(null),
   ]);
   const switches = floorAlertSwitches(settings);
   const feeds = {};
+  const executiveExtras = includeExecutiveAlerts
+    ? { anomaly_alerts: anomalyAlerts, system_alerts: systemAlerts }
+    : {};
   if (tier === null) {
     // The plan could not be read: report what the role could see as
     // unavailable rather than guess which feeds the plan opens.
     for (const feed of allowedFloorFeeds(staff.role, 'club')) {
       if (!feed.switch || switches[feed.switch]) feeds[feed.key] = { unavailable: true };
     }
-    return { feeds, generated_at: new Date(now).toISOString() };
+    return { feeds, ...executiveExtras, generated_at: new Date(now).toISOString() };
   }
   const load = async (endpoint, params) => {
     switch (endpoint) {
@@ -164,5 +241,5 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
     const result = results[index];
     feeds[feed.key] = result.unavailable ? { unavailable: true } : { rows: result.rows };
   });
-  return { feeds, generated_at: new Date(now).toISOString() };
+  return { feeds, ...executiveExtras, generated_at: new Date(now).toISOString() };
 }

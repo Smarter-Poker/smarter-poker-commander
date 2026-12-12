@@ -34,7 +34,22 @@ export default function FloorAttention({ staff, tier, handoff = false }) {
     }
     // An unreachable endpoint reports every feed this screen shows as unavailable.
     const items = floorAttentionItems(allowed, json?.feeds);
-    if (!signal.aborted) setResult({ scope, items });
+    const extraItems = [];
+    if (json?.anomaly_alerts) {
+      extraItems.push(
+        !json.anomaly_alerts.unavailable && Array.isArray(json.anomaly_alerts.rows)
+          ? { rows: json.anomaly_alerts.rows }
+          : { unavailable: 'Anomaly Alerts' }
+      );
+    }
+    if (json?.system_alerts) {
+      extraItems.push(
+        !json.system_alerts.unavailable && Array.isArray(json.system_alerts.rows)
+          ? { rows: json.system_alerts.rows }
+          : { unavailable: 'System Heartbeats' }
+      );
+    }
+    if (!signal.aborted) setResult({ scope, items: [...items, ...extraItems] });
   }, [scope, allowed, venue, handoff]);
   const refresh = useCallback(() => request.current?.refresh(), []);
   const throttle = useRef(null);
@@ -62,7 +77,26 @@ export default function FloorAttention({ staff, tier, handoff = false }) {
   const current = result?.scope === scope && result.items;
   const rows = current ? current.flatMap(item => item.rows || []).sort((a, b) => a.rank - b.rank || (a.since || 0) - (b.since || 0)) : [];
   const missing = current ? current.flatMap(item => item.unavailable || []) : [];
-  const renderRow = row => <li key={row.href}><Link className="cmd-attention-row flex flex-wrap justify-between gap-2 py-3 text-sm" href={row.href}><strong>{row.label}</strong><span>{row.detail}</span></Link></li>;
+  const renderRow = row => (
+    <li key={row.id || row.href}>
+      <Link className="cmd-attention-row flex flex-wrap items-center justify-between gap-2 py-3 text-sm" href={row.href}>
+        <span className="flex items-center gap-2 min-w-0">
+          {row.severity === 'critical' && (
+            <span className="px-2 py-0.5 rounded-full text-xs font-bold uppercase bg-[#2A0A0A] border border-[#EF4444]/60 text-[#FCA5A5] shrink-0">
+              Critical
+            </span>
+          )}
+          {row.severity === 'high' && (
+            <span className="px-2 py-0.5 rounded-full text-xs font-bold uppercase bg-[#22D3EE]/15 border border-[#22D3EE]/50 text-[#67E8F9] shrink-0">
+              High
+            </span>
+          )}
+          <strong>{row.label}</strong>
+        </span>
+        <span>{row.detail}</span>
+      </Link>
+    </li>
+  );
   return <section className="sd-panel mb-4 p-4" aria-label={handoff ? 'Open Floor Work' : 'Needs Attention'}>
     <h3 className="font-bold">{handoff ? 'Open Floor Work' : 'Needs Attention'}</h3>
     {!current && <p role="status">Checking The Floor…</p>}

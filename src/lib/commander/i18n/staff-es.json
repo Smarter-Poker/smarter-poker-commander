@@ -11643,4 +11643,12 @@
 "Needs Attention Alerts":"Alertas De Requiere Atención",
 "Floor Calls, Dealer Coverage And Must-Move Are Always Shown":"Las Llamadas De Piso, La Cobertura De Dealers Y Las Mesas Must-Move Siempre Se Muestran",
 "Urgent Call Phone Alerts":"Alertas Al Teléfono Por Llamadas Urgentes",
-"Push An Unclaimed Urgent Floor Call To On-Shift Floor Staff After 1 Minute And To Managers After 3":"Envía Una Llamada De Piso Urgente Sin Atender Al Personal De Piso En Turno Tras 1 Minuto Y A Los Gerentes Tras 3"}
+"Push An Unclaimed Urgent Floor Call To On-Shift Floor Staff After 1 Minute And To Managers After 3":"Envía Una Llamada De Piso Urgente Sin Atender Al Personal De Piso En Turno Tras 1 Minuto Y A Los Gerentes Tras 3",
+"Export Permission Denied":"Permiso De Exportación Denegado",
+"Manager Or Owner Role Required To Export Sensitive Financial, Tax, Or Audit Datasets":"Se Requiere Rol De Gerente O Dueño Para Exportar Conjuntos Sensibles De Finanzas, Impuestos O Auditoría",
+"Your Role Does Not Have Permission To Export This Dataset":"Tu Rol No Tiene Permiso Para Exportar Este Conjunto De Datos",
+"{{1}} Export Progress":"Progreso De Exportación De {{1}}",
+"Initializing Export":"Inicializando Exportación",
+"Fetching Records":"Obteniendo Registros",
+"Formatting File":"Formateando Archivo",
+"Uploading To Storage":"Subiendo Al Almacenamiento"}
