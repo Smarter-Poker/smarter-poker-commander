@@ -12,6 +12,7 @@ import { CLUB_ARENA_FELT_SRC, clubArenaRoomStyle } from '../../src/components/co
 import styles from '../../styles/TableAssignments.module.css';
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -31,6 +32,17 @@ import FloorDataStatus from '../../src/components/commander/shared/FloorDataStat
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
 import { TABLE_MODE_LABELS, planBulkAssignment, describeBulkPlan, parseChangedTables, changedTablesNotice } from '../../src/lib/commander/floorLabels';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import {
+  useFloorWriteRecovery,
+  FloorWriteRecoveryBanner,
+  isNetworkInterruptionError,
+} from '../../src/lib/commander/floorReconnectRecovery';
+
+const FloorQuickJumpBar = dynamic(
+  () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
+  { ssr: false }
+);
 
 const MODE_COLORS = {
   inactive: { bg: '#2A4560', border: '#3A5873', text: '#BDD0E2', label: TABLE_MODE_LABELS.inactive, icon: Power },
@@ -110,6 +122,9 @@ export default function TableAssignments() {
   // Filter
   const [tableQuery, setTableQuery] = useState('');
   const [filterMode, setFilterMode] = useState('all');
+  const [pitZones, setPitZones] = useState([]);
+  const [activeZoneId, setActiveZoneId] = useState('all');
+  const [showQuickJump, setShowQuickJump] = useState(false);
 
   useEffect(() => {
     if (!success) return;
@@ -184,6 +199,27 @@ export default function TableAssignments() {
   }, [venueId, readAssignments, fetchData]);
   useCommanderSync(venueId, fetchData, { entities: ['tables', 'games', 'tournaments'], poll: true });
 
+  const writeRecovery = useFloorWriteRecovery({
+    onReconcile: async () => {
+      await fetchData();
+      return { confirmed: false, message: 'Assignments Refreshed - Confirm Table Status Or Tap Retry Action' };
+    },
+  });
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    commanderFetch(`/api/commander/floor/presets?kind=map_annotations&venue_id=${venueId}`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((json) => {
+        if (!ctrl.signal.aborted && json?.success) {
+          setPitZones(asArray(apiData(json)?.floor_map_annotations?.zones));
+        }
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [venueId]);
+
   const effectiveCatalog = gameTypesCatalog.length > 0 ? gameTypesCatalog : FALLBACK_GAME_TYPES;
 
   const openAssign = (table) => {
@@ -248,7 +284,15 @@ export default function TableAssignments() {
       await fetchData();
     } catch (err) {
       console.warn(err);
-      setErrorInfo({ code: null, message: 'Failed To Save Assignment', tournamentId: null });
+      if (isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: `Assign Table ${selectedTable.table_number}`,
+          operationKey: `assign:${selectedTable.id}:${assignMode}`,
+          meta: { kind: 'assign' },
+        });
+      } else {
+        setErrorInfo({ code: null, message: 'Failed To Save Assignment', tournamentId: null });
+      }
     } finally {
       setSaving(false);
     }
@@ -281,7 +325,15 @@ export default function TableAssignments() {
       await fetchData();
     } catch (err) {
       console.warn(err);
-      setErrorInfo({ code: null, message: 'Action Failed. Please Check Your Connection And Try Again.', tournamentId: null });
+      if (isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: `Close Table ${table.table_number}`,
+          operationKey: `close:${table.id}`,
+          meta: { kind: 'close', table },
+        });
+      } else {
+        setErrorInfo({ code: null, message: 'Action Failed. Please Check Your Connection And Try Again.', tournamentId: null });
+      }
     } finally {
       setClosing(null);
     }
@@ -357,7 +409,15 @@ export default function TableAssignments() {
       await fetchData();
     } catch (err) {
       console.warn(err);
-      setErrorInfo({ code: null, message: 'Bulk Action Failed. Please Try Again.', tournamentId: null });
+      if (isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Bulk Table Assignment',
+          operationKey: `bulk:${mode}:${bulkSelectedIds.length}`,
+          meta: { kind: 'bulk', mode, body },
+        });
+      } else {
+        setErrorInfo({ code: null, message: 'Bulk Action Failed. Please Try Again.', tournamentId: null });
+      }
     } finally {
       setBulkWorking(false);
     }
@@ -410,8 +470,20 @@ export default function TableAssignments() {
   const totalPlayers = tables.reduce((s, t) => s + (t.active_players || 0), 0);
 
   const query = tableQuery.trim().toLowerCase();
-  const filteredTables = tables.filter(t => (filterMode === 'all' || (t.mode || 'inactive') === filterMode) &&
-    `table ${t.table_number} ${t.table_name || ''}`.toLowerCase().includes(query));
+  const activeZone = activeZoneId && activeZoneId !== 'all'
+    ? pitZones.find((z) => String(z.id) === String(activeZoneId)) || null
+    : null;
+  const activeZoneSet = activeZone ? new Set(asArray(activeZone.table_numbers).map(Number)) : null;
+  const assignedAllZonesSet = activeZoneId === 'unassigned'
+    ? new Set(pitZones.flatMap((z) => asArray(z.table_numbers).map(Number)))
+    : null;
+  const filteredTables = tables.filter((t) => {
+    const tNum = Number(t.table_number ?? t.number);
+    if (activeZoneSet && !activeZoneSet.has(tNum)) return false;
+    if (assignedAllZonesSet && assignedAllZonesSet.has(tNum)) return false;
+    return (filterMode === 'all' || (t.mode || 'inactive') === filterMode)
+      && `table ${t.table_number} ${t.table_name || ''}`.toLowerCase().includes(query);
+  });
 
   if (loading) {
     return (
@@ -444,6 +516,14 @@ export default function TableAssignments() {
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <div className="flex items-center gap-1.5">
+            <SatinButton
+              variant="secondary"
+              onClick={() => setShowQuickJump(true)}
+              aria-label="Quick Jump Bar"
+              style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+            >
+              <Search className="w-4 h-4" aria-hidden="true" /> Quick Jump
+            </SatinButton>
             <button
               type="button"
               aria-pressed={bulkMode}
@@ -469,6 +549,57 @@ export default function TableAssignments() {
         </PageBar>
 
         <FloorDataStatus lastGood={lastGood} onRetry={() => fetchData()} />
+
+        {writeRecovery.state && (
+          <div className="mx-4 mt-3">
+            <FloorWriteRecoveryBanner
+              state={writeRecovery.state}
+              onRetry={(st) => {
+                writeRecovery.clear();
+                if (st?.meta?.kind === 'assign') saveAssignment();
+                else if (st?.meta?.kind === 'close' && st.meta.table) executeCloseTable(st.meta.table);
+                else if (st?.meta?.kind === 'bulk' && st.meta.body) runBulkAction(st.meta.mode, st.meta.body);
+                else fetchData();
+              }}
+              onDismiss={writeRecovery.dismiss}
+            />
+          </div>
+        )}
+
+        {/* Pit Zone Filter Pills (from /api/commander/floor/presets) */}
+        {pitZones.length > 0 && (
+          <div
+            role="group"
+            aria-label="Filter Assignments By Pit Zone"
+            className="mx-4 mt-3 flex flex-wrap items-center gap-1.5"
+          >
+            <span className="text-xs font-bold uppercase text-[#86DAFF] mr-1">Pit Zones:</span>
+            <SatinChip
+              selected={activeZoneId === 'all'}
+              onClick={() => setActiveZoneId('all')}
+              style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
+            >
+              All Zones
+            </SatinChip>
+            {pitZones.map((z) => (
+              <SatinChip
+                key={z.id}
+                selected={activeZoneId === z.id}
+                onClick={() => setActiveZoneId(z.id)}
+                style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
+              >
+                {z.name}
+              </SatinChip>
+            ))}
+            <SatinChip
+              selected={activeZoneId === 'unassigned'}
+              onClick={() => setActiveZoneId('unassigned')}
+              style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
+            >
+              Unassigned
+            </SatinChip>
+          </div>
+        )}
 
         {/* Success Banner */}
         {success && (
@@ -885,6 +1016,12 @@ export default function TableAssignments() {
           </div>
         )}
       </div>
+
+      <FloorQuickJumpBar
+        open={showQuickJump}
+        onOpenChange={setShowQuickJump}
+        tables={tables}
+      />
 
       <ConfirmDialog />
     </CommanderLayout>

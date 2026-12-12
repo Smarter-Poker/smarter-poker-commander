@@ -1,17 +1,20 @@
 /**
  * Floor & Open-Game Presets API
- * GET    /api/commander/floor/presets?kind=open_game|floor_layout|all
- * POST   /api/commander/floor/presets   { kind: 'open_game'|'floor_layout', ... }
+ * GET    /api/commander/floor/presets?kind=open_game|floor_layout|map_annotations|all
+ * POST   /api/commander/floor/presets   { kind: 'open_game'|'floor_layout'|'map_annotations', ... }
+ * PATCH  /api/commander/floor/presets   { kind: 'map_annotations', landmarks, zones }
  * DELETE /api/commander/floor/presets?kind=open_game|floor_layout&id=<id>
  *
- * Persists BOTH:
+ * Persists:
  *  - `open_game_presets` (max 20 per venue)
  *  - `floor_layout_templates` (max 12 per venue)
+ *  - `floor_map_annotations` (`landmarks` max 24, `zones` max 12)
  * inside `commander_venue_settings.desk_customization` via the atomic row-locked
  * `patchDeskKeyIfUnchanged` helper, and derives the top 6 deduplicated recently
  * opened cash games from `commander_games`.
  *
- * Auth: STAFF (`guardStaff` + session venue scoping); writes require `manage_games`.
+ * Auth: STAFF (`guardStaff` + session venue scoping); writes require `manage_games`
+ * plus granular `edit_floor_layout` / `open_games` floor permissions.
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -32,7 +35,195 @@ export const MAX_OPEN_GAME_PRESETS = 20;
 export const MAX_FLOOR_LAYOUT_TEMPLATES = 12;
 export const MAX_RECENT_GAMES = 6;
 export const MAX_TEMPLATE_POSITIONS = 200;
-export const VALID_PRESET_KINDS = Object.freeze(['open_game', 'floor_layout']);
+export const MAX_FLOOR_LANDMARKS = 24;
+export const MAX_FLOOR_ZONES = 12;
+export const ALLOWED_LANDMARK_KINDS = Object.freeze(['cage', 'brush', 'entrance', 'stage', 'bar', 'restrooms']);
+export const ALLOWED_ZONE_COLORS = Object.freeze(['#1981EC', '#5AA9FF', '#22D3EE', '#38BDF8', '#86DAFF', '#0C55C0']);
+export const VALID_PRESET_KINDS = Object.freeze(['open_game', 'floor_layout', 'map_annotations']);
+
+const ALLOWED_LANDMARK_KIND_SET = new Set(ALLOWED_LANDMARK_KINDS);
+const ALLOWED_ZONE_COLOR_SET = new Set(ALLOWED_ZONE_COLORS);
+
+function sanitizeAnnotationLabel(raw, maxLen = 60) {
+  return String(raw || '')
+    .replace(/[\u0000-\u001F\u007F<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function normalizeZoneColor(raw) {
+  const upper = String(raw || '').trim().toUpperCase();
+  if (ALLOWED_ZONE_COLOR_SET.has(upper)) return upper;
+  return '#1981EC';
+}
+
+function normalizeZoneTableNumbers(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const unique = new Set();
+  for (const val of rawList) {
+    const n = Number(val);
+    if (Number.isInteger(n) && n > 0 && n <= 9999) {
+      unique.add(n);
+      if (unique.size >= MAX_TEMPLATE_POSITIONS) break;
+    }
+  }
+  return Array.from(unique).sort((a, b) => a - b);
+}
+
+export function normalizeFloorMapAnnotations(deskCustomization) {
+  const raw = deskCustomization && typeof deskCustomization === 'object'
+    ? deskCustomization.floor_map_annotations
+    : null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { landmarks: [], zones: [] };
+  }
+
+  const landmarks = Array.isArray(raw.landmarks)
+    ? raw.landmarks
+      .filter((item) => item && typeof item === 'object')
+      .map((item) => {
+        const kind = String(item.kind || '').trim().toLowerCase();
+        const x = Number(item.x);
+        const y = Number(item.y);
+        if (!ALLOWED_LANDMARK_KIND_SET.has(kind)) return null;
+        if (!Number.isFinite(x) || x < 0 || x > 20000 || !Number.isFinite(y) || y < 0 || y > 20000) return null;
+        const label = sanitizeAnnotationLabel(item.label, 60) || kind.charAt(0).toUpperCase() + kind.slice(1);
+        const id = sanitizeAnnotationLabel(item.id, 80) || `${kind}-${Math.round(x)}-${Math.round(y)}`;
+        return {
+          id,
+          kind,
+          label,
+          x: Math.round(x),
+          y: Math.round(y),
+        };
+      })
+      .filter(Boolean)
+      .slice(0, MAX_FLOOR_LANDMARKS)
+    : [];
+
+  const zones = Array.isArray(raw.zones)
+    ? raw.zones
+      .filter((item) => item && typeof item === 'object')
+      .map((item) => {
+        const name = sanitizeAnnotationLabel(item.name, 60);
+        if (!name) return null;
+        const id = sanitizeAnnotationLabel(item.id, 80) || `zone-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32)}`;
+        return {
+          id,
+          name,
+          color: normalizeZoneColor(item.color),
+          table_numbers: normalizeZoneTableNumbers(item.table_numbers),
+        };
+      })
+      .filter(Boolean)
+      .slice(0, MAX_FLOOR_ZONES)
+    : [];
+
+  return { landmarks, zones };
+}
+
+export function validateFloorMapAnnotationsInput(body, existing = { landmarks: [], zones: [] }) {
+  const src = body && typeof body === 'object' ? body : {};
+  const hasLandmarks = Object.prototype.hasOwnProperty.call(src, 'landmarks');
+  const hasZones = Object.prototype.hasOwnProperty.call(src, 'zones');
+
+  if (!hasLandmarks && !hasZones) {
+    return { ok: false, error: 'Landmarks Or Zones Payload Is Required' };
+  }
+
+  let cleanLandmarks = Array.isArray(existing?.landmarks) ? existing.landmarks : [];
+  if (hasLandmarks) {
+    if (!Array.isArray(src.landmarks)) {
+      return { ok: false, error: 'Landmarks Must Be An Array' };
+    }
+    if (src.landmarks.length > MAX_FLOOR_LANDMARKS) {
+      return { ok: false, error: `Maximum Of ${MAX_FLOOR_LANDMARKS} Room Landmarks Allowed` };
+    }
+    cleanLandmarks = [];
+    for (const item of src.landmarks) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        return { ok: false, error: 'Each Landmark Must Be A Valid Object' };
+      }
+      const kind = String(item.kind || '').trim().toLowerCase();
+      if (!ALLOWED_LANDMARK_KIND_SET.has(kind)) {
+        return { ok: false, error: 'Invalid Landmark Type' };
+      }
+      const x = Number(item.x);
+      const y = Number(item.y);
+      if (!Number.isFinite(x) || x < 0 || x > 20000 || !Number.isFinite(y) || y < 0 || y > 20000) {
+        return { ok: false, error: 'Landmark Coordinates Must Be Finite Numbers Within Canvas Bounds' };
+      }
+      const label = sanitizeAnnotationLabel(item.label, 60);
+      if (!label) {
+        return { ok: false, error: 'Each Landmark Requires A Valid Label' };
+      }
+      const rawId = sanitizeAnnotationLabel(item.id, 80);
+      cleanLandmarks.push({
+        id: rawId || crypto.randomUUID(),
+        kind,
+        label,
+        x: Math.round(x),
+        y: Math.round(y),
+      });
+    }
+  }
+
+  let cleanZones = Array.isArray(existing?.zones) ? existing.zones : [];
+  if (hasZones) {
+    if (!Array.isArray(src.zones)) {
+      return { ok: false, error: 'Zones Must Be An Array' };
+    }
+    if (src.zones.length > MAX_FLOOR_ZONES) {
+      return { ok: false, error: `Maximum Of ${MAX_FLOOR_ZONES} Pit Zones Allowed` };
+    }
+    cleanZones = [];
+    for (const item of src.zones) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        return { ok: false, error: 'Each Pit Zone Must Be A Valid Object' };
+      }
+      const name = sanitizeAnnotationLabel(item.name, 60);
+      if (!name) {
+        return { ok: false, error: 'Each Pit Zone Requires A Valid Name' };
+      }
+      if (item.table_numbers !== undefined && !Array.isArray(item.table_numbers)) {
+        return { ok: false, error: 'Pit Zone Table Numbers Must Be An Array' };
+      }
+      const rawTables = Array.isArray(item.table_numbers) ? item.table_numbers : [];
+      if (rawTables.length > MAX_TEMPLATE_POSITIONS) {
+        return { ok: false, error: `Pit Zone Cannot Exceed ${MAX_TEMPLATE_POSITIONS} Tables` };
+      }
+      const tableNumbers = [];
+      const seenTables = new Set();
+      for (const rawNum of rawTables) {
+        const n = Number(rawNum);
+        if (!Number.isInteger(n) || n <= 0 || n > 9999) {
+          return { ok: false, error: 'Pit Zone Table Numbers Must Be Positive Whole Numbers' };
+        }
+        if (!seenTables.has(n)) {
+          seenTables.add(n);
+          tableNumbers.push(n);
+        }
+      }
+      tableNumbers.sort((a, b) => a - b);
+      const rawId = sanitizeAnnotationLabel(item.id, 80);
+      cleanZones.push({
+        id: rawId || crypto.randomUUID(),
+        name,
+        color: normalizeZoneColor(item.color),
+        table_numbers: tableNumbers,
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      landmarks: cleanLandmarks,
+      zones: cleanZones,
+    },
+  };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -254,8 +445,8 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
   try {
-    if (!['GET', 'POST', 'DELETE'].includes(req.method)) {
-      res.setHeader('Allow', ['GET', 'POST', 'DELETE']);
+    if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(req.method)) {
+      res.setHeader('Allow', ['GET', 'POST', 'PATCH', 'DELETE']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
@@ -289,10 +480,11 @@ export default async function handler(req, res) {
 
     const openGamePresets = normalizeOpenGamePresets(settingsRow?.desk_customization);
     const floorLayoutTemplates = normalizeFloorLayoutTemplates(settingsRow?.desk_customization);
+    const floorMapAnnotations = normalizeFloorMapAnnotations(settingsRow?.desk_customization);
 
     if (req.method === 'GET') {
       const kind = String(req.query?.kind || 'all').trim().toLowerCase();
-      if (!['open_game', 'floor_layout', 'all'].includes(kind)) {
+      if (!['open_game', 'floor_layout', 'map_annotations', 'all'].includes(kind)) {
         return res.status(400).json({ success: false, error: 'Invalid Preset Kind' });
       }
 
@@ -315,6 +507,8 @@ export default async function handler(req, res) {
         limits: {
           max_open_game_presets: MAX_OPEN_GAME_PRESETS,
           max_floor_layout_templates: MAX_FLOOR_LAYOUT_TEMPLATES,
+          max_floor_landmarks: MAX_FLOOR_LANDMARKS,
+          max_floor_zones: MAX_FLOOR_ZONES,
         },
       };
       if (kind === 'open_game' || kind === 'all') {
@@ -323,6 +517,9 @@ export default async function handler(req, res) {
       }
       if (kind === 'floor_layout' || kind === 'all') {
         payload.floor_layout_templates = floorLayoutTemplates;
+      }
+      if (kind === 'floor_layout' || kind === 'map_annotations' || kind === 'all') {
+        payload.floor_map_annotations = floorMapAnnotations;
       }
 
       return res.status(200).json({ success: true, data: payload });
@@ -333,18 +530,54 @@ export default async function handler(req, res) {
 
     const kind = String(body.kind || req.query?.kind || '').trim().toLowerCase();
     if (!VALID_PRESET_KINDS.includes(kind)) {
-      return res.status(400).json({ success: false, error: 'Preset Kind Must Be Open Game Or Floor Layout' });
+      return res.status(400).json({ success: false, error: 'Preset Kind Must Be Open Game, Floor Layout, Or Map Annotations' });
     }
 
-    const permKey = kind === 'floor_layout' ? 'edit_floor_layout' : 'open_games';
-    const permLabel = kind === 'floor_layout' ? 'Editing Floor Layout Templates' : 'Managing Open Game Presets';
+    const permKey = (kind === 'floor_layout' || kind === 'map_annotations') ? 'edit_floor_layout' : 'open_games';
+    const permLabel = kind === 'map_annotations'
+      ? 'Editing Floor Map Annotations'
+      : kind === 'floor_layout'
+        ? 'Editing Floor Layout Templates'
+        : 'Managing Open Game Presets';
     if (!(await enforceVenueFloorPermission(sb, res, staff, permKey, permLabel, settingsRow?.desk_customization || null))) return;
+
+    if (kind === 'map_annotations') {
+      if (req.method !== 'POST' && req.method !== 'PATCH') {
+        res.setHeader('Allow', ['GET', 'POST', 'PATCH']);
+        return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+      }
+      const validation = validateFloorMapAnnotationsInput(body, floorMapAnnotations);
+      if (!validation.ok) {
+        return res.status(400).json({ success: false, error: validation.error });
+      }
+      const patchRes = await patchDeskKeyIfUnchanged(sb, {
+        venueId,
+        readRow: settingsRow,
+        path: ['floor_map_annotations'],
+        value: validation.value,
+        updatedBy: staff.user_id || staff.id || null,
+      });
+      if (patchRes.conflict) {
+        return res.status(409).json(DESK_CONFLICT_BODY);
+      }
+      if (patchRes.error) {
+        console.error('[floor/presets] map annotations save failed:', patchRes.error.message || patchRes.error);
+        return res.status(500).json({ success: false, error: 'Failed To Save Floor Map Annotations' });
+      }
+      return res.status(200).json({
+        success: true,
+        data: {
+          kind: 'map_annotations',
+          floor_map_annotations: validation.value,
+        },
+      });
+    }
 
     const deskKey = kind === 'open_game' ? 'open_game_presets' : 'floor_layout_templates';
     const existingList = kind === 'open_game' ? openGamePresets : floorLayoutTemplates;
     const maxItems = kind === 'open_game' ? MAX_OPEN_GAME_PRESETS : MAX_FLOOR_LAYOUT_TEMPLATES;
 
-    if (req.method === 'POST') {
+    if (req.method === 'POST' || req.method === 'PATCH') {
       const validation = kind === 'open_game'
         ? validateOpenGamePresetInput(body)
         : validateFloorLayoutTemplateInput(body);
