@@ -1461,110 +1461,79 @@ export default function PromotionsPage() {
                 Compliance &amp; Backup
               </SatinButton>
 
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                pressed={showRoomEconomics}
                 onClick={() => setShowRoomEconomics((prev) => !prev)}
-                style={{
-                  display: 'inline-flex', alignItems: 'center', gap: 6,
-                  padding: '8px 12px', borderRadius: 8, minHeight: 38,
-                  background: showRoomEconomics ? '#0C55C0' : '#132A42',
-                  color: showRoomEconomics ? '#FFFFFF' : '#F2F7FF',
-                  border: `1px solid ${showRoomEconomics ? '#1981EC' : '#445E77'}`,
-                  fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-[13px] font-semibold"
               >
                 <BarChart3 size={14} color="#86DAFF" />
                 Room Economics &amp; VIP Win-Back
-              </button>
+              </SatinButton>
 
               {activeTab === 'promotions' ? (
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
                     onClick={() => { setUseWizard(true); setShowCreateModal(true); }}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 6,
-                      padding: '8px 14px', borderRadius: 8, minHeight: 38,
-                      background: 'rgba(25, 129, 236,0.12)', color: '#86DAFF',
-                      border: '1px solid rgba(56, 189, 248,0.35)',
-                      fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-[13px] font-semibold text-[#86DAFF]"
                   >
                     <Zap size={15} />
                     Wizard
-                  </button>
-                  <button
-                    type="button"
+                  </SatinButton>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
                     onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 6,
-                      padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                      background: '#1981EC', color: '#fff',
-                      border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                    }}
+                    className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                   >
                     <Plus size={15} />
                     New Promo
-                  </button>
+                  </SatinButton>
                 </div>
               ) : activeTab === 'high-hands' ? (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={() => setShowHighHandModal(true)}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#22D3EE', color: '#040D18',
-                    border: 'none', fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-bold"
                 >
                   <Trophy size={15} />
                   Record High Hand
-                </button>
+                </SatinButton>
               ) : activeTab === 'promo-codes' ? (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={seedPremadePromos}
                   disabled={seedingPromos}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#5AA9FF', color: '#fff',
-                    border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                    opacity: seedingPromos ? 0.5 : 1,
-                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                 >
                   {seedingPromos ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
                   Load 25 Pre-Made
-                </button>
+                </SatinButton>
               ) : activeTab === 'drawings' ? (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#0C55C0', color: '#fff',
-                    border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                 >
                   <Plus size={15} />
                   New Drawing
-                </button>
+                </SatinButton>
               ) : activeTab === 'ledger' ? null : (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={exportAnalyticsCsv}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#0C55C0', color: '#fff',
-                    border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                 >
                   <Download size={15} />
                   Export CSV
-                </button>
+                </SatinButton>
               )}
             </div>
             <PageHelp

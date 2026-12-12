@@ -17,20 +17,16 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { createClient } from '@supabase/supabase-js';
-import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, Loader2, Delete, Printer, Timer, Bell, AlertTriangle, Hand, QrCode } from 'lucide-react';
+import { Lock, Trophy, Users, UtensilsCrossed, CheckCircle2, Loader2, Printer, Bell, AlertTriangle, Hand, QrCode } from 'lucide-react';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
-import { buildEscPosReceipt, printEscPosReceipt, connectThermalPrinter, isThermalPrinterConnected } from '../../../src/lib/commander/escposPrinter';
-import { openPrintReport } from '../../../src/lib/commander/reportExport';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import useClientNow from '../../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
-import { flushOfflineQueue } from '../../../src/lib/commander/offlineQueue';
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
@@ -44,14 +40,33 @@ const TabletFloorToolsBar = dynamic(
     () => import('../../../src/components/commander/tablet/TabletFloorToolsBar'),
     { ssr: false }
 );
+const TabletActionModals = dynamic(
+    () => import('../../../src/components/commander/tablets/TabletActionModals'),
+    { ssr: false }
+);
 
 const sp = seatScale(1100);
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
-const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKey)
-    ? createClient(supabaseUrl, supabaseAnonKey)
-    : null;
+let tabletSupabaseClient = null;
+let tabletSupabasePromise = null;
+async function loadTabletSupabase() {
+    if (tabletSupabaseClient) return tabletSupabaseClient;
+    if (typeof window === 'undefined' || !supabaseUrl || !supabaseAnonKey) return null;
+    if (!tabletSupabasePromise) {
+        tabletSupabasePromise = import('@supabase/supabase-js')
+            .then(({ createClient }) => {
+                tabletSupabaseClient = createClient(supabaseUrl, supabaseAnonKey);
+                return tabletSupabaseClient;
+            })
+            .catch(() => {
+                tabletSupabasePromise = null;
+                return null;
+            });
+    }
+    return tabletSupabasePromise;
+}
 
 const POLL_INTERVAL = 10000;
 
@@ -362,7 +377,11 @@ export default function TabletDisplay() {
         const ctrl = new AbortController();
         const reconnect = () => {
             fetchData(ctrl.signal);
-            if (!preview) flushOfflineQueue().catch(e => console.warn('[tablet] queued requests unavailable', e?.message));
+            if (!preview) {
+                import('../../../src/lib/commander/offlineQueue')
+                    .then((m) => m.flushOfflineQueue?.())
+                    .catch(e => console.warn('[tablet] queued requests unavailable', e?.message));
+            }
         };
         if (navigator.onLine && !preview) reconnect();
         else fetchData(ctrl.signal);
@@ -424,17 +443,20 @@ export default function TabletDisplay() {
 
     /* ─── Supabase Realtime (includes tournaments, announcements, promotions, high_hands) ─── */
     useEffect(() => {
-        if (!supabase || !router.isReady || !tableNumber || !venueId) return;
+        if (typeof window === 'undefined' || !supabaseUrl || !supabaseAnonKey || !router.isReady || !tableNumber || !venueId) return;
+        let cancelled = false;
         let reconnects = 0;
         const MAX_RECONNECT = 3;
         let currentChannel = null;
         let reconnectTimer = null;
+        let client = null;
 
         function connectChannel() {
+            if (cancelled || !client) return;
             if (currentChannel) {
-                try { supabase.removeChannel(currentChannel); } catch { /* ignore */ }
+                try { client.removeChannel(currentChannel); } catch { /* ignore */ }
             }
-            const channel = supabase
+            const channel = client
                 .channel(`tablet-${tableNumber}-${Date.now()}`)
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_table_sessions', filter: `table_number=eq.${tableNumber}` }, () => fetchData())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_dealer_rotations', filter: `table_number=eq.${tableNumber}` }, () => fetchData())
@@ -445,6 +467,7 @@ export default function TabletDisplay() {
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_promotions', filter: `venue_id=eq.${venueId}` }, () => fetchData())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_high_hands', filter: `venue_id=eq.${venueId}` }, () => fetchData())
                 .subscribe((status) => {
+                    if (cancelled) return;
                     if (status === 'SUBSCRIBED') {
                         reconnects = 0;
                     } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -457,11 +480,17 @@ export default function TabletDisplay() {
             currentChannel = channel;
         }
 
-        connectChannel();
+        loadTabletSupabase().then((sb) => {
+            if (cancelled || !sb) return;
+            client = sb;
+            connectChannel();
+        });
+
         return () => {
+            cancelled = true;
             if (reconnectTimer) clearTimeout(reconnectTimer);
-            if (currentChannel) {
-                try { supabase.removeChannel(currentChannel); } catch { /* ignore */ }
+            if (currentChannel && client) {
+                try { client.removeChannel(currentChannel); } catch { /* ignore */ }
             }
         };
     }, [router.isReady, tableNumber, venueId, fetchData]);
@@ -852,6 +881,12 @@ export default function TabletDisplay() {
                 footer: ['Club Commander Table Display'],
             };
 
+            const {
+                buildEscPosReceipt,
+                printEscPosReceipt,
+                connectThermalPrinter,
+                isThermalPrinterConnected,
+            } = await import('../../../src/lib/commander/escposPrinter');
             const bytes = buildEscPosReceipt(receiptConfig);
             if (!isThermalPrinterConnected()) {
                 await connectThermalPrinter();
@@ -860,6 +895,7 @@ export default function TabletDisplay() {
             if (printRes.printed) {
                 setToastMsg({ type: 'success', text: seatObj ? `Seat ${seatObj.number} Slip Printed` : `Table ${tableNum} Seat Slip Printed` });
             } else {
+                const { openPrintReport } = await import('../../../src/lib/commander/reportExport');
                 const rowsHtml = lines
                     .map((l) => `<tr><td style="padding:4px 8px;color:#555;">${l.label}</td><td style="padding:4px 8px;font-weight:700;text-align:right;">${l.value}</td></tr>`)
                     .join('');
@@ -1522,99 +1558,6 @@ export default function TabletDisplay() {
                     </div>
                 )}
 
-                {/* ── Seat Away / TMW / Meal Lock Timer & ESC/POS Slip Modal ─────── */}
-                {activeSeatModal && (() => {
-                    const modalTimer = seatTimers[String(activeSeatModal.number)] || null;
-                    const modalRem = modalTimer && now !== null
-                        ? Math.max(0, Math.ceil((modalTimer.expiresAt - now) / 1000))
-                        : null;
-                    const modalExpired = Boolean(modalTimer && modalRem !== null && modalRem <= 0);
-                    return (
-                        <div onClick={() => setActiveSeatModal(null)} style={{ position: 'fixed', inset: 0, zIndex: 42, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                            <div className="cmd-device-sheet cmd-device-form-sheet" onClick={e => e.stopPropagation()} style={{ border: '1px solid #445E77', borderRadius: 18, padding: 22, width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                    <div>
-                                        <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>
-                                            Seat {activeSeatModal.number} · {activeSeatModal.player?.player_name || 'Player'}
-                                        </h3>
-                                        {modalTimer && modalRem !== null && (
-                                            <p style={{ margin: '4px 0 0', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', color: modalExpired ? '#EF4444' : '#22D3EE' }}>
-                                                {modalTimer.label} · {modalExpired ? '0:00 EXPIRED' : formatTime(modalRem)}
-                                            </p>
-                                        )}
-                                    </div>
-                                    <button type="button" onClick={() => setActiveSeatModal(null)} aria-label="Close" style={{ background: '#132A42', border: 'none', borderRadius: 8, padding: 6, color: '#BDD0E2', cursor: 'pointer' }}>
-                                        <X size={18} />
-                                    </button>
-                                </div>
-
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-                                    {SEAT_TIMER_PRESETS.map((preset) => (
-                                        <button
-                                            key={preset.kind} className="cmd-device-key" aria-pressed={modalTimer?.kind === preset.kind}
-                                            type="button"
-                                            disabled={preview}
-                                            onClick={() => startSeatTimer(activeSeatModal.number, preset, activeSeatModal.player?.player_name)}
-                                            style={{
-                                                padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
-                                                border: `2px solid ${modalTimer?.kind === preset.kind ? '#22D3EE' : '#445E77'}`,
-                                                color: '#F2F7FF', fontSize: 12, fontWeight: 700,
-                                                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6
-                                            }}
-                                        >
-                                            <Timer size={18} color="#22D3EE" />
-                                            <span>{preset.label}</span>
-                                        </button>
-                                    ))}
-                                </div>
-
-                                {modalTimer && (
-                                    <div style={{ display: 'flex', gap: 8 }}>
-                                        {modalExpired && (
-                                            <button
-                                                type="button"
-                                                disabled={preview || pickupCallSeat === activeSeatModal.number}
-                                                onClick={() => callFloorToPickUp(activeSeatModal.number, modalTimer)} className="cmd-device-key" data-tone="danger"
-                                                style={{
-                                                    flex: 1, padding: '12px', borderRadius: 10, border: 'none', cursor: 'pointer',
-                                                    color: '#fff', fontSize: 13, fontWeight: 800,
-                                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6
-                                                }}
-                                            >
-                                                <Bell size={16} /> Call Floor To Pick Up
-                                            </button>
-                                        )}
-                                        <button
-                                            type="button"
-                                            disabled={preview}
-                                            onClick={() => clearSeatTimer(activeSeatModal.number)}
-                                            style={{
-                                                flex: 1, padding: '12px', borderRadius: 10, border: '1px solid #445E77',
-                                                background: '#132A42', color: '#BDD0E2', fontSize: 13, fontWeight: 700, cursor: 'pointer'
-                                            }}
-                                        >
-                                            Clear Timer
-                                        </button>
-                                    </div>
-                                )}
-
-                                <button
-                                    type="button"
-                                    disabled={printingSlip}
-                                    onClick={() => handlePrintSeatSlip(activeSeatModal)} className="cmd-device-key" data-tone="primary"
-                                    style={{
-                                        padding: '12px', borderRadius: 12, border: '1px solid #22D3EE', cursor: 'pointer',
-                                        color: '#F2F7FF', fontSize: 14, fontWeight: 700,
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8
-                                    }}
-                                >
-                                    <Printer size={18} color="#22D3EE" /> ESC/POS Print Seat Slip
-                                </button>
-                            </div>
-                        </div>
-                    );
-                })()}
-
                 {/* ── Incoming QR Table Concierge Drawer ──────────────────── */}
                 {conciergeOpen && (
                     <div
@@ -1646,113 +1589,45 @@ export default function TabletDisplay() {
                     </div>
                 )}
 
-                {/* ── Player Service Request Modal ──────────────────── */}
-                {serviceOpen && (
-                    <div onClick={() => setServiceOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 40, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                        <div className="cmd-device-sheet cmd-device-form-sheet" onClick={e => e.stopPropagation()} style={{ border: '1px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 400, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Table {tableNum} Service</h3>
-                                <button type="button" onClick={() => setServiceOpen(false)} aria-label="Close" style={{ background: '#132A42', border: 'none', borderRadius: 8, padding: 6, color: '#BDD0E2', cursor: 'pointer' }}>
-                                    <X size={18} />
-                                </button>
-                            </div>
-                            {preview && <p role="status">Preview Mode. Open The Table Link On Its Tablet To Send Requests.</p>}
-                            {data?.access === 'device' && <div aria-live="polite">
-                                {data.pairing_label && <p>Paired Tablet {data.pairing_label}</p>}
-                                {data.floor_call && <p>Last Floor Call · {data.floor_call.status.replace('_', ' ')}</p>}
-                                {data.recent_service_requests === null ? 'Service Status Unavailable' :
-                                    data.recent_service_requests?.map(r => <div key={r.id}>{r.request_type} · {r.status.replace('_', ' ')} · {new Date(r.created_at).toLocaleTimeString()}</div>)}
-                            </div>}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-                                {[
-                                    { key: 'food', label: 'Food', Icon: UtensilsCrossed },
-                                    { key: 'drink', label: 'Drink', Icon: Coffee },
-                                    { key: 'chips', label: 'Chip Runner', Icon: Coins },
-                                    ...(data?.access === 'device' ? [{ key: 'floor', label: 'Call Floor', Icon: Bell }] : [])
-                                ].map(({ key, label, Icon }) => (
-                                    <button key={key} type="button" onClick={() => setServiceType(key)} className="cmd-device-key" aria-pressed={serviceType === key} style={{
-                                        padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
-                                        border: `2px solid ${serviceType === key ? '#86DAFF' : '#445E77'}`,
-                                        color: '#F2F7FF', fontSize: 13, fontWeight: 700,
-                                        display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6
-                                    }}>
-                                        <Icon size={20} color="#86DAFF" /> {label}
-                                    </button>
-                                ))}
-                            </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
-                                {Array.from({ length: maxSeats }, (_, i) => String(i + 1)).map(s => (
-                                    <button key={s} type="button" onClick={() => setServiceSeat(serviceSeat === s ? '' : s)} className="cmd-device-key" aria-pressed={serviceSeat === s} style={{
-                                        padding: '8px 0', borderRadius: 8, cursor: 'pointer',
-                                        border: `1px solid ${serviceSeat === s ? '#86DAFF' : '#445E77'}`,
-                                        color: '#F2F7FF', fontSize: 12, fontWeight: 700
-                                    }}>S{s}</button>
-                                ))}
-                            </div>
-                            <input
-                                type="text"
-                                value={serviceNotes}
-                                onChange={e => setServiceNotes(e.target.value)}
-                                placeholder="Optional Order Or Chip Details..."
-                                style={{ padding: '12px 14px', borderRadius: 10, background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
-                            />
-                            <button type="button" onClick={submitServiceRequest} className="cmd-device-key" data-tone="primary" disabled={serviceBusy || preview} style={{
-                                padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer',
-                                color: '#fff', fontSize: 15, fontWeight: 700,
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8
-                            }}>
-                                {serviceBusy ? <Loader2 size={18} /> : <CheckCircle2 size={18} />} Send Request
-                            </button>
-                        </div>
-                    </div>
-                )}
-
-                {/* ── PIN-Gated Dealer Mode Switch Modal ────────────── */}
-                {pinOpen && (
-                    <div onClick={() => setPinOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 45, background: 'rgba(0,0,0,0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                        <div className="cmd-device-sheet cmd-device-form-sheet" onClick={e => e.stopPropagation()} style={{ border: '1px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 320, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                            <div style={{ textAlign: 'center' }}>
-                                <Lock size={28} color="#86DAFF" style={{ margin: '0 auto 8px' }} />
-                                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>{pinPurpose === 'pair' ? 'Pair This Tablet' : 'Switch To Dealer Mode'}</h3>
-                                <p style={{ margin: '4px 0 0', fontSize: 12, color: '#BDD0E2' }}>Enter Staff 4-Digit PIN</p>
-                            </div>
-                            <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
-                                {[0, 1, 2, 3].map(i => (
-                                    <div key={i} style={{
-                                        width: 40, height: 48, borderRadius: 10,
-                                        background: pinValue.length > i ? '#0C55C0' : '#040D18',
-                                        border: `2px solid ${pinValue.length > i ? '#86DAFF' : '#445E77'}`,
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center'
-                                    }}>
-                                        {pinValue.length > i && <div style={{ width: 12, height: 12, borderRadius: '50%', background: '#fff' }} />}
-                                    </div>
-                                ))}
-                            </div>
-                            {pinError && <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: '#EF4444', textAlign: 'center' }}>{pinError}</p>}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-                                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => (
-                                    <button key={d} type="button" onClick={() => { if (pinValue.length < 4) { setPinValue(v => v + d); setPinError(''); } }} style={{
-                                        padding: '12px 0', borderRadius: 10, background: '#132A42', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 20, fontWeight: 700, cursor: 'pointer'
-                                    }}>{d}</button>
-                                ))}
-                                <button type="button" onClick={() => { setPinValue(''); setPinError(''); }} style={{
-                                    padding: '12px 0', borderRadius: 10, background: '#132A42', border: '1px solid #445E77', color: '#EF4444', fontSize: 12, fontWeight: 700, cursor: 'pointer'
-                                }}>Clear</button>
-                                <button type="button" onClick={() => { if (pinValue.length < 4) { setPinValue(v => v + '0'); setPinError(''); } }} style={{
-                                    padding: '12px 0', borderRadius: 10, background: '#132A42', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 20, fontWeight: 700, cursor: 'pointer'
-                                }}>0</button>
-                                <button type="button" aria-label="Backspace" onClick={() => { setPinValue(v => v.slice(0, -1)); setPinError(''); }} style={{
-                                    padding: '12px 0', borderRadius: 10, background: '#132A42', border: '1px solid #445E77', color: '#86DAFF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer'
-                                }}><Delete size={18} /></button>
-                            </div>
-                            <div style={{ display: 'flex', gap: 8 }}>
-                                <button type="button" onClick={() => setPinOpen(false)} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                                <button type="button" onClick={verifyPinAndSwitch} disabled={pinBusy || pinValue.length !== 4} style={{
-                                    flex: 1, padding: '12px', borderRadius: 10, background: '#0C55C0', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: pinBusy || pinValue.length !== 4 ? 0.5 : 1
-                                }}>{pinBusy ? 'Checking...' : 'Unlock'}</button>
-                            </div>
-                        </div>
-                    </div>
+                {/* ── Lazy Interactive Modals (Seat Timer, Service Request, PIN Switch) ── */}
+                {(activeSeatModal || serviceOpen || pinOpen) && (
+                    <TabletActionModals
+                        tableNum={tableNum}
+                        maxSeats={maxSeats}
+                        data={data}
+                        preview={preview}
+                        now={now}
+                        formatTime={formatTime}
+                        seatTimerPresets={SEAT_TIMER_PRESETS}
+                        seatTimers={seatTimers}
+                        activeSeatModal={activeSeatModal}
+                        setActiveSeatModal={setActiveSeatModal}
+                        startSeatTimer={startSeatTimer}
+                        clearSeatTimer={clearSeatTimer}
+                        callFloorToPickUp={callFloorToPickUp}
+                        pickupCallSeat={pickupCallSeat}
+                        printingSlip={printingSlip}
+                        handlePrintSeatSlip={handlePrintSeatSlip}
+                        serviceOpen={serviceOpen}
+                        setServiceOpen={setServiceOpen}
+                        serviceType={serviceType}
+                        setServiceType={setServiceType}
+                        serviceSeat={serviceSeat}
+                        setServiceSeat={setServiceSeat}
+                        serviceNotes={serviceNotes}
+                        setServiceNotes={setServiceNotes}
+                        serviceBusy={serviceBusy}
+                        submitServiceRequest={submitServiceRequest}
+                        pinOpen={pinOpen}
+                        setPinOpen={setPinOpen}
+                        pinPurpose={pinPurpose}
+                        pinValue={pinValue}
+                        setPinValue={setPinValue}
+                        pinError={pinError}
+                        setPinError={setPinError}
+                        pinBusy={pinBusy}
+                        verifyPinAndSwitch={verifyPinAndSwitch}
+                    />
                 )}
             </div>
 

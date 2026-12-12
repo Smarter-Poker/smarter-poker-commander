@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -24,6 +23,7 @@ import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/comm
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { computeIntervalCountdown } from '../../src/lib/commander/highHandCountdown';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
@@ -1160,29 +1160,31 @@ export default function HighHands() {
         </div>
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {!h.verified_at && !isVoided && canSupervise && (
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => handleVerify(h.id)}
               disabled={isBusy}
-              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#5AA9FF]/25 disabled:opacity-50"
+              className="min-w-[44px] min-h-[44px] px-3 text-[#5AA9FF] text-xs font-semibold flex items-center justify-center gap-1"
               aria-label="Verify High Hand"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span className="hidden sm:inline">Verify</span>
-            </button>
+            </SatinButton>
           )}
           {h.verified_at && !h.is_paid && (
-            <button
-              type="button"
+            <SatinButton
+              variant="primary"
+              size="sm"
               onClick={() => handlePay(h)}
               disabled={isBusy || !canPayOut}
               title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
-              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#0C55C0]/30 disabled:opacity-50"
+              className="min-w-[44px] min-h-[44px] px-3 text-xs font-semibold flex items-center justify-center gap-1"
               aria-label="Mark Paid"
             >
               <DollarSign className="w-4 h-4" />
               <span>{canPayOut ? 'Mark Paid' : 'Awaiting Payout'}</span>
-            </button>
+            </SatinButton>
           )}
           {h.verified_at && h.is_paid && (
             <>
@@ -1209,17 +1211,18 @@ export default function HighHands() {
             </>
           )}
           {h.verified_at && !h.is_paid && (
-            <button
-              type="button"
+            <SatinButton
+              variant="danger"
+              size="sm"
               onClick={() => handleVoid(h)}
               disabled={isBusy || !canPayOut}
               title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
-              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/30 text-[#EF4444] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#EF4444]/25 disabled:opacity-50"
+              className="min-w-[44px] min-h-[44px] px-3 text-xs font-semibold flex items-center justify-center gap-1"
               aria-label="Void Hand"
             >
               <Ban className="w-4 h-4" />
               <span className="hidden sm:inline">Void Hand</span>
-            </button>
+            </SatinButton>
           )}
           {!h.verified_at && !isVoided && !canSupervise && (
             <span className="text-xs text-[#BDD0E2] font-semibold px-2.5 py-1 bg-[#132A42] rounded-full">
@@ -1227,15 +1230,16 @@ export default function HighHands() {
             </span>
           )}
           {!h.verified_at && canPayOut && (
-            <button
-              type="button"
+            <SatinButton
+              variant="danger"
+              size="sm"
               onClick={() => handleDelete(h.id)}
               disabled={isBusy}
-              className="min-w-[44px] min-h-[44px] rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/30 flex items-center justify-center active:bg-[#EF4444]/25 disabled:opacity-50"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center"
               aria-label="Delete High Hand"
             >
-              <Trash2 className="w-4 h-4 text-[#EF4444]" />
-            </button>
+              <Trash2 className="w-4 h-4" />
+            </SatinButton>
           )}
         </div>
       </div>
@@ -1270,17 +1274,18 @@ export default function HighHands() {
             <Tv className="w-4 h-4 text-[#22D3EE]" />
             <span className="hidden sm:inline">TV Display</span>
           </a>
-          <button
-            type="button"
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={exportCsv}
             disabled={filteredHands.length === 0}
             title={filteredHands.length === 0 ? 'No Hands To Export' : undefined}
-            className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white disabled:opacity-50"
+            className="px-3 min-h-[44px] text-sm font-medium flex items-center gap-1.5"
             aria-label="Export CSV"
           >
             <Download className="w-4 h-4 text-[#38BDF8]" />
             <span className="hidden sm:inline">Export CSV</span>
-          </button>
+          </SatinButton>
           <button
             type="button"
             onClick={() => fetchData()}
@@ -1289,14 +1294,15 @@ export default function HighHands() {
           >
             <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
           </button>
-          <button
-            type="button"
+          <SatinButton
+            variant="primary"
+            size="sm"
             onClick={openForm}
-            className="px-3.5 min-h-[44px] rounded-lg bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
+            className="px-3.5 min-h-[44px] text-sm font-semibold flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
             Record Hand
-          </button>
+          </SatinButton>
         </PageBar>
 
         {message && (
@@ -1354,27 +1360,29 @@ export default function HighHands() {
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
                     {(currentHigh || periodWinner) && (
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
                         onClick={handleClosePeriodAward}
                         disabled={periodBusy || !canPayOut}
                         title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
-                        className="min-h-[44px] px-3.5 rounded-xl bg-[#0C55C0] text-[#040D18] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                        className="min-h-[44px] px-3.5 text-xs font-bold flex items-center gap-1.5"
                       >
                         <Trophy className="w-4 h-4" />
                         {periodWinner ? 'Close Period (Winner Already Paid)' : 'Close Period And Award Winner'}
-                      </button>
+                      </SatinButton>
                     )}
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
                       onClick={handleRolloverPeriod}
                       disabled={periodBusy || !canPayOut}
                       title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
-                      className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                      className="min-h-[44px] px-3.5 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5"
                     >
                       <RotateCcw className="w-4 h-4" />
                       No Qualifier - Rollover Prize
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
                 {!canPayOut && (
@@ -1426,15 +1434,16 @@ export default function HighHands() {
                     </div>
                   )}
                   <div className="mt-3 flex justify-center">
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
                       onClick={handleBlastCurrentHighToTvs}
                       disabled={publishingTv}
-                      className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0C55C0] border border-[#22D3EE]/50 text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#0A4AA8] disabled:opacity-50"
+                      className="min-h-[40px] px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
                     >
                       {publishingTv ? <Loader2 className="w-4 h-4 animate-spin" /> : <Tv className="w-4 h-4 text-[#22D3EE]" />}
                       1-Tap Publish To All TVs
-                    </button>
+                    </SatinButton>
                   </div>
                 </>
               ) : (
@@ -1464,13 +1473,14 @@ export default function HighHands() {
                   className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
                 />
                 {selectedDate && (
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
                     onClick={() => setSelectedDate('')}
-                    className="min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#BDD0E2]"
+                    className="min-h-[44px] px-3 text-xs font-semibold"
                   >
                     Today
-                  </button>
+                  </SatinButton>
                 )}
               </div>
             </div>
@@ -1599,28 +1609,20 @@ export default function HighHands() {
 
                 {/* Picker Mode Switcher: 5-Card Visual Verify vs Hold'em 7-Card */}
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
+                  <SatinChip
+                    selected={pickerMode === 'five_card'}
                     onClick={() => setPickerMode('five_card')}
-                    className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-colors ${
-                      pickerMode === 'five_card'
-                        ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
-                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
-                    }`}
+                    className="flex-1 min-h-[40px] px-3 py-2 text-xs font-bold justify-center"
                   >
                     5-Card Quick Verification
-                  </button>
-                  <button
-                    type="button"
+                  </SatinChip>
+                  <SatinChip
+                    selected={pickerMode === 'holdem_7'}
                     onClick={() => setPickerMode('holdem_7')}
-                    className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-colors ${
-                      pickerMode === 'holdem_7'
-                        ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
-                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
-                    }`}
+                    className="flex-1 min-h-[40px] px-3 py-2 text-xs font-bold justify-center"
                   >
                     Hold&apos;em Hole + Board (7 Cards)
-                  </button>
+                  </SatinChip>
                 </div>
 
                 {pickerMode === 'five_card' ? (
@@ -1635,28 +1637,20 @@ export default function HighHands() {
                 <div className="bg-[#040D18] border border-[#2A4560] rounded-xl p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
+                      <SatinChip
+                        selected={pickTarget === 'hole'}
                         onClick={() => setPickTarget('hole')}
-                        className={`min-h-[38px] px-3 rounded-lg text-xs font-bold border ${
-                          pickTarget === 'hole'
-                            ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
-                            : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
-                        }`}
+                        className="min-h-[38px] px-3 text-xs font-bold"
                       >
                         Hole Cards ({holeCards.length}/2)
-                      </button>
-                      <button
-                        type="button"
+                      </SatinChip>
+                      <SatinChip
+                        selected={pickTarget === 'board'}
                         onClick={() => setPickTarget('board')}
-                        className={`min-h-[38px] px-3 rounded-lg text-xs font-bold border ${
-                          pickTarget === 'board'
-                            ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
-                            : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
-                        }`}
+                        className="min-h-[38px] px-3 text-xs font-bold"
                       >
                         Board Cards ({boardCards.length}/5)
-                      </button>
+                      </SatinChip>
                     </div>
                     <div className="flex items-center gap-3 text-xs text-[#BDD0E2]">
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -1740,22 +1734,21 @@ export default function HighHands() {
                             const isPicked = pickedSet.has(cardCode);
                             const displayRank = rankObj.code === 'T' ? '10' : rankObj.code;
                             return (
-                              <button
+                              <SatinButton
                                 key={cardCode}
-                                type="button"
+                                variant={isPicked ? 'ghost' : 'secondary'}
+                                size="sm"
                                 disabled={isPicked}
                                 onClick={() => handlePickCard(cardCode)}
                                 aria-label={`${rankObj.name} Of ${suitLabel}`}
-                                className={`h-9 rounded-md border text-xs font-bold font-mono flex flex-col items-center justify-center leading-none transition-colors ${
-                                  isPicked
-                                    ? 'bg-[#0A1829] border-[#2A4560] opacity-25 cursor-not-allowed'
-                                    : 'bg-[#132A42] border-[#445E77] hover:border-[#22D3EE] active:bg-[#1B3753]'
+                                className={`h-9 px-0 py-0 text-xs font-bold font-mono flex flex-col items-center justify-center leading-none ${
+                                  isPicked ? 'opacity-25 cursor-not-allowed' : ''
                                 }`}
                                 style={{ color: suitColor }}
                               >
                                 <span>{displayRank}</span>
                                 <SuitIcon className="w-2.5 h-2.5 mt-0.5" style={{ color: suitColor }} />
-                              </button>
+                              </SatinButton>
                             );
                           })}
                         </div>
@@ -1772,19 +1765,15 @@ export default function HighHands() {
                   </label>
                   <div className="grid grid-cols-3 gap-2">
                     {HAND_RANKS.map(rank => (
-                      <button
+                      <SatinChip
                         key={rank}
-                        type="button"
+                        selected={form.hand_rank === rank}
                         onClick={() => setForm({ ...form, hand_rank: rank })}
                         disabled={Boolean(evaluatedHand)}
-                        className={`min-h-[44px] py-2 rounded-xl text-xs font-semibold disabled:cursor-not-allowed ${
-                          form.hand_rank === rank
-                            ? 'bg-[#22D3EE] text-[#040D18]'
-                            : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
-                        }`}
+                        className="min-h-[44px] py-2 text-xs font-semibold justify-center disabled:cursor-not-allowed"
                       >
                         {displayHandRank(rank)}
-                      </button>
+                      </SatinChip>
                     ))}
                   </div>
                 </div>
@@ -1835,25 +1824,27 @@ export default function HighHands() {
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="secondary"
+                    size="lg"
                     onClick={handleSubmit}
                     disabled={submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
-                    className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] font-bold text-sm flex items-center justify-center gap-2 hover:border-[#22D3EE] disabled:opacity-50"
+                    className="w-full min-h-[48px] py-3.5 px-4 font-bold text-sm flex items-center justify-center gap-2"
                   >
                     {submitting && !publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5 text-[#22D3EE]" />}
                     Record High Hand
-                  </button>
-                  <button
-                    type="button"
+                  </SatinButton>
+                  <SatinButton
+                    variant="primary"
+                    size="lg"
                     onClick={handlePublishToAllTvs}
                     disabled={!canSupervise || submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
                     title={canSupervise ? undefined : 'The Floor Verifies And Publishes'}
-                    className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#22D3EE] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50"
+                    className="w-full min-h-[48px] py-3.5 px-4 font-bold text-sm flex items-center justify-center gap-2"
                   >
                     {publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Tv className="w-5 h-5" />}
                     1-Tap Publish To All TVs
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
             </div>
