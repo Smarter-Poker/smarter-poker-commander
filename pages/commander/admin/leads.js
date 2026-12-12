@@ -23,7 +23,7 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import { getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { busEmit } from '../../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
@@ -172,6 +172,7 @@ export default function LeadManagementPage() {
   useCommanderSync(venueId, () => fetchLeads(), { entities: ['leads'] });
 
   async function updateLeadStatus(leadId, newStatus) {
+    if (updatingStatus) return false;
     const targetLead = (leads || []).find((l) => l.id === leadId) || (selectedLead?.id === leadId ? selectedLead : null);
     if (!targetLead) return false;
     const prevStatus = targetLead.status || 'new';
@@ -220,7 +221,7 @@ export default function LeadManagementPage() {
   }
 
   async function handleSaveNotes() {
-    if (!selectedLead) return;
+    if (!selectedLead || savingNotes) return;
     setSavingNotes(true);
     setError('');
     try {
@@ -550,174 +551,174 @@ export default function LeadManagementPage() {
 
         {/* Lead Detail Modal */}
         {selectedLead && (
-          <div
-            className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
-            onClick={() => setSelectedLead(null)}
+          <SatinDialog
+            id="admin-lead-detail"
+            open
+            onDismiss={() => { if (!savingNotes && !updatingStatus) setSelectedLead(null); }}
+            disableEscape={savingNotes || updatingStatus}
+            labelledBy="admin-lead-detail-title"
+            sheetClassName="w-full max-w-lg max-h-[90vh] overflow-y-auto p-0"
           >
-            <div
-              className="cmd-panel w-full max-w-lg max-h-[90vh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="p-6">
-                <div className="flex items-start justify-between mb-6">
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="text-xl font-bold text-white">
-                        {selectedLead.venue_name || selectedLead.email || 'Landing Page Lead'}
-                      </h2>
-                      <span className="px-2 py-0.5 rounded text-xs bg-[#0C55C0]/20 text-[#F2F7FF]">
-                        {selectedLead.source === 'landing' ? 'Landing Page' : 'Onboarding'}
-                      </span>
-                    </div>
-                    {(selectedLead.city || selectedLead.state) && (
-                      <p className="text-[#BDD0E2] text-sm mt-1">
-                        {[selectedLead.city, selectedLead.state].filter(Boolean).join(', ')}
-                      </p>
-                    )}
+            <div className="p-6">
+              <div className="flex items-start justify-between mb-6">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 id="admin-lead-detail-title" className="text-xl font-bold text-white">
+                      {selectedLead.venue_name || selectedLead.email || 'Landing Page Lead'}
+                    </h2>
+                    <span className="px-2 py-0.5 rounded text-xs bg-[#0C55C0]/20 text-[#F2F7FF]">
+                      {selectedLead.source === 'landing' ? 'Landing Page' : 'Onboarding'}
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    aria-label="Close Lead Details"
-                    onClick={() => setSelectedLead(null)}
-                    className="text-[#BDD0E2] hover:text-white"
-                  >
-                    <XCircle className="w-6 h-6" />
-                  </button>
+                  {(selectedLead.city || selectedLead.state) && (
+                    <p className="text-[#BDD0E2] text-sm mt-1">
+                      {[selectedLead.city, selectedLead.state].filter(Boolean).join(', ')}
+                    </p>
+                  )}
                 </div>
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Close Lead Details"
+                  disabled={savingNotes || updatingStatus}
+                  onClick={() => setSelectedLead(null)}
+                  className="min-h-[36px] min-w-[36px] p-1"
+                >
+                  <XCircle className="w-6 h-6" />
+                </SatinButton>
+              </div>
 
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <div className="text-xs text-[#BDD0E2] mb-1">Contact</div>
-                      <div className="text-white text-sm">{selectedLead.contact_name || 'Not Provided'}</div>
-                    </div>
-                    <div>
-                      <div className="text-xs text-[#BDD0E2] mb-1">Tables</div>
-                      <div className="text-white text-sm">{selectedLead.table_count || 'Not Specified'}</div>
-                    </div>
-                  </div>
-
-                  {selectedLead.email && (
-                    <div>
-                      <div className="text-xs text-[#BDD0E2] mb-1">Email</div>
-                      <a
-                        href={`mailto:${selectedLead.email}`}
-                        className="text-[#F2F7FF] hover:underline flex items-center gap-2 text-sm"
-                      >
-                        <Mail className="w-4 h-4" />
-                        {selectedLead.email}
-                      </a>
-                    </div>
-                  )}
-
-                  {selectedLead.phone && (
-                    <div>
-                      <div className="text-xs text-[#BDD0E2] mb-1">Phone</div>
-                      <a
-                        href={`tel:${selectedLead.phone}`}
-                        className="text-[#F2F7FF] hover:underline flex items-center gap-2 text-sm"
-                      >
-                        <Phone className="w-4 h-4" />
-                        {selectedLead.phone}
-                      </a>
-                    </div>
-                  )}
-
-                  {selectedLead.current_system && (
-                    <div>
-                      <div className="text-xs text-[#BDD0E2] mb-1">Current System</div>
-                      <div className="text-white text-sm">{selectedLead.current_system}</div>
-                    </div>
-                  )}
-
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <div className="text-xs text-[#BDD0E2] mb-1">Created</div>
-                    <div className="text-white text-sm">{safeDate(selectedLead.created_at, true)}</div>
+                    <div className="text-xs text-[#BDD0E2] mb-1">Contact</div>
+                    <div className="text-white text-sm">{selectedLead.contact_name || 'Not Provided'}</div>
                   </div>
-
-                  {/* Editable Notes (P0 #5) */}
-                  <div className="border-t border-[#445E77] pt-4">
-                    <label htmlFor="lead-notes-input" className="block text-xs text-[#BDD0E2] mb-1.5">
-                      Lead Notes
-                    </label>
-                    <textarea
-                      id="lead-notes-input"
-                      rows={3}
-                      value={notesDraft}
-                      onChange={(e) => setNotesDraft(e.target.value)}
-                      placeholder="Add Call Notes, Demo Follow-Up, Or Pricing Details..."
-                      className="cmd-input w-full text-sm mb-2"
-                    />
-                    <SatinButton
-                      variant="primary"
-                      size="sm"
-                      onClick={handleSaveNotes}
-                      disabled={savingNotes}
-                      className="px-4 py-2 text-xs font-semibold flex items-center gap-1.5"
-                    >
-                      {savingNotes ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                      Save Notes
-                    </SatinButton>
-                  </div>
-
-                  {/* All 10 Status Buttons */}
-                  <div className="border-t border-[#445E77] pt-4">
-                    <div className="text-xs text-[#BDD0E2] mb-2">Update Status (All 10 Stages)</div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {Object.entries(STATUS_CONFIG).map(([key, config]) => (
-                        <button
-                          type="button"
-                          key={key}
-                          disabled={updatingStatus}
-                          onClick={() => updateLeadStatus(selectedLead.id, key)}
-                          className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm transition-colors disabled:opacity-50 ${
-                            selectedLead.status === key
-                              ? config.badge
-                              : 'border-[#445E77] text-[#A9BDD1] hover:text-white hover:border-[#1054AE]'
-                          }`}
-                        >
-                          <span className={`w-2 h-2 rounded-full ${config.dot}`} />
-                          <span>{config.label}</span>
-                        </button>
-                      ))}
-                    </div>
+                  <div>
+                    <div className="text-xs text-[#BDD0E2] mb-1">Tables</div>
+                    <div className="text-white text-sm">{selectedLead.table_count || 'Not Specified'}</div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-[#445E77]">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedLead(null)}
-                    className="flex-1 cmd-btn"
-                  >
-                    Close
-                  </button>
-                  {['signed', 'setup'].includes(selectedLead.status) && (
-                    <SatinButton
-                      variant="primary"
-                      size="md"
-                      onClick={() => router.push('/commander/admin/pilots')}
-                      className="flex-1 px-4 py-2 text-sm font-semibold flex items-center justify-center gap-1.5"
-                    >
-                      <Rocket className="w-4 h-4" />
-                      Convert To Pilot
-                    </SatinButton>
-                  )}
-                  {selectedLead.email && (
+                {selectedLead.email && (
+                  <div>
+                    <div className="text-xs text-[#BDD0E2] mb-1">Email</div>
                     <a
-                      href={`mailto:${selectedLead.email}?subject=${encodeURIComponent(
-                        `Club Commander Demo - ${selectedLead.venue_name || 'Your Poker Room'}`
-                      )}`}
-                      className="flex-1 cmd-btn cmd-btn-primary flex items-center justify-center gap-2"
+                      href={`mailto:${selectedLead.email}`}
+                      className="text-[#F2F7FF] hover:underline flex items-center gap-2 text-sm"
                     >
                       <Mail className="w-4 h-4" />
-                      Send Email
+                      {selectedLead.email}
                     </a>
-                  )}
+                  </div>
+                )}
+
+                {selectedLead.phone && (
+                  <div>
+                    <div className="text-xs text-[#BDD0E2] mb-1">Phone</div>
+                    <a
+                      href={`tel:${selectedLead.phone}`}
+                      className="text-[#F2F7FF] hover:underline flex items-center gap-2 text-sm"
+                    >
+                      <Phone className="w-4 h-4" />
+                      {selectedLead.phone}
+                    </a>
+                  </div>
+                )}
+
+                {selectedLead.current_system && (
+                  <div>
+                    <div className="text-xs text-[#BDD0E2] mb-1">Current System</div>
+                    <div className="text-white text-sm">{selectedLead.current_system}</div>
+                  </div>
+                )}
+
+                <div>
+                  <div className="text-xs text-[#BDD0E2] mb-1">Created</div>
+                  <div className="text-white text-sm">{safeDate(selectedLead.created_at, true)}</div>
+                </div>
+
+                {/* Editable Notes (P0 #5) */}
+                <div className="border-t border-[#445E77] pt-4">
+                  <label htmlFor="lead-notes-input" className="block text-xs text-[#BDD0E2] mb-1.5">
+                    Lead Notes
+                  </label>
+                  <textarea
+                    id="lead-notes-input"
+                    rows={3}
+                    value={notesDraft}
+                    onChange={(e) => setNotesDraft(e.target.value)}
+                    placeholder="Add Call Notes, Demo Follow-Up, Or Pricing Details..."
+                    className="cmd-input w-full text-sm mb-2"
+                  />
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    onClick={handleSaveNotes}
+                    disabled={savingNotes}
+                    className="px-4 py-2 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    {savingNotes ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                    Save Notes
+                  </SatinButton>
+                </div>
+
+                {/* All 10 Status Buttons */}
+                <div className="border-t border-[#445E77] pt-4">
+                  <div className="text-xs text-[#BDD0E2] mb-2">Update Status (All 10 Stages)</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {Object.entries(STATUS_CONFIG).map(([key, config]) => (
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        key={key}
+                        pressed={selectedLead.status === key}
+                        disabled={updatingStatus}
+                        onClick={() => updateLeadStatus(selectedLead.id, key)}
+                        className="justify-start flex items-center gap-2 px-3 py-2 text-sm"
+                      >
+                        <span className={`w-2 h-2 rounded-full ${config.dot}`} />
+                        <span>{config.label}</span>
+                      </SatinButton>
+                    ))}
+                  </div>
                 </div>
               </div>
+
+              <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-[#445E77]">
+                <SatinButton
+                  variant="secondary"
+                  disabled={savingNotes || updatingStatus}
+                  onClick={() => setSelectedLead(null)}
+                  className="flex-1"
+                >
+                  Close
+                </SatinButton>
+                {['signed', 'setup'].includes(selectedLead.status) && (
+                  <SatinButton
+                    variant="primary"
+                    size="md"
+                    onClick={() => router.push('/commander/admin/pilots')}
+                    className="flex-1 px-4 py-2 text-sm font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <Rocket className="w-4 h-4" />
+                    Convert To Pilot
+                  </SatinButton>
+                )}
+                {selectedLead.email && (
+                  <a
+                    href={`mailto:${selectedLead.email}?subject=${encodeURIComponent(
+                      `Club Commander Demo - ${selectedLead.venue_name || 'Your Poker Room'}`
+                    )}`}
+                    className="flex-1 cmd-btn cmd-btn-primary flex items-center justify-center gap-2"
+                  >
+                    <Mail className="w-4 h-4" />
+                    Send Email
+                  </a>
+                )}
+              </div>
             </div>
-          </div>
+          </SatinDialog>
         )}
       </div>
     </CommanderLayout>
