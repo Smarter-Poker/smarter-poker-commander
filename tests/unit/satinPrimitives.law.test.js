@@ -80,6 +80,11 @@ describe('satin primitive markup', () => {
     expect(dialog).toMatch(/^<div class="cmd-satin-scrim" data-satin-scrim="">/);
     expect(dialog).toMatch(/<div class="cmd-satin-sheet" role="dialog" aria-modal="true" aria-label="Delete" data-satin-dialog="confirm-action"/);
     expect(renderToStaticMarkup(h(SatinDialog, { id: 'x', open: false }, 'x'))).toBe('');
+    // Regression pin: SatinDialog must keep onDismiss in a ref so parent re-renders
+    // on keystroke never re-run the focus-restore cleanup and steal input focus.
+    const satinSrc = readFileSync(join(ROOT, 'src/components/commander/shared/Satin.jsx'), 'utf8');
+    expect(satinSrc).toContain('const onDismissRef = useRef(onDismiss);');
+    expect(satinSrc).toMatch(/\}\s*,\s*\[open\]\s*\);/);
   });
 
   it('SatinInput, SatinSelect, SatinTextarea, and SatinSwitch render standardized accessible form controls', () => {

@@ -74,6 +74,8 @@ export function SatinDialog({
   id, open = true, onDismiss, labelledBy, label, tone = 'info', className, sheetClassName, style, children,
 }) {
   const prevFocus = useRef(null);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return undefined;
@@ -81,9 +83,9 @@ export function SatinDialog({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e) => {
-      if (e.key === 'Escape' && typeof onDismiss === 'function') {
+      if (e.key === 'Escape' && typeof onDismissRef.current === 'function') {
         e.preventDefault();
-        onDismiss();
+        onDismissRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -94,7 +96,7 @@ export function SatinDialog({
       prevFocus.current = null;
       if (el && el.isConnected) try { el.focus(); } catch { /* ignore */ }
     };
-  }, [open, onDismiss]);
+  }, [open]);
 
   if (!open) return null;
   return (
