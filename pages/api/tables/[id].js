@@ -5,7 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyStaffSession } from '../../../src/lib/commander/auth';
-import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -103,7 +103,12 @@ async function handleGet(req, res, tableId) {
       });
     }
 
-    if (denyCrossVenue(res, authResult.staff, table, 'Table')) return;
+    if (!isSameVenue(authResult.staff, table)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
 
     // Attach occupied commander_table_seats rows for parity with GET /api/tables
     let seats = [];
@@ -167,7 +172,12 @@ async function handlePatch(req, res, tableId) {
       });
     }
 
-    if (denyCrossVenue(res, authResult.staff, existing, 'Table')) return;
+    if (!isSameVenue(authResult.staff, existing)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
 
     const updates = {};
 
@@ -341,7 +351,12 @@ async function handleDelete(req, res, tableId) {
       });
     }
 
-    if (denyCrossVenue(res, authResult.staff, table, 'Table')) return;
+    if (!isSameVenue(authResult.staff, table)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
 
     if (table.current_game_id || table.status === 'in_use') {
       return res.status(400).json({

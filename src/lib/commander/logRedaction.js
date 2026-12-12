@@ -50,10 +50,10 @@ export function redactErrorForLog(error) {
       ? error.message
       : typeof error === 'string'
         ? error
-        : 'Unknown error';
+        : 'Unknown Error';
   return {
     name,
-    message: redactSensitiveText(rawMessage || 'Unknown error'),
+    message: redactSensitiveText(rawMessage || 'Unknown Error'),
   };
 }
 
