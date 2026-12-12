@@ -16,7 +16,6 @@
     "pages/api/notifications/eod-digest.js": 2,
     "pages/api/promotions/[id]/drawing.js": 1,
     "pages/api/reports/anomaly-radar.js": 2,
-    "pages/api/reports/audit-logs.js": 3,
     "pages/api/reports/export.js": 4,
     "pages/api/reports/staff-sla.js": 5,
     "pages/api/responsible-gaming/check/[playerId].js": 1,
