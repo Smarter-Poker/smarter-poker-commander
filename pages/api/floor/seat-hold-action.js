@@ -249,7 +249,7 @@ export default async function handler(req, res) {
     // 1. Verify table belongs to this venue.
     const { data: tableRow, error: tableErr } = await supabase
       .from('commander_tables')
-      .select('id, venue_id, table_number, game_type, stakes')
+      .select('id, venue_id, table_number, game_type, stakes, mode, table_purpose')
       .eq('venue_id', venueId)
       .eq('table_number', tableNumber)
       .maybeSingle();
@@ -263,8 +263,9 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
 
-    // 2. Load running/breaking game on this table + seat records + live session in parallel.
-    const [gamesResp, tableSeatResp, sessionResp] = await Promise.all([
+    // 2. Load running/breaking game on this table + seat records + live session at (tableNumber, seatNumber) in parallel.
+    const SESSION_SELECT = 'id, venue_id, table_number, seat_number, player_name, member_id, status, paused_at, total_paused_minutes, started_at, time_allocated_minutes, time_added_minutes';
+    const [gamesResp, tableSeatResp, seatSessionResp, explicitSessionResp] = await Promise.all([
       supabase
         .from('commander_games')
         .select('id, venue_id, table_id, game_type, stakes, status, current_players')
@@ -279,27 +280,29 @@ export default async function handler(req, res) {
         .eq('table_number', tableNumber)
         .eq('seat_number', seatNumber)
         .maybeSingle(),
+      supabase
+        .from('commander_table_sessions')
+        .select(SESSION_SELECT)
+        .eq('venue_id', venueId)
+        .eq('table_number', tableNumber)
+        .eq('seat_number', seatNumber)
+        .in('status', ['active', 'paused', 'meal_break'])
+        .limit(1),
       sessionId
         ? supabase
           .from('commander_table_sessions')
-          .select('id, venue_id, table_number, seat_number, player_name, status, paused_at, total_paused_minutes, started_at')
+          .select(SESSION_SELECT)
           .eq('id', sessionId)
           .maybeSingle()
-        : supabase
-          .from('commander_table_sessions')
-          .select('id, venue_id, table_number, seat_number, player_name, status, paused_at, total_paused_minutes, started_at')
-          .eq('venue_id', venueId)
-          .eq('table_number', tableNumber)
-          .eq('seat_number', seatNumber)
-          .in('status', ['active', 'paused', 'meal_break'])
-          .limit(1),
+        : Promise.resolve({ data: null, error: null }),
     ]);
 
-    if (gamesResp.error || tableSeatResp.error || sessionResp.error) {
+    if (gamesResp.error || tableSeatResp.error || seatSessionResp.error || explicitSessionResp.error) {
       console.warn('[Seat Hold Action] Seat state read error:', {
         gamesErr: gamesResp.error?.message || null,
         tableSeatErr: tableSeatResp.error?.message || null,
-        sessionErr: sessionResp.error?.message || null,
+        seatSessionErr: seatSessionResp.error?.message || null,
+        explicitSessionErr: explicitSessionResp.error?.message || null,
       });
       return res.status(500).json({ success: false, error: 'Failed To Load Seat Hold State' });
     }
@@ -321,6 +324,9 @@ export default async function handler(req, res) {
         if (!explicitGame || String(explicitGame.table_id) !== String(tableRow.id)) {
           return res.status(404).json({ success: false, error: 'Game Not Found At This Table' });
         }
+        if (!['running', 'breaking'].includes(String(explicitGame.status || '').toLowerCase())) {
+          return res.status(409).json({ success: false, error: 'Game Is No Longer Active' });
+        }
         targetGame = explicitGame;
       }
     } else {
@@ -328,7 +334,24 @@ export default async function handler(req, res) {
     }
 
     const tableSeat = tableSeatResp.data || null;
-    let session = Array.isArray(sessionResp.data) ? (sessionResp.data[0] || null) : (sessionResp.data || null);
+    const liveSeatSession = Array.isArray(seatSessionResp.data)
+      ? (seatSessionResp.data[0] || null)
+      : (seatSessionResp.data || null);
+    let session = liveSeatSession;
+    if (sessionId) {
+      const explicitSession = explicitSessionResp.data || null;
+      if (explicitSession && denyCrossVenue(res, staff, explicitSession, 'Table Session')) return;
+      if (!explicitSession) {
+        return res.status(404).json({ success: false, error: 'Table Session Not Found' });
+      }
+      if (Number(explicitSession.table_number) !== tableNumber || Number(explicitSession.seat_number) !== seatNumber) {
+        return res.status(400).json({ success: false, error: 'Session Does Not Match This Table And Seat' });
+      }
+      if (liveSeatSession && String(liveSeatSession.id) !== String(explicitSession.id)) {
+        return res.status(409).json({ success: false, error: 'Seat Occupancy Changed - Refresh And Try Again' });
+      }
+      session = ['active', 'paused', 'meal_break'].includes(explicitSession.status) ? explicitSession : null;
+    }
     if (session && denyCrossVenue(res, staff, session, 'Table Session')) return;
     if (session && !['active', 'paused', 'meal_break'].includes(session.status)) {
       session = null;
@@ -345,29 +368,39 @@ export default async function handler(req, res) {
       if (seatByIdErr) {
         return res.status(500).json({ success: false, error: 'Failed To Load Game Seat' });
       }
-      if (seatById) {
-        const seatGame = tableGames.find((g) => String(g.id) === String(seatById.game_id))
-          || (targetGame && String(targetGame.id) === String(seatById.game_id) ? targetGame : null);
-        if (!seatGame) {
-          const { data: ownerGame, error: ownerGameErr } = await supabase
-            .from('commander_games')
-            .select('id, venue_id, table_id, game_type, stakes, status, current_players')
-            .eq('id', seatById.game_id)
-            .maybeSingle();
-          if (ownerGameErr) {
-            return res.status(500).json({ success: false, error: 'Failed To Verify Game Seat Ownership' });
-          }
-          if (!ownerGame) {
-            return res.status(404).json({ success: false, error: 'Game Seat Not Found' });
-          }
-          if (denyCrossVenue(res, staff, ownerGame, 'Game Seat')) return;
-          if (String(ownerGame.table_id) !== String(tableRow.id)) {
-            return res.status(400).json({ success: false, error: 'Seat Does Not Belong To This Table' });
-          }
-          targetGame = ownerGame;
-        }
-        gameSeat = seatById;
+      if (!seatById) {
+        return res.status(404).json({ success: false, error: 'Game Seat Not Found' });
       }
+      const seatGame = tableGames.find((g) => String(g.id) === String(seatById.game_id))
+        || (targetGame && String(targetGame.id) === String(seatById.game_id) ? targetGame : null);
+      if (!seatGame) {
+        const { data: ownerGame, error: ownerGameErr } = await supabase
+          .from('commander_games')
+          .select('id, venue_id, table_id, game_type, stakes, status, current_players')
+          .eq('id', seatById.game_id)
+          .maybeSingle();
+        if (ownerGameErr) {
+          return res.status(500).json({ success: false, error: 'Failed To Verify Game Seat Ownership' });
+        }
+        if (!ownerGame) {
+          return res.status(404).json({ success: false, error: 'Game Seat Not Found' });
+        }
+        if (denyCrossVenue(res, staff, ownerGame, 'Game Seat')) return;
+        if (String(ownerGame.table_id) !== String(tableRow.id)) {
+          return res.status(400).json({ success: false, error: 'Seat Does Not Belong To This Table' });
+        }
+        if (!['running', 'breaking'].includes(String(ownerGame.status || '').toLowerCase())) {
+          return res.status(409).json({ success: false, error: 'Game Is No Longer Active' });
+        }
+        targetGame = ownerGame;
+      }
+      if (Number(seatById.seat_number) !== seatNumber) {
+        return res.status(400).json({ success: false, error: 'Seat Does Not Match This Table And Seat' });
+      }
+      if (gameId && String(seatById.game_id) !== String(gameId)) {
+        return res.status(400).json({ success: false, error: 'Seat Does Not Belong To This Game' });
+      }
+      gameSeat = seatById;
     } else if (targetGame) {
       const { data: seatByNum, error: seatByNumErr } = await supabase
         .from('commander_seats')
@@ -414,48 +447,79 @@ export default async function handler(req, res) {
 
       const extendedUntilIso = new Date(nowMs + extendMinutes * 60000).toISOString();
 
-      if (isGameSeatHeld && gameSeat?.id) {
-        const { error: gsErr } = await supabase
-          .from('commander_seats')
-          .update({ away_since: nowIso })
-          .eq('id', gameSeat.id);
-        if (gsErr) {
-          console.warn('[Seat Hold Action] Extend commander_seats error:', gsErr.message || gsErr);
-          return res.status(500).json({ success: false, error: 'Failed To Extend Seat Hold' });
-        }
-      }
-
-      if (isTableSeatHeld) {
-        const { error: tsErr } = await supabase
-          .from('commander_table_seats')
-          .update({ away_since: nowIso })
-          .eq('venue_id', venueId)
-          .eq('table_number', tableNumber)
-          .eq('seat_number', seatNumber);
-        if (tsErr) {
-          console.warn('[Seat Hold Action] Extend commander_table_seats error:', tsErr.message || tsErr);
-          return res.status(500).json({ success: false, error: 'Failed To Extend Seat Hold' });
-        }
-      }
-
       if (isSessionPaused && session?.id) {
         // Fold already-elapsed paused minutes into total_paused_minutes before
         // resetting paused_at so time-billed players are never overcharged.
+        // Run session CAS FIRST (guarded on status + paused_at) so a concurrent
+        // resume aborts with 409 before touching seat rows and never gets frozen.
         const priorPausedMin = session.paused_at
           ? Math.max(0, Math.round((nowMs - new Date(session.paused_at).getTime()) / 60000))
           : 0;
         const nextTotalPaused = (Number(session.total_paused_minutes) || 0) + priorPausedMin;
-        const { error: sessUpdErr } = await supabase
+        let sessQuery = supabase
           .from('commander_table_sessions')
           .update({
             paused_at: nowIso,
             total_paused_minutes: nextTotalPaused,
             updated_at: nowIso,
           })
-          .eq('id', session.id);
+          .eq('id', session.id)
+          .eq('venue_id', venueId)
+          .in('status', ['paused', 'meal_break']);
+        sessQuery = session.paused_at
+          ? sessQuery.eq('paused_at', session.paused_at)
+          : sessQuery.is('paused_at', null);
+        const { data: sessUpdated, error: sessUpdErr } = await sessQuery.select('id');
         if (sessUpdErr) {
           console.warn('[Seat Hold Action] Extend commander_table_sessions error:', sessUpdErr.message || sessUpdErr);
           return res.status(500).json({ success: false, error: 'Failed To Extend Break Timer' });
+        }
+        if (!Array.isArray(sessUpdated) || sessUpdated.length === 0) {
+          return res.status(409).json({
+            success: false,
+            error: 'Seat Status Changed - Refresh And Try Again',
+          });
+        }
+      }
+
+      if (isGameSeatHeld && gameSeat?.id) {
+        const { data: gsUpdated, error: gsErr } = await supabase
+          .from('commander_seats')
+          .update({ away_since: nowIso })
+          .eq('id', gameSeat.id)
+          .in('status', ['away', 'reserved'])
+          .select('id');
+        if (gsErr) {
+          console.warn('[Seat Hold Action] Extend commander_seats error:', gsErr.message || gsErr);
+          return res.status(500).json({ success: false, error: 'Failed To Extend Seat Hold' });
+        }
+        if (!Array.isArray(gsUpdated) || gsUpdated.length === 0) {
+          return res.status(409).json({
+            success: false,
+            error: 'Seat Status Changed - Refresh And Try Again',
+          });
+        }
+      }
+
+      if (isTableSeatHeld) {
+        const { data: tsUpdated, error: tsErr } = await supabase
+          .from('commander_table_seats')
+          .update({ away_since: nowIso })
+          .eq('venue_id', venueId)
+          .eq('table_number', tableNumber)
+          .eq('seat_number', seatNumber)
+          .eq('status', 'occupied')
+          .in('away_status', ['paused', 'meal_break'])
+          .select('seat_number');
+        if (tsErr) {
+          console.warn('[Seat Hold Action] Extend commander_table_seats error:', tsErr.message || tsErr);
+          return res.status(500).json({ success: false, error: 'Failed To Extend Seat Hold' });
+        }
+        if (!Array.isArray(tsUpdated) || tsUpdated.length === 0) {
+          return res.status(409).json({
+            success: false,
+            error: 'Seat Status Changed - Refresh And Try Again',
+          });
         }
       }
 
@@ -504,7 +568,25 @@ export default async function handler(req, res) {
     }
 
     // End paused / meal_break session atomically (only while still paused/meal_break).
+    // Fail closed 409 if a cash-game timed session still has unused prepaid minutes
+    // so floor pickup never silently forfeits prepaid time or skips auto-comps.
     if (isSessionPaused && session?.id) {
+      const isTournamentTable = tableRow.mode === 'tournament' || tableRow.table_purpose === 'tournament';
+      const allocatedMinutes = (Number(session.time_allocated_minutes) || 0) + (Number(session.time_added_minutes) || 0);
+      if (!isTournamentTable && session.member_id && Number(session.time_allocated_minutes) > 0 && allocatedMinutes > 0) {
+        const pausedSec = (Number(session.total_paused_minutes) || 0) * 60
+          + (session.paused_at ? Math.max(0, Math.floor((nowMs - new Date(session.paused_at).getTime()) / 1000)) : 0);
+        const startedMs = session.started_at ? new Date(session.started_at).getTime() : nowMs;
+        const elapsedSec = Math.max(0, Math.floor((nowMs - startedMs) / 1000) - pausedSec);
+        const unusedMinutes = Math.floor(Math.max(0, allocatedMinutes * 60 - elapsedSec) / 60);
+        if (unusedMinutes > 0) {
+          return res.status(409).json({
+            success: false,
+            error: `Seat Has ${unusedMinutes} Unused Prepaid Minutes - Settle Via Dealer Unseat Or Time Billing First`,
+          });
+        }
+      }
+
       const priorPausedMin = session.paused_at
         ? Math.max(0, Math.round((nowMs - new Date(session.paused_at).getTime()) / 60000))
         : 0;
@@ -520,6 +602,7 @@ export default async function handler(req, res) {
           updated_at: nowIso,
         })
         .eq('id', session.id)
+        .eq('venue_id', venueId)
         .in('status', ['paused', 'meal_break'])
         .select('id');
       if (endErr) {
@@ -534,9 +617,9 @@ export default async function handler(req, res) {
       }
     }
 
-    // Release game seat and safely recount running game players.
+    // Release game seat (clearing session_id too) and safely recount running game players.
     if (gameSeat?.id) {
-      const { error: releaseSeatErr } = await supabase
+      let releaseSeatQuery = supabase
         .from('commander_seats')
         .update({
           status: 'empty',
@@ -545,11 +628,22 @@ export default async function handler(req, res) {
           buyin_amount: null,
           seated_at: null,
           away_since: null,
+          session_id: null,
         })
         .eq('id', gameSeat.id);
+      if (!isSessionPaused) {
+        releaseSeatQuery = releaseSeatQuery.in('status', ['away', 'reserved']);
+      }
+      const { data: releasedSeatRows, error: releaseSeatErr } = await releaseSeatQuery.select('id');
       if (releaseSeatErr) {
         console.warn('[Seat Hold Action] Release commander_seats error:', releaseSeatErr.message || releaseSeatErr);
         return res.status(500).json({ success: false, error: 'Failed To Release Game Seat' });
+      }
+      if (!isSessionPaused && (!Array.isArray(releasedSeatRows) || releasedSeatRows.length === 0)) {
+        return res.status(409).json({
+          success: false,
+          error: 'Seat Status Changed - Refresh And Try Again',
+        });
       }
 
       if (gameSeat.game_id) {
@@ -562,7 +656,7 @@ export default async function handler(req, res) {
 
     // Clear mirrored physical table seat record.
     if (tableSeat) {
-      const { error: releaseTsErr } = await supabase
+      let releaseTsQuery = supabase
         .from('commander_table_seats')
         .update({
           status: 'empty',
@@ -575,9 +669,19 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .eq('table_number', tableNumber)
         .eq('seat_number', seatNumber);
+      if (!isSessionPaused && !isGameSeatHeld) {
+        releaseTsQuery = releaseTsQuery.eq('status', 'occupied').in('away_status', ['paused', 'meal_break']);
+      }
+      const { data: releasedTsRows, error: releaseTsErr } = await releaseTsQuery.select('seat_number');
       if (releaseTsErr) {
         console.warn('[Seat Hold Action] Release commander_table_seats error:', releaseTsErr.message || releaseTsErr);
         return res.status(500).json({ success: false, error: 'Failed To Release Table Seat' });
+      }
+      if (!isSessionPaused && !isGameSeatHeld && (!Array.isArray(releasedTsRows) || releasedTsRows.length === 0)) {
+        return res.status(409).json({
+          success: false,
+          error: 'Seat Status Changed - Refresh And Try Again',
+        });
       }
     }
 

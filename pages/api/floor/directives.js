@@ -362,7 +362,16 @@ export default async function handler(req, res) {
         });
       }
 
-      const message = String(body.message || '').replace(/\s+/g, ' ').trim();
+      if (typeof body.message !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Directive Message Must Be Text',
+          },
+        });
+      }
+      const message = body.message.replace(/\s+/g, ' ').trim();
       if (message.length < 1 || message.length > MAX_DIRECTIVE_MESSAGE_LEN) {
         return res.status(400).json({
           success: false,
@@ -710,6 +719,13 @@ export default async function handler(req, res) {
       }
 
       const targetDir = existing[idx];
+      const expiresMs = targetDir?.expires_at ? Date.parse(targetDir.expires_at) : NaN;
+      if (targetDir?.status !== 'active' || (Number.isFinite(expiresMs) && expiresMs <= nowMs)) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'CONFLICT', message: 'Floor Directive Is No Longer Active' },
+        });
+      }
       if (!directiveTargetsTable(targetDir, tableNum)) {
         return res.status(403).json({
           success: false,

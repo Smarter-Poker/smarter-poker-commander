@@ -382,12 +382,23 @@ export default async function handler(req, res) {
 
       if (receiptReadErr) {
         console.warn('[dealers/undo-push] Receipt pre-read warning:', receiptReadErr.message || receiptReadErr);
-      } else if (priorReceipt?.result && priorReceipt.result.status !== 'failed') {
-        res.setHeader('X-Idempotent-Replay', 'true');
-        return res.status(200).json({
-          success: true,
-          data: priorReceipt.result,
-        });
+      } else if (priorReceipt) {
+        if (priorReceipt.operation !== 'undo_push') {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'REQUEST_CHANGED',
+              message: 'This Request ID Was Already Used For A Different Floor Operation',
+            },
+          });
+        }
+        if (priorReceipt.result && priorReceipt.result.status !== 'failed') {
+          res.setHeader('X-Idempotent-Replay', 'true');
+          return res.status(200).json({
+            success: true,
+            data: priorReceipt.result,
+          });
+        }
       }
     }
 

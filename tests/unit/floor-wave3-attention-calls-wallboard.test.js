@@ -520,6 +520,84 @@ describe('2. Seat Hold Action API (/api/floor/seat-hold-action)', () => {
     });
     expect(crossRes.statusCode).toBe(403);
   });
+
+  it('rejects mismatched session_id/seat_id/closed game, clears session_id on pickup, and fails closed 409 on unused prepaid time', async () => {
+    // 1. Mismatched session_id from another table cannot bypass active-seat guard
+    const db1 = seedSeatHoldRoom({ seatStatus: 'occupied', sessionStatus: 'active' });
+    const otherSessId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    db1.tables.commander_table_sessions.push({
+      id: otherSessId,
+      venue_id: 12,
+      table_number: 9,
+      seat_number: 1,
+      player_name: 'Other Player',
+      status: 'paused',
+      paused_at: new Date(Date.now() - 20 * MIN).toISOString(),
+      total_paused_minutes: 0,
+      started_at: new Date(Date.now() - 40 * MIN).toISOString(),
+    });
+    const wrongSessRes = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: await staffHeader(floor),
+      body: { action: 'pickup', venue_id: 12, table_number: 4, seat_number: 2, session_id: otherSessId },
+    });
+    expect(wrongSessRes.statusCode).toBe(400);
+    expect(db1.tables.commander_seats[0].status).toBe('occupied');
+    expect(db1.tables.commander_table_sessions[0].status).toBe('active');
+
+    // 2. Mismatched seat_id (seat_number 3 passed for seat_number 2) rejected 400
+    const seat3Uuid = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    db1.tables.commander_seats[1].id = seat3Uuid;
+    const wrongSeatRes = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: await staffHeader(floor),
+      body: { action: 'pickup', venue_id: 12, table_number: 4, seat_number: 2, seat_id: seat3Uuid },
+    });
+    expect(wrongSeatRes.statusCode).toBe(400);
+
+    // 3. Closed game rejected 409
+    const closedGameId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    db1.tables.commander_games.push({
+      id: closedGameId,
+      venue_id: 12,
+      table_id: UUID_TBL_4,
+      game_type: 'NLH',
+      stakes: '$1/$3',
+      status: 'closed',
+      current_players: 0,
+    });
+    const closedGameRes = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: await staffHeader(floor),
+      body: { action: 'extend', venue_id: 12, table_number: 4, seat_number: 2, game_id: closedGameId },
+    });
+    expect(closedGameRes.statusCode).toBe(409);
+
+    // 4. Cash-game paused session with unused prepaid minutes fails closed 409 (no silent forfeiture)
+    const db2 = seedSeatHoldRoom({ seatStatus: 'away', sessionStatus: 'paused' });
+    db2.tables.commander_table_sessions[0].member_id = 'm-1';
+    db2.tables.commander_table_sessions[0].time_allocated_minutes = 120;
+    db2.tables.commander_table_sessions[0].time_added_minutes = 0;
+    const prepaidRes = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: await staffHeader(floor),
+      body: { action: 'pickup', venue_id: 12, table_number: 4, seat_number: 2, session_id: UUID_SESS_1 },
+    });
+    expect(prepaidRes.statusCode).toBe(409);
+    expect(prepaidRes.body.error).toMatch(/Unused Prepaid Minutes/i);
+    expect(db2.tables.commander_table_sessions[0].status).toBe('paused');
+
+    // 5. Pickup clears stale session_id on commander_seats
+    const db3 = seedSeatHoldRoom({ seatStatus: 'away', sessionStatus: 'paused' });
+    db3.tables.commander_seats[0].session_id = UUID_SESS_1;
+    const okPickup = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: await staffHeader(floor),
+      body: { action: 'pickup', venue_id: 12, table_number: 4, seat_number: 2, seat_id: UUID_SEAT_1, session_id: UUID_SESS_1 },
+    });
+    expect(okPickup.statusCode).toBe(200);
+    expect(db3.tables.commander_seats[0].session_id).toBeNull();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -717,6 +795,14 @@ describe('4. Chip runner dispatch assignment, workload SLA & FloorCallsSecondary
       body: { action: 'assign_runner', call_id: UUID_CALL_1, runner_id: UUID_OTHER_RUNNER, runner_name: 'Rival' },
     });
     expect(badRunner.statusCode).toBe(403);
+
+    // Malformed non-UUID call_id on stage advance fails closed 400 instead of 500
+    const badCallId = await call(callFillStatusHandler, {
+      method: 'PATCH',
+      headers: await staffHeader(floor),
+      body: { call_id: 'not-a-valid-uuid', stage: 'cage_counting' },
+    });
+    expect(badCallId.statusCode).toBe(400);
 
     // Valid runner assignment succeeds
     const okAssign = await call(callFillStatusHandler, {

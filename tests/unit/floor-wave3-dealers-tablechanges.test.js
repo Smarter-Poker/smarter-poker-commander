@@ -406,7 +406,15 @@ describe('Wave 3: GET/POST /api/dealers/undo-push -> commander_floor_undo_push',
     expect(rReplay.res.body.data.restored_count).toBe(2);
     expect(audits).toHaveLength(1);
 
-    // 3) P0409 from RPC maps cleanly to 409 without audit
+    // 3) Cross-operation receipt reuse fails closed with 409 REQUEST_CHANGED
+    storedReceipt = { operation: 'swap_dealers', intent: {}, result: { swapped: true } };
+    const rWrongOp = mockReqRes({ method: 'POST', body: { venue_id: 42, operation_key: UUID_OP1 } });
+    await handler(rWrongOp.req, rWrongOp.res);
+    expect(rWrongOp.res.statusCode).toBe(409);
+    expect(rWrongOp.res.body.error.code).toBe('REQUEST_CHANGED');
+    expect(rpcCalls).toHaveLength(1);
+
+    // 4) P0409 from RPC maps cleanly to 409 without audit
     storedReceipt = null;
     rpcError = { code: 'P0409', details: 'UNDO_STALE', message: 'A dealer assignment changed. Review the rotation again.' };
     const rConflict = mockReqRes({ method: 'POST', body: { venue_id: 42, operation_key: UUID_OP2 } });

@@ -388,6 +388,79 @@ describe('2. GET /api/dealer/tablet-data battery telemetry, ping, directives & r
     expect(res.body.error.code).toBe('DEVICE_CREDENTIAL_REVOKED');
     expect(res.body.error.reassigned_to_table).toBe(11);
   });
+
+  it('never leaks table ping_requested_at or active_directives to lobby kiosk credentials and skips config overwrite on display read error', async () => {
+    const nowIso = new Date().toISOString();
+    const futureIso = new Date(Date.now() + 30 * 60_000).toISOString();
+    const store = createRoomStore({
+      tc_config: {
+        device_credential_version: 1,
+        tablet_pings: { '3': { ping_requested_at: nowIso } },
+      },
+      floor_directives: [
+        { id: 'd-t3', target_tables: [3], message: 'Secret Floor Note', priority: 'urgent', status: 'active', acks: {}, created_at: nowIso, expires_at: futureIso, sent_by_name: 'Floor Frankie' },
+      ],
+    });
+    seedRoom(store);
+
+    // 1. Lobby kiosk credential must NOT receive table-scoped ping or directives
+    const kioskToken = dc.signDeviceCredential({
+      venue_id: ROOM_A,
+      kind: 'kiosk',
+      version: 1,
+      pairing_id: 'abcd1234ef567890',
+    });
+    const kioskRes = await callApi(tabletData, {
+      query: { table: '3', venue_id: String(ROOM_A) },
+      headers: { 'x-device-credential': kioskToken },
+    });
+    expect(kioskRes.statusCode).toBe(200);
+    expect(kioskRes.body.data.ping_requested_at).toBeNull();
+    expect(kioskRes.body.data.active_directives).toEqual([]);
+
+    // 2. Transient display config read error must NOT overwrite config with {}
+    const origFrom = db.client.from.bind(db.client);
+    const writes = [];
+    db.client.from = (table) => {
+      if (table === 'commander_table_displays') {
+        const b = {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: { message: 'transient read failure' } }),
+              }),
+              maybeSingle: async () => ({ data: null, error: { message: 'transient read failure' } }),
+            }),
+          }),
+          upsert: (payload) => {
+            writes.push({ op: 'upsert', payload });
+            return Promise.resolve({ data: [payload], error: null });
+          },
+          update: (payload) => {
+            writes.push({ op: 'update', payload });
+            return {
+              eq: () => ({
+                eq: () => ({
+                  lt: () => Promise.resolve({ data: [payload], error: null }),
+                  then: (r) => r({ data: [payload], error: null }),
+                }),
+              }),
+            };
+          },
+        };
+        return b;
+      }
+      return origFrom(table);
+    };
+    const tokErr = mintTablet(ROOM_A, 3, 1, '9988776655443322');
+    const errRes = await callApi(tabletData, {
+      query: { table: '3', venue_id: String(ROOM_A), battery_pct: '42', is_charging: '0' },
+      headers: { 'x-device-credential': tokErr },
+    });
+    expect(errRes.statusCode).toBe(200);
+    expect(writes.length).toBeGreaterThan(0);
+    expect(writes[0].payload.config).toBeUndefined();
+  });
 });
 
 describe('3. GET / POST / PATCH /api/floor/directives', () => {
@@ -566,6 +639,22 @@ describe('3. GET / POST / PATCH /api/floor/directives', () => {
     expect(dismissRes.statusCode).toBe(200);
     expect(dismissRes.body.data.active).toEqual([]);
     expect(dismissRes.body.data.recent[0].status).toBe('dismissed');
+
+    // Acknowledging an already dismissed directive fails closed 409
+    const ackDismissed = await callApi(directivesApi, {
+      method: 'PATCH',
+      headers: { 'x-device-credential': tokT4 },
+      body: { action: 'acknowledge', directive_id: dirId, table_number: 4, venue_id: ROOM_A },
+    });
+    expect(ackDismissed.statusCode).toBe(409);
+
+    // Non-string message payload rejected 400
+    const badMsg = await callApi(directivesApi, {
+      method: 'POST',
+      headers: { 'x-staff-session': staffHeader(FLOOR_A) },
+      body: { target_tables: [4], message: { nested: 'bad' } },
+    });
+    expect(badMsg.statusCode).toBe(400);
   });
 
   it('compactDirectives auto-expires past expires_at and bounds total stored entries to 50', () => {

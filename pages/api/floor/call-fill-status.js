@@ -692,6 +692,9 @@ export default async function handler(req, res) {
     if (!callId || !requestedStage) {
       return res.status(400).json({ success: false, error: 'Call ID And Stage Are Required' });
     }
+    if (!UUID_RE.test(callId)) {
+      return res.status(400).json({ success: false, error: 'Invalid Call ID' });
+    }
 
     let parsedAmount;
     if (body.amount !== undefined && body.amount !== null && body.amount !== '') {

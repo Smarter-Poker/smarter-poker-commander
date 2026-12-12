@@ -366,19 +366,22 @@ export default async function handler(req, res) {
                       .from('commander_table_displays')
                       .select('config')
                       .eq('device_id', heartbeatDeviceId)
+                      .eq('venue_id', resolvedVenueId)
                       .maybeSingle();
                   if (cfgReadErr) {
-                      console.warn('[tablet-data] Existing display config read warning:', cfgReadErr.message || cfgReadErr);
+                      // Never overwrite existing config with {} when a transient read fails.
+                      console.warn('[tablet-data] Existing display config read warning (skipping config write):', cfgReadErr.message || cfgReadErr);
+                  } else {
+                      const baseConfig = existingDisplay?.config && typeof existingDisplay.config === 'object' && !Array.isArray(existingDisplay.config)
+                          ? existingDisplay.config
+                          : {};
+                      mergedConfig = {
+                          ...baseConfig,
+                          ...(battery.battery_pct !== null ? { battery_pct: battery.battery_pct, battery_level: battery.battery_pct } : {}),
+                          ...(battery.is_charging !== null ? { is_charging: battery.is_charging, battery_charging: battery.is_charging } : {}),
+                          battery_reported_at: heartbeatNow,
+                      };
                   }
-                  const baseConfig = existingDisplay?.config && typeof existingDisplay.config === 'object' && !Array.isArray(existingDisplay.config)
-                      ? existingDisplay.config
-                      : {};
-                  mergedConfig = {
-                      ...baseConfig,
-                      ...(battery.battery_pct !== null ? { battery_pct: battery.battery_pct, battery_level: battery.battery_pct } : {}),
-                      ...(battery.is_charging !== null ? { is_charging: battery.is_charging, battery_charging: battery.is_charging } : {}),
-                      battery_reported_at: heartbeatNow,
-                  };
               }
 
               if (heartbeatMode === HEARTBEAT_MODE_REGISTER) {
@@ -405,7 +408,8 @@ export default async function handler(req, res) {
                       last_heartbeat: heartbeatNow,
                       ...(mergedConfig ? { config: mergedConfig } : {}),
                   })
-                  .eq('device_id', heartbeatDeviceId);
+                  .eq('device_id', heartbeatDeviceId)
+                  .eq('venue_id', resolvedVenueId);
               if (!batteryChanged) {
                   updateQuery = updateQuery.lt('last_heartbeat', heartbeatStaleBefore);
               }
@@ -730,16 +734,17 @@ export default async function handler(req, res) {
               ? tournamentPlayers
               : [...playersWithTime, ...seatOnlyPlayers].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
 
-          // 8. Ping request & active floor-to-table directives (trusted callers only)
+          // 8. Ping request & active floor-to-table directives (staff or table-bound tablet only; never lobby kiosks)
+          const isTableScopedCaller = caller.kind === 'staff' || (caller.kind === 'device' && caller.device.kind === 'tablet');
           const deskCustomization = venueSettings?.desk_customization || null;
-          const pingRequestedAt = trusted
+          const pingRequestedAt = isTableScopedCaller
               ? resolveTablePing(
                   deskCustomization,
                   tableNum,
                   caller.kind === 'device' ? caller.device.pairing_id : null
               )
               : null;
-          const activeDirectives = trusted
+          const activeDirectives = isTableScopedCaller
               ? filterActiveDirectivesForTable(deskCustomization?.floor_directives, tableNum, { nowMs }).map((d) => ({
                   id: d.id,
                   target_tables: d.target_tables,

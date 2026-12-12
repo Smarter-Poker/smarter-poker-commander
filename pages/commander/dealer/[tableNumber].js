@@ -344,7 +344,7 @@ export default function DealerTablet() {
 
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
-        if (!isPreview && (res.status === 401 || res.status === 403)) {
+        if (!isPreview && !hasDeviceCred && (res.status === 401 || res.status === 403)) {
           inspectRevocationRef.current(res.status, json, null);
         }
         return;

@@ -399,23 +399,30 @@ export default function TabletDisplay() {
             // credential and reports battery telemetry; preview mode skips both.
             const credentialVenue = vidParam || venueIdRef.current || '';
             let res;
+            let sentStoredCredential = false;
+            let revocationTriggered = false;
             if (preview) {
                 res = await fetch(baseUrl, { ...fetchOpts, headers: buildTabletAuthHeaders() });
             } else {
+                sentStoredCredential = Boolean(getDeviceCredential(credentialVenue, tableNumber));
                 const url = appendBatteryQueryParams(baseUrl, batteryRef.current);
                 const batteryHeaders = buildBatteryHeaders(batteryRef.current);
                 const guardedFetch = createGuardedTabletFetch({
                     venueId: credentialVenue,
                     tableNumber,
                     onRevoked: (status, json, sentToken) => {
-                        inspectRevocationRef.current(status, json, sentToken);
+                        revocationTriggered = Boolean(inspectRevocationRef.current(status, json, sentToken));
                     },
                 });
                 res = await guardedFetch(url, { ...fetchOpts, headers: batteryHeaders });
             }
             const json = await res.json().catch(() => ({}));
             if (!res.ok || !json.success) {
-                if (!preview && (res.status === 401 || res.status === 403)) {
+                if (revocationTriggered) {
+                    setLoading(false);
+                    return;
+                }
+                if (!preview && !sentStoredCredential && (res.status === 401 || res.status === 403)) {
                     const handled = inspectRevocationRef.current(res.status, json, null);
                     if (handled) {
                         setLoading(false);
