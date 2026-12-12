@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { supabase } from '../../src/lib/supabase';
+import { extractSafeRedirectParam } from '../../src/lib/commander/safeRedirectPath';
 
 export default function AuthCallback() {
   const router = useRouter();
@@ -27,6 +28,13 @@ export default function AuthCallback() {
           const { data } = await supabase.auth.getSession();
           if (data?.session) {
             if (!cancelled) {
+              const safeNext = extractSafeRedirectParam(router.query, null, {
+                allowedPrefixes: ['/commander'],
+                disallowPrefixes: ['/commander/login'],
+              });
+              if (safeNext) {
+                try { sessionStorage.setItem('commander_return_url', safeNext); } catch { /* Storage may be unavailable. */ }
+              }
               // login.js checks this flag for OAuth logins that started on
               // the commander login page.
               window.location.replace('/commander/login?oauth=1');

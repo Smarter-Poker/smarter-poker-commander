@@ -483,9 +483,30 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
     try {
       // The platform session itself, plus whatever GoTrue left behind.
       localStorage.removeItem('smarter-poker-auth');
+      localStorage.removeItem('smarter-poker-auth-backup');
       localStorage.removeItem('sp-cached-header-user');
+      localStorage.removeItem('sp-vip-status');
+      localStorage.removeItem('sp-vip-tier');
+      localStorage.removeItem('sp-vip-proof');
+      const localSensitivePrefixes = [
+        'commander_cashier_customer_snapshot:',
+        'commander_payer_ein_',
+        'commander_offline_receipts:',
+        'commander_closeout_',
+        'commander_colorup_denoms_',
+        'commander_schedule_targets_',
+        'commander_seat_timers_',
+        'commander_house_rules_',
+        'commander_floor_phone_',
+        'cmd_push_interval_',
+        'commander_device_club:',
+      ];
       Object.keys(localStorage || {})
-        .filter(k => k.startsWith('sb-') && k.endsWith('-auth-token'))
+        .filter(
+          k =>
+            (k.startsWith('sb-') && k.endsWith('-auth-token')) ||
+            localSensitivePrefixes.some(p => k.startsWith(p))
+        )
         .forEach(k => localStorage.removeItem(k));
     } catch (e) { console.warn('[App] Handled exception:', e); }
 
@@ -502,20 +523,73 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
       'commander_active_venue_id',
       'commander_expired_recovery_ts',
       'club_page_popup_dismissed',
+      'commander_header_portrait',
+      'commander_offline_write_queue',
+      'commander_offline_idb_queue',
+      'commander_conflict_bus_v1',
+      'commander_sandbox_mode',
+      'commander_venue_tz',
     ].forEach(k => { try { localStorage.removeItem(k); } catch { /* private mode */ } });
 
     try {
+      const sessionSensitivePrefixes = [
+        'pin_unlock_',
+        'commander.prepaid.',
+        'commander.membership.',
+        'cmd_cage_bank_',
+        'commander_tournament_list_',
+        'commander_op_key_',
+        'commander_director_',
+        'commander_ticket_',
+      ];
       Object.keys(sessionStorage || {}).forEach(k => {
-        if (k.startsWith('pin_unlock_')) sessionStorage.removeItem(k);
+        if (sessionSensitivePrefixes.some(p => k.startsWith(p))) sessionStorage.removeItem(k);
       });
       // The Switch Account drawer read this cache before any auth check, so the
       // next user saw the previous user's club list.
-      sessionStorage.removeItem('commander_accounts_v2_cache');
-      sessionStorage.removeItem('commander_nav_history');
+      [
+        'commander_accounts_v2_cache',
+        'commander_nav_history',
+        'commander_staff_override',
+        'commander_return_url',
+        'commander_auto_bridge_ts',
+        'commander_expired_recovery_ts',
+        'commander_last_confirmed_clock',
+        'commander_starter_blueprint',
+        'commander_club_switch_notice',
+        'commander_first_party_perf_v1',
+        'sp_auth_confirmed',
+      ].forEach(k => sessionStorage.removeItem(k));
       // Read once by login.js, which then deletes it. Without this the silent
       // sign-in undoes the logout — see (3) above.
       sessionStorage.setItem('commander_explicit_logout', '1');
     } catch (e) { console.warn('[App] Handled exception:', e); }
+
+    // Purge offline mutation IndexedDB and Service Worker caches so shared
+    // floor tablets retain zero cage/player/venue state across shifts.
+    try {
+      await Promise.allSettled([
+        new Promise((resolve) => {
+          if (typeof window === 'undefined' || !window.indexedDB?.deleteDatabase) return resolve();
+          const timer = setTimeout(resolve, 1200);
+          const done = () => { clearTimeout(timer); resolve(); };
+          try {
+            const req = window.indexedDB.deleteDatabase('commander_offline_v1');
+            if (req) { req.onsuccess = done; req.onerror = done; req.onblocked = done; }
+            else done();
+          } catch { done(); }
+        }),
+        (async () => {
+          if (typeof window !== 'undefined' && window.caches?.keys) {
+            const keys = await window.caches.keys().catch(() => []);
+            await Promise.allSettled((keys || []).map((k) => window.caches.delete(k)));
+          }
+          if (typeof navigator !== 'undefined' && navigator.serviceWorker?.controller) {
+            navigator.serviceWorker.controller.postMessage({ type: 'COMMANDER_PURGE_CACHES' });
+          }
+        })(),
+      ]);
+    } catch { /* private mode or unsupported browser */ }
 
     window.location.href = '/commander/login';
   };

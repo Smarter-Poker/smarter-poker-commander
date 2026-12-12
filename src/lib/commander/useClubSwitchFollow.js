@@ -20,6 +20,11 @@
  * dashboard.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  purgeOfflineIndexedDB,
+  purgeSensitiveOperatorStorageSync,
+  purgeServiceWorkerCaches,
+} from '../commanderLogout';
 
 export const CLUB_SWITCH_NOTICE_KEY = 'commander_club_switch_notice';
 export const STAFF_KEY = 'commander_staff';
@@ -116,6 +121,8 @@ export default function useClubSwitchFollow(venueId, {
       followingRef.current = next.id;
       const text = clubSwitchNotice(next.name);
       try { window.sessionStorage.setItem(CLUB_SWITCH_NOTICE_KEY, text); } catch { /* private mode */ }
+      purgeSensitiveOperatorStorageSync({ preserveReturnUrl: true, preserveClubSwitchNotice: true });
+      void Promise.allSettled([purgeOfflineIndexedDB(), purgeServiceWorkerCaches()]);
       setNotice(text);
       reloadRef.current();
     };

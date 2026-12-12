@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -55,38 +56,18 @@ export default async function handler(req, res) {
   }
 }
 
-function scopedVenue(staff, venueId) {
-  if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null) {
-    return staff.venue_id;
-  }
-  return venueId;
-}
-
-function venueMismatch(staff, venueId) {
-  if (!staff || staff === true) return false;
-  if (staff.venue_id === undefined || staff.venue_id === null) return false;
-  if (!venueId) return false;
-  return String(staff.venue_id) !== String(venueId);
-}
-
 async function handleGet(req, res, staff) {
   try {
     const { game_id, status, limit = 50 } = req.query;
-
-    if (venueMismatch(staff, req.query.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-      });
-    }
-
-    const venue_id = scopedVenue(staff, req.query.venue_id);
+    const venue_id = req.query.venue_id || staff?.venue_id;
     if (!venue_id) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'venue_id is required' }
       });
     }
+
+    if (denyCrossVenue(res, staff, { venue_id }, 'Service Requests')) return;
 
     let query = getSupabase()
       .from('commander_service_requests')
@@ -178,13 +159,8 @@ async function handlePost(req, res, staff) {
       });
     }
 
-    // 2026-08-20 audit fix: venue_id came off the body unchecked.
-    if (venueMismatch(staff, venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-      });
-    }
+    // Fail-closed venue ownership check via shared venueScope.js
+    if (denyCrossVenue(res, staff, { venue_id }, 'Service Request')) return;
 
     const { data: request, error } = await getSupabase()
       .from('commander_service_requests')
