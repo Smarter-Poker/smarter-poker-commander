@@ -9,6 +9,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -45,10 +46,7 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
       }
 
-      if (_g.venue_id !== undefined && _g.venue_id !== null
-          && String(_g.venue_id) !== String(venue_id)) {
-          return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-      }
+      if (denyCrossVenue(res, _g, { venue_id }, 'Member Hours')) return;
 
       try {
           // ── 1. Try commander_player_sessions first ──

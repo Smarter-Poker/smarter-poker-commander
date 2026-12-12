@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
@@ -76,19 +77,12 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'QR Code Is Required' });
     }
 
-    // Strict venue ownership: staff cannot scan members of another venue
-    if (venue_id && _authResult.venue_id !== undefined && _authResult.venue_id !== null
-        && String(_authResult.venue_id) !== String(venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-    }
-
-    const effectiveVenueId = _authResult.venue_id !== undefined && _authResult.venue_id !== null
-      ? _authResult.venue_id
-      : venue_id;
-
+    // Strict fail-closed venue ownership: staff cannot scan members of another venue
+    const effectiveVenueId = venue_id ?? _authResult.venue_id;
     if (!effectiveVenueId) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
+    if (denyCrossVenue(res, _authResult, { venue_id: effectiveVenueId }, 'Member')) return;
 
     const cardVenue = /^CMD-(\d+)-/i.exec(token)?.[1];
     if (cardVenue && cardVenue !== String(effectiveVenueId)) {

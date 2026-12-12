@@ -13,6 +13,7 @@
  */
 import { useState, type FormEvent } from 'react';
 import { returnToPreviousPage } from '../../../src/lib/commander/returnToPreviousPage';
+import { extractSafeRedirectParam } from '../../../src/lib/commander/safeRedirectPath';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { Shield, Eye, EyeOff, Delete, ArrowLeft, Loader2, Lock } from 'lucide-react';
@@ -110,11 +111,12 @@ export default function PinEntry() {
       });
 
       if (r.ok) {
-        const rawNext = router.isReady ? (router.query.next as string) : '';
-        const next =
-          rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//')
-            ? rawNext
-            : '/commander/admin';
+        const next = router.isReady
+          ? extractSafeRedirectParam(router.query, '/commander/admin', {
+              allowedPrefixes: ['/commander'],
+              disallowPrefixes: ['/commander/admin/pin-entry', '/commander/login'],
+            })
+          : '/commander/admin';
         router.replace(next);
         return;
       }
