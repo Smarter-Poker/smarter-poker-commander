@@ -1,0 +1,190 @@
+/**
+ * The High Hands tab. Moved out of pages/commander/promotions.js on 2026-12-11
+ * (lane 3) so each tab loads with next/dynamic when it is first opened. The
+ * page keeps the state and the handlers and passes them in `ctx`; nothing in
+ * the tab's behaviour changed.
+ */
+import { Award, Loader2, Trophy, CheckCircle, DollarSign } from 'lucide-react';
+import LoadError from '../../shared/LoadError';
+import HighHandDisplay from '../HighHandDisplay';
+import { broadcastChange } from '../../../../lib/commander/useCommanderSync';
+import { commanderFetch } from '../../../../lib/commander/commanderFetch';
+import { readJson } from '../../../../lib/commander/apiShape';
+import { extractError, formatHandRankLabel, PAYOUT_ROLE_REASON } from './promotionsShared';
+
+function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }) {
+  const rankLabel = formatHandRankLabel(highHand.hand_rank);
+  const description = highHand.hand_description || highHand.notes || rankLabel;
+
+  return (
+    <div className="cmd-panel p-4">
+      <div className="flex items-start justify-between gap-3 mb-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-lg bg-[#22D3EE]/10 flex items-center justify-center shrink-0">
+            <Trophy className="w-5 h-5 text-[#22D3EE]" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="font-semibold text-white truncate">
+              {highHand.profiles?.display_name || highHand.player_name || 'Unknown Player'}
+            </h3>
+            <p className="text-sm text-[#BDD0E2] truncate">{description}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {highHand.is_paid && (
+            <span className="flex items-center gap-1 px-2.5 py-1 bg-[#5AA9FF]/15 text-[#5AA9FF] text-xs font-semibold rounded-full">
+              Paid
+            </span>
+          )}
+          {highHand.verified_at ? (
+            <>
+              <span className="flex items-center gap-1 px-2.5 py-1 bg-[#5AA9FF]/10 text-[#5AA9FF] text-xs font-medium rounded-full">
+                <CheckCircle className="w-3.5 h-3.5" />
+                Verified
+              </span>
+              {!highHand.is_paid && onPay && (
+                <button
+                  type="button"
+                  disabled={busy || !canPay}
+                  title={canPay ? undefined : PAYOUT_ROLE_REASON}
+                  onClick={() => onPay(highHand)}
+                  className="px-3 min-h-[36px] rounded-full bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold disabled:opacity-50"
+                >
+                  Mark Paid
+                </button>
+              )}
+            </>
+          ) : String(highHand.status || '') === 'rejected' ? (
+            // Voided from the High Hands page: off the board, not verifiable.
+            <span className="px-2.5 py-1 bg-[#132A42] text-[#9FB3C8] text-xs font-semibold rounded-full">
+              Voided
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onVerify?.(highHand)}
+              className="cmd-btn cmd-btn-primary px-3 min-h-[36px] text-xs font-semibold rounded-full disabled:opacity-50"
+            >
+              Verify
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-4 text-xs text-[#BDD0E2]">
+        <span className="flex items-center gap-1">
+          <Award className="w-4 h-4 text-[#22D3EE]" />
+          {rankLabel}
+        </span>
+        {highHand.table_number && (
+          <span>Table {highHand.table_number}</span>
+        )}
+        {Number(highHand.prize_amount || 0) > 0 && (
+          <span className="flex items-center gap-1 text-[#5AA9FF] font-semibold">
+            <DollarSign className="w-4 h-4" />
+            ${Number(highHand.prize_amount).toLocaleString()}
+          </span>
+        )}
+        {highHand.created_at && (
+          <span>
+            {new Date(highHand.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function HighHandsTab({ ctx }) {
+  const {
+    canPayPromotions, currentHighHand, fetchHighHands, handlePayHighHand, handleVerifyHighHand, highHandBusyId,
+    highHandPromo, highHands, highHandsError, loading, setShowHighHandModal, setToast,
+    venueId,
+  } = ctx;
+  return (
+      /* Deduplicated High Hands Tab (PR-P1-4) */
+      <>
+        <HighHandDisplay
+          promotion={highHandPromo}
+          currentHighHand={currentHighHand}
+          recentHighHands={highHands.slice(0, 5)}
+          isStaff={true}
+          onSubmitHand={async (handData) => {
+            try {
+              const res = await commanderFetch('/api/commander/high-hands', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  venue_id: venueId,
+                  promotion_id: highHandPromo?.id || null,
+                  ...handData,
+                }),
+              });
+              const json = await readJson(res);
+              if (!res.ok) {
+                setToast({ type: 'error', text: extractError(json, `Submit Failed (${res.status})`) });
+                return false;
+              }
+              setToast({ type: 'success', text: 'High Hand Recorded!' });
+              fetchHighHands();
+              broadcastChange('settings');
+              return true;
+            } catch (error) {
+              setToast({ type: 'error', text: error?.message || 'Failed To Submit High Hand. Please Try Again.' });
+              return false;
+            }
+          }}
+        />
+
+        {highHandsError && (
+          <div style={{ marginTop: 16 }}>
+            <LoadError message={`High Hands Did Not Load: ${highHandsError}`} onRetry={() => fetchHighHands()} />
+          </div>
+        )}
+
+        {loading ? (
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
+            <Loader2 size={32} color="#22D3EE" className="animate-spin" />
+          </div>
+        ) : highHands.length === 0 && highHandsError ? null : highHands.length === 0 ? (
+          <div style={{
+            background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14,
+            padding: '48px 24px', textAlign: 'center', marginTop: 16,
+          }}>
+            <Trophy size={48} color="#2A4560" style={{ margin: '0 auto 12px' }} />
+            <p style={{ color: '#BDD0E2', fontSize: 15, fontWeight: 500, marginBottom: 16 }}>
+              No High Hands Recorded Yet
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowHighHandModal(true)}
+              style={{
+                padding: '10px 24px', borderRadius: 8,
+                background: '#22D3EE', color: '#040D18',
+                border: 'none', fontSize: 13, fontWeight: 700, cursor: 'pointer',
+              }}
+            >
+              Record High Hand
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 16 }}>
+            <h3 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
+              Verify And Pay Recent High Hands
+            </h3>
+            {highHands.map((hh) => (
+              <HighHandCard
+                key={hh.id}
+                highHand={hh}
+                onVerify={handleVerifyHighHand}
+                onPay={handlePayHighHand}
+                canPay={canPayPromotions}
+                busy={highHandBusyId === hh.id}
+              />
+            ))}
+          </div>
+        )}
+      </>
+  );
+}

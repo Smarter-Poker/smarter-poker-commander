@@ -15,6 +15,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { releaseGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { seatRateComps, awardSessionRateComp, chooseSeatAward } from '../../../src/lib/commander/compRateEarning';
 
 let _supabase = null;
 function getSupabase() {
@@ -225,6 +226,7 @@ export default async function handler(req, res) {
 
           // Auto-comp: award hourly comps based on play duration
           let compEarned = 0;
+          let sessionCompEarned = 0;
           if (session.member_id && session.venue_id) {
               try {
                   const { data: venueSettings, error: venueSettingsErr } = await getSupabase()
@@ -235,8 +237,18 @@ export default async function handler(req, res) {
                   if (venueSettingsErr) console.error('[dealer/player-unseat] venue settings lookup failed:', venueSettingsErr.message || venueSettingsErr);
 
                   const rate = parseFloat(venueSettings?.auto_comp_rate || 0);
-                  if (rate > 0) {
-                      compEarned = Math.round((elapsedMinutes / 60) * rate * 100) / 100;
+                  // 2026-12-11 (comp-rates-applied): a matching Comp Rate
+                  // decides the award; with none, the Auto Rake-Back Rate
+                  // pays as before, under the same key.
+                  const rateComps = await seatRateComps(getSupabase(), session, elapsedMinutes);
+                  if (rateComps.error) console.error('[dealer/player-unseat] comp rates lookup failed:', rateComps.error.message || rateComps.error);
+                  const seatAward = chooseSeatAward(rateComps, rate, elapsedMinutes);
+                  const hourlyRate = seatAward.hourlyRate;
+                  if (!rateComps.error && rateComps.session) {
+                      sessionCompEarned = await awardSessionRateComp(getSupabase(), session, rateComps.session);
+                  }
+                  if (seatAward.amount > 0) {
+                      compEarned = seatAward.amount;
                       if (compEarned > 0) {
                           // 2026-07-28 audit fix: was select comp_balance /
                           // comp_lifetime_earned -> add in JS -> write the sums
@@ -258,8 +270,9 @@ export default async function handler(req, res) {
                                   p_earned_delta: compEarned,
                                   p_redeemed_delta: 0,
                                   p_type: 'auto_hourly',
-                                  p_reason: `Auto comp: ${elapsedMinutes} min play`,
+                                  p_reason: hourlyRate ? hourlyRate.reason : `Auto comp: ${elapsedMinutes} min play`,
                                   p_comp_category: 'auto_hourly',
+                                  ...(hourlyRate ? { p_notes: `rate:${hourlyRate.rate.id}` } : {}),
                                   p_idempotency_key: `auto_hourly:${session.id}`
                               });
 
@@ -305,7 +318,8 @@ export default async function handler(req, res) {
                   player_name: session.player_name,
                   elapsed_minutes: elapsedMinutes,
                   unused_minutes_returned: unusedMinutes,
-                  comp_earned: compEarned
+                  comp_earned: compEarned,
+                  session_comp_earned: sessionCompEarned
               }
           });
       } catch (err) {
