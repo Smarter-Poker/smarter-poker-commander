@@ -20,8 +20,13 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
-import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import useGroupSummary from '../../../src/hooks/useGroupSummary';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
+import KpiDrillDownDialog from '../../../src/components/commander/reports/KpiDrillDownDialog';
+import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
+import GroupComparisonPanel, { GroupScopeToggle } from '../../../src/components/commander/reports/GroupComparisonPanel';
 
 const RANGES = [
   { value: 'today', label: 'Today' },
@@ -52,6 +57,7 @@ function fmtMoney(v) {
 export default function TableUtilization() {
   useEffect(() => { busEmit.sessionStart('commander-reports-table-utilization'); }, []);
   const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
   const today = useBusinessToday();
 
   const [data, setData] = useState(null);
@@ -64,6 +70,8 @@ export default function TableUtilization() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [staffChecked, setStaffChecked] = useState(false);
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
 
   useEffect(() => {
     if (!router.isReady) return;
@@ -120,6 +128,7 @@ export default function TableUtilization() {
         return;
       }
       setData(apiData(json));
+      setDataAsOf(new Date().toISOString());
       setLoadError('');
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -139,6 +148,28 @@ export default function TableUtilization() {
     entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
   });
 
+  const invalidCustomRange = range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd) || customStart > customEnd);
+  const groupState = useGroupSummary({
+    enabled: Boolean(venueId),
+    range,
+    customStart,
+    customEnd,
+    rangeError: invalidCustomRange ? 'Invalid Range' : '',
+  });
+
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (RANGES.some((r) => r.value === f.range)) setRange(f.range);
+    if (MODES.some((m) => m.value === f.mode)) setMode(f.mode);
+    if (isDateKey(String(f.customStart || ''))) setCustomStart(String(f.customStart));
+    if (isDateKey(String(f.customEnd || ''))) setCustomEnd(String(f.customEnd));
+    if (f.scope === 'group' && groupState.authorizedVenueCount > 1) {
+      groupState.setScope('group');
+    } else if (f.scope === 'venue') {
+      groupState.setScope('venue');
+    }
+  };
+
   const summary = asObject(data?.summary);
   const hourlyHeatmap = asArray(data?.hourly_heatmap);
   const weeklyHeatmap = asArray(data?.weekly_heatmap);
@@ -156,6 +187,23 @@ export default function TableUtilization() {
   const rangeLabel = range === 'custom'
     ? `${customStart || '--'} To ${customEnd || '--'}`
     : (RANGES.find((r) => r.value === range)?.label || '7 Days');
+
+  const openKpiDrillDown = (kpi) => {
+    setDrillDown({
+      title: `${kpi.label} By Table`,
+      subtitle: `Period: ${rangeLabel} · Mode: ${MODES.find((m) => m.value === mode)?.label || 'All Tables'}`,
+      value: kpi.value,
+      columns: ['Table', 'Table Hrs', 'Seat Hrs', 'Occupancy', 'Uptime', 'Rev / Hr'],
+      rows: sortedTables.map((t) => [
+        t.table_name || `Table ${t.table_number}`,
+        `${asNumber(t.total_hours)}h`,
+        `${asNumber(t.seat_hours)}h`,
+        `${asNumber(t.seat_occupancy_percent)}%`,
+        `${asNumber(t.uptime_percent)}%`,
+        fmtMoney(t.revenue_per_table_hour),
+      ]),
+    });
+  };
 
   const handleExportCsv = () => {
     downloadCsv({
@@ -317,9 +365,42 @@ export default function TableUtilization() {
               </label>
             </div>
           )}
+
+          <GroupScopeToggle
+            scope={groupState.scope}
+            onChangeScope={groupState.setScope}
+            authorizedVenueCount={groupState.authorizedVenueCount}
+          />
+
+          <ReportFreshnessBar
+            asOf={groupState.scope === 'group' ? (groupState.groupData?.generated_at || dataAsOf) : dataAsOf}
+            timeZone={data?.range?.timezone || groupState.primaryTimeZone || venueTimeZone || ''}
+            rolloverHour={groupState.rolloverHour}
+            onRefresh={() => (groupState.scope === 'group' ? groupState.refreshGroup() : fetchData())}
+            refreshing={groupState.scope === 'group' ? groupState.groupLoading : loading}
+          />
+
+          <ReportPresetsBar
+            venueId={venueId}
+            reportKey="table_utilization"
+            currentFilters={{ range, mode, customStart, customEnd, scope: groupState.scope }}
+            onApplyPreset={handleApplyPreset}
+            boardPacketParams={{ range, start: customStart, end: customEnd, disabled: invalidCustomRange }}
+          />
         </div>
 
-        {loading ? (
+        {groupState.scope === 'group' ? (
+          <div className="px-4 pb-8">
+            <GroupComparisonPanel
+              groupData={groupState.groupData}
+              loading={groupState.groupLoading}
+              error={groupState.groupError}
+              focus="utilization"
+              onDownloadJournalCsv={groupState.downloadGroupJournalCsv}
+              downloadingCsv={groupState.downloadingCsv}
+            />
+          </div>
+        ) : loading ? (
           <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchData()} />
@@ -337,10 +418,20 @@ export default function TableUtilization() {
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
-                  className="p-3.5 text-xl"
+                  className="p-3.5 text-xl cursor-pointer hover:border-[#1981EC] transition-colors"
                   label={c.label}
                   value={c.value}
                   labelFirst
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Inspect ${c.label} Breakdown`}
+                  onClick={() => openKpiDrillDown(c)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openKpiDrillDown(c);
+                    }
+                  }}
                 />
               ))}
             </div>
@@ -475,6 +566,16 @@ export default function TableUtilization() {
             </div>
           </div>
         )}
+
+        <KpiDrillDownDialog
+          open={Boolean(drillDown)}
+          onClose={() => setDrillDown(null)}
+          title={drillDown?.title}
+          subtitle={drillDown?.subtitle}
+          value={drillDown?.value}
+          columns={drillDown?.columns}
+          rows={drillDown?.rows}
+        />
       </div>
     </CommanderLayout>
   );

@@ -20,9 +20,14 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
-import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import useGroupSummary from '../../../src/hooks/useGroupSummary';
 import { cashTxPaymentMethodLabel } from '../../../src/lib/commander/paymentMethods';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
+import KpiDrillDownDialog from '../../../src/components/commander/reports/KpiDrillDownDialog';
+import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
+import GroupComparisonPanel, { GroupScopeToggle } from '../../../src/components/commander/reports/GroupComparisonPanel';
 
 const RANGES = [
   { value: 'today', label: 'Today' },
@@ -72,6 +77,7 @@ function statusLabel(status) {
 export default function RevenueReport() {
   useEffect(() => { busEmit.sessionStart('commander-reports-revenue'); }, []);
   const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
   const today = useBusinessToday();
 
   const [data, setData] = useState(null);
@@ -83,6 +89,8 @@ export default function RevenueReport() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [staffChecked, setStaffChecked] = useState(false);
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
 
   // Pick up ?range= / ?start= / ?end= from Reports Hub navigation
   useEffect(() => {
@@ -153,6 +161,7 @@ export default function RevenueReport() {
         return;
       }
       setData(apiData(json));
+      setDataAsOf(new Date().toISOString());
       setLoadError('');
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -173,6 +182,26 @@ export default function RevenueReport() {
     entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
   });
 
+  const groupState = useGroupSummary({
+    enabled: Boolean(venueId),
+    range,
+    customStart,
+    customEnd,
+    rangeError,
+  });
+
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (RANGES.some((r) => r.value === f.range)) setRange(f.range);
+    if (isDateKey(String(f.customStart || ''))) setCustomStart(String(f.customStart));
+    if (isDateKey(String(f.customEnd || ''))) setCustomEnd(String(f.customEnd));
+    if (f.scope === 'group' && groupState.authorizedVenueCount > 1) {
+      groupState.setScope('group');
+    } else if (f.scope === 'venue') {
+      groupState.setScope('venue');
+    }
+  };
+
   const totals = asObject(data?.totals);
   const tb = asObject(data?.time_billing);
   const mb = asObject(data?.memberships);
@@ -190,6 +219,61 @@ export default function RevenueReport() {
   const rangeLabel = range === 'custom'
     ? `${customStart || '--'} To ${customEnd || '--'}`
     : (RANGES.find((r) => r.value === range)?.label || '30 Days');
+
+  const openStreamDrillDown = (streamKey) => {
+    if (streamKey === 'time') {
+      setDrillDown({
+        title: 'Time Billing Breakdown',
+        subtitle: `Period: ${rangeLabel}`,
+        value: fmt(totals.time_revenue),
+        columns: ['Date', 'Time Sales'],
+        rows: dailyChart.filter((d) => asNumber(d.time_revenue) !== 0).map((d) => [d.date, fmt(d.time_revenue)]),
+        footnote: `${asNumber(tb.sessions)} Sessions · ${Math.round(asNumber(tb.total_minutes) / 60)} Hours Billed`,
+      });
+    } else if (streamKey === 'memberships') {
+      setDrillDown({
+        title: 'Membership Sales Breakdown',
+        subtitle: `Period: ${rangeLabel}`,
+        value: fmt(totals.membership_revenue),
+        columns: ['Date', 'Membership Sales'],
+        rows: dailyChart.filter((d) => asNumber(d.membership_revenue) !== 0).map((d) => [d.date, fmt(d.membership_revenue)]),
+        footnote: `${asNumber(mb.count)} Sales · Avg ${fmt(mb.avg_per_sale)} Per Sale`,
+      });
+    } else if (streamKey === 'tournaments') {
+      setDrillDown({
+        title: 'Tournament House Fees Breakdown',
+        subtitle: `Period: ${rangeLabel}`,
+        value: fmt(totals.tournament_fees),
+        columns: ['Tournament', 'Entries', 'Fees Collected', 'Status'],
+        rows: tournamentsList.map((evt) => [evt.name, String(asNumber(evt.entries)), fmt(evt.fees_collected), statusLabel(evt.status)]),
+      });
+    } else if (streamKey === 'prize_pools') {
+      setDrillDown({
+        title: 'Tournament Prize Pools (Pass-Through)',
+        subtitle: `Period: ${rangeLabel}`,
+        value: fmt(totals.tournament_prize_pools),
+        columns: ['Tournament', 'Buy-In', 'Entries', 'Prize Pool'],
+        rows: tournamentsList.map((evt) => [evt.name, fmt(evt.buyin), String(asNumber(evt.entries)), fmt(evt.prize_pool)]),
+        footnote: 'Prize Pools Are Player Funds Paid Out To Winners And Excluded From House Revenue.',
+      });
+    } else if (streamKey === 'comps') {
+      const catRows = Object.entries(asObject(comps.by_category))
+        .sort((a, b) => b[1] - a[1])
+        .map(([cat, amt]) => [compCategoryLabel(cat), fmt(amt)]);
+      setDrillDown({
+        title: 'Comp Cost Breakdown',
+        subtitle: `Period: ${rangeLabel}`,
+        value: fmtCost(totals.comps_net),
+        columns: ['Category', 'Net Amount'],
+        rows: catRows.length > 0 ? catRows : [
+          ['Comps Issued', fmt(totals.comps_issued)],
+          ['Comps Voided', fmt(totals.comps_voided)],
+          ['Net Comp Cost', fmt(totals.comps_net)],
+        ],
+        footnote: `${asNumber(comps.count)} Issued · ${asNumber(comps.void_count)} Voided`,
+      });
+    }
+  };
 
   // Only the period on screen is exported: while a new period loads, `data`
   // still holds the previous one under the new label.
@@ -361,9 +445,42 @@ export default function RevenueReport() {
               {rangeError && <p role="alert" className="w-full text-xs font-semibold text-[#FCA5A5]">{rangeError}</p>}
             </div>
           )}
+
+          <GroupScopeToggle
+            scope={groupState.scope}
+            onChangeScope={groupState.setScope}
+            authorizedVenueCount={groupState.authorizedVenueCount}
+          />
+
+          <ReportFreshnessBar
+            asOf={groupState.scope === 'group' ? (groupState.groupData?.generated_at || dataAsOf) : dataAsOf}
+            timeZone={data?.range?.timezone || groupState.primaryTimeZone || venueTimeZone || ''}
+            rolloverHour={groupState.rolloverHour}
+            onRefresh={() => (groupState.scope === 'group' ? groupState.refreshGroup() : fetchData())}
+            refreshing={groupState.scope === 'group' ? groupState.groupLoading : loading}
+          />
+
+          <ReportPresetsBar
+            venueId={venueId}
+            reportKey="revenue"
+            currentFilters={{ range, customStart, customEnd, scope: groupState.scope }}
+            onApplyPreset={handleApplyPreset}
+            boardPacketParams={{ range, start: customStart, end: customEnd, disabled: Boolean(rangeError) }}
+          />
         </div>
 
-        {loading ? (
+        {groupState.scope === 'group' ? (
+          <div className="px-4 pb-8">
+            <GroupComparisonPanel
+              groupData={groupState.groupData}
+              loading={groupState.groupLoading}
+              error={groupState.groupError}
+              focus="revenue"
+              onDownloadJournalCsv={groupState.downloadGroupJournalCsv}
+              downloadingCsv={groupState.downloadingCsv}
+            />
+          </div>
+        ) : loading ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
           </div>
@@ -381,19 +498,29 @@ export default function RevenueReport() {
             {/* Stream Cards */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[
-                { label: 'Time Billing', value: totals.time_revenue, sub: `${asNumber(tb.sessions)} Sessions`, sub2: `${Math.round(asNumber(tb.total_minutes) / 60)}h Billed`, color: '#5AA9FF' },
-                { label: 'Membership Sales', value: totals.membership_revenue, sub: `${asNumber(mb.count)} Memberships`, sub2: `Avg ${fmt(mb.avg_per_sale)}`, color: '#38BDF8' },
-                { label: 'Tournament Fees', value: totals.tournament_fees, sub: `${asNumber(tn.count)} ${asNumber(tn.count) === 1 ? 'Event' : 'Events'} (${asNumber(tn.events_run)} Run)`, sub2: `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, color: '#22D3EE' },
-                { label: 'Prize Pools (Pass-Through)', value: totals.tournament_prize_pools, sub: `${asNumber(tn.addons)} Add-Ons Included`, sub2: 'Paid To Players', color: '#5AA9FF' },
-                { label: 'Comps (Net)', value: totals.comps_net, sub: `${fmt(totals.comps_issued)} Issued`, sub2: `${fmt(totals.comps_voided)} Voided`, color: '#EF4444', neg: true },
+                { key: 'time', label: 'Time Billing', value: totals.time_revenue, sub: `${asNumber(tb.sessions)} Sessions`, sub2: `${Math.round(asNumber(tb.total_minutes) / 60)}h Billed`, color: '#5AA9FF' },
+                { key: 'memberships', label: 'Membership Sales', value: totals.membership_revenue, sub: `${asNumber(mb.count)} Memberships`, sub2: `Avg ${fmt(mb.avg_per_sale)}`, color: '#38BDF8' },
+                { key: 'tournaments', label: 'Tournament Fees', value: totals.tournament_fees, sub: `${asNumber(tn.count)} ${asNumber(tn.count) === 1 ? 'Event' : 'Events'} (${asNumber(tn.events_run)} Run)`, sub2: `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, color: '#22D3EE' },
+                { key: 'prize_pools', label: 'Prize Pools (Pass-Through)', value: totals.tournament_prize_pools, sub: `${asNumber(tn.addons)} Add-Ons Included`, sub2: 'Paid To Players', color: '#5AA9FF' },
+                { key: 'comps', label: 'Comps (Net)', value: totals.comps_net, sub: `${fmt(totals.comps_issued)} Issued`, sub2: `${fmt(totals.comps_voided)} Voided`, color: '#EF4444', neg: true },
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
-                  className="p-3.5 text-xl"
+                  className="p-3.5 text-xl cursor-pointer hover:border-[#1981EC] transition-colors"
                   label={c.label}
                   value={c.neg ? fmtCost(c.value) : fmt(c.value)}
                   color={c.color}
                   labelFirst
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Inspect ${c.label} Breakdown`}
+                  onClick={() => openStreamDrillDown(c.key)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openStreamDrillDown(c.key);
+                    }
+                  }}
                   footer={
                     <>
                       <p className="text-xs text-[#BDD0E2] mt-1">{c.sub}</p>
@@ -542,6 +669,17 @@ export default function RevenueReport() {
             )}
           </div>
         )}
+
+        <KpiDrillDownDialog
+          open={Boolean(drillDown)}
+          onClose={() => setDrillDown(null)}
+          title={drillDown?.title}
+          subtitle={drillDown?.subtitle}
+          value={drillDown?.value}
+          columns={drillDown?.columns}
+          rows={drillDown?.rows}
+          footnote={drillDown?.footnote}
+        />
       </div>
     </CommanderLayout>
   );

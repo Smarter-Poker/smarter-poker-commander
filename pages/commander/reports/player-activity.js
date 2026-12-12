@@ -20,10 +20,14 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
-import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { addDaysToKey, businessDateKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+import { computeCompToRevenueRatio } from '../../../src/lib/commander/churnOutreach';
+import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
+import KpiDrillDownDialog from '../../../src/components/commander/reports/KpiDrillDownDialog';
+import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
 
 const RANGES = [
   { value: '7d', label: '7 Days', days: 7 },
@@ -53,12 +57,28 @@ function memberFullName(p) {
   return combined || 'Unknown Player';
 }
 
+const COMP_ROI_STYLES = {
+  healthy: {
+    label: 'Healthy',
+    badgeClass: 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/40',
+  },
+  elevated: {
+    label: 'Elevated',
+    badgeClass: 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40',
+  },
+  over_comped: {
+    label: 'Over-Comped',
+    badgeClass: 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/40',
+  },
+};
+
 export default function PlayerActivityReport() {
   useEffect(() => { busEmit.sessionStart('commander-reports-player-activity'); }, []);
   const venueTimeZone = useVenueTimeZone();
   const today = useBusinessToday();
 
   const [players, setPlayers] = useState([]);
+  const [analyticsPlayers, setAnalyticsPlayers] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [games, setGames] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -68,6 +88,8 @@ export default function PlayerActivityReport() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [staffChecked, setStaffChecked] = useState(false);
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
 
   const [dateRange, setDateRange] = useState('30d');
   const [customStart, setCustomStart] = useState('');
@@ -106,10 +128,11 @@ export default function PlayerActivityReport() {
       const apiSort = sortBy === 'name' ? 'name' : sortBy === 'visits' ? 'visits' : 'created_at';
       const apiDir = sortBy === 'name' ? 'asc' : 'desc';
 
-      const [membersRes, sessionsRes, gamesRes] = await Promise.all([
+      const [membersRes, sessionsRes, gamesRes, analyticsRes] = await Promise.all([
         commanderFetch(`/api/commander/members?venue_id=${venueId}&sort=${apiSort}&dir=${apiDir}&limit=500`, { signal }).catch(() => null),
         commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&limit=200`, { signal }).catch(() => null),
         commanderFetch(`/api/commander/games/venue/${venueId}`, { signal }).catch(() => null),
+        commanderFetch(`/api/commander/analytics/players?venue_id=${venueId}&limit=500`, { signal }).catch(() => null),
       ]);
       if (signal?.aborted) return;
 
@@ -146,6 +169,15 @@ export default function PlayerActivityReport() {
         setGames(list.length > 0 ? list : asArray(gamesJson?.data));
       }
 
+      if (analyticsRes && analyticsRes.ok) {
+        const analyticsJson = await readJson(analyticsRes);
+        const list = asArray(apiData(analyticsJson).players);
+        setAnalyticsPlayers(list);
+      } else {
+        setAnalyticsPlayers([]);
+      }
+
+      setDataAsOf(new Date().toISOString());
       setLoadError('');
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -289,6 +321,79 @@ export default function PlayerActivityReport() {
     [sessions]
   );
 
+  // Map comp-to-revenue metrics from /api/commander/analytics/players (with local fallback from member/session totals)
+  const analyticsByMember = useMemo(() => {
+    const map = new Map();
+    for (const row of analyticsPlayers) {
+      if (row?.member_id) map.set(String(row.member_id), row);
+      if (row?.id && String(row.id).startsWith('member:')) {
+        map.set(String(row.id).slice(7), row);
+      }
+    }
+    return map;
+  }, [analyticsPlayers]);
+
+  const getPlayerCompRoi = useCallback((p) => {
+    const apiRow = p?.id ? analyticsByMember.get(String(p.id)) : null;
+    if (apiRow && apiRow.comp_roi_status && Number.isFinite(Number(apiRow.comp_to_revenue_pct))) {
+      return {
+        comp_to_revenue_pct: Number(apiRow.comp_to_revenue_pct),
+        status: apiRow.comp_roi_status,
+      };
+    }
+    const memberTimeRev = sessions
+      .filter((s) => s.member_id === p.id || s.player_id === p.id)
+      .reduce((sum, s) => sum + asNumber(s.amount_paid ?? s.total_charge, 0), 0);
+    return computeCompToRevenueRatio({
+      compsIssued: asNumber(p.comp_lifetime_earned, 0),
+      timeRevenue: memberTimeRev,
+    });
+  }, [analyticsByMember, sessions]);
+
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (RANGES.some((r) => r.value === f.dateRange)) setDateRange(f.dateRange);
+    if (['visits', 'recent', 'name'].includes(f.sortBy)) setSortBy(f.sortBy);
+    if (typeof f.search === 'string') setSearch(f.search);
+    if (isDateKey(String(f.customStart || ''))) setCustomStart(String(f.customStart));
+    if (isDateKey(String(f.customEnd || ''))) setCustomEnd(String(f.customEnd));
+  };
+
+  const openKpiDrillDown = (kpiKey, label, value) => {
+    let subset = players;
+    if (kpiKey === 'active') subset = players.filter((p) => inRange(p.last_visit));
+    else if (kpiKey === 'regulars') subset = players.filter((p) => asNumber(p.total_visits, 0) >= 5);
+    else if (kpiKey === 'vips') {
+      subset = players.filter((p) => {
+        const tier = String(p.membership_tier || '').toLowerCase();
+        return tier === 'vip' || tier === 'gold' || tier === 'platinum' || asNumber(p.total_visits, 0) >= 20;
+      });
+    } else if (kpiKey === 'new') {
+      subset = players.filter((p) => {
+        if (!p.created_at || !thirtyDaysAgoKey) return false;
+        const key = businessDateKey(new Date(p.created_at), venueTimeZone);
+        return Boolean(key && key >= thirtyDaysAgoKey);
+      });
+    }
+    setDrillDown({
+      title: `${label} Drill-Down`,
+      subtitle: `Period: ${rangeLabel} · Showing Up To 25 Members`,
+      value: String(value),
+      columns: ['Player', 'Tier', 'Visits', 'Comp / Rev', 'Last Visit'],
+      rows: subset.slice(0, 25).map((p) => {
+        const roi = getPlayerCompRoi(p);
+        const roiStyle = COMP_ROI_STYLES[roi.status] || COMP_ROI_STYLES.healthy;
+        return [
+          memberFullName(p),
+          String(p.membership_tier || 'Standard'),
+          String(asNumber(p.total_visits, 0)),
+          `${roi.comp_to_revenue_pct}% (${roiStyle.label})`,
+          fmtVenueDate(p.last_visit, { month: 'short', day: 'numeric' }),
+        ];
+      }),
+    });
+  };
+
   const avgSessionLabel = sessionsError
     ? 'Unavailable'
     : metrics.avgSessionMinutes === null ? 'No Sessions' : `${metrics.avgSessionMinutes}m`;
@@ -313,18 +418,23 @@ export default function PlayerActivityReport() {
   const handleExportCsv = () => {
     downloadCsv({
       filename: `player-activity-${dateRange}-${today || 'export'}.csv`,
-      headers: ['Rank', 'Player', 'Member Number', 'Tier', 'Total Visits', 'Member Since', 'Last Visit', 'Phone', 'Email'],
-      rows: sortedFilteredPlayers.map((p, idx) => [
-        idx + 1,
-        memberFullName(p),
-        p.member_number || '',
-        p.membership_tier || 'standard',
-        asNumber(p.total_visits, 0),
-        p.created_at ? businessDateKey(new Date(p.created_at), venueTimeZone) : '',
-        p.last_visit ? businessDateKey(new Date(p.last_visit), venueTimeZone) : '',
-        p.phone || '',
-        p.email || '',
-      ]),
+      headers: ['Rank', 'Player', 'Member Number', 'Tier', 'Total Visits', 'Comp-To-Revenue %', 'Comp ROI Status', 'Member Since', 'Last Visit', 'Phone', 'Email'],
+      rows: sortedFilteredPlayers.map((p, idx) => {
+        const roi = getPlayerCompRoi(p);
+        return [
+          idx + 1,
+          memberFullName(p),
+          p.member_number || '',
+          p.membership_tier || 'standard',
+          asNumber(p.total_visits, 0),
+          `${roi.comp_to_revenue_pct}%`,
+          (COMP_ROI_STYLES[roi.status] || COMP_ROI_STYLES.healthy).label,
+          p.created_at ? businessDateKey(new Date(p.created_at), venueTimeZone) : '',
+          p.last_visit ? businessDateKey(new Date(p.last_visit), venueTimeZone) : '',
+          p.phone || '',
+          p.email || '',
+        ];
+      }),
     });
   };
 
@@ -428,6 +538,26 @@ export default function PlayerActivityReport() {
               </label>
             </div>
           )}
+
+          <ReportFreshnessBar
+            asOf={dataAsOf}
+            timeZone={venueTimeZone || ''}
+            rolloverHour={0}
+            onRefresh={() => fetchData()}
+            refreshing={loading}
+          />
+
+          <ReportPresetsBar
+            venueId={venueId}
+            reportKey="player_activity"
+            currentFilters={{ dateRange, sortBy, search, customStart, customEnd }}
+            onApplyPreset={handleApplyPreset}
+            boardPacketParams={{
+              range: dateRange === '7d' ? 'week' : dateRange === '90d' ? 'quarter' : dateRange === 'custom' ? 'custom' : 'month',
+              start: customStart,
+              end: customEnd,
+            }}
+          />
         </div>
 
         <main className="px-4 pb-8 space-y-5">
@@ -440,18 +570,28 @@ export default function PlayerActivityReport() {
               {/* KPI Cards */}
               <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
                 {[
-                  { label: 'Total Members', value: memberTotal },
-                  { label: 'Active (Period)', value: metrics.activeInPeriod },
-                  { label: 'Regulars (5+)', value: metrics.regulars },
-                  { label: 'VIP Cohort', value: metrics.vips },
-                  { label: 'New (30 Days)', value: metrics.newRecent },
-                  { label: 'Avg Session', value: avgSessionLabel },
+                  { key: 'all', label: 'Total Members', value: memberTotal },
+                  { key: 'active', label: 'Active (Period)', value: metrics.activeInPeriod },
+                  { key: 'regulars', label: 'Regulars (5+)', value: metrics.regulars },
+                  { key: 'vips', label: 'VIP Cohort', value: metrics.vips },
+                  { key: 'new', label: 'New (30 Days)', value: metrics.newRecent },
+                  { key: 'active', label: 'Avg Session', value: avgSessionLabel },
                 ].map((kpi) => (
                   <CommanderMetricCard
                     key={kpi.label}
-                    className="p-3.5 text-xl"
+                    className="p-3.5 text-xl cursor-pointer hover:border-[#1981EC] transition-colors"
                     label={kpi.label}
                     value={kpi.value}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Inspect ${kpi.label} Breakdown`}
+                    onClick={() => openKpiDrillDown(kpi.key, kpi.label, kpi.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openKpiDrillDown(kpi.key, kpi.label, kpi.value);
+                      }
+                    }}
                   />
                 ))}
               </div>
@@ -555,10 +695,11 @@ export default function PlayerActivityReport() {
 
                 <div className="px-4 py-2.5 bg-[#132A42]/50 grid grid-cols-12 text-xs text-[#BDD0E2] font-semibold uppercase">
                   <span className="col-span-1">#</span>
-                  <span className="col-span-4">Player</span>
+                  <span className="col-span-3">Player</span>
                   <span className="col-span-2 text-center">Visits</span>
+                  <span className="col-span-2 text-center">Comp / Rev</span>
                   <span className="col-span-2 text-center">Member Since</span>
-                  <span className="col-span-3 text-right">Last Visit</span>
+                  <span className="col-span-2 text-right">Last Visit</span>
                 </div>
 
                 <div className="divide-y divide-[#445E77]">
@@ -567,6 +708,8 @@ export default function PlayerActivityReport() {
                     const name = memberFullName(p);
                     const visits = asNumber(p.total_visits, 0);
                     const tier = p.membership_tier || 'Standard';
+                    const roi = getPlayerCompRoi(p);
+                    const roiStyle = COMP_ROI_STYLES[roi.status] || COMP_ROI_STYLES.healthy;
                     const isExpanded = expandedPlayer === p.id;
                     const playerSessions = isExpanded ? getPlayerSessions(p.id) : [];
 
@@ -578,15 +721,20 @@ export default function PlayerActivityReport() {
                           className="w-full px-4 py-3 grid grid-cols-12 items-center hover:bg-[#040D18]/70 transition-colors text-left"
                         >
                           <span className="col-span-1 text-xs text-[#BDD0E2]">{rank}</span>
-                          <span className="col-span-4 text-sm text-[#F2F7FF] font-medium truncate flex items-center gap-2 pr-2">
+                          <span className="col-span-3 text-sm text-[#F2F7FF] font-medium truncate flex items-center gap-2 pr-2">
                             <span className="truncate">{name}</span>
                             {visits >= 20 && <Star className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />}
                           </span>
                           <span className="col-span-2 text-center text-sm font-bold text-white">{visits}</span>
+                          <span className="col-span-2 text-center">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${roiStyle.badgeClass}`}>
+                              {roi.comp_to_revenue_pct}% · {roiStyle.label}
+                            </span>
+                          </span>
                           <span className="col-span-2 text-center text-xs text-[#BDD0E2]">
                             {fmtVenueDate(p.created_at, { month: 'short', year: 'numeric' })}
                           </span>
-                          <span className="col-span-3 text-right text-xs text-[#BDD0E2] flex items-center justify-end gap-1.5">
+                          <span className="col-span-2 text-right text-xs text-[#BDD0E2] flex items-center justify-end gap-1.5">
                             {fmtVenueDate(p.last_visit, { month: 'short', day: 'numeric' })}
                             <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                           </span>
@@ -680,6 +828,16 @@ export default function PlayerActivityReport() {
             </>
           )}
         </main>
+
+        <KpiDrillDownDialog
+          open={Boolean(drillDown)}
+          onClose={() => setDrillDown(null)}
+          title={drillDown?.title}
+          subtitle={drillDown?.subtitle}
+          value={drillDown?.value}
+          columns={drillDown?.columns}
+          rows={drillDown?.rows}
+        />
       </div>
     </CommanderLayout>
   );
