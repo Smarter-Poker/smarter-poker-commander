@@ -291,11 +291,15 @@ describe('Churn Prediction P0 Fixes (Non-Mutating Sort, Last Session Factor 4, S
 
   it('P0-65: churn-prediction.js wraps useCommanderSync callback and guards AbortSignal', () => {
     const src = readSrc('pages/commander/churn-prediction.js');
+    const dialogSrc = readSrc('src/components/commander/churn/WinBackOfferDialog.jsx');
     expect(src).toMatch(/useCommanderSync\([^,]+,\s*\(\)\s*=>\s*fetchPredictions\(\)/);
     expect(src).not.toMatch(/useCommanderSync\([^,]+,\s*fetchPredictions\s*,/);
     expect(src).toMatch(/'aborted' in maybeSignal/);
-    expect(src).toContain('/api/commander/notifications/send');
-    expect(src).toContain('/api/commander/comps/balances');
+    // R5 unified closed-loop win-back outreach attribution + WinBackOfferDialog comp dispatch
+    expect(src).toContain('/api/commander/analytics/churn-outreach');
+    expect(src).toContain('WinBackOfferDialog');
+    expect(dialogSrc).toContain('/api/commander/ai/churn-winback');
+    expect(dialogSrc).toContain('comp_amount');
   });
 });
 

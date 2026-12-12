@@ -24,6 +24,8 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
+import ReportFreshnessBar from '../../src/components/commander/reports/ReportFreshnessBar';
+import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffData } from '../../src/lib/commander/clientAuth';
@@ -314,7 +316,9 @@ export function normalizeActivitySources({
 export default function ActivityFeed() {
   useEffect(() => { busEmit.sessionStart('commander-activity'); }, []);
   const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
   const [venueId, setVenueId] = useState(null);
+  const [dataAsOf, setDataAsOf] = useState(null);
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -389,6 +393,7 @@ export default function ActivityFeed() {
         cashierJson,
       });
       setEvents(merged);
+      setDataAsOf(new Date().toISOString());
     } catch (err) {
       console.warn(err);
       setLoadError('Could Not Load Activity Feed');
@@ -512,6 +517,16 @@ export default function ActivityFeed() {
             <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           </SatinButton>
         </PageBar>
+
+        {/* Freshness & Refresh Bar */}
+        <div className="px-4 pt-3">
+          <ReportFreshnessBar
+            asOf={dataAsOf}
+            timeZone={venueTimeZone || ''}
+            onRefresh={() => fetchEvents()}
+            refreshing={loading}
+          />
+        </div>
 
         {/* Search & Table Filter Row */}
         <div className="px-4 pt-3 flex flex-wrap items-center gap-2">

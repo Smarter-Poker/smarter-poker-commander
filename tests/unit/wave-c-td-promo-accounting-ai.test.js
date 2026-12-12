@@ -293,14 +293,20 @@ describe('Wave C UI Integration & Lazy-Loading Contracts', () => {
     expect(src).toContain('Xero');
   });
 
-  it('churn-prediction.js provides 1-tap Send Come-Back Offer drawer ($15/$25/$50), comps/transactions, SMS & Offer Sent badge', () => {
+  it('churn-prediction.js provides unified Send Win-Back Offer SatinDialog ($15/$25/$50), closed-loop churn-outreach & Offer Sent badge', () => {
     const src = read('pages/commander/churn-prediction.js');
-    expect(src).toContain('Send Come-Back Offer');
+    const dialogSrc = read('src/components/commander/churn/WinBackOfferDialog.jsx');
+    expect(src).toContain('Send Win-Back Offer');
     expect(src).toContain('Offer Sent');
-    expect(src).toContain('[15, 25, 50]');
-    expect(src).toContain('/api/commander/comps/transactions');
-    expect(src).toContain('/api/commander/notifications/send');
+    expect(src).toContain('/api/commander/analytics/churn-outreach');
+    expect(src).toContain('WinBackOfferDialog');
+    expect(src).not.toContain('role="dialog"');
     expect(src).not.toMatch(/\bfetch\s*\(/);
+    expect(dialogSrc).toContain('0, 15, 25, 50');
+    expect(dialogSrc).toContain('SatinDialog');
+    expect(dialogSrc).toContain('id="churn-winback-offer"');
+    expect(dialogSrc).toContain('/api/commander/ai/churn-winback');
+    expect(dialogSrc).not.toMatch(/\bfetch\s*\(/);
   });
 
   it('members/[id].js lazy-loads PlayerAiInsightsCard with ssr: false in Overview tab', () => {

@@ -47,6 +47,7 @@ const MAP = {
   'FBBF24': { text: 'F2F7FF', other: '1054AE' },
   'FCD34D': { text: 'F2F7FF', other: '1054AE' },
   'F6C760': { text: 'F2F7FF', other: '1054AE' },
+  'F5B942': { text: 'F2F7FF', other: '1054AE' },
   'FFD700': { text: 'F2F7FF', other: '1054AE' },
   'EAB308': { text: 'F2F7FF', other: '1054AE' },
   'FACC15': { text: 'F2F7FF', other: '1054AE' },

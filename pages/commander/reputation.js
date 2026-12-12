@@ -15,7 +15,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { busEmit } from '../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -72,7 +72,7 @@ function scoreColor(score) {
   const n = Number(score) || 0;
   if (n >= 4) return '#1054AE';
   if (n >= 3) return '#1054AE';
-  if (n >= 2) return '#F5B942';
+  if (n >= 2) return '#F87171';
   return '#EF4444';
 }
 
@@ -154,10 +154,11 @@ function StarRating({ label, desc, value, onChange, disabled }) {
         {[1, 2, 3, 4, 5].map((n) => {
           const lit = n <= current;
           return (
-            <button
+            <SatinButton
               key={n}
               ref={(el) => { refs.current[n - 1] = el; }}
-              type="button"
+              variant="ghost"
+              size="sm"
               role="radio"
               aria-checked={n === current}
               aria-label={`${label} ${n} Of 5`}
@@ -167,7 +168,7 @@ function StarRating({ label, desc, value, onChange, disabled }) {
               className={styles.starButton}
             >
               <Star className="w-7 h-7" fill={lit ? '#1054AE' : '#0B1C2E'} color={lit ? '#9BE8FF' : '#4A6785'} strokeWidth={1.5} aria-hidden="true" />
-            </button>
+            </SatinButton>
           );
         })}
       </div>
@@ -406,16 +407,15 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
           <span className={styles.fieldLabel} id="reputation-step-context">{lockedPlayer ? 'Where It Happened' : '3. Where It Happened'}</span>
           <div className={styles.contexts} role="group" aria-labelledby="reputation-step-context">
             {CONTEXT_OPTIONS.map((c) => (
-              <button
+              <SatinChip
                 key={c.value}
-                type="button"
-                aria-pressed={form.context === c.value}
+                selected={form.context === c.value}
                 disabled={submitting}
                 onClick={() => setForm((prev) => ({ ...prev, context: c.value }))}
                 className={`rounded-lg ${styles.context}`}
               >
                 {c.label}
-              </button>
+              </SatinChip>
             ))}
           </div>
         </div>
@@ -715,14 +715,15 @@ export default function PlayerReputation() {
                         className="w-full min-h-[44px] pl-10 pr-11 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                       />
                       {searchQuery && (
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
                           onClick={() => setSearchQuery('')}
-                          className="absolute right-0 top-0 w-11 h-11 rounded-full flex items-center justify-center text-[#BDD0E2]"
+                          className="absolute right-0 top-0 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[#BDD0E2]"
                           aria-label="Clear Search"
                         >
                           <X className="w-4 h-4" />
-                        </button>
+                        </SatinButton>
                       )}
                     </div>
                     <select
@@ -784,8 +785,8 @@ export default function PlayerReputation() {
                     const rosterId = s.member_id || null;
                     return (
                       <li key={pid} className={`cmd-panel ${styles.row}`} data-reputation-row="">
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="ghost"
                           onClick={() => toggleExpand(pid)}
                           className={`rounded-full ${styles.rowHead}`}
                           style={{ borderRadius: 0 }}
@@ -813,7 +814,7 @@ export default function PlayerReputation() {
                           {isExpanded
                             ? <ChevronUp className="w-5 h-5 text-[#BDD0E2] shrink-0" aria-hidden="true" />
                             : <ChevronDown className="w-5 h-5 text-[#BDD0E2] shrink-0" aria-hidden="true" />}
-                        </button>
+                        </SatinButton>
 
                         {isExpanded && (
                           <div id={`reputation-detail-${pid}`} className={styles.detail}>

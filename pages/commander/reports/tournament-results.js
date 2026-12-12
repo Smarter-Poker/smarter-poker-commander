@@ -7,6 +7,7 @@
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Trophy, ChevronDown, Loader2, RefreshCw, Download, Printer, Search,
@@ -16,14 +17,21 @@ import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
+import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
+import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
-import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+
+const KpiDrillDownDialog = dynamic(
+  () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
+  { ssr: false }
+);
 
 const PAGE_LIMIT = 500;
 
@@ -100,6 +108,8 @@ export default function TournamentResultsReport() {
   const [expanded, setExpanded] = useState(null);
   const [entriesState, setEntriesState] = useState({}); // { [id]: { loading, error, entries, showAll } }
   const [exportNotice, setExportNotice] = useState('');
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
 
   useEffect(() => {
     try {
@@ -159,6 +169,7 @@ export default function TournamentResultsReport() {
       });
       setTournaments(sorted);
       setLoadError('');
+      setDataAsOf(new Date().toISOString());
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setTournaments([]);
@@ -234,6 +245,30 @@ export default function TournamentResultsReport() {
 
   const kpis = useMemo(() => tournamentKpis(filteredTournaments), [filteredTournaments]);
   const canExport = !loading && !loadError && filteredTournaments.length > 0;
+
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (f.fromDate === '' || isDateKey(f.fromDate)) setFromDate(f.fromDate);
+    if (f.toDate === '' || isDateKey(f.toDate)) setToDate(f.toDate);
+    if (typeof f.search === 'string') setSearch(f.search);
+  };
+
+  const openTournamentKpiDrillDown = (label, val) => {
+    setDrillDown({
+      title: `${label} Breakdown`,
+      subtitle: `${filteredTournaments.length} Completed Tournaments`,
+      value: String(val),
+      columns: ['Date', 'Tournament', 'Entries', 'Prize Pool', 'House Fees', 'Overlay'],
+      rows: filteredTournaments.slice(0, 40).map((t) => [
+        eventDate(t, venueTimeZone) || '--',
+        t.name || 'Tournament',
+        String(asNumber(t.current_entries, 0)),
+        fmtMoney(eventPrizePool(t)),
+        fmtMoney(asNumber(t.current_entries, 0) * asNumber(t.buyin_fee, 0)),
+        fmtMoney(eventOverlay(t)),
+      ]),
+    });
+  };
 
   const handleDownloadHendonMob = async (tournament) => {
     setExportNotice('');
@@ -394,6 +429,23 @@ export default function TournamentResultsReport() {
           </div>
         </PageBar>
 
+        {/* Freshness & Saved Presets */}
+        <div className="px-4 pt-3 space-y-2.5">
+          <ReportFreshnessBar
+            asOf={dataAsOf}
+            timeZone={venueTimeZone || ''}
+            onRefresh={() => fetchTournaments()}
+            refreshing={loading}
+          />
+          <ReportPresetsBar
+            venueId={venueId}
+            reportKey="tournament_results"
+            currentFilters={{ fromDate, toDate, search }}
+            onApplyPreset={handleApplyPreset}
+            boardPacketParams={{ range: 'month' }}
+          />
+        </div>
+
         {/* Filters */}
         <div className="px-4 py-3 flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
@@ -453,9 +505,19 @@ export default function TournamentResultsReport() {
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
-                  className="p-3.5 text-xl"
+                  className="p-3.5 text-xl cursor-pointer hover:border-[#1054AE] transition-colors"
                   label={c.label}
                   value={c.value}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Inspect ${c.label} Breakdown`}
+                  onClick={() => openTournamentKpiDrillDown(c.label, c.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openTournamentKpiDrillDown(c.label, c.value);
+                    }
+                  }}
                 />
               ))}
             </div>
@@ -629,6 +691,17 @@ export default function TournamentResultsReport() {
               </div>
             )}
           </div>
+        )}
+        {drillDown && (
+          <KpiDrillDownDialog
+            open={Boolean(drillDown)}
+            onClose={() => setDrillDown(null)}
+            title={drillDown?.title}
+            subtitle={drillDown?.subtitle}
+            value={drillDown?.value}
+            columns={drillDown?.columns}
+            rows={drillDown?.rows}
+          />
         )}
       </main>
     </CommanderLayout>

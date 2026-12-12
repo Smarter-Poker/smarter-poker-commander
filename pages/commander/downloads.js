@@ -11,7 +11,7 @@ import {
   Check, Tablet, Copy, ExternalLink, Download, ShieldCheck, RefreshCw, Loader2,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { busEmit } from '../../src/engine/EventBus';
 import {
   PLATFORMS, RELEASES_PAGE_URL, platformFromUserAgent, isMobileUserAgent,
@@ -274,15 +274,14 @@ export default function DownloadsPage() {
 
                 <div className={styles.segments} role="group" aria-label="Operating System">
                   {PLATFORMS.map((key) => (
-                    <button
+                    <SatinChip
                       key={key}
-                      type="button"
+                      selected={platform === key}
                       onClick={() => setPlatform(key)}
-                      aria-pressed={platform === key}
                       className={styles.segment}
                     >
                       {PLATFORM_NAMES[key]}
-                    </button>
+                    </SatinChip>
                   ))}
                 </div>
                 {detected && (
