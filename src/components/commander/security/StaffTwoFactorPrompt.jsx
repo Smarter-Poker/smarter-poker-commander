@@ -22,6 +22,8 @@ import s from './SecondFactor.module.css';
 
 export const PROMPTED_ROLES = Object.freeze(['owner', 'manager', 'cashier']);
 export const PROMPT_KEY_PREFIX = 'cmd.staffTwoFactorPrompt.';
+/** How long a page is open before the prompt's checks start. */
+export const PROMPT_DELAY_MS = 10000;
 
 /** Pages where a staff member is not "in" their staff area: sign-in, install, screens on the wall. */
 const NOT_STAFF_AREA = /^\/commander\/(?:login|install)(?:\/|$)|^\/(?:display|displays-live|kiosk|tablet)(?:\/|$)/;
@@ -40,7 +42,18 @@ function localStore() {
   try { return typeof window !== 'undefined' ? window.localStorage : null; } catch { return null; }
 }
 
+function cachedStaffRole() {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem('commander_staff') : null;
+    return raw ? String(JSON.parse(raw)?.role || '').toLowerCase() : '';
+  } catch { return ''; }
+}
+
 async function readRole() {
+  // The signed-in staff row this device already holds answers for a role that
+  // is never prompted (a dealer), with no request.
+  const cached = cachedStaffRole();
+  if (cached && !PROMPTED_ROLES.includes(cached)) return cached;
   const res = await commanderFetch('/api/commander/staff/second-factor');
   const body = await res.json().catch(() => ({}));
   return res.ok ? String(body?.data?.role || '').toLowerCase() : '';
@@ -67,6 +80,7 @@ export async function shouldPrompt({ client, store, now, role, pathname = '' }) 
 export default function StaffTwoFactorPrompt({
   client = supabase, store = localStore(), now = () => new Date(), role = readRole,
   pathname = typeof window !== 'undefined' ? window.location.pathname : '',
+  delayMs = PROMPT_DELAY_MS,
 }) {
   const [visible, setVisible] = useState(false);
   const [dialog, setDialog] = useState(false);
@@ -74,10 +88,16 @@ export default function StaffTwoFactorPrompt({
 
   useEffect(() => {
     let cancelled = false;
-    shouldPrompt({ client, store, now, role, pathname })
-      .then((r) => { if (!cancelled && r.show) setVisible(true); })
-      .catch(() => { /* status unreadable: say nothing; Settings still offers setup */ });
-    return () => { cancelled = true; };
+    // Asked only once the page has settled and is being looked at: the
+    // page's own reads go first, and a page left within seconds (a tool
+    // opened and closed, a redirect) never starts a request it would abort.
+    const timer = setTimeout(() => {
+      if (cancelled || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+      shouldPrompt({ client, store, now, role, pathname })
+        .then((r) => { if (!cancelled && r.show) setVisible(true); })
+        .catch(() => { /* status unreadable: say nothing; Settings still offers setup */ });
+    }, delayMs);
+    return () => { cancelled = true; clearTimeout(timer); };
     // Checked once per page open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
