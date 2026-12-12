@@ -90,6 +90,12 @@ export const SATIN_DIALOG_IDS = {
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
   'report-kpi-drilldown': 'src/components/commander/reports/KpiDrillDownDialog.jsx',
+  'dealer-tablet-ping': 'pages/commander/dealer/[tableNumber].js',
+  'dealer-tablet-revoked': 'pages/commander/dealer/[tableNumber].js',
+  'floor-audit-panel': 'src/components/commander/floor/FloorAuditPanel.jsx',
+  'floor-quick-jump': 'src/components/commander/floor/FloorQuickJumpBar.jsx',
+  'seat-waitlist-bridge': 'src/components/commander/tables/SeatWaitlistBridgeModal.jsx',
+  'table-directive-modal': 'src/components/commander/tablets/TableDirectiveModal.jsx',
 };
 
 /**

@@ -22,7 +22,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { asArray } from '../../../lib/commander/apiShape';
 
 export const DIRECTIVE_QUICK_PRESETS = Object.freeze([
@@ -158,20 +158,13 @@ export default function TableDirectiveModal({
   const directivesList = asArray(activeDirectives);
 
   return (
-    <div
-      className="cmd-satin-scrim"
-      onClick={() => { if (!sending) onClose?.(); }}
-      style={{ fontFamily: 'var(--sd-type, system-ui, -apple-system, sans-serif)' }}
+    <SatinDialog
+      id="table-directive-modal"
+      open
+      onDismiss={() => { if (!sending) onClose?.(); }}
+      label="Send Table Directive"
+      style={{ maxWidth: 560, width: '100%', maxHeight: '90vh', overflowY: 'auto', padding: 20, fontFamily: 'var(--sd-type, system-ui, -apple-system, sans-serif)' }}
     >
-      <SatinPanel
-        depth="raised"
-        className="cmd-satin-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Send Table Directive"
-        onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: 560, width: '100%', maxHeight: '90vh', overflowY: 'auto', padding: 20 }}
-      >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <MessageSquare size={18} color="#22D3EE" aria-hidden="true" />
@@ -454,7 +447,6 @@ export default function TableDirectiveModal({
             </div>
           )}
         </div>
-      </SatinPanel>
-    </div>
+    </SatinDialog>
   );
 }

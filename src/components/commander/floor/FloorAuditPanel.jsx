@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Download, Loader2, RefreshCw, ShieldCheck, X, AlertTriangle } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
-import { SatinButton, SatinPanel } from '../shared/Satin';
+import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 
 const ACTION_OPTIONS = [
   { key: 'all', label: 'All Floor Actions' },
@@ -148,19 +148,15 @@ export default function FloorAuditPanel({ open = true, venueId = null, onClose }
   if (!open) return null;
 
   return (
-    <div
+    <SatinDialog
+      id="floor-audit-panel"
+      open
+      onDismiss={onClose}
+      labelledBy="floor-audit-dialog-title"
       className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={onClose}
+      sheetClassName="w-full sm:max-w-4xl max-h-[88vh] rounded-t-2xl sm:rounded-2xl border border-[#445E77] flex flex-col overflow-hidden"
+      style={{ background: '#0A1829' }}
     >
-      <SatinPanel
-        depth="raised"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="floor-audit-dialog-title"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-4xl max-h-[88vh] rounded-t-2xl sm:rounded-2xl border border-[#445E77] flex flex-col overflow-hidden"
-        style={{ background: '#0A1829' }}
-      >
         {/* Header */}
         <div className="px-4 py-3.5 border-b border-[#2A4560] bg-[#0D192E] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -324,7 +320,6 @@ export default function FloorAuditPanel({ open = true, venueId = null, onClose }
             </div>
           )}
         </div>
-      </SatinPanel>
-    </div>
+    </SatinDialog>
   );
 }

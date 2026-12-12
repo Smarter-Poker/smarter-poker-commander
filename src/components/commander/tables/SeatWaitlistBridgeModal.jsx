@@ -49,7 +49,7 @@ import {
   FloorWriteRecoveryBanner,
   isNetworkInterruptionError,
 } from '../../../lib/commander/floorReconnectRecovery';
-import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 
 const LazyFloorAuditPanel = dynamic(() => import('../floor/FloorAuditPanel'), { ssr: false });
 const LazyFloorQuickJumpBar = dynamic(() => import('../floor/FloorQuickJumpBar'), { ssr: false });
@@ -702,19 +702,15 @@ export default function SeatWaitlistBridgeModal({
   const seatChoices = openSeatNumbers.length > 0 ? openSeatNumbers : [chosenSeat];
 
   return (
-    <div
+    <SatinDialog
+      id="seat-waitlist-bridge"
+      open
+      onDismiss={onClose}
+      labelledBy="seat-waitlist-bridge-title"
       className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={onClose}
+      sheetClassName="w-full sm:max-w-xl max-h-[85vh] rounded-t-2xl sm:rounded-2xl border border-[#445E77] flex flex-col overflow-hidden"
+      style={{ background: '#0A1829' }}
     >
-      <SatinPanel
-        depth="raised"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="seat-waitlist-bridge-title"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-xl max-h-[85vh] rounded-t-2xl sm:rounded-2xl border border-[#445E77] flex flex-col overflow-hidden"
-        style={{ background: '#0A1829' }}
-      >
         {/* Header */}
         <div className="px-4 py-3.5 border-b border-[#2A4560] bg-[#0D192E] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
@@ -860,7 +856,6 @@ export default function SeatWaitlistBridgeModal({
             })
           )}
         </div>
-      </SatinPanel>
-    </div>
+    </SatinDialog>
   );
 }

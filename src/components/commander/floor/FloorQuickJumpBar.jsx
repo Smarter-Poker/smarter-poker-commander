@@ -27,7 +27,7 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import { SatinButton, SatinPanel } from '../shared/Satin';
+import { SatinButton, SatinDialog } from '../shared/Satin';
 
 export function isEditableTarget(target) {
   if (!target || typeof target !== 'object') return false;
@@ -298,19 +298,15 @@ export default function FloorQuickJumpBar({
   if (!isOpen) return null;
 
   return (
-    <div
+    <SatinDialog
+      id="floor-quick-jump"
+      open
+      onDismiss={() => setOpen(false)}
+      label="Quick Floor Jump"
       className="fixed inset-0 z-50 bg-black/75 flex items-start justify-center p-4 pt-16 sm:pt-24"
-      onClick={() => setOpen(false)}
+      sheetClassName="w-full max-w-xl rounded-2xl border border-[#445E77] overflow-hidden"
+      style={{ background: '#0A1829' }}
     >
-      <SatinPanel
-        depth="raised"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Quick Floor Jump"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-2xl border border-[#445E77] overflow-hidden"
-        style={{ background: '#0A1829' }}
-      >
         {/* Search Header */}
         <div className="px-4 py-3 border-b border-[#2A4560] bg-[#0D192E] flex items-center gap-2.5">
           <Search size={18} color="#86DAFF" aria-hidden="true" />
@@ -381,7 +377,6 @@ export default function FloorQuickJumpBar({
             })
           )}
         </div>
-      </SatinPanel>
-    </div>
+    </SatinDialog>
   );
 }

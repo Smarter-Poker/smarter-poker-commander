@@ -27,7 +27,7 @@ import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import RoomAnnouncementBanner from '../../../src/components/commander/shared/RoomAnnouncementBanner';
@@ -2824,11 +2824,16 @@ export default function DealerTablet() {
         )}
         {/* FLASHING PING IDENTIFY MODAL */}
         {pingActive && !isPreview && (
-          <div role="dialog" aria-modal="true" aria-label={`Identify This Tablet - Table ${tableNumber}`} data-testid="dealer-ping-modal" className="fixed inset-0 z-50 bg-[#040D18]/90 flex items-center justify-center p-6">
-            <div
-              className="w-full max-w-md rounded-2xl bg-[#0A1829] border-4 border-[#22D3EE] p-7 text-center space-y-4"
-              style={{ animation: 'ping-flash 0.9s ease-in-out infinite' }}
-            >
+          <SatinDialog
+            id="dealer-tablet-ping"
+            open
+            onDismiss={dismissPing}
+            label={`Identify This Tablet - Table ${tableNumber}`}
+            tone="info"
+            sheetClassName="w-full max-w-md rounded-2xl border-4 border-[#22D3EE] p-7 text-center space-y-4"
+            style={{ background: '#0A1829', animation: 'ping-flash 0.9s ease-in-out infinite' }}
+          >
+            <div data-testid="dealer-ping-modal" className="space-y-4">
               <Radio className="w-14 h-14 text-[#22D3EE] mx-auto" aria-hidden="true" />
               <h2 className="text-2xl font-black text-[#F2F7FF]">
                 Identify This Tablet - Table {tableNumber}
@@ -2845,13 +2850,20 @@ export default function DealerTablet() {
                 Dismiss Ping
               </SatinButton>
             </div>
-          </div>
+          </SatinDialog>
         )}
 
         {/* REVOKED / REASSIGNED RECOVERY SCREEN */}
         {revokedState.revoked && !isPreview && (
-          <div role="dialog" aria-modal="true" aria-label="This Tablet Was Revoked Or Reassigned" data-testid="dealer-revoked-screen" className="fixed inset-0 z-50 bg-[#040D18]/95 flex items-center justify-center p-6">
-            <div className="w-full max-w-md rounded-2xl bg-[#0A1829] border-2 border-[#EF4444] p-7 text-center space-y-4">
+          <SatinDialog
+            id="dealer-tablet-revoked"
+            open
+            label="This Tablet Was Revoked Or Reassigned"
+            tone="danger"
+            sheetClassName="w-full max-w-md rounded-2xl border-2 border-[#EF4444] p-7 text-center space-y-4"
+            style={{ background: '#0A1829' }}
+          >
+            <div data-testid="dealer-revoked-screen" className="space-y-4">
               <ShieldOff className="w-12 h-12 text-[#FCA5A5] mx-auto" aria-hidden="true" />
               <h2 className="text-xl font-black text-[#F2F7FF]">
                 This Tablet Was Revoked Or Reassigned
@@ -2877,7 +2889,7 @@ export default function DealerTablet() {
                 Re-Pair Tablet
               </SatinButton>
             </div>
-          </div>
+          </SatinDialog>
         )}
       </div>
     
