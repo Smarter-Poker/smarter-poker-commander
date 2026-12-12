@@ -61,7 +61,7 @@
 .cmd-satin-btn[data-variant="ghost"] {
   border-color: #2f4a64;
   background-color: #0a1829;
-  background-image: var(--sd-key-light, none);
+  background-image: var(--sd-key-light);
 }
 .cmd-satin-btn[data-variant][aria-pressed="true"] {
   border-color: #46627d;
@@ -76,9 +76,9 @@
   box-shadow: var(--sd-panel-depth);
 }
 .cmd-satin-btn[data-variant="card"][aria-pressed="true"] {
-  border-color: var(--sd-blue, var(--sd-line));
+  border-color: var(--sd-blue);
   background-image: var(--sd-navy);
-  box-shadow: var(--sd-panel-depth), 0 0 0 1px var(--sd-blue, var(--sd-line));
+  box-shadow: var(--sd-panel-depth), 0 0 0 1px var(--sd-blue);
 }
 .cmd-satin-btn[data-variant]:enabled:hover { filter: brightness(1.08); }
 .cmd-satin-btn[data-variant]:enabled:active {

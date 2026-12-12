@@ -86,7 +86,8 @@ describe('satin primitive material', () => {
     expect(rule('.cmd-satin-btn[data-variant="secondary"]')).toContain('var(--sd-control)');
     expect(rule('.cmd-satin-btn[data-variant="primary"]')).toContain('var(--sd-cobalt)');
     expect(rule('.cmd-satin-btn[data-variant="danger"]')).toContain('var(--sd-danger-key)');
-    expect(rule('.cmd-satin-btn[data-variant="ghost"]')).toContain('var(--sd-key-light');
+    expect(rule('.cmd-satin-btn[data-variant="ghost"]')).toContain('var(--sd-key-light)');
+    expect(rule('.cmd-satin-btn[data-variant="card"][aria-pressed="true"]')).toContain('var(--sd-blue)');
     expect(rule('.cmd-satin-btn[data-variant="card"]')).toContain('box-shadow: var(--sd-panel-depth)');
     // Ghost inherits the key depth: it must not be flattened.
     expect(rule('.cmd-satin-btn[data-variant="ghost"]')).not.toMatch(/box-shadow:\s*none/);
@@ -107,9 +108,8 @@ describe('satin primitive material', () => {
   it('faces come only from the shared key tokens: no private gradient and no baby blue', () => {
     expect(CSS).not.toMatch(/(linear|radial)-gradient\(/);
     expect(CSS).not.toMatch(/#(1981ec|0c55c0|22d3ee|5aa9ff|3b82f6)/i);
-    // --sd-key-light and --sd-blue arrive with the key-face re-cut (PR #386); the
-    // primitives reference them with a neutral fallback until then.
-    for (const token of ['--sd-cobalt', '--sd-control', '--sd-danger-key']) {
+    // The key-face re-cut (#386) defines every face token in the skin sheet.
+    for (const token of ['--sd-cobalt', '--sd-control', '--sd-danger-key', '--sd-key-light', '--sd-blue']) {
       expect(SD + readFileSync(join(ROOT, 'styles/commander-device-materials.css'), 'utf8'), token).toMatch(new RegExp(`${token}:`));
     }
   });

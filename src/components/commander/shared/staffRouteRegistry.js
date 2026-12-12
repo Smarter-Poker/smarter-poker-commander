@@ -136,6 +136,7 @@ export const LEGACY_POPUPS = [
   { id: 'dealers-toke-pool-modal', file: 'src/components/commander/dealers/TokePoolModal.jsx', count: 1 },
   { id: 'ops-open-room-wizard-modal', file: 'src/components/commander/ops/OpenRoomWizardModal.jsx', count: 1 },
   { id: 'ops-rulebook-lookup-modal', file: 'src/components/commander/ops/RulebookLookupModal.jsx', count: 1 },
+  { id: 'promotions-drawing-record-modal', file: 'src/components/commander/promotions/DrawingRecordModal.jsx', count: 1 },
   { id: 'security-second-factor-dialog', file: 'src/components/commander/security/SecondFactorDialog.jsx', count: 1 },
   { id: 'shared-commander-power-host', file: 'src/components/commander/shared/CommanderPowerHost.jsx', count: 2 },
   { id: 'shared-page-help', file: 'src/components/commander/shared/PageHelp.jsx', count: 2 },
