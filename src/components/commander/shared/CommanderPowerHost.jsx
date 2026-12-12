@@ -22,8 +22,9 @@ import dynamic from 'next/dynamic';
 import {
   Search, X, ArrowRight, Bell, Volume2, VolumeX, Keyboard,
   Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles, WifiOff, FlaskConical,
-  BookOpen, Copy,
+  BookOpen, Copy, Contrast,
 } from 'lucide-react';
+import { SatinButton } from './Satin';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
@@ -270,7 +271,30 @@ export default function CommanderPowerHost() {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [highContrast, setHighContrast] = useState(false);
   const [sandboxActive, setSandboxActive] = useState(false);
+
+  // Restore Bright-Room High-Contrast Floor/TV preference on mount.
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('cmd_high_contrast') === '1';
+      setHighContrast(saved);
+      if (saved) document.documentElement.dataset.sdContrast = 'high';
+      else delete document.documentElement.dataset.sdContrast;
+    } catch { /* storage unavailable */ }
+  }, []);
+
+  const handleToggleHighContrast = useCallback(() => {
+    setHighContrast((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('cmd_high_contrast', next ? '1' : '0');
+      } catch { /* ignore */ }
+      if (next) document.documentElement.dataset.sdContrast = 'high';
+      else delete document.documentElement.dataset.sdContrast;
+      return next;
+    });
+  }, []);
 
   // Live palette data (fetched only when palette opens)
   const [memberResults, setMemberResults] = useState([]);
@@ -572,6 +596,20 @@ export default function CommanderPowerHost() {
         if (shortcutsOpen) {
           e.preventDefault();
           setShortcutsOpen(false);
+          return;
+        }
+      }
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target)) {
+        const searchField = Array.from(
+          document.querySelectorAll('input[type="search"], input[placeholder*="Search" i]')
+        ).find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && !el.disabled;
+        });
+        if (searchField) {
+          e.preventDefault();
+          searchField.focus();
+          if (typeof searchField.select === 'function') searchField.select();
           return;
         }
       }
@@ -943,6 +981,7 @@ export default function CommanderPowerHost() {
       {(!isOnline || queuedCount > 0) && (
         <div
           role="alert"
+          data-offline-banner=""
           className="fixed top-3 left-1/2 -translate-x-1/2 z-[75] max-w-[92vw] px-4 py-2 rounded-full bg-[#EF4444] border border-[#F2F7FF]/25 text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
         >
           <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -1029,6 +1068,20 @@ export default function CommanderPowerHost() {
               className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#1054AE] shadow-lg transition-colors"
             >
               <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleHighContrast}
+              aria-pressed={highContrast}
+              aria-label={highContrast ? 'Disable High-Contrast Floor Mode' : 'Enable High-Contrast Floor Mode'}
+              title={highContrast ? 'High-Contrast Mode On' : 'High-Contrast Mode Off'}
+              className={`p-2 rounded-xl bg-[#0A1829]/95 border shadow-lg transition-colors ${
+                highContrast
+                  ? 'border-[#F2F7FF] text-[#F2F7FF]'
+                  : 'border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#1054AE]'
+              }`}
+            >
+              <Contrast className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -1367,8 +1420,9 @@ export default function CommanderPowerHost() {
               <p className="text-xs text-[#BDD0E2] truncate">{undoToast.detail}</p>
             )}
           </div>
-          <button
-            type="button"
+          <SatinButton
+            variant="primary"
+            size="sm"
             disabled={undoBusy}
             onClick={async () => {
               if (undoBusy) return;
@@ -1386,10 +1440,10 @@ export default function CommanderPowerHost() {
                 setUndoToast(null);
               }
             }}
-            className="px-3 py-1.5 rounded-lg bg-[#1054AE] text-white text-xs font-extrabold hover:bg-[#1662C6] disabled:opacity-50 shrink-0"
+            className="px-3 py-1.5 text-xs font-extrabold shrink-0"
           >
             {undoBusy ? 'Undoing...' : 'Undo'}
-          </button>
+          </SatinButton>
           <button
             type="button"
             onClick={() => setUndoToast(null)}
