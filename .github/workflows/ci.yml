@@ -294,6 +294,7 @@ jobs:
           bash scripts/ci/test-floor-sandbox.sh
           bash scripts/ci/test-venue-membership-rewards.sh
           bash scripts/ci/test-audit-chain-and-export-purge.sh
+          bash scripts/ci/test-audit-chain-ops.sh
           bash scripts/ci/test-tax-event-tin-status.sh
           bash scripts/ci/test-export-storage.sh
           bash scripts/ci/test-ctr-filings.sh
