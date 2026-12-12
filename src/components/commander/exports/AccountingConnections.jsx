@@ -16,6 +16,7 @@ import { useRouter } from 'next/router';
 import { Link2, Loader2, Send, Unlink, X, ListTree } from 'lucide-react';
 import LoadError from '../shared/LoadError';
 import { useConfirmAction } from '../shared/ConfirmModal';
+import { SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
 import { formatDateKey } from '../../../lib/commander/businessDate';
@@ -132,18 +133,14 @@ function MapAccountsDialog({ provider, label, venueId, onClose, onSaved }) {
   const providerAccounts = asArray(data?.provider_accounts);
 
   return (
-    <div
-      className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) onClose(); }}
+    <SatinDialog
+      id="accounting-map-accounts"
+      open
+      onDismiss={() => { if (!saving) onClose(); }}
+      labelledBy={titleId}
+      sheetClassName="w-full max-w-2xl max-h-[90vh] overflow-y-auto"
     >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        data-accounting-map={provider}
-        className="bg-[#0A1829] border border-[#445E77] w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl"
-      >
+      <div ref={panelRef} data-accounting-map={provider}>
         <div className={styles.sheetHead}>
           <h2 className={styles.sheetTitle} id={titleId}>Map {label} Accounts</h2>
           <button
@@ -205,7 +202,7 @@ function MapAccountsDialog({ provider, label, venueId, onClose, onSaved }) {
           </button>
         </div>
       </div>
-    </div>
+    </SatinDialog>
   );
 }
 
