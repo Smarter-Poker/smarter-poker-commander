@@ -20,6 +20,10 @@
  * computes and returns what WOULD be sent without sending or recording.
  * A room with no activity in the week, or with Owner Email Reports switched
  * off in Settings, gets nothing.
+ *
+ * The same ticket run also sends the WEEKLY scheduled reports rooms chose in
+ * Settings > Notifications (src/lib/commander/scheduledReports.js), each
+ * room's week recorded once in commander_system_log (2026-12-11).
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyRelayTicket, RELAY_PURPOSE_WEEKLY_REPORT } from '../../../src/lib/relay/relayTicket.js';
@@ -27,8 +31,10 @@ import { computePeriodMetrics } from '../../../src/lib/commander/periodMetrics';
 import { businessDateKey, businessDayRange, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import {
   WEEKLY_EMAIL_ACTION, OWNER_EMAIL_SETTING, lastFullWeek, weekHasActivity, fetchOwnerEmails, buildWeeklyOwnerEmail,
+  fetchAuditChainFingerprint,
 } from '../../../src/lib/commander/weeklyOwnerReport';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
+import { runScheduledReports } from '../../../src/lib/commander/scheduledReports';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { guardManager } from '../../../src/lib/commander/auth';
 
@@ -101,7 +107,11 @@ async function runVenues(sb, venues, { dry, resend }) {
       row.recipients = recipients.length;
       if (!recipients.length) { row.skipped = 'no_owner_email'; results.push(row); continue; }
 
-      const email = buildWeeklyOwnerEmail({ venueName: venue.name, week, current: cur, prev });
+      // The newest nightly audit chain head, printed so owners hold a copy
+      // outside the database. A failed read says Unavailable; it never stops the email.
+      const fingerprint = await fetchAuditChainFingerprint(sb, venue.id);
+      row.audit_fingerprint = fingerprint.status;
+      const email = buildWeeklyOwnerEmail({ venueName: venue.name, week, current: cur, prev, fingerprint });
       if (dry) { row.skipped = 'dry_run'; row.subject = email.subject; row.revenue = cur.revenue; results.push(row); continue; }
 
       const errors = [];
@@ -113,7 +123,12 @@ async function runVenues(sb, venues, { dry, resend }) {
         const { error: logErr } = await sb.from('commander_system_log').insert({
           venue_id: venue.id,
           action: WEEKLY_EMAIL_ACTION,
-          details: { week_start: week.start, week_end: week.end, sent: row.sent, revenue: cur.revenue },
+          details: {
+            week_start: week.start, week_end: week.end, sent: row.sent, revenue: cur.revenue,
+            audit_head_seq: fingerprint.anchor?.head_seq ?? null,
+            audit_head_hash: fingerprint.anchor?.head_hash ?? null,
+            audit_anchor_date: fingerprint.anchor?.anchor_date ?? null,
+          },
           performed_by_name: 'weekly owner email',
         });
         if (logErr) console.warn('[weekly-owner-report] log insert failed:', logErr.message);
@@ -196,14 +211,35 @@ export default async function handler(req, res) {
     const { data: venues, error: vErr } = await q;
     if (vErr) throw vErr;
     const results = await runVenues(sb, venues || [], { dry, resend: false });
-    const failed = results.filter((r) => r.skipped === 'error' || r.skipped === 'send_failed').length;
-    const body = { ok: failed === 0, rooms: results.length, sent: results.reduce((n, r) => n + r.sent, 0), results };
+    // The weekly scheduled reports a room chose in Settings ride the same
+    // Monday run (src/lib/commander/scheduledReports.js); rooms that chose
+    // none, or daily, are skipped without sending.
+    const scheduled = [];
+    for (const venue of venues || []) {
+      const r = await runScheduledReports(sb, venue.id, { cadence: 'weekly', dry, venue });
+      if (r.skipped !== 'not_scheduled' && r.skipped !== 'switched_off') scheduled.push(r);
+    }
+    const isFailure = (r) => r.skipped === 'error' || r.skipped === 'send_failed';
+    const failed = results.filter(isFailure).length + scheduled.filter(isFailure).length;
+    const body = {
+      ok: failed === 0,
+      rooms: results.length,
+      sent: results.reduce((n, r) => n + r.sent, 0),
+      results,
+      scheduled_sent: scheduled.reduce((n, r) => n + r.sent, 0),
+      scheduled,
+    };
     if (!dry) {
       await recordRun(sb, {
         startedAt,
         ok: failed === 0,
-        result: { rooms: body.rooms, sent: body.sent, results: results.map((r) => ({ venue_id: r.venue_id, sent: r.sent, skipped: r.skipped || null, error: r.error || null })) },
-        error: failed ? results.find((r) => r.error)?.error || 'send failed' : null,
+        result: {
+          rooms: body.rooms,
+          sent: body.sent,
+          results: results.map((r) => ({ venue_id: r.venue_id, sent: r.sent, skipped: r.skipped || null, error: r.error || null })),
+          scheduled: scheduled.map((r) => ({ venue_id: r.venue_id, sent: r.sent, skipped: r.skipped || null, error: r.error || null })),
+        },
+        error: failed ? [...results, ...scheduled].find((r) => r.error)?.error || 'send failed' : null,
       });
     }
     return res.status(failed === 0 ? 200 : 500).json(body);

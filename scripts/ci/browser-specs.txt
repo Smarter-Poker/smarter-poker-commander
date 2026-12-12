@@ -23,5 +23,6 @@ tests/e2e/reports-systems-lane-e.spec.ts
 tests/e2e/reports-systems-lane-f.spec.ts
 tests/e2e/quick-jump-dock.spec.ts
 tests/e2e/promotions-operations.spec.ts
+tests/e2e/r3-owner-reports.spec.ts
 tests/e2e/title31-currency-reports.spec.ts
 tests/e2e/pin-gate.spec.ts
