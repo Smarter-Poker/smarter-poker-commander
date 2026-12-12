@@ -1303,7 +1303,7 @@ export default function IncidentsPage() {
             <button
               onClick={() => setShowCreateModal(true)}
               data-tour="inc-report"
-              style={{ background: '#EF4444', color: '#FFFFFF', border: 'none', borderRadius: 10, padding: '0 16px', minHeight: 44, fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}
+              style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', borderRadius: 10, padding: '0 16px', minHeight: 44, fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}
             >
               <Plus size={16} /> Report
             </button>

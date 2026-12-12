@@ -382,8 +382,9 @@ export default function DistributionHealthCard() {
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="block text-[11px] font-semibold text-[#9FB3C8] mb-1">Stakes</label>
+              <label htmlFor="fill-table-stakes" className="block text-[11px] font-semibold text-[#9FB3C8] mb-1">Stakes</label>
               <input
+                id="fill-table-stakes"
                 type="text"
                 value={stakes}
                 onChange={(e) => setStakes(e.target.value)}
@@ -393,8 +394,9 @@ export default function DistributionHealthCard() {
               />
             </div>
             <div>
-              <label className="block text-[11px] font-semibold text-[#9FB3C8] mb-1">Game Type</label>
+              <label htmlFor="fill-table-game" className="block text-[11px] font-semibold text-[#9FB3C8] mb-1">Game Type</label>
               <select
+                id="fill-table-game"
                 value={gameType}
                 onChange={(e) => setGameType(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
@@ -407,8 +409,9 @@ export default function DistributionHealthCard() {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-semibold text-[#9FB3C8] mb-1">Players Needed</label>
+              <label htmlFor="fill-table-players" className="block text-[11px] font-semibold text-[#9FB3C8] mb-1">Players Needed</label>
               <input
+                id="fill-table-players"
                 type="number"
                 min={1}
                 max={9}
@@ -425,6 +428,7 @@ export default function DistributionHealthCard() {
               value={blastNote}
               onChange={(e) => setBlastNote(e.target.value)}
               placeholder="Optional Note (E.G. High Hand Active Now)"
+              aria-label="Optional Note"
               className="flex-1 min-w-[200px] px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
             />
             <button

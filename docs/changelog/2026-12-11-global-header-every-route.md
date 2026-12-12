@@ -165,4 +165,4 @@ The staff pages that configure these devices are normal staff pages and get the 
 
 ## First-load budget
 
-The decision point, registry and fallback add 0.35 kB gzip to the `_app` chunk, measured as `_app` 10,323 B on main 8322a6d against 10,669 B on this branch, and that cost lands on every page. `/commander/waitlist/desk` measured 202.5 kB on main against its 202.9 kB limit, and 202.9 kB on this branch. Its budget is raised by 0.4, from 193.2 to 193.6, in `scripts/ci/first-load-budget.json`.
+The decision point, registry and fallback add 0.35 kB gzip to the `_app` chunk, measured as `_app` 10,323 B on main 8322a6d against 10,669 B on this branch, and that cost lands on every page. After Lane H's weight savings (#403), every budgeted route stays under its limit with no budget change.
