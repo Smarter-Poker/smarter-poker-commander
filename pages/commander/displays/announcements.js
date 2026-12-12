@@ -6,6 +6,7 @@
  * expiry countdown badge, and non-blocking ConfirmModal.
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
 import {
@@ -28,7 +29,18 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
+
+const TvTakeoverOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
+  { ssr: false }
+);
+
+const TvEmergencyOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
+  { ssr: false }
+);
 import { announcementScheduleError, blankAnnouncementForm, rerunAnnouncementForm, announcementPhase, announcementCountLabel } from '../../../src/lib/commander/announcementForm';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 
@@ -277,6 +289,10 @@ export default function AnnouncementsDisplay() {
   }, [venueId, fetchData, fetchAllAnnouncements]);
 
   useCommanderSync(venueId, () => { fetchData(); if (showPanelRef.current) fetchAllAnnouncements(); }, { entities: ['settings', 'announcements'] });
+  useTvRealtime(venueId, () => { fetchData(); if (showPanelRef.current) fetchAllAnnouncements(); }, {
+    events: ['takeover', 'emergency', 'config'],
+    enabled: Boolean(venueId),
+  });
 
   // Auto-rotate display pages
   const perPage = 4;
@@ -820,6 +836,8 @@ export default function AnnouncementsDisplay() {
         <TvStaleNote label={staleLabel} />
 
         <TvDimOverlay config={deviceConfig} />
+        <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
+        <TvEmergencyOverlay venueId={venueId} />
         {/* Dealer Ticker */}
         <DealerTicker accentColor="#86DAFF" bgColor="#0A1829" fontSize={22} borderColor="#2A4560" speed={60} showBorder={true} />
 

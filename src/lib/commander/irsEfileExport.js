@@ -19,6 +19,62 @@ export const W2G_DELIVERY_METHODS = Object.freeze(['printed', 'handed', 'emailed
 export const IRS_FIRE_RECORD_LENGTH = 750;
 
 const DELIVERY_TAG_RE = /\s*\[W2G-DELIVERY:\s*([^\]]+)\]/i;
+const DELIVERY_TAG_GLOBAL_RE = /\s*\[W2G-DELIVERY:\s*[^\]]*\]/gi;
+const DELIVERY_PREFIX_RE = /\[\s*W2G-DELIVERY\s*:[^\]]*\]?/gi;
+const PLAYER_TAG_RE = /\s*\[Player:\s*[^\]]*\]/gi;
+const PLAYER_PREFIX_RE = /\[\s*Player\s*:[^\]]*\]?/gi;
+
+/** Extract raw `[W2G-DELIVERY: ...]` tag from a notes string (or empty string). */
+export function extractW2gDeliveryTag(notes) {
+  const m = String(notes || '').match(/\[W2G-DELIVERY:\s*[^\]]+\]/i);
+  return m ? m[0].trim() : '';
+}
+
+/**
+ * Strip ALL `[W2G-DELIVERY: ...]` tags (including arbitrarily deep nested or
+ * malformed reconstruction attempts) to a true fixed point. Fails closed by
+ * removing all `[`/`]` brackets if the loop cap is hit or any directive remains.
+ */
+export function stripW2gDeliveryTags(notes) {
+  let current = String(notes || '');
+  let prev = null;
+  let guard = 0;
+  while (current !== prev && guard < 64) {
+    prev = current;
+    current = current
+      .replace(DELIVERY_TAG_GLOBAL_RE, '')
+      .replace(DELIVERY_PREFIX_RE, '');
+    guard += 1;
+  }
+  if (current !== prev || /\[\s*W2G-DELIVERY\s*:/i.test(current)) {
+    current = current.replace(/[\[\]]/g, '');
+  }
+  return current.replace(/\s{2,}/g, ' ').trim();
+}
+
+/**
+ * Strip ALL internal `[Player: ...]` and `[W2G-DELIVERY: ...]` tags (including
+ * arbitrarily deep nested reconstruction attempts) to a true fixed point. Fails
+ * closed by removing all `[`/`]` brackets if the cap is hit or any directive remains.
+ */
+export function stripW2gInternalTags(notes) {
+  let current = String(notes || '');
+  let prev = null;
+  let guard = 0;
+  while (current !== prev && guard < 64) {
+    prev = current;
+    current = current
+      .replace(PLAYER_TAG_RE, '')
+      .replace(DELIVERY_TAG_GLOBAL_RE, '')
+      .replace(PLAYER_PREFIX_RE, '')
+      .replace(DELIVERY_PREFIX_RE, '');
+    guard += 1;
+  }
+  if (current !== prev || /\[\s*(?:Player|W2G-DELIVERY)\s*:/i.test(current)) {
+    current = current.replace(/[\[\]]/g, '');
+  }
+  return current.replace(/\s{2,}/g, ' ').trim();
+}
 
 function roundMoney(v) {
   const n = Number(v);
@@ -55,8 +111,8 @@ function resolveNetAmount(evt) {
 }
 
 function resolveWithholdingAmount(evt) {
-  if (!evt?.withholding_required) return 0;
-  return Math.max(0, roundMoney(evt.withholding_amount));
+  if (evt?.withholding_required === false) return 0;
+  return Math.max(0, roundMoney(evt?.withholding_amount));
 }
 
 /**
@@ -64,7 +120,10 @@ function resolveWithholdingAmount(evt) {
  */
 export function parseW2gDeliveryReceipt(event) {
   const notes = String(event?.notes || '');
-  const match = DELIVERY_TAG_RE.exec(notes);
+  // Use the last [W2G-DELIVERY: ...] tag if a legacy row contains multiple,
+  // so an authoritative server-appended tag always supersedes older prefixes.
+  const allMatches = [...notes.matchAll(/\s*\[W2G-DELIVERY:\s*([^\]]+)\]/gi)];
+  const match = allMatches.length > 0 ? allMatches[allMatches.length - 1] : null;
   const fields = {};
   if (match && match[1]) {
     for (const part of match[1].split(';')) {
@@ -97,7 +156,7 @@ export function stampW2gDeliveryNotes(
 ) {
   const cleanMethod = W2G_DELIVERY_METHODS.includes(deliveryMethod) ? deliveryMethod : 'handed';
   const sanitizeVal = (s) => String(s || '').replace(/[\[\];\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
-  const base = String(existingNotes || '').replace(DELIVERY_TAG_RE, '').trim();
+  const base = stripW2gDeliveryTags(existingNotes);
   const parts = [`method=${cleanMethod}`];
   if (deliveredByName) parts.push(`by=${sanitizeVal(deliveredByName).slice(0, 80)}`);
   if (deliveredById) parts.push(`by_id=${sanitizeVal(deliveredById).slice(0, 80)}`);
@@ -254,7 +313,7 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
   const taxYear = String(
     Number.isFinite(Number(options.year))
       ? Number(options.year)
-      : (Number.isFinite(firstEventYear) ? firstEventYear : 2026)
+      : (Number.isFinite(firstEventYear) ? firstEventYear : new Date().getFullYear())
   ).slice(0, 4).padStart(4, '0');
 
   const payerName = cleanFireText(venue?.name || venue?.payer_name || 'VENUE').toUpperCase();
@@ -303,7 +362,7 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
     nameControl(payerName),                // 21-24 Payer Name Control
     ' ',                                   // 25 Last Filing Indicator
     'W ',                                  // 26-27 Type of Return (W = Form W-2G)
-    padRight('14', 16),                    // 28-43 Amount Codes (1=Gross/Net Winnings, 4=Fed Withheld)
+    padRight('12', 16),                    // 28-43 Amount Codes per IRS Pub 1220 (1=Box 1 Reportable Winnings, 2=Box 4 Fed Tax Withheld)
     ' '.repeat(8),                         // 44-51 Blanks
     ' ',                                   // 52 Foreign Entity Indicator
     padRight(payerName, 40),               // 53-92 First Payer Name Line
@@ -345,9 +404,9 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
       ' '.repeat(4),                       // 41-44 Payer Office Code
       ' '.repeat(10),                      // 45-54 Blanks
       centsField(net, 12),                 // 55-66 Payment Amount 1 (Box 1 Reportable Winnings)
-      centsField(0, 12),                   // 67-78 Payment Amount 2
+      centsField(withheld, 12),            // 67-78 Payment Amount 2 (Box 4 Federal Income Tax Withheld per IRS Pub 1220)
       centsField(0, 12),                   // 79-90 Payment Amount 3
-      centsField(withheld, 12),            // 91-102 Payment Amount 4 (Box 4 Federal Tax Withheld)
+      centsField(0, 12),                   // 91-102 Payment Amount 4
       '0'.repeat(12 * 12),                 // 103-246 Payment Amounts 5-16
       ' ',                                 // 247 Foreign Country Indicator
       padRight(winnerName, 40),            // 248-287 First Payee Name Line
@@ -375,10 +434,10 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
     'C',                                   // 1
     padZero(list.length, 8),               // 2-9 Number of Payees
     ' '.repeat(6),                         // 10-15 Blanks
-    centsField(totalNet, 18),              // 16-33 Control Total 1
-    centsField(0, 18),                     // 34-51 Control Total 2
+    centsField(totalNet, 18),              // 16-33 Control Total 1 (Box 1 Reportable Winnings)
+    centsField(totalWithholding, 18),      // 34-51 Control Total 2 (Box 4 Federal Income Tax Withheld per IRS Pub 1220)
     centsField(0, 18),                     // 52-69 Control Total 3
-    centsField(totalWithholding, 18),      // 70-87 Control Total 4
+    centsField(0, 18),                     // 70-87 Control Total 4
     '0'.repeat(12 * 18),                   // 88-303 Control Totals 5-16
     ' '.repeat(196),                       // 304-499 Blanks
     padZero(seq++, 8),                     // 500-507 Record Sequence Number
@@ -403,6 +462,8 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
 export default {
   W2G_DELIVERY_METHODS,
   IRS_FIRE_RECORD_LENGTH,
+  extractW2gDeliveryTag,
+  stripW2gInternalTags,
   parseW2gDeliveryReceipt,
   stampW2gDeliveryNotes,
   buildIrsIrisW2gCsv,

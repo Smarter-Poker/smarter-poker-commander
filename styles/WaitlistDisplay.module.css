@@ -60,3 +60,29 @@
   .footer { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .join { grid-column: 1; gap: 8px; }
 }
+:global(.cmd-tv-portrait) .board {
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+:global(.cmd-tv-portrait) .header {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+:global(.cmd-tv-portrait) .promos {
+  width: 100%;
+  justify-content: flex-start;
+}
+:global(.cmd-tv-portrait) .grid {
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+}
+:global(.cmd-tv-portrait) .footer {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+:global(.cmd-tv-portrait) .join {
+  grid-column: 1;
+  justify-self: start;
+}

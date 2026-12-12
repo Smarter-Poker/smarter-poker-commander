@@ -89,7 +89,8 @@ describe('POST /api/comps/transactions: one manual comp has a ceiling', () => {
 describe('POST /api/close-day: the close is filed under the verified person', () => {
   const close = async (body, extraHeaders = {}) => call(closeDay, {
     method: 'POST', headers: { ...(await staffHeader(MANAGER)), ...extraHeaders },
-    body: { venue_id: 12, totals: {}, report_snapshot: {}, ...body },
+    // R5 Close Day requires counted_cash whenever expected closing cash > 0 (opening_bank = 25000).
+    body: { venue_id: 12, counted_cash: 25000, totals: {}, report_snapshot: {}, ...body },
   });
   const filed = () => harness.db.tables.commander_day_closes[0];
 

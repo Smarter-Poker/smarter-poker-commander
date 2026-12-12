@@ -1138,7 +1138,7 @@ export default function CommanderPowerHost() {
             onClick={(e) => e.stopPropagation()}
           >
             {/* Search Input Bar */}
-            <div className="flex items-center gap-3 px-4 py-3 border-b border-[#2A4560] bg-[#040D18]">
+            <div className="cmd-field-shell flex items-center gap-3 px-4 py-3 border-b border-[#2A4560] bg-[#040D18]">
               <Search className="w-5 h-5 text-[#86DAFF] shrink-0" aria-hidden="true" />
               <input
                 ref={inputRef}

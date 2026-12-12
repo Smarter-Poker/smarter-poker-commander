@@ -102,9 +102,10 @@ body.cmd-sd { background: transparent; }
 }
 .cmd-sd-header__scene {
   position: absolute;
-  inset: var(--cmd-header-rim) var(--cmd-header-rim) var(--cmd-header-rim) auto;
+  /* Keep the complete scene clear of the 44px help target. */
+  inset: var(--cmd-header-rim) calc(var(--cmd-header-rim) + 44px) var(--cmd-header-rim) auto;
   z-index: -1;
-  width: calc(57% - var(--cmd-header-rim));
+  width: calc(57% - var(--cmd-header-rim) - 44px);
   height: calc(100% - 2 * var(--cmd-header-rim));
   min-height: 0;
   max-height: none;
@@ -133,7 +134,7 @@ body.cmd-sd { background: transparent; }
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: 50%;
   background: #06101b;
 }
@@ -148,8 +149,12 @@ body.cmd-sd { background: transparent; }
 .cmd-sd-header .cmd-sd-header__title {
   display: block;
   width: fit-content;
+  /* Italic glyphs extend beyond their advance width. Keep the full gradient
+     paint area around them without reducing the measured line length. */
+  box-sizing: content-box;
   max-width: 100%;
-  margin: 0;
+  padding: .08em .2em .1em .04em;
+  margin: -.08em -.2em -.1em -.04em;
   color: #f3f7fc;
   background: linear-gradient(180deg, #fff 16%, #ecf3fb 48%, #aec0d2 74%, #f0f5fb 94%);
   background-clip: text;
@@ -180,7 +185,7 @@ body.cmd-sd { background: transparent; }
 @media (max-width: 600px) {
   .cmd-sd-header.cmd-sd-header { --seal-size: clamp(49px, 14vw, 75px); gap: 10px; padding: 13px 12px; }
   .cmd-sd-header__scene {
-    width: calc(58% - var(--cmd-header-rim));
+    width: calc(58% - var(--cmd-header-rim) - 44px);
   }
   .cmd-sd-header .cmd-sd-header__title { --cmd-title-size: clamp(1.7rem, 7vw, 2.55rem); }
   .cmd-sd-header__copy { padding-right: 49px; }
@@ -689,8 +694,10 @@ body.cmd-sd { background: transparent; }
 .commander-public-screen {
   --commander-public-viewport: calc(100dvh - 61px - env(safe-area-inset-top, 0px));
 }
-.commander-public-screen > .h-screen { height: var(--commander-public-viewport); }
-.commander-public-screen > .min-h-screen { min-height: var(--commander-public-viewport); }
+.commander-public-screen > .h-screen,
+.commander-public-screen > [data-tv-orientation] > .h-screen { height: var(--commander-public-viewport); }
+.commander-public-screen > .min-h-screen,
+.commander-public-screen > [data-tv-orientation] > .min-h-screen { min-height: var(--commander-public-viewport); }
 @media (min-width: 768px) {
   .commander-global-header-loading { min-height: calc(69px + env(safe-area-inset-top, 0px)); font-size: 24px; }
   .commander-public-screen {

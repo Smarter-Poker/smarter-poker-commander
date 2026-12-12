@@ -13,7 +13,7 @@ export const MANAGER_ROLES = ['owner', 'manager', 'admin'];
 export const SUPERVISOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];
 // Who may take or pay out cage money, and who may read cage records.
 export const CASHIER_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'cashier'];
-export const CASHIER_VIEW_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier'];
+export const CASHIER_VIEW_ROLES = ['owner', 'manager', 'admin', 'gm', 'dualrate', 'floor', 'cashier'];
 // Who works the waitlist desk (brush included: the desk is a brush screen).
 export const WAITLIST_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'brush'];
 // Who may read incident reports (security files and reads them).

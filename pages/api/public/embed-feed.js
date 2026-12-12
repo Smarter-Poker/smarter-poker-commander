@@ -14,6 +14,38 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
 import { mergeLiveTablesWithGames } from '../../../src/lib/commander/liveFloorSource';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
+
+const RANK_CODE_NAMES = {
+  10: 'Royal Flush',
+  9: 'Straight Flush',
+  8: 'Four Of A Kind',
+  7: 'Full House',
+  6: 'Flush',
+  5: 'Straight',
+  4: 'Three Of A Kind',
+  3: 'Two Pair',
+  2: 'One Pair',
+  1: 'High Card',
+};
+
+function publicHighHandLabel(hand) {
+  const described = stripPaidTag(hand?.notes || '');
+  if (described) return described;
+  const raw = hand?.hand_rank;
+  const code = Number(raw);
+  if (Number.isFinite(code) && code > 0) {
+    const category = code <= 10 ? code : Math.floor(code / 1000000);
+    return RANK_CODE_NAMES[category] || 'High Hand';
+  }
+  return raw ? String(raw) : 'High Hand';
+}
+
+function nextPeriodBoundaryIso(nowMs, intervalMinutes = 60) {
+  const mins = Math.max(15, Math.min(240, Math.round(Number(intervalMinutes) || 60)));
+  const stepMs = mins * 60 * 1000;
+  return new Date(Math.ceil((nowMs + 1000) / stepMs) * stepMs).toISOString();
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -104,6 +136,9 @@ export function sanitizePublicEmbedPayload({
   promotions = [],
   tables = [],
   tableHouseRules = {},
+  jackpots = [],
+  highHands = [],
+  highHandIntervalMinutes = 60,
   updatedAt = null,
 } = {}) {
   const safeVenue = venue && typeof venue === 'object'
@@ -299,6 +334,33 @@ export function sanitizePublicEmbedPayload({
   const openSeatsTotal = runningGames.reduce((sum, g) => sum + g.open_seats, 0);
   const totalWaiting = waitingRows.length;
 
+  const sanitizedJackpots = (Array.isArray(jackpots) ? jackpots : [])
+    .filter((j) => j && typeof j === 'object' && (!j.status || String(j.status).toLowerCase() === 'active'))
+    .map((j) => ({
+      id: j.id ?? null,
+      name: String(j.name || 'Bad Beat Jackpot').slice(0, 80),
+      current_amount: safeNonNegativeInt(j.current_amount ?? j.seed_amount, 0),
+    }))
+    .sort((a, b) => b.current_amount - a.current_amount);
+
+  const topHand = (Array.isArray(highHands) ? highHands : [])
+    .filter((h) => h && typeof h === 'object' && !(typeof h.notes === 'string' && h.notes.includes('[PAID')))
+    .reduce((best, h) => (!best || comparableHandScore(h.hand_rank) > comparableHandScore(best.hand_rank) ? h : best), null);
+
+  const resolvedUpdatedAt = updatedAt || new Date().toISOString();
+  const baseNowMs = Date.parse(resolvedUpdatedAt) || Date.now();
+  const safeHighHand = topHand
+    ? {
+        id: topHand.id ?? null,
+        hand_label: publicHighHandLabel(topHand),
+        prize_amount: safeNonNegativeInt(topHand.prize_amount, 0),
+        table_number: safeNullableNumber(topHand.table_number),
+        cards: Array.isArray(topHand.cards) ? topHand.cards.map((c) => String(c).slice(0, 4)).slice(0, 7) : [],
+        created_at: topHand.created_at ? String(topHand.created_at) : null,
+        next_reset_at: nextPeriodBoundaryIso(baseNowMs, highHandIntervalMinutes),
+      }
+    : null;
+
   return {
     venue: safeVenue,
     summary: {
@@ -314,7 +376,9 @@ export function sanitizePublicEmbedPayload({
     waitlist_summary: waitlistSummary,
     tournaments: sanitizedTournaments,
     promotions: sanitizedPromotions,
-    updated_at: updatedAt || new Date().toISOString(),
+    jackpots: sanitizedJackpots,
+    high_hand: safeHighHand,
+    updated_at: resolvedUpdatedAt,
   };
 }
 
@@ -343,7 +407,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const lookbackIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-    const [venueRes, gamesRes, waitlistRes, tournamentsRes, promotionsRes, tablesRes, settingsRes, sessionsRes] = await Promise.all([
+    const [venueRes, gamesRes, waitlistRes, tournamentsRes, promotionsRes, tablesRes, settingsRes, sessionsRes, jackpotsRes, highHandsRes] = await Promise.all([
       supabase
         .from('poker_venues')
         .select('id, name, city, state, logo_url, timezone')
@@ -393,6 +457,20 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .in('status', ['active', 'paused', 'meal_break'])
         .limit(500),
+      supabase
+        .from('commander_progressive_jackpots')
+        .select('id, name, current_amount, seed_amount, status')
+        .eq('venue_id', venueId)
+        .eq('status', 'active')
+        .limit(10),
+      supabase
+        .from('commander_high_hands')
+        .select('id, hand_rank, notes, cards, prize_amount, table_number, created_at, verified_at')
+        .eq('venue_id', venueId)
+        .not('verified_at', 'is', null)
+        .gte('created_at', lookbackIso)
+        .order('created_at', { ascending: false })
+        .limit(20),
     ]);
 
     const { data: venue, error: venueError } = venueRes;
@@ -403,6 +481,8 @@ export default async function handler(req, res) {
     const { data: tables, error: tablesError } = tablesRes;
     const { data: settingsRow, error: settingsError } = settingsRes;
     const { data: activeSessions, error: sessionsError } = sessionsRes;
+    const { data: jackpots, error: jackpotsError } = jackpotsRes;
+    const { data: highHands, error: highHandsError } = highHandsRes;
 
     const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
@@ -428,6 +508,12 @@ export default async function handler(req, res) {
     if (sessionsError) {
       console.warn('[public/embed-feed] Sessions query warning:', sessionsError?.message || sessionsError);
     }
+    if (jackpotsError) {
+      console.warn('[public/embed-feed] Jackpots query warning:', jackpotsError?.message || jackpotsError);
+    }
+    if (highHandsError) {
+      console.warn('[public/embed-feed] High hands query warning:', highHandsError?.message || highHandsError);
+    }
 
     const liveGames = mergeLiveTablesWithGames(tables || [], activeSessions || [], games || []);
 
@@ -441,6 +527,8 @@ export default async function handler(req, res) {
       promotions: promotions || [],
       tables: tables || [],
       tableHouseRules: rawTableHouseRules,
+      jackpots: jackpots || [],
+      highHands: highHands || [],
     });
 
     res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
