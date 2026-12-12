@@ -330,7 +330,10 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => fakeSupabase }));
     vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }), guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
     vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {} } }));
-    vi.doMock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+    vi.doMock('../../src/lib/commander/venueTimeZone', () => ({
+      fetchVenueTimeZone: async () => 'America/Chicago',
+      fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+    }));
 
     const { default: handler } = await import('../../pages/api/exports/regulatory-packet.js');
     const req = { method: 'GET', query: { date: '2026-12-02', format: 'json' }, headers: {} };
@@ -383,7 +386,10 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => fakeSupabase }));
     vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }), guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
     vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {} } }));
-    vi.doMock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+    vi.doMock('../../src/lib/commander/venueTimeZone', () => ({
+      fetchVenueTimeZone: async () => 'America/Chicago',
+      fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+    }));
 
     const { default: handler } = await import('../../pages/api/exports/regulatory-packet.js');
     const req = { method: 'GET', query: { date: '2026-12-02', format: 'json' }, headers: {} };
@@ -426,7 +432,10 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
       guardWriteStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'floor' }),
     }));
     vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
-    vi.doMock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+    vi.doMock('../../src/lib/commander/venueTimeZone', () => ({
+      fetchVenueTimeZone: async () => 'America/Chicago',
+      fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+    }));
 
     const { default: handler } = await import('../../pages/api/dealers/rotation.js');
     const req = {
@@ -526,7 +535,10 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => fakeSupabase }));
     vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }), guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
     vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {} } }));
-    vi.doMock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+    vi.doMock('../../src/lib/commander/venueTimeZone', () => ({
+      fetchVenueTimeZone: async () => 'America/Chicago',
+      fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+    }));
 
     const { default: handler } = await import('../../pages/api/analytics/room-intelligence.js');
     const req = { method: 'GET', query: { days: '7' }, headers: {} };

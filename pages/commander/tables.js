@@ -518,7 +518,7 @@ export default function CommanderTablesPage() {
                 venueId={venueId}
               />
             )}
-            <TablesAddons venueId={venueId} games={games} onMoveGames={setMoveGames} tables={tables} openSeat={setSeatDrawer} selectTable={setSelectedTableId} />
+            <TablesAddons venueId={venueId} games={games} onMoveGames={setMoveGames} selectTable={setSelectedTableId} tables={tables} openSeat={setSeatDrawer} />
             {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
             {showDemandAdvisor && venueId && (
               <div style={{ marginBottom: 16 }}>
@@ -661,13 +661,13 @@ export default function CommanderTablesPage() {
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                     {/* A feeder or main game with a pending move or active must-move link opens Must-Move on that game. */}
                                     {(moveGames.includes(game.id) || game.is_must_move || games.some((g) => g.parent_game_id === game.id)) && (
-                                      <button
-                                        type="button"
+                                      <SatinButton
+                                        variant="secondary"
                                         onClick={(e) => { e.stopPropagation(); router.push(`/commander/must-move?gameId=${game.id}`); }}
-                                        className="inline-flex min-h-11 items-center rounded-lg border border-white/40 bg-[#0A1829]/85 px-3 text-sm font-semibold text-white hover:bg-[#0A1829]"
+                                        style={{ minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#fff' }}
                                       >
                                         Manage Must-Move
-                                      </button>
+                                      </SatinButton>
                                     )}
                                     {activeCallCount > 0 && (
                                       <span style={{

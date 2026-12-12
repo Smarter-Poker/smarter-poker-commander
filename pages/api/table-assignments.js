@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { floorTransaction, floorRejection, floorStepKey, isFloorRequestId, invalidRequestId } from '../../src/lib/commander/floorOperationServer';
-import { floorErrorMessage } from '../../src/lib/commander/floorErrorMessage';
 /**
  * Table Assignment API
  * GET  /api/commander/table-assignments - List all tables with current assignments
@@ -412,8 +411,9 @@ async function handlePut(req, res, venueId, staffUserId) {
         data: { updated: [], conflicts: changed },
       });
     }
-    const { data: tableRows } = await getSupabase().from('commander_tables')
+    const { data: tableRows, error: tableRowsErr } = await getSupabase().from('commander_tables')
       .select('id, table_number').eq('venue_id', venueId).in('id', uniqueIds);
+    if (tableRowsErr) console.warn('[table-assignments] table number lookup failed:', tableRowsErr.message || tableRowsErr);
     const numById = new Map((tableRows || []).map(r => [String(r.id), r.table_number]));
     const updated = [];
     const conflicts = [];

@@ -185,11 +185,12 @@ export default async function handler(req, res) {
       if (mirrorUpd?.error) throw mirrorUpd.error;
 
       // End any live time session for this cashed-out seat and keep current_players in sync.
-      const { data: tableRow } = await supabase
+      const { data: tableRow, error: tableRowErr } = await supabase
         .from('commander_tables')
         .select('table_number')
         .eq('id', game.table_id)
         .maybeSingle();
+      if (tableRowErr) throw tableRowErr;
       if (tableRow?.table_number != null) {
         const sessUpd = await supabase
           .from('commander_table_sessions')
