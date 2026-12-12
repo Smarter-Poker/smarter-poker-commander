@@ -91,6 +91,7 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
         signal ? { signal } : {}
       );
       const json = await readJson(res);
+      if (signal?.aborted) return;
       if (apiFailed(res, json)) {
         setErrorMessage(extractErrorMessage(json, 'Could Not Load Series POY Standings'));
         return;
@@ -111,7 +112,7 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
       console.warn('[SeriesPoyPanel] Fetch error:', err);
       setErrorMessage('Could Not Load Series POY Standings');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [year, formula, venueId, venueName]);
 

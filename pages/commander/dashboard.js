@@ -17,7 +17,6 @@ import { ArrowRight, ChevronRight, Info, Lock, ShieldAlert, Sparkles } from 'luc
 import PokerToolArtwork from '../../src/components/commander/dashboard/PokerToolArtwork';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
-import { supabase } from '../../src/lib/supabase';
 import { canAccessRoute } from '../../src/lib/commander/tierConfig';
 import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
@@ -348,6 +347,8 @@ export default function CommanderDashboard() {
       // without a Supabase Auth JWT; do not wipe them when getSession() returns null.
       if (!isValidPinStaffSession(parsedStaff)) {
         try {
+          const { supabase } = await import('../../src/lib/supabase');
+          if (!supabase || controller.signal.aborted) return;
           const { data: { session } } = await supabase.auth.getSession();
           if (!session) {
             const { data: { session: refreshed } } = await supabase.auth.refreshSession();
@@ -532,7 +533,7 @@ export default function CommanderDashboard() {
           <header className={`sd-masthead cmd-sd-header ${styles.pageHeading}`} data-cobalt-page-header="">
             <img className="cmd-sd-header__scene" src={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.webp`}
               srcSet={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene-640.webp 640w, ${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.webp 1080w`}
-              sizes="58vw" alt="" width="1080" height="500" fetchpriority="high" />
+              sizes="58vw" alt="" width="1080" height="500" fetchPriority="high" />
             <span className="cmd-sd-header__seal" aria-hidden="true">
               <img src={`${ASSET_PREFIX}/images/commander/poker-tools/poker-room.webp`} width="160" height="160" alt="" />
             </span>

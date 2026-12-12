@@ -4,7 +4,7 @@
  * View venue performance metrics, period-over-period comparisons, daily rollup, and top players.
  */
 import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -422,6 +422,7 @@ export default function AnalyticsPage() {
   const [showRoomEconomics, setShowRoomEconomics] = useState(false);
   const [venueToday, setVenueToday] = useState('');
   const [currentPeriodDays, setCurrentPeriodDays] = useState([]);
+  const analyticsSeqRef = useRef(0);
   const [stats, setStats] = useState({
     periodPlayerDays: 0,
     allTimeRoster: 0,
@@ -471,14 +472,18 @@ export default function AnalyticsPage() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const fetchAnalytics = useCallback(async () => {
+  const fetchAnalytics = useCallback(async (signal = undefined) => {
     if (!venueId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
     if (period === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd) || customStart > customEnd)) {
       setLoadError('Please Select A Valid Custom Date Range');
       setLoading(false);
       return;
     }
 
+    const seq = ++analyticsSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === analyticsSeqRef.current;
+    const fetchOpts = validSignal ? { signal: validSignal } : {};
     setLoading(true);
     setLoadError('');
 
@@ -495,12 +500,14 @@ export default function AnalyticsPage() {
       }
 
       const [dailyRes, playersRes] = await Promise.all([
-        commanderFetch(dailyUrl).catch(() => null),
-        commanderFetch(`/api/commander/analytics/players?venue_id=${venueId}&sort_by=${playerSort}&limit=10`).catch(() => null),
+        commanderFetch(dailyUrl, fetchOpts).catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
+        commanderFetch(`/api/commander/analytics/players?venue_id=${venueId}&sort_by=${playerSort}&limit=10`, fetchOpts).catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
       ]);
+      if (!isCurrent()) return;
 
       const dailyJson = dailyRes ? await readJson(dailyRes) : null;
       const playersJson = playersRes ? await readJson(playersRes) : null;
+      if (!isCurrent()) return;
 
       if (!dailyRes || apiFailed(dailyRes, dailyJson)) {
         setLoadError(apiError(dailyRes, dailyJson, 'Analytics'));
@@ -619,15 +626,19 @@ export default function AnalyticsPage() {
       });
       setDataAsOf(new Date().toISOString());
     } catch (error) {
+      if (error?.name === 'AbortError' || !isCurrent()) return;
       console.warn('Fetch analytics failed:', error);
       setLoadError('Could Not Load Analytics');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [venueId, period, customStart, customEnd, playerSort, venueToday]);
 
   useEffect(() => {
-    if (venueId) fetchAnalytics();
+    if (!venueId) return undefined;
+    const controller = new AbortController();
+    fetchAnalytics(controller.signal);
+    return () => controller.abort();
   }, [venueId, fetchAnalytics]);
 
   // Wrap callback so entity string from useCommanderSync is never passed as an argument

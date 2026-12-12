@@ -4,7 +4,7 @@
  * Create, edit, activate/deactivate season points leaderboards,
  * inspect per-player event history drilldowns, print standings, and export CSV.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -69,6 +69,7 @@ export default function TournamentLeaderboards() {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
     const [busy, setBusy] = useState(false);
+    const busyRef = useRef(false);
     const [expandedId, setExpandedId] = useState(null);
     const [detailByBoard, setDetailByBoard] = useState({});
     const [detailLoadingId, setDetailLoadingId] = useState(null);
@@ -129,6 +130,7 @@ export default function TournamentLeaderboards() {
                 signal ? { signal } : {}
             );
             const json = await readJson(res);
+            if (signal?.aborted) return;
             if (apiFailed(res, json)) {
                 setLoadError(extractError(json, 'Could Not Load Leaderboards'));
                 return;
@@ -140,7 +142,7 @@ export default function TournamentLeaderboards() {
             console.warn('Fetch leaderboards error:', err);
             setLoadError('Could Not Load Leaderboards');
         } finally {
-            setLoading(false);
+            if (!signal?.aborted) setLoading(false);
         }
     }, []);
 
@@ -235,6 +237,7 @@ export default function TournamentLeaderboards() {
 
     // ── Create OR Update Season (P1-06) ───────────────────────────────────
     const saveSeason = async () => {
+        if (busy || busyRef.current) return;
         if (!form.name.trim()) {
             setToast({ type: 'error', text: 'Season Name Is Required.' });
             return;
@@ -248,6 +251,7 @@ export default function TournamentLeaderboards() {
             return;
         }
 
+        busyRef.current = true;
         setBusy(true);
         try {
             const isEdit = Boolean(editingBoardId);
@@ -286,12 +290,15 @@ export default function TournamentLeaderboards() {
             console.warn('Save season error:', err);
             setToast({ type: 'error', text: 'Failed To Save The Season.' });
         } finally {
+            busyRef.current = false;
             setBusy(false);
         }
     };
 
     // ── Activate / Deactivate (ConfirmDialog before deactivating active season) ──
     const runToggleActive = async (board) => {
+        if (busy || busyRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         try {
             const res = await commanderFetch(`/api/commander/tournaments/leaderboards/${board.id}`, {
@@ -316,6 +323,7 @@ export default function TournamentLeaderboards() {
             console.warn('Toggle season error:', err);
             setToast({ type: 'error', text: 'Failed To Update The Season.' });
         } finally {
+            busyRef.current = false;
             setBusy(false);
         }
     };

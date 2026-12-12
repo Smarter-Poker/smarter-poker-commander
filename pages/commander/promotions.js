@@ -26,7 +26,6 @@ import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
-import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { jackpotPayoutPlan } from '../../src/lib/commander/jackpotPayout';
 import { canDo } from '../../src/lib/commander/promotionRoles';
 import {
@@ -263,6 +262,7 @@ export default function PromotionsPage() {
         `/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}&limit=500`,
         validSignal ? { signal: validSignal } : {}
       );
+      if (validSignal?.aborted) return;
       if (json && json.success === false) {
         setLoadError(extractError(json, 'Could Not Load Promotions'));
       } else if (json) {
@@ -277,7 +277,7 @@ export default function PromotionsPage() {
         setLoadError(error?.message || 'Could Not Load Promotions');
       }
     } finally {
-      setLoading(false);
+      if (!validSignal?.aborted) setLoading(false);
     }
   }, [venueId]);
 
@@ -356,6 +356,7 @@ export default function PromotionsPage() {
         validSignal ? { signal: validSignal } : {}
       );
       const json = await readJson(res);
+      if (validSignal?.aborted) return;
       if (!res.ok) {
         if (!res.pinTerminalBlocked) {
           setToast({ type: 'error', text: extractError(json, `Failed To Load Promo Codes (${res.status})`) });
@@ -370,7 +371,7 @@ export default function PromotionsPage() {
         console.warn('Fetch promo codes error:', err);
       }
     } finally {
-      setPromoCodesLoading(false);
+      if (!validSignal?.aborted) setPromoCodesLoading(false);
     }
   }, [promoApiFetch]);
 
@@ -1346,7 +1347,8 @@ export default function PromotionsPage() {
     await persistReorder(items);
   }
 
-  function exportAnalyticsCsv() {
+  async function exportAnalyticsCsv() {
+    const { downloadCsv } = await import('../../src/lib/commander/reportExport');
     downloadCsv({
       filename: `promotions-analytics-${today || 'export'}.csv`,
       headers: ['Promotion', 'Type', 'Status', 'Prize Value', 'Total Awarded', 'Total Value Awarded'],

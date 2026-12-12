@@ -213,6 +213,7 @@ export default function ArenaLedgerPage() {
       const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
       const res = await commanderFetch(`/api/commander/arena-ledger?${params.toString()}`, fetchOpts);
       const json = await readJson(res);
+      if (fetchOpts.signal?.aborted) return;
 
       if (apiFailed(res, json)) {
         if (!silent) setLoadError(apiError(res, json, 'Arena Ledger'));
@@ -246,8 +247,10 @@ export default function ArenaLedgerPage() {
       if (err?.name === 'AbortError') return;
       if (!silent) setLoadError('Could Not Load Arena Ledger');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [venueId, category, typeFilter, dateFrom, dateTo]);
 

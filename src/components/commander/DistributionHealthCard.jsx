@@ -2,14 +2,14 @@
  * Self-Serve Distribution Health, Atomic Club Page Sync & Fill-This-Table Panel
  * Lazy-loaded inside /commander/system-info via next/dynamic({ ssr: false }).
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Globe, CheckCircle2, AlertTriangle, RefreshCw, Copy, Check, ExternalLink,
   Megaphone, Loader2, Code, Users, Bell, Calendar, FlaskConical,
 } from 'lucide-react';
 import { commanderFetch } from '../../lib/commander/commanderFetch';
-import { apiData } from '../../lib/commander/apiShape';
+import { apiData, readJson } from '../../lib/commander/apiShape';
 
 const SandboxPreviewModal = dynamic(
   () => import('./SandboxPreviewModal'),
@@ -37,37 +37,49 @@ export default function DistributionHealthCard() {
   const [loadingRecap, setLoadingRecap] = useState(false);
   const [publishingRecap, setPublishingRecap] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
+  const healthSeqRef = useRef(0);
 
-  const loadHealth = useCallback(async () => {
+  const loadHealth = useCallback(async (signal = undefined) => {
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++healthSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === healthSeqRef.current;
     setLoading(true);
     try {
-      const res = await commanderFetch('/api/commander/distribution/health');
-      const json = await res.json().catch(() => ({}));
+      const res = await commanderFetch(
+        '/api/commander/distribution/health',
+        validSignal ? { signal: validSignal } : {}
+      );
+      const json = await readJson(res);
+      if (!isCurrent()) return;
       if (res.ok && json?.success) {
         setData(apiData(json));
       } else {
         setNotice({ type: 'error', text: json?.error?.message || 'Could Not Load Distribution Health' });
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       setNotice({ type: 'error', text: 'Connection Error Loading Distribution Health' });
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadHealth();
-    let active = true;
-    fetch('/api/commander/health')
-      .then((r) => r.json())
+    const controller = new AbortController();
+    const { signal } = controller;
+    loadHealth(signal);
+    fetch('/api/commander/health', { signal, cache: 'no-store' })
+      .then((r) => readJson(r))
       .then((j) => {
-        if (active && typeof j?.webpush_configured === 'boolean') {
+        if (!signal.aborted && typeof j?.webpush_configured === 'boolean') {
           setVapidConfigured(j.webpush_configured);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (err?.name === 'AbortError') return;
+      });
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [loadHealth]);
 

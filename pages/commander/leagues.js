@@ -24,7 +24,6 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import { formatDateKey, isDateKey } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { parseVenueLocalStart } from '../../src/lib/commander/tournamentSchedule';
-import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 
 const STATUS_COLORS = {
@@ -80,7 +79,8 @@ function extractError(json, fallback) {
   return fallback;
 }
 
-function triggerCsvDownload(filename, headers, rows) {
+async function triggerCsvDownload(filename, headers, rows) {
+  const { downloadCsv } = await import('../../src/lib/commander/reportExport');
   downloadCsv({ filename, headers, rows });
 }
 
@@ -139,6 +139,12 @@ export default function LeaguesAndFreerollsManagement() {
   const [standingsError, setStandingsError] = useState(null);
   const standingsRequest = useRef(null);
   const [leagueSubmitting, setLeagueSubmitting] = useState(false);
+  const leagueSubmitRef = useRef(false);
+  const closeLeagueRef = useRef(false);
+  const freerollSubmitRef = useRef(false);
+  const addPlayerRef = useRef(false);
+  const syncFreerollRef = useRef(null);
+  const removePlayerRef = useRef(false);
   const [leagueForm, setLeagueForm] = useState({
     name: '', description: '', scoring_system: 'points',
     season_start: '', season_end: '', prize_pool: '', status: 'active'
@@ -190,6 +196,7 @@ export default function LeaguesAndFreerollsManagement() {
     try {
       const res = await commanderFetch('/api/commander/leagues?limit=100', signal ? { signal } : {});
       const json = await readJson(res);
+      if (signal?.aborted) return;
       if (apiFailed(res, json)) {
         setLeaguesError(extractError(json, 'Could Not Load Leagues'));
         return;
@@ -201,7 +208,7 @@ export default function LeaguesAndFreerollsManagement() {
       console.warn(err);
       setLeaguesError('Could Not Load Leagues');
     } finally {
-      setLeaguesLoading(false);
+      if (!signal?.aborted) setLeaguesLoading(false);
     }
   }, []);
 
@@ -211,6 +218,7 @@ export default function LeaguesAndFreerollsManagement() {
     try {
       const res = await commanderFetch('/api/commander/freerolls?limit=100', signal ? { signal } : {});
       const json = await readJson(res);
+      if (signal?.aborted) return;
       if (apiFailed(res, json)) {
         setFreerollsError(extractError(json, 'Could Not Load Freerolls'));
         return;
@@ -223,7 +231,7 @@ export default function LeaguesAndFreerollsManagement() {
       console.warn(err);
       setFreerollsError('Could Not Load Freerolls');
     } finally {
-      setFreerollsLoading(false);
+      if (!signal?.aborted) setFreerollsLoading(false);
     }
   }, []);
 
@@ -336,11 +344,13 @@ export default function LeaguesAndFreerollsManagement() {
   };
 
   const handleSaveLeague = async () => {
+    if (leagueSubmitting || leagueSubmitRef.current) return;
     if (!leagueForm.name.trim()) { showToast('error', 'League Name Required'); return; }
     if (leagueForm.season_start && leagueForm.season_end && new Date(leagueForm.season_end) < new Date(leagueForm.season_start)) {
       showToast('error', 'Season End Must Not Be Before Season Start');
       return;
     }
+    leagueSubmitRef.current = true;
     setLeagueSubmitting(true);
     try {
       const isEdit = Boolean(editingLeagueId);
@@ -375,14 +385,18 @@ export default function LeaguesAndFreerollsManagement() {
     } catch {
       showToast('error', 'Network Error');
     } finally {
+      leagueSubmitRef.current = false;
       setLeagueSubmitting(false);
     }
   };
 
   const handleCloseLeague = (league) => {
+    if (closeLeagueRef.current) return;
     requestConfirm(
       `Mark "${league.name}" As Completed? Standings Will Remain Viewable.`,
       async () => {
+        if (closeLeagueRef.current) return;
+        closeLeagueRef.current = true;
         try {
           const res = await commanderFetch(`/api/commander/leagues/${league.id}`, {
             method: 'PUT',
@@ -399,6 +413,8 @@ export default function LeaguesAndFreerollsManagement() {
           broadcastChange('settings');
         } catch {
           showToast('error', 'Network Error');
+        } finally {
+          closeLeagueRef.current = false;
         }
       },
       { confirmLabel: 'Complete League', variant: 'warning' }
@@ -448,6 +464,7 @@ export default function LeaguesAndFreerollsManagement() {
 
   /* ── Create freeroll (P0-12: parse JSON before status check) ── */
   const handleCreateFreeroll = async () => {
+    if (freerollSubmitting || freerollSubmitRef.current) return;
     if (freerollsDisabled) { showToast('info', 'Freerolls Are Not Enabled For This Venue.'); return; }
     if (!freerollForm.name.trim()) { showToast('error', 'Freeroll Name Required'); return; }
     const scheduledDate = freerollForm.scheduled_date ? parseVenueLocalStart(freerollForm.scheduled_date, venueTz) : null;
@@ -455,6 +472,7 @@ export default function LeaguesAndFreerollsManagement() {
       showToast('error', 'Enter A Valid Event Date And Time At The Venue.');
       return;
     }
+    freerollSubmitRef.current = true;
     setFreerollSubmitting(true);
     try {
       const body = {
@@ -495,13 +513,16 @@ export default function LeaguesAndFreerollsManagement() {
     } catch {
       showToast('error', 'Network Error');
     } finally {
+      freerollSubmitRef.current = false;
       setFreerollSubmitting(false);
     }
   };
 
   /* ── Add player qualification (with optional linked player_id from autocomplete) ── */
   const handleAddPlayer = async (freerollId) => {
+    if (addPlayerRef.current) return;
     if (!addPlayerForm.player_name.trim()) { showToast('error', 'Player Name Required'); return; }
+    addPlayerRef.current = true;
     try {
       const body = {
         ...(addPlayerForm.player_id ? { player_id: addPlayerForm.player_id } : {}),
@@ -529,11 +550,15 @@ export default function LeaguesAndFreerollsManagement() {
       broadcastChange('settings');
     } catch {
       showToast('error', 'Network Error');
+    } finally {
+      addPlayerRef.current = false;
     }
   };
 
   /* ── Sync qualifications snapshot ── */
   const handleSyncQualifications = async (freerollId) => {
+    if (syncingFreeroll || syncFreerollRef.current) return;
+    syncFreerollRef.current = freerollId;
     setSyncingFreeroll(freerollId);
     try {
       await fetchQualifications(freerollId);
@@ -541,12 +566,14 @@ export default function LeaguesAndFreerollsManagement() {
     } catch {
       showToast('error', 'Network Error During Refresh');
     } finally {
+      syncFreerollRef.current = null;
       setSyncingFreeroll(null);
     }
   };
 
   /* ── Remove player qualification (uses ConfirmDialog instead of native confirm) ── */
   const handleRemovePlayer = (freerollId, q) => {
+    if (removePlayerRef.current) return;
     const queryParam = q.player_id
       ? `player_id=${encodeURIComponent(q.player_id)}`
       : (q.id ? `qualification_id=${encodeURIComponent(q.id)}` : '');
@@ -554,6 +581,8 @@ export default function LeaguesAndFreerollsManagement() {
     requestConfirm(
       `Remove ${q.player_name || 'This Player'} From Qualifications?`,
       async () => {
+        if (removePlayerRef.current) return;
+        removePlayerRef.current = true;
         try {
           const res = await commanderFetch(`/api/commander/freerolls/${freerollId}/qualifications?${queryParam}`, {
             method: 'DELETE'
@@ -568,6 +597,8 @@ export default function LeaguesAndFreerollsManagement() {
           broadcastChange('settings');
         } catch {
           showToast('error', 'Network Error');
+        } finally {
+          removePlayerRef.current = false;
         }
       },
       { confirmLabel: 'Remove', variant: 'danger' }
@@ -575,12 +606,12 @@ export default function LeaguesAndFreerollsManagement() {
   };
 
   /* ── CSV Exports (P1-08) ── */
-  const exportLeagueStandingsCsv = (league, rows) => {
+  const exportLeagueStandingsCsv = async (league, rows) => {
     if (!rows || rows.length === 0) {
       showToast('info', 'No Standings To Export Yet.');
       return;
     }
-    triggerCsvDownload(
+    await triggerCsvDownload(
       `${String(league.name || 'league').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-standings.csv`,
       ['Rank', 'Player Name', 'Points', 'Events Played', 'Cashes', 'Wins', 'Earnings'],
       rows.map((s, idx) => [
@@ -596,12 +627,12 @@ export default function LeaguesAndFreerollsManagement() {
     showToast('success', 'League Standings CSV Exported');
   };
 
-  const exportFreerollQualifiersCsv = (fr, rows) => {
+  const exportFreerollQualifiersCsv = async (fr, rows) => {
     if (!rows || rows.length === 0) {
       showToast('info', 'No Qualifiers To Export Yet.');
       return;
     }
-    triggerCsvDownload(
+    await triggerCsvDownload(
       `${String(fr.name || 'freeroll').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-qualifiers.csv`,
       ['Player Name', 'Linked Account', 'Hours Logged', 'Custom Value', 'Status', 'Qualification Reason', 'Manual Override'],
       rows.map(q => [

@@ -99,12 +99,14 @@ export default function SystemHealthOpsPanel({ venueId }) {
         signal ? { signal } : {}
       );
       if (res.status === 403) {
+        if (signal?.aborted) return;
         setForbidden(true);
         setReport(null);
         setErrorMsg('');
         return;
       }
       const json = await readJson(res);
+      if (signal?.aborted) return;
       if (apiFailed(res, json)) {
         setErrorMsg(apiError(res, json, 'Live Operations Health'));
         setReport(null);
@@ -118,8 +120,10 @@ export default function SystemHealthOpsPanel({ venueId }) {
       setErrorMsg('Could Not Load Live Operations Health');
       setReport(null);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [venueId]);
 
