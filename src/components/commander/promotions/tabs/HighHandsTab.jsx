@@ -20,8 +20,8 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
     <div className="cmd-panel p-4">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-lg bg-[#22D3EE]/10 flex items-center justify-center shrink-0">
-            <Trophy className="w-5 h-5 text-[#22D3EE]" />
+          <div className="w-10 h-10 rounded-lg bg-[#1054AE]/10 flex items-center justify-center shrink-0">
+            <Trophy className="w-5 h-5 text-[#F2F7FF]" />
           </div>
           <div className="min-w-0">
             <h3 className="font-semibold text-white truncate">
@@ -32,13 +32,13 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {highHand.is_paid && (
-            <span className="flex items-center gap-1 px-2.5 py-1 bg-[#5AA9FF]/15 text-[#5AA9FF] text-xs font-semibold rounded-full">
+            <span className="flex items-center gap-1 px-2.5 py-1 bg-[#1054AE]/15 text-[#F2F7FF] text-xs font-semibold rounded-full">
               Paid
             </span>
           )}
           {highHand.verified_at ? (
             <>
-              <span className="flex items-center gap-1 px-2.5 py-1 bg-[#5AA9FF]/10 text-[#5AA9FF] text-xs font-medium rounded-full">
+              <span className="flex items-center gap-1 px-2.5 py-1 bg-[#1054AE]/10 text-[#F2F7FF] text-xs font-medium rounded-full">
                 <CheckCircle className="w-3.5 h-3.5" />
                 Verified
               </span>
@@ -48,7 +48,7 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
                   disabled={busy || !canPay}
                   title={canPay ? undefined : PAYOUT_ROLE_REASON}
                   onClick={() => onPay(highHand)}
-                  className="px-3 min-h-[36px] rounded-full bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold disabled:opacity-50"
+                  className="px-3 min-h-[36px] rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold disabled:opacity-50"
                 >
                   Mark Paid
                 </button>
@@ -74,14 +74,14 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
 
       <div className="flex flex-wrap items-center gap-4 text-xs text-[#BDD0E2]">
         <span className="flex items-center gap-1">
-          <Award className="w-4 h-4 text-[#22D3EE]" />
+          <Award className="w-4 h-4 text-[#F2F7FF]" />
           {rankLabel}
         </span>
         {highHand.table_number && (
           <span>Table {highHand.table_number}</span>
         )}
         {Number(highHand.prize_amount || 0) > 0 && (
-          <span className="flex items-center gap-1 text-[#5AA9FF] font-semibold">
+          <span className="flex items-center gap-1 text-[#F2F7FF] font-semibold">
             <DollarSign className="w-4 h-4" />
             ${Number(highHand.prize_amount).toLocaleString()}
           </span>
@@ -145,7 +145,7 @@ export default function HighHandsTab({ ctx }) {
 
         {loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-            <Loader2 size={32} color="#22D3EE" className="animate-spin" />
+            <Loader2 size={32} color="#F2F7FF" className="animate-spin" />
           </div>
         ) : highHands.length === 0 && highHandsError ? null : highHands.length === 0 ? (
           <div style={{
@@ -161,7 +161,7 @@ export default function HighHandsTab({ ctx }) {
               onClick={() => setShowHighHandModal(true)}
               style={{
                 padding: '10px 24px', borderRadius: 8,
-                background: '#22D3EE', color: '#040D18',
+                background: '#1054AE', color: '#040D18',
                 border: 'none', fontSize: 13, fontWeight: 700, cursor: 'pointer',
               }}
             >

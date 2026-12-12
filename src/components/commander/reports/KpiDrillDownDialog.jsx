@@ -53,7 +53,7 @@ export default function KpiDrillDownDialog({
         </div>
         <div className="flex items-center gap-3 shrink-0">
           {value !== '' && value !== null && value !== undefined && (
-            <span className="text-lg font-extrabold text-[#86DAFF]">{value}</span>
+            <span className="text-lg font-extrabold text-[#F2F7FF]">{value}</span>
           )}
           <SatinButton
             variant="ghost"
@@ -79,7 +79,7 @@ export default function KpiDrillDownDialog({
                     {normalizedCols.map((col) => (
                       <th
                         key={col.key}
-                        className={`px-3 py-2 text-xs font-semibold uppercase tracking-wide text-[#86DAFF] ${
+                        className={`px-3 py-2 text-xs font-semibold uppercase tracking-wide text-[#F2F7FF] ${
                           col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'
                         }`}
                       >

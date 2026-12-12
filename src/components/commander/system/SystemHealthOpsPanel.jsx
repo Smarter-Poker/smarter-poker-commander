@@ -68,14 +68,14 @@ function StatusPill({ status }) {
   }
   if (status === 'degraded' || status === 'warning') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border bg-[#22D3EE]/15 border-[#22D3EE]/50 text-[#67E8F9]">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border bg-[#1054AE]/15 border-[#1054AE]/50 text-[#F2F7FF]">
         <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
         Degraded
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border bg-[#0C55C0]/15 border-[#5AA9FF]/50 text-[#5AA9FF]">
+    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border bg-[#0C55C0]/15 border-[#1054AE]/50 text-[#F2F7FF]">
       <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
       Healthy
     </span>
@@ -153,8 +153,8 @@ export default function SystemHealthOpsPanel({ venueId }) {
     >
       <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 bg-[#0C55C0]/15 border border-[#38BDF8]/30 rounded-lg flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />
+          <div className="w-10 h-10 bg-[#0C55C0]/15 border border-[#1054AE]/30 rounded-lg flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
           </div>
           <div className="min-w-0">
             <h2 className="font-semibold text-white">Live Operations &amp; Compliance Health</h2>
@@ -181,7 +181,7 @@ export default function SystemHealthOpsPanel({ venueId }) {
 
       {loading && !report ? (
         <div className="p-6 flex items-center justify-center gap-2 text-sm text-[#BDD0E2]">
-          <Loader2 className="w-5 h-5 animate-spin text-[#86DAFF]" aria-hidden="true" />
+          <Loader2 className="w-5 h-5 animate-spin text-[#F2F7FF]" aria-hidden="true" />
           Checking Live Operations Health...
         </div>
       ) : errorMsg ? (
@@ -213,7 +213,7 @@ export default function SystemHealthOpsPanel({ venueId }) {
                     className={`rounded-xl px-3.5 py-3 border flex items-start gap-2.5 text-xs ${
                       isCritical
                         ? 'bg-[#2A0A0A] border-[#EF4444]/60 text-[#FCA5A5]'
-                        : 'bg-[#22D3EE]/10 border-[#22D3EE]/50 text-[#67E8F9]'
+                        : 'bg-[#1054AE]/10 border-[#1054AE]/50 text-[#F2F7FF]'
                     }`}
                   >
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
@@ -231,7 +231,7 @@ export default function SystemHealthOpsPanel({ venueId }) {
           <div className="p-4 space-y-3" data-ops-section="audit-chain">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                 <h3 className="text-sm font-bold text-white">Audit Hash-Chain Health</h3>
               </div>
               <StatusPill status={auditChain.status} />
@@ -268,7 +268,7 @@ export default function SystemHealthOpsPanel({ venueId }) {
           <div className="p-4 space-y-3" data-ops-section="cron-heartbeats">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                <Clock className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                 <h3 className="text-sm font-bold text-white">Scheduled Job Heartbeats</h3>
               </div>
               <div className="flex items-center gap-2">
@@ -310,13 +310,13 @@ export default function SystemHealthOpsPanel({ venueId }) {
           <div className="p-4 space-y-3" data-ops-section="ctr-deadlines">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                <FileText className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                 <h3 className="text-sm font-bold text-white">CTR Filing Deadline Health</h3>
               </div>
               <div className="flex items-center gap-2">
                 <Link
                   href="/commander/reports"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#86DAFF] hover:underline min-h-[44px] px-2"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#F2F7FF] hover:underline min-h-[44px] px-2"
                 >
                   Open Reports
                   <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -346,7 +346,7 @@ export default function SystemHealthOpsPanel({ venueId }) {
           <div className="p-4 space-y-3" data-ops-section="export-storage">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <HardDrive className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                <HardDrive className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                 <h3 className="text-sm font-bold text-white">Export Storage Usage</h3>
               </div>
               <StatusPill status={exportStorage.status} />
@@ -368,7 +368,7 @@ export default function SystemHealthOpsPanel({ venueId }) {
               />
             </div>
             {exportStorage.oldest_unpurged_expired_job && (
-              <p className="text-xs text-[#67E8F9]">
+              <p className="text-xs text-[#F2F7FF]">
                 Oldest Unpurged Expired Job: {exportStorage.oldest_unpurged_expired_job.export_type} (Expired {exportStorage.oldest_unpurged_expired_job.expired_hours} Hr Ago)
               </p>
             )}
@@ -378,7 +378,7 @@ export default function SystemHealthOpsPanel({ venueId }) {
           <div className="p-4 space-y-3" data-ops-section="accounting-sync">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                <BookOpen className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                 <h3 className="text-sm font-bold text-white">Accounting Sync Status</h3>
               </div>
               <StatusPill status={accountingSync.status} />
@@ -430,9 +430,9 @@ function MetricTile({ label, value, mono = false, tone = 'neutral' }) {
   const valueClass = tone === 'critical'
     ? 'text-[#FCA5A5]'
     : tone === 'warning'
-      ? 'text-[#67E8F9]'
+      ? 'text-[#F2F7FF]'
       : tone === 'healthy'
-        ? 'text-[#5AA9FF]'
+        ? 'text-[#F2F7FF]'
         : 'text-white';
   return (
     <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 min-w-0">

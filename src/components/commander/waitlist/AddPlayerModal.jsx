@@ -107,7 +107,7 @@ export default function AddPlayerModal({
     });
   };
 
-  const accent = custom.accentColor || '#86DAFF';
+  const accent = custom.accentColor || '#1054AE';
   const border = custom.borderColor || '#2A4560';
   const text = custom.textColor || '#F2F7FF';
 
@@ -273,10 +273,10 @@ export default function AddPlayerModal({
             <div style={{
               display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px',
               padding: '10px', borderRadius: '8px', background: '#0F2236',
-              border: '1px solid rgba(34,211,238,0.35)'
+              border: '1px solid rgba(16, 84, 174,0.35)'
             }}>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#22D3EE', marginBottom: '4px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#F2F7FF', marginBottom: '4px' }}>
                   Current Table
                 </label>
                 <input
@@ -289,7 +289,7 @@ export default function AddPlayerModal({
                 />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#22D3EE', marginBottom: '4px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#F2F7FF', marginBottom: '4px' }}>
                   Current Seat
                 </label>
                 <input

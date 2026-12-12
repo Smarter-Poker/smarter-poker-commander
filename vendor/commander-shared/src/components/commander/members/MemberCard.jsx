@@ -9,14 +9,17 @@
  * Uses @media print CSS for clean output
  * NO EMOJIS — Lucide icons only (per /no-emoji-commander)
  */
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
+import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQrPayload.js';
+import { qrImageUrl } from '../../../lib/commander/qrSymbol.js';
 import { Printer } from 'lucide-react';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 const TIER_COLORS = {
-    standard: { bg: '#2A4560', text: '#F2F7FF', accent: '#1981EC' },
-    gold: { bg: '#78350F', text: '#E0F2FE', accent: '#22D3EE' },
+    standard: { bg: '#2A4560', text: '#F2F7FF', accent: '#1054AE' },
+    gold: { bg: '#78350F', text: '#E0F2FE', accent: '#1054AE' },
     platinum: { bg: '#1E293B', text: '#F1F5F9', accent: '#A9BDD1' },
-    vip: { bg: '#0B1E3A', text: '#F3E8FF', accent: '#5AA9FF' },
+    vip: { bg: '#0B1E3A', text: '#F3E8FF', accent: '#1054AE' },
 };
 
 function escapeHtml(value) {
@@ -44,23 +47,19 @@ function formatMemberSince(createdAt) {
     return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 }
 
-function buildQrUrl(member, providedUrl) {
-    const trimmed = String(providedUrl || '').trim();
-    if (trimmed) return trimmed;
-    const qrPayload = member?.qr_code || member?.member_number || '';
-    if (!qrPayload) return '';
-    return `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrPayload)}&bgcolor=ffffff&color=000000`;
-}
-
 export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
     const cardRef = useRef(null);
     const colors = TIER_COLORS[member?.membership_tier] || TIER_COLORS.standard;
-    const resolvedQrUrl = buildQrUrl(member, qrCodeUrl);
+    const token = getMemberCardQrPayload(member);
+    const resolvedQrUrl = useMemo(() => {
+        if (!token) return String(qrCodeUrl || '').trim();
+        try { return qrImageUrl(token); } catch { return ''; }
+    }, [token, qrCodeUrl]);
     const memberSinceText = formatMemberSince(member?.created_at);
 
-    const handlePrint = () => {
+    const handlePrint = async () => {
         if (onPrint) {
-            onPrint();
+            onPrint(resolvedQrUrl);
             return;
         }
         if (!member || typeof window === 'undefined') return;
@@ -123,15 +122,18 @@ export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
       </html>
     `);
         printWindow.document.close();
-        setTimeout(() => {
-            try {
-                printWindow.focus();
-                printWindow.print();
-            } catch { /* print window closed by user */ }
-        }, 500);
+        try {
+            const image = printWindow.document.querySelector('.qr img');
+            if (image) await image.decode();
+            printWindow.focus();
+            printWindow.print();
+        } catch { /* print window closed or image unavailable */ }
     };
 
     if (!member) return null;
+    if (!resolvedQrUrl) {
+        return <p role="status">Member Card Requires A Valid QR Code Or Member Number.</p>;
+    }
 
     return (
         <div className="inline-block">
@@ -142,11 +144,11 @@ export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
                 <div className="absolute inset-0 p-3 flex flex-col justify-between">
                     {/* Header */}
                     <div className="flex items-start justify-between">
-                        <div className="text-xs font-bold tracking-wide" style={{ color: colors.accent }}>
+                        <div className="text-xs font-bold tracking-wide" style={{ color: legibleText(colors.accent) }}>
                             {venueName || 'Club Commander'}
                         </div>
                         <div className="text-[9px] uppercase tracking-widest px-2 py-0.5 rounded border"
-                            style={{ borderColor: colors.accent, color: colors.accent }}>
+                            style={{ borderColor: colors.accent, color: legibleText(colors.accent) }}>
                             {member.membership_tier}
                         </div>
                     </div>
@@ -155,26 +157,22 @@ export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
                     <div className="flex items-center gap-3">
                         {/* QR Code */}
                         <div className="w-[82px] h-[82px] bg-white rounded-md p-1 flex-shrink-0">
-                            {resolvedQrUrl ? (
-                                <img src={resolvedQrUrl} alt="QR Code" className="w-full h-full" />
-                            ) : (
-                                <div className="w-full h-full bg-gray-200 rounded animate-pulse" />
-                            )}
+                            <img src={resolvedQrUrl} alt="QR Code" className="w-full h-full" />
                         </div>
 
                         {/* Member Info */}
                         <div className="flex-1 min-w-0">
-                            <div className="text-base font-bold truncate" style={{ color: colors.text }}>
+                            <div className="text-base font-bold truncate" style={{ color: legibleText(colors.text) }}>
                                 {member.first_name} {member.last_name}
                             </div>
-                            <div className="text-xs font-mono mt-0.5" style={{ color: colors.accent }}>
+                            <div className="text-xs font-mono mt-0.5" style={{ color: legibleText(colors.accent) }}>
                                 {member.member_number}
                             </div>
                         </div>
                     </div>
 
                     {/* Footer */}
-                    <div className="flex items-center justify-between text-[8px] opacity-60" style={{ color: colors.text }}>
+                    <div className="flex items-center justify-between text-[8px] opacity-60" style={{ color: legibleText(colors.text) }}>
                         <span>Member Since {memberSinceText}</span>
                         <span>CLUB COMMANDER</span>
                     </div>

@@ -504,11 +504,11 @@ test('all 62 launcher tools are reachable through their category dialogs', async
 test('closing an opened tools menu leaves one Back step to the previous visit', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await dashboard.open('/commander/dashboard?visit=previous');
-  await page.getByRole('navigation', { name: 'Commander Navigation', exact: true }).getByRole('link', { name: 'Dashboard', exact: true }).click();
+  await page.goto('/commander/dashboard');
   await expect(page).toHaveURL(dashboardUrl);
   for (const [trigger, category] of [
     [roomTrigger(page, 'Tournaments & Events'), 'Tournaments & Events'],
-    [page.getByRole('navigation', { name: 'Commander Navigation', exact: true }).getByRole('link', { name: 'Reports', exact: true }), 'Reports & System'],
+    [roomTrigger(page, 'Reports & System'), 'Reports & System'],
   ] as const) {
     await trigger.click();
     const menu = roomDialog(page, category);
@@ -594,16 +594,15 @@ test('native tools dialog traps keyboard focus and restores its opener after Esc
   await expect(page).toHaveURL(dashboardUrl);
 });
 
-test('mobile category shortcuts and direct bookmarks open the correct full tool list', async ({ page, dashboard }) => {
+test('mobile category cards and direct bookmarks open the correct full tool list', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 393, height: 900 });
   await dashboard.open();
-  const nav = page.getByRole('navigation', { name: 'Mobile Commander Navigation', exact: true });
-  await nav.getByRole('link', { name: 'Floor', exact: true }).click();
+  await roomTrigger(page, 'Tables & Floor').click();
   await expect(page).toHaveURL(/\/commander\/dashboard\?card=floor$/);
   await expect(roomDialog(page, 'Tables & Floor')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await nav.getByRole('link', { name: 'Waitlist', exact: true }).click();
+  await roomTrigger(page, 'Waitlist').click();
   await expect(page).toHaveURL(/\/commander\/dashboard\?card=waitlist$/);
   await expect(roomDialog(page, 'Waitlist')).toBeVisible();
   await dashboard.open('/commander/dashboard?card=reports');
@@ -614,8 +613,7 @@ test('mobile category shortcuts and direct bookmarks open the correct full tool 
 test('the same category reopens after closing and browser Back closes an open category', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 393, height: 900 });
   await dashboard.open();
-  const nav = page.getByRole('navigation', { name: 'Mobile Commander Navigation', exact: true });
-  const floor = nav.getByRole('link', { name: 'Floor', exact: true });
+  const floor = roomTrigger(page, 'Tables & Floor');
   for (let opening = 0; opening < 2; opening += 1) {
     await floor.click();
     const dialog = roomDialog(page, 'Tables & Floor');
@@ -635,7 +633,7 @@ test('the same category reopens after closing and browser Back closes an open ca
   await expect(trigger).toBeFocused();
 
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const reports = page.getByRole('navigation', { name: 'Commander Navigation', exact: true }).getByRole('link', { name: 'Reports', exact: true });
+  const reports = roomTrigger(page, 'Reports & System');
   for (let opening = 0; opening < 2; opening += 1) {
     await reports.click();
     await expect(roomDialog(page, 'Reports & System')).toBeVisible();
@@ -737,13 +735,11 @@ test.describe('dealer permissions', () => {
     await expect(page.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(0);
   });
 
-  test('desktop and mobile header shortcuts respect available categories, including direct forbidden bookmarks', async ({ page, dashboard }) => {
+  test('desktop and mobile dashboard respect available categories, including direct forbidden bookmarks', async ({ page, dashboard }) => {
     await page.setViewportSize({ width: 393, height: 900 });
     await dashboard.open();
-    const mobile = page.getByRole('navigation', { name: 'Mobile Commander Navigation', exact: true });
-    await expect(mobile.getByRole('link', { name: 'Waitlist', exact: true })).toHaveCount(0);
-    await expect(mobile.getByRole('link', { name: 'Dashboard', exact: true })).toBeVisible();
-    await mobile.getByRole('link', { name: 'Floor', exact: true }).click();
+    await expect(page.locator('[data-room-card-title]')).toHaveText(['Tables & Floor', 'Staff & Operations']);
+    await roomTrigger(page, 'Tables & Floor').click();
     const floor = roomDialog(page, 'Tables & Floor');
     await expect(floor.getByRole('button')).toHaveCount(2);
     await expect(floor.getByRole('button', { name: 'Table Tablets', exact: true })).toBeVisible();
@@ -751,9 +747,6 @@ test.describe('dealer permissions', () => {
     await expect(floor).toHaveCount(0);
 
     await page.setViewportSize({ width: 1440, height: 1000 });
-    const desktop = page.getByRole('navigation', { name: 'Commander Navigation', exact: true });
-    await expect(desktop).toBeVisible();
-    await expect(desktop.getByRole('link', { name: 'Reports', exact: true })).toHaveCount(0);
     await dashboard.open('/commander/dashboard?card=reports');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(0);
@@ -1900,12 +1893,12 @@ test.describe('Home Game Employee Maintenance', () => {
 test.describe('shared Smarter.Poker header', () => {
   test.use({ staffUserId: 'fixture-account-owner' });
 
-  test('one global Smarter.Poker header covers the dashboard, staff subpages and public screens safely', async ({ page, dashboard }) => {
+  test('one global Smarter.Poker World Hub header covers the dashboard, staff subpages and public screens safely', async ({ page, dashboard }) => {
     test.setTimeout(120_000);
     await dashboard.open();
-    const header = page.locator('[data-cobalt-global-header]');
+    const header = page.locator('[data-artwork="approved-global-header"]');
     await expect(header).toHaveCount(1);
-    await expect(header.getByText('Smarter.Poker', { exact: true })).toBeVisible();
+    await expect(header.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
 
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
@@ -1927,7 +1920,7 @@ test.describe('shared Smarter.Poker header', () => {
         await page.goto(path);
         await expect(header).toHaveCount(1);
         await expect(header).toHaveAttribute('data-public-commander-header', '');
-        await expect(header.getByText('Smarter.Poker', { exact: true })).toBeVisible();
+        await expect(header.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
         await expect(header.getByRole('button')).toHaveCount(0);
         await expect(header.getByRole('link')).toHaveCount(0);
       }
@@ -1946,7 +1939,7 @@ test.describe('shared Smarter.Poker header', () => {
       const response = await request.get(path);
       expect(response.ok(), path).toBe(true);
       const html = await response.text();
-      const headers = html.match(/<header[^>]*\bdata-cobalt-global-header=""[^>]*>/g) || [];
+      const headers = html.match(/<header[^>]*\bdata-artwork="approved-global-header"[^>]*>/g) || [];
       expect(headers, path).toHaveLength(1);
     }
   });
@@ -1963,10 +1956,10 @@ test.describe('shared Smarter.Poker header', () => {
     for (const route of routes) {
       await test.step(route, async () => {
         await page.goto(`/commander/${route}?venue_id=990001`, { waitUntil: 'domcontentloaded' });
-        const header = page.locator('[data-cobalt-global-header]');
+        const header = page.locator('[data-artwork="approved-global-header"]');
         await expect(header).toHaveCount(1);
         await expect(header).toHaveAttribute('data-public-commander-header', '');
-        await expect(header.getByText('Smarter.Poker', { exact: true })).toBeVisible();
+        await expect(header.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
         await expect(header.locator('a, button, img')).toHaveCount(0);
       });
     }
@@ -2576,7 +2569,7 @@ for (const width of [390, 1440]) {
     await expect(masthead.getByRole('heading', { level: 1 })).toHaveText('Cobalt Verified Room');
     await expect(masthead).toHaveCSS('background-image', /satin-face/);
     expect(await masthead.evaluate(el => getComputedStyle(el, '::after').borderImageSource)).toContain('satin-bezel');
-    await expect(masthead.locator('.cmd-sd-header__scene')).toHaveCSS('object-fit', 'contain');
+    await expect(masthead.locator('.cmd-sd-header__scene')).toHaveCSS('object-fit', 'cover');
     await expect(masthead).toHaveCSS('border-top-width', '0px');
     expect(await masthead.evaluate(el => getComputedStyle(el).boxShadow)).not.toContain('inset');
     expect(await masthead.evaluate(el => {
@@ -2616,9 +2609,9 @@ test('record-only staff resolution and removal actions keep their semantic mater
   await fixture('floor-calls', [{ id: 'fixture-call', table_number: 1, status: 'pending', priority: 'normal', reason: 'ruling', created_at }]);
   await fixture('incidents', { incidents: [{ id: 'fixture-ruling', description: 'Fixture ruling', resolved: false, created_at }] });
   const buttons = [
-    { path: 'announcements', opener: 'Remove Announcement', action: 'Remove', expected: /^linear-gradient\(rgb\(176, 74, 88\)/ },
-    { path: 'floor-calls', opener: 'Resolve', action: 'Resolve', expected: /^linear-gradient\(rgb\(59, 113, 229\)/ },
-    { path: 'incidents', opener: /Fixture ruling/, action: 'Mark As Resolved', expected: /^linear-gradient\(rgb\(59, 113, 229\)/ },
+    { path: 'announcements', opener: 'Remove Announcement', action: 'Remove', expected: /^linear-gradient\(rgb\(194, 85, 100\)/ },
+    { path: 'floor-calls', opener: 'Resolve', action: 'Resolve', expected: /^linear-gradient\(rgb\(100, 159, 245\)/ },
+    { path: 'incidents', opener: /Fixture ruling/, action: 'Mark As Resolved', expected: /^linear-gradient\(rgb\(100, 159, 245\)/ },
   ];
   for (const { path, opener, action, expected } of buttons) {
     await page.goto('/commander/' + path);
@@ -2647,8 +2640,8 @@ for (const width of [390, 1440]) {
       await expect(header).toBeVisible();
       const scene = header.locator('.cmd-sd-header__scene');
       await expect.poll(() => scene.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
-      await expect(scene).toHaveCSS('object-fit', 'contain');
-      await expect(scene).toHaveCSS('mask-image', 'none');
+      await expect(scene).toHaveCSS('object-fit', 'cover');
+      await expect(scene).toHaveCSS('mask-image', /linear-gradient\(/);
       const frame = await header.evaluate(element => {
         const host = getComputedStyle(element);
         const rim = getComputedStyle(element, '::after');

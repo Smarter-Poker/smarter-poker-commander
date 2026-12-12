@@ -888,7 +888,7 @@ export default function CommanderSettingsPage() {
     return (
       <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -932,8 +932,8 @@ export default function CommanderSettingsPage() {
 
             {/* Remote Sync Conflict Banner */}
             {remoteUpdatePending && (
-              <div className="p-4 rounded-xl bg-[#0C55C0]/15 border border-[#38BDF8]/40 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-sm text-[#86DAFF]">
+              <div className="p-4 rounded-xl bg-[#0C55C0]/15 border border-[#1054AE]/40 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm text-[#F2F7FF]">
                   <RefreshCw className="w-4 h-4 shrink-0" />
                   <span>Settings Were Updated On Another Device.</span>
                 </div>
@@ -950,8 +950,8 @@ export default function CommanderSettingsPage() {
 
             {/* Alerts */}
             {success && (
-              <div className="p-4 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl">
-                <p className="text-sm text-[#5AA9FF] font-medium">{success}</p>
+              <div className="p-4 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl">
+                <p className="text-sm text-[#F2F7FF] font-medium">{success}</p>
               </div>
             )}
             {error && (
@@ -961,8 +961,8 @@ export default function CommanderSettingsPage() {
             )}
 
             {!canManageSettings && (
-              <div className="p-4 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl">
-                <p className="text-sm text-[#22D3EE]">
+              <div className="p-4 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl">
+                <p className="text-sm text-[#F2F7FF]">
                   You Do Not Have Permission To Modify Settings. Contact A Manager.
                 </p>
               </div>
@@ -1454,8 +1454,8 @@ export default function CommanderSettingsPage() {
                   <span
                     className={`px-2.5 py-1 rounded-full text-xs font-semibold border whitespace-nowrap ${
                       settings.twilio_configured
-                        ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/30'
-                        : 'bg-[#22D3EE]/10 text-[#22D3EE] border-[#22D3EE]/30'
+                        ? 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/30'
+                        : 'bg-[#1054AE]/10 text-[#F2F7FF] border-[#1054AE]/30'
                     }`}
                   >
                     {settings.twilio_configured ? 'Texting Connected' : 'Texting Not Connected'}
@@ -1509,7 +1509,7 @@ export default function CommanderSettingsPage() {
                     {weeklySending ? 'Sending...' : "Send Last Week's Report Now"}
                   </button>
                   {weeklyResult && (
-                    <p role="status" className={`mt-2 text-xs ${weeklyResult.ok ? 'text-[#86DAFF]' : 'text-[#F87171]'}`}>{weeklyResult.text}</p>
+                    <p role="status" className={`mt-2 text-xs ${weeklyResult.ok ? 'text-[#F2F7FF]' : 'text-[#F87171]'}`}>{weeklyResult.text}</p>
                   )}
                 </div>
                 <ScheduledReportsPanel
@@ -1558,7 +1558,7 @@ export default function CommanderSettingsPage() {
                     <div className="pt-2 border-t border-[#445E77]">
                       <label htmlFor="test-sms-phone" className="block text-xs text-[#BDD0E2] mb-1.5">Send Test SMS</label>
                       {!settings.twilio_configured && (
-                        <p className="mb-2 text-xs text-[#22D3EE]">Text Messaging Is Not Connected For This Room Yet, So A Test Cannot Be Sent.</p>
+                        <p className="mb-2 text-xs text-[#F2F7FF]">Text Messaging Is Not Connected For This Room Yet, So A Test Cannot Be Sent.</p>
                       )}
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
@@ -1669,7 +1669,7 @@ export default function CommanderSettingsPage() {
                   <div>
                     <label htmlFor="kiosk-exit-pin" className="font-medium text-white">Kiosk Exit PIN</label>
                     <p className="text-sm text-[#BDD0E2]">Staff Enter This To Leave Self-Service Check-In Mode On A Kiosk</p>
-                    <p className={hasKioskPin ? s.fieldOk : 'mt-1 text-xs text-[#22D3EE]'} data-kiosk-pin-state={hasKioskPin ? 'set' : 'none'}>
+                    <p className={hasKioskPin ? s.fieldOk : 'mt-1 text-xs text-[#F2F7FF]'} data-kiosk-pin-state={hasKioskPin ? 'set' : 'none'}>
                       {hasKioskPin ? 'A PIN Is Set. It Is Never Shown. Type A New One To Replace It.' : 'No PIN Set. Any Manager Sign-In Unlocks The Kiosk.'}
                     </p>
                   </div>
@@ -1774,7 +1774,7 @@ export default function CommanderSettingsPage() {
                   variant="secondary"
                   onClick={() => setShowFloorReadiness(true)}
                   disabled={!venueId}
-                  style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+                  style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
                 >
                   <Activity className="w-4 h-4" aria-hidden="true" />
                   Test Floor Readiness
@@ -2108,7 +2108,7 @@ export default function CommanderSettingsPage() {
                             handleChange('bulk_time_packages', pkgs);
                           }}
                           disabled={controlsDisabled}
-                          className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC] disabled:opacity-50"
+                          className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1054AE] disabled:opacity-50"
                         />
                         <button
                           type="button"
@@ -2139,7 +2139,7 @@ export default function CommanderSettingsPage() {
                               handleChange('bulk_time_packages', pkgs);
                             }}
                             disabled={controlsDisabled}
-                            className="w-full px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1981EC] disabled:opacity-50"
+                            className="w-full px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1054AE] disabled:opacity-50"
                           />
                         </div>
                         <div>
@@ -2158,7 +2158,7 @@ export default function CommanderSettingsPage() {
                               handleChange('bulk_time_packages', pkgs);
                             }}
                             disabled={controlsDisabled}
-                            className="w-full px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1981EC] disabled:opacity-50"
+                            className="w-full px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1054AE] disabled:opacity-50"
                           />
                         </div>
                         <div>
@@ -2167,7 +2167,7 @@ export default function CommanderSettingsPage() {
                             <span
                               className={
                                 pkg.hours > 0 && pkg.price / pkg.hours < settings.time_billing_rate
-                                  ? 'text-[#5AA9FF]'
+                                  ? 'text-[#F2F7FF]'
                                   : 'text-[#BDD0E2]'
                               }
                             >
@@ -2209,8 +2209,8 @@ export default function CommanderSettingsPage() {
                     disabled={!settingsLoaded || saving || toggleSaving}
                   />
                   {!settings.security_gate_enabled && (
-                    <div className="px-4 py-3 bg-[#22D3EE]/5">
-                      <p className="text-xs text-[#22D3EE]">
+                    <div className="px-4 py-3 bg-[#1054AE]/5">
+                      <p className="text-xs text-[#F2F7FF]">
                         Security Gate Is Off - Restricted Pages Are Accessible Without PIN Verification
                       </p>
                     </div>
@@ -2239,9 +2239,9 @@ export default function CommanderSettingsPage() {
                     className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
                   >
                     {downloadingAuditPack ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#86DAFF]" aria-hidden="true" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2F7FF]" aria-hidden="true" />
                     ) : (
-                      <Shield className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                      <Shield className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                     )}
                     Download Regulatory Audit Pack
                   </SatinButton>
@@ -2317,7 +2317,7 @@ export default function CommanderSettingsPage() {
                   <button
                     type="button"
                     onClick={() => router.push('/commander/reports/tax-compliance')}
-                    className="text-xs font-bold text-[#86DAFF] hover:text-white inline-flex items-center gap-1"
+                    className="text-xs font-bold text-[#F2F7FF] hover:text-white inline-flex items-center gap-1"
                   >
                     Open Tax &amp; Compliance Console <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -2356,7 +2356,7 @@ export default function CommanderSettingsPage() {
         <span className="block font-semibold text-white">{item.label}</span>
         <span className="block text-xs text-[#BDD0E2]">{item.sub}</span>
       </span>
-      <ChevronRight className="w-5 h-5 shrink-0 text-[#86DAFF]" aria-hidden="true" />
+      <ChevronRight className="w-5 h-5 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
     </button>
   ))}
 </div>

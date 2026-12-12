@@ -202,9 +202,9 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 flex items-center justify-center">
               {mode === 'forgot' ? (
-                <Mail className="w-5 h-5 text-[#86DAFF]" />
+                <Mail className="w-5 h-5 text-[#F2F7FF]" />
               ) : (
-                <KeyRound className="w-5 h-5 text-[#86DAFF]" />
+                <KeyRound className="w-5 h-5 text-[#F2F7FF]" />
               )}
             </div>
             <h2 className="text-lg font-bold text-[#F2F7FF]">
@@ -225,8 +225,8 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
           {mode === 'forgot' ? (
             resetSent ? (
               <div className="text-center py-4 space-y-4">
-                <div className="w-14 h-14 rounded-full bg-[#0C55C0]/15 border border-[#5AA9FF]/40 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-7 h-7 text-[#5AA9FF]" />
+                <div className="w-14 h-14 rounded-full bg-[#0C55C0]/15 border border-[#1054AE]/40 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-7 h-7 text-[#F2F7FF]" />
                 </div>
                 <div>
                   <p className="text-[#F2F7FF] font-semibold text-base mb-1">Reset Link Sent</p>
@@ -259,7 +259,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
                     placeholder="owner@pokerroom.com"
                     autoComplete="email"
                     required
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#38BDF8] text-sm"
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE] text-sm"
                   />
                 </div>
                 {resetError && (
@@ -304,7 +304,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
                   onChange={(e) => setVenueId(e.target.value)}
                   placeholder="Enter Venue ID"
                   required
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#38BDF8] text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE] text-sm"
                 />
               </div>
 
@@ -322,7 +322,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
                   placeholder="4-Digit PIN"
                   maxLength={6}
                   required
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white text-center text-xl tracking-[0.4em] placeholder:tracking-normal placeholder:text-sm placeholder-[#9FB3C8] focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white text-center text-xl tracking-[0.4em] placeholder:tracking-normal placeholder:text-sm placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE]"
                 />
               </div>
 

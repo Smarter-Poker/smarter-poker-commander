@@ -223,8 +223,8 @@ export default function DistributionHealthCard() {
     <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
       <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-[#1981EC]/15 rounded-lg flex items-center justify-center">
-            <Globe className="w-5 h-5 text-[#86DAFF]" />
+          <div className="w-10 h-10 bg-[#1054AE]/15 rounded-lg flex items-center justify-center">
+            <Globe className="w-5 h-5 text-[#F2F7FF]" />
           </div>
           <div>
             <h2 className="font-semibold text-white">Distribution &amp; Visibility Health</h2>
@@ -237,8 +237,8 @@ export default function DistributionHealthCard() {
           <span
             className={`px-2.5 py-1 rounded-full text-xs font-bold ${
               status === 'healthy'
-                ? 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
-                : 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40'
+                ? 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#1054AE]/40'
+                : 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40'
             }`}
           >
             {loading ? 'Checking...' : `${score}% Ready`}
@@ -247,7 +247,7 @@ export default function DistributionHealthCard() {
             type="button"
             onClick={handleSync}
             disabled={syncing || loading}
-            className="px-3.5 py-2 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            className="px-3.5 py-2 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
           >
             {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
             Sync Now
@@ -259,7 +259,7 @@ export default function DistributionHealthCard() {
         <div
           className={`mx-4 mt-4 rounded-xl px-3.5 py-2.5 text-xs font-medium border ${
             notice.type === 'success'
-              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
               : 'bg-[#2A0A0A] border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -278,7 +278,7 @@ export default function DistributionHealthCard() {
               >
                 <span className="text-[#F2F7FF] font-medium">{c.label}</span>
                 {c.passed ? (
-                  <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] shrink-0" />
                 ) : (
                   <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
                 )}
@@ -295,13 +295,13 @@ export default function DistributionHealthCard() {
                 href={data.venue.poker_near_me_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#86DAFF]/50 transition-colors flex items-center justify-between"
+                className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#1054AE]/50 transition-colors flex items-center justify-between"
               >
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-white">Poker Near Me</p>
                   <p className="text-[11px] text-[#9FB3C8] truncate">{data.venue.poker_near_me_url}</p>
                 </div>
-                <ExternalLink className="w-4 h-4 text-[#86DAFF] shrink-0" />
+                <ExternalLink className="w-4 h-4 text-[#F2F7FF] shrink-0" />
               </a>
             ) : (
               <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between opacity-75">
@@ -317,37 +317,37 @@ export default function DistributionHealthCard() {
                 href={data.social_page.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#86DAFF]/50 transition-colors flex items-center justify-between"
+                className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#1054AE]/50 transition-colors flex items-center justify-between"
               >
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-white">Club Social Page</p>
                   <p className="text-[11px] text-[#9FB3C8] truncate">{data.social_page.url}</p>
                 </div>
-                <ExternalLink className="w-4 h-4 text-[#86DAFF] shrink-0" />
+                <ExternalLink className="w-4 h-4 text-[#F2F7FF] shrink-0" />
               </a>
             ) : (
               <button
                 type="button"
                 onClick={handleSync}
                 disabled={syncing}
-                className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#86DAFF]/50 transition-colors flex items-center justify-between text-left disabled:opacity-50"
+                className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#1054AE]/50 transition-colors flex items-center justify-between text-left disabled:opacity-50"
               >
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-white">Club Social Page</p>
-                  <p className="text-[11px] text-[#86DAFF] truncate">Click Sync Now To Provision</p>
+                  <p className="text-[11px] text-[#F2F7FF] truncate">Click Sync Now To Provision</p>
                 </div>
-                <RefreshCw className={`w-4 h-4 text-[#86DAFF] shrink-0 ${syncing ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-4 h-4 text-[#F2F7FF] shrink-0 ${syncing ? 'animate-spin' : ''}`} />
               </button>
             )}
 
             <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
               <div>
                 <p className="text-xs font-semibold text-white">Club Followers</p>
-                <p className="text-sm font-bold text-[#86DAFF]">
+                <p className="text-sm font-bold text-[#F2F7FF]">
                   {(data.social_page?.follower_count ?? 0).toLocaleString()}
                 </p>
               </div>
-              <Users className="w-4 h-4 text-[#22D3EE]" />
+              <Users className="w-4 h-4 text-[#F2F7FF]" />
             </div>
           </div>
         )}
@@ -357,14 +357,14 @@ export default function DistributionHealthCard() {
           <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                <Code className="w-4 h-4 text-[#86DAFF]" /> Live Floor Embed Widget HTML
+                <Code className="w-4 h-4 text-[#F2F7FF]" /> Live Floor Embed Widget HTML
               </span>
               <button
                 type="button"
                 onClick={handleCopyEmbed}
-                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1981EC]/30 border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
               >
-                {copiedEmbed ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedEmbed ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedEmbed ? 'Copied' : 'Copy Embed Code'}
               </button>
             </div>
@@ -377,7 +377,7 @@ export default function DistributionHealthCard() {
         {/* Fill-This-Table Instant Composer */}
         <form onSubmit={handleFillTableBlast} className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3.5 space-y-3">
           <div className="flex items-center gap-2">
-            <Megaphone className="w-4 h-4 text-[#22D3EE]" />
+            <Megaphone className="w-4 h-4 text-[#F2F7FF]" />
             <h3 className="text-xs font-bold text-white uppercase tracking-wide">Fill-This-Table Instant Broadcast</h3>
           </div>
           <div className="grid grid-cols-3 gap-2">
@@ -445,14 +445,14 @@ export default function DistributionHealthCard() {
         <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Bell className="w-4 h-4 text-[#86DAFF]" />
+              <Bell className="w-4 h-4 text-[#F2F7FF]" />
               <h3 className="text-xs font-bold text-white uppercase tracking-wide">
                 WebPush VAPID, Weekly Recap &amp; Guided Sandbox
               </h3>
               <span
                 className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                   vapidConfigured === true
-                    ? 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
+                    ? 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#1054AE]/40'
                     : vapidConfigured === false
                       ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
                       : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
@@ -472,7 +472,7 @@ export default function DistributionHealthCard() {
               type="button"
               onClick={handleTestPush}
               disabled={testingPush}
-              className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
             >
               {testingPush ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bell className="w-3.5 h-3.5" />}
               Send Test Push
@@ -481,7 +481,7 @@ export default function DistributionHealthCard() {
               type="button"
               onClick={handlePreviewRecap}
               disabled={loadingRecap}
-              className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#1981EC]/30 border border-[#445E77] text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
             >
               {loadingRecap ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Calendar className="w-3.5 h-3.5" />}
               Preview &amp; Publish Weekly Recap
@@ -489,7 +489,7 @@ export default function DistributionHealthCard() {
             <button
               type="button"
               onClick={() => setSandboxOpen(true)}
-              className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#22D3EE]/20 border border-[#22D3EE]/50 text-[#22D3EE] text-xs font-bold flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5"
             >
               <FlaskConical className="w-3.5 h-3.5" />
               Launch 60-Second Sandbox

@@ -307,12 +307,12 @@ export default function DeskPowerPanel({
               gap: '6px',
               fontSize: '12px',
               fontWeight: 800,
-              color: '#86DAFF',
+              color: '#F2F7FF',
               letterSpacing: '0.4px',
               textTransform: 'uppercase',
             }}
           >
-            <Radio size={14} color="#22D3EE" />
+            <Radio size={14} color="#F2F7FF" />
             Desk Power Bar
           </span>
 
@@ -330,9 +330,9 @@ export default function DeskPowerPanel({
               fontSize: '12px',
               fontWeight: 700,
               cursor: 'pointer',
-              background: paOn ? 'rgba(90,169,255,0.2)' : '#132A42',
-              border: `1px solid ${paOn ? '#5AA9FF' : '#445E77'}`,
-              color: paOn ? '#5AA9FF' : '#BDD0E2',
+              background: paOn ? 'rgba(16, 84, 174,0.2)' : '#132A42',
+              border: `1px solid ${paOn ? '#1054AE' : '#445E77'}`,
+              color: paOn ? '#1054AE' : '#BDD0E2',
             }}
           >
             {paOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
@@ -353,8 +353,8 @@ export default function DeskPowerPanel({
               fontWeight: 700,
               cursor: 'pointer',
               background: '#132A42',
-              border: '1px solid #22D3EE',
-              color: '#22D3EE',
+              border: '1px solid #1054AE',
+              color: '#F2F7FF',
             }}
           >
             <Volume2 size={13} />
@@ -403,7 +403,7 @@ export default function DeskPowerPanel({
               cursor: 'pointer',
               background: '#132A42',
               border: '1px solid #2A4560',
-              color: '#86DAFF',
+              color: '#F2F7FF',
             }}
           >
             {collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
@@ -437,7 +437,7 @@ export default function DeskPowerPanel({
                 marginRight: '2px',
               }}
             >
-              <Clock size={13} color="#86DAFF" />
+              <Clock size={13} color="#F2F7FF" />
               Wait ETA:
             </span>
 
@@ -462,11 +462,11 @@ export default function DeskPowerPanel({
                     color: '#F2F7FF',
                   }}
                 >
-                  <span style={{ color: '#86DAFF' }}>{pill.label}</span>
+                  <span style={{ color: '#F2F7FF' }}>{pill.label}</span>
                   <span style={{ color: '#9FB3C8' }}>
                     {pill.waitingCount} Waiting
                   </span>
-                  <span style={{ color: '#22D3EE' }}>
+                  <span style={{ color: '#F2F7FF' }}>
                     ~{pill.etaMinutes} Min
                   </span>
                 </span>
@@ -484,8 +484,8 @@ export default function DeskPowerPanel({
                 gap: '8px',
                 padding: '8px 10px',
                 borderRadius: '8px',
-                background: 'rgba(90,169,255,0.12)',
-                border: '1px solid #5AA9FF',
+                background: 'rgba(16, 84, 174,0.12)',
+                border: '1px solid #1054AE',
               }}
             >
               <span
@@ -495,11 +495,11 @@ export default function DeskPowerPanel({
                   gap: '5px',
                   fontSize: '12px',
                   fontWeight: 800,
-                  color: '#5AA9FF',
+                  color: '#F2F7FF',
                   letterSpacing: '0.3px',
                 }}
               >
-                <Sparkles size={14} color="#22D3EE" />
+                <Sparkles size={14} color="#F2F7FF" />
                 Game-Start Radar
               </span>
 
@@ -520,9 +520,9 @@ export default function DeskPowerPanel({
                     style={{
                       padding: '2px 7px',
                       borderRadius: '4px',
-                      background: 'rgba(34,211,238,0.18)',
-                      border: '1px solid #22D3EE',
-                      color: '#22D3EE',
+                      background: 'rgba(16, 84, 174,0.18)',
+                      border: '1px solid #1054AE',
+                      color: '#F2F7FF',
                       fontSize: '12px',
                       fontWeight: 800,
                     }}
@@ -545,8 +545,8 @@ export default function DeskPowerPanel({
                       gap: '4px',
                       padding: '4px 10px',
                       borderRadius: '6px',
-                      background: '#1981EC',
-                      border: '1px solid #86DAFF',
+                      background: '#1054AE',
+                      border: '1px solid #1054AE',
                       color: '#F2F7FF',
                       fontSize: '12px',
                       fontWeight: 800,

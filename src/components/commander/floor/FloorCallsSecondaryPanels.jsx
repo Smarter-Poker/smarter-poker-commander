@@ -41,8 +41,8 @@ function SecondaryFillStepper({ call, busy, onAdvance }) {
   return (
     <SatinPanel depth="inset" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Coins size={14} color="#22D3EE" aria-hidden="true" />
+        <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <Coins size={14} color="#F2F7FF" aria-hidden="true" />
           Chip Fill Handoff
           {fillStatus.amount ? ` · ${formatMoney(fillStatus.amount)}` : ''}
           {fillStatus.ticket_number ? ` · ${fillStatus.ticket_number}` : ''}
@@ -67,9 +67,9 @@ function SecondaryFillStepper({ call, busy, onAdvance }) {
                 textAlign: 'center',
                 fontSize: 12,
                 fontWeight: isCurrent ? 800 : 600,
-                background: isCurrent ? 'rgba(25,129,236,0.22)' : reached ? 'rgba(90,169,255,0.10)' : '#040D18',
-                color: isCurrent ? '#F2F7FF' : reached ? '#86DAFF' : '#9FB3C8',
-                border: `1px solid ${isCurrent ? '#22D3EE' : reached ? '#1981EC' : '#2A4560'}`,
+                background: isCurrent ? 'rgba(16, 84, 174,0.22)' : reached ? 'rgba(16, 84, 174,0.10)' : '#040D18',
+                color: isCurrent ? '#F2F7FF' : reached ? '#1054AE' : '#9FB3C8',
+                border: `1px solid ${isCurrent ? '#1054AE' : reached ? '#1054AE' : '#2A4560'}`,
               }}
             >
               {step.label}
@@ -119,8 +119,8 @@ export default function FloorCallsSecondaryPanels(props) {
     if (runnerCalls.length === 0) {
       return (
         <div style={{ padding: '60px 0', textAlign: 'center' }}>
-          <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(34,211,238,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
-            <CheckCircle2 size={28} color="#22D3EE" />
+          <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(16, 84, 174,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+            <CheckCircle2 size={28} color="#F2F7FF" />
           </div>
           <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>Runner Queue Clear</p>
           <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>No Pending Food, Chip Fill, Or Buy-In Orders</p>
@@ -152,7 +152,7 @@ export default function FloorCallsSecondaryPanels(props) {
               style={{
                 borderRadius: 14,
                 overflow: 'hidden',
-                border: `1px solid ${isSlaCrit ? 'rgba(239,68,68,0.65)' : 'rgba(34,211,238,0.45)'}`,
+                border: `1px solid ${isSlaCrit ? 'rgba(239,68,68,0.65)' : 'rgba(16, 84, 174,0.45)'}`,
               }}
             >
               <div style={{ padding: '14px 16px' }}>
@@ -176,15 +176,15 @@ export default function FloorCallsSecondaryPanels(props) {
                     {isSlaWarn && (
                       <span style={{
                         fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
-                        background: 'rgba(34,211,238,0.16)', color: '#22D3EE', border: '1px solid rgba(34,211,238,0.45)',
+                        background: 'rgba(16, 84, 174,0.16)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.45)',
                       }}>
                         SLA Over 3m
                       </span>
                     )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Clock size={13} color={isSlaCrit ? '#EF4444' : isSlaWarn ? '#22D3EE' : '#9FB3C8'} />
-                    <span style={{ fontSize: 13, color: isSlaCrit ? '#EF4444' : isSlaWarn ? '#22D3EE' : '#BDD0E2', fontWeight: 700 }}>
+                    <Clock size={13} color={isSlaCrit ? '#EF4444' : isSlaWarn ? '#1054AE' : '#9FB3C8'} />
+                    <span style={{ fontSize: 13, color: isSlaCrit ? '#EF4444' : isSlaWarn ? '#1054AE' : '#BDD0E2', fontWeight: 700 }}>
                       {formatElapsed(call.created_at, now)}
                     </span>
                   </div>
@@ -214,7 +214,7 @@ export default function FloorCallsSecondaryPanels(props) {
                     <span style={{ fontSize: 12, color: '#9FB3C8' }}>By {call.called_by}</span>
                   )}
                   {responderName && (
-                    <span style={{ fontSize: 12, color: '#86DAFF', fontWeight: 600 }}>
+                    <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
                       Claimed By {responderName}{call.responded_at ? ` (${formatElapsed(call.responded_at, now)})` : ''}
                     </span>
                   )}
@@ -311,9 +311,9 @@ export default function FloorCallsSecondaryPanels(props) {
       <>
         {resolved.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 12, alignItems: 'center' }}>
-            <CommanderMetricCard label="Total Closed" value={resolved.length} color="#5AA9FF" className="basis-32 grow p-3 text-xl" />
-            <CommanderMetricCard label="Avg Response" value={formatDuration(avgResponse)} color="#86DAFF" className="basis-32 grow p-3 text-xl" />
-            <CommanderMetricCard label="Under 3m SLA" value={`${slaPct}%`} color="#22D3EE" className="basis-32 grow p-3 text-xl" />
+            <CommanderMetricCard label="Total Closed" value={resolved.length} color="#F2F7FF" className="basis-32 grow p-3 text-xl" />
+            <CommanderMetricCard label="Avg Response" value={formatDuration(avgResponse)} color="#F2F7FF" className="basis-32 grow p-3 text-xl" />
+            <CommanderMetricCard label="Under 3m SLA" value={`${slaPct}%`} color="#F2F7FF" className="basis-32 grow p-3 text-xl" />
             <CommanderMetricCard label="Over 5m SLA" value={breachedFiveMin} color={breachedFiveMin > 0 ? '#EF4444' : '#9FB3C8'} className="basis-32 grow p-3 text-xl" />
             <SatinButton
               variant="secondary"
@@ -350,10 +350,10 @@ export default function FloorCallsSecondaryPanels(props) {
                 >
                   <div style={{
                     width: 34, height: 34, borderRadius: 8,
-                    background: isCancelled ? 'rgba(159,179,200,0.12)' : 'rgba(90, 169, 255,0.12)',
+                    background: isCancelled ? 'rgba(159,179,200,0.12)' : 'rgba(16, 84, 174,0.12)',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                   }}>
-                    {isCancelled ? <X size={16} color="#9FB3C8" /> : <CheckCircle2 size={16} color="#5AA9FF" />}
+                    {isCancelled ? <X size={16} color="#9FB3C8" /> : <CheckCircle2 size={16} color="#F2F7FF" />}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -361,10 +361,10 @@ export default function FloorCallsSecondaryPanels(props) {
                       <ReasonIcon size={13} color={rCfg.color} />
                       <span style={{ fontSize: 12, color: rCfg.color, fontWeight: 600 }}>{rCfg.label}</span>
                       {responderName && (
-                        <span style={{ fontSize: 12, color: '#86DAFF' }}>· {responderName}</span>
+                        <span style={{ fontSize: 12, color: '#F2F7FF' }}>· {responderName}</span>
                       )}
                       {call.fill_status?.stage && (
-                        <span style={{ fontSize: 12, color: '#22D3EE', fontWeight: 600 }}>
+                        <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
                           · {FILL_STEPS.find((s) => s.key === call.fill_status.stage)?.label || 'Fill Linked'}
                         </span>
                       )}
@@ -377,7 +377,7 @@ export default function FloorCallsSecondaryPanels(props) {
                   </div>
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
                     {responseSeconds(call) > 0 && (
-                      <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
                         <Timer size={12} /> {formatDuration(responseSeconds(call))}
                       </span>
                     )}

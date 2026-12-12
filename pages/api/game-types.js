@@ -179,7 +179,7 @@ export default async function handler(req, res) {
             rake_percent,
             rake_cap,
             time_rate,
-            color: normalizeSdColor(color, '#1981EC'),
+            color: normalizeSdColor(color, '#1054AE'),
             notes: body.notes ? String(body.notes).trim() : null,
             sort_order: Number.isFinite(sort_order) ? sort_order : 0,
             is_active: true,
@@ -299,7 +299,7 @@ export default async function handler(req, res) {
           if (req.body && req.body[key] !== undefined) {
             updates[key] = key === 'short_code'
               ? String(req.body[key]).trim().toUpperCase()
-              : key === 'color' ? normalizeSdColor(req.body[key], '#1981EC')
+              : key === 'color' ? normalizeSdColor(req.body[key], '#1054AE')
               : (key === 'name' || key === 'stakes') ? String(req.body[key]).trim()
               : key === 'notes' ? (req.body[key] ? String(req.body[key]).trim() : null)
               : GAME_TYPE_NUMBER_KEYS.has(key) ? (req.body[key] === null || req.body[key] === '' ? null : Number(req.body[key]))

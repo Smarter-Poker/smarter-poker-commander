@@ -34,16 +34,16 @@ import { TABLE_MODE_LABELS, planBulkAssignment, describeBulkPlan, parseChangedTa
 
 const MODE_COLORS = {
   inactive: { bg: '#2A4560', border: '#3A5873', text: '#BDD0E2', label: TABLE_MODE_LABELS.inactive, icon: Power },
-  cash: { bg: '#5AA9FF', border: '#22558D', text: '#fff', label: TABLE_MODE_LABELS.cash, icon: DollarSign },
-  tournament: { bg: '#22D3EE', border: '#0EA5C6', text: '#fff', label: TABLE_MODE_LABELS.tournament, icon: Trophy },
+  cash: { bg: '#1054AE', border: '#22558D', text: '#fff', label: TABLE_MODE_LABELS.cash, icon: DollarSign },
+  tournament: { bg: '#1054AE', border: '#1054AE', text: '#fff', label: TABLE_MODE_LABELS.tournament, icon: Trophy },
 };
 
 const FALLBACK_GAME_TYPES = [
-  { id: 'fb-nlh-13', name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', color: '#1981EC' },
-  { id: 'fb-nlh-25', name: "No Limit Hold'em", short_code: 'NLH', stakes: '$2/$5', color: '#1981EC' },
-  { id: 'fb-plo-12', name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '$1/$2', color: '#5AA9FF' },
+  { id: 'fb-nlh-13', name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', color: '#F2F7FF' },
+  { id: 'fb-nlh-25', name: "No Limit Hold'em", short_code: 'NLH', stakes: '$2/$5', color: '#F2F7FF' },
+  { id: 'fb-plo-12', name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '$1/$2', color: '#F2F7FF' },
   { id: 'fb-plo8-24', name: 'Omaha Hi-Lo', short_code: 'PLO8', stakes: '$2/$4', color: '#EF4444' },
-  { id: 'fb-mixed-48', name: 'Mixed Game', short_code: 'MIXED', stakes: '$4/$8', color: '#22D3EE' },
+  { id: 'fb-mixed-48', name: 'Mixed Game', short_code: 'MIXED', stakes: '$4/$8', color: '#F2F7FF' },
 ];
 
 const QUICK_GAME_CODES = ['NLH', 'PLO', 'PLO8', 'PLO5', 'LHE', 'MIXED', 'STUD', 'BIGO'];
@@ -417,7 +417,7 @@ export default function TableAssignments() {
     return (
       <CommanderLayout title="Table Assignments" backHref="/commander/dashboard?card=floor">
         <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -450,7 +450,7 @@ export default function TableAssignments() {
               onClick={() => { setBulkMode(v => !v); setBulkSelectedIds([]); }}
               className={`px-3 min-h-[44px] rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
                 bulkMode
-                  ? 'bg-[#22D3EE]/15 border-[#22D3EE] text-[#22D3EE]'
+                  ? 'bg-[#1054AE]/15 border-[#1054AE] text-[#F2F7FF]'
                   : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:bg-[#1B3753]'
               }`}
             >
@@ -472,12 +472,12 @@ export default function TableAssignments() {
 
         {/* Success Banner */}
         {success && (
-          <div className="mx-4 mt-3 p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl flex items-center justify-between gap-2">
+          <div className="mx-4 mt-3 p-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Check className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
-              <span className="text-xs text-[#5AA9FF] font-medium">{success}</span>
+              <Check className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+              <span className="text-xs text-[#F2F7FF] font-medium">{success}</span>
             </div>
-            <button type="button" onClick={() => setSuccess(null)} aria-label="Dismiss Message" className="p-1 text-[#5AA9FF]">
+            <button type="button" onClick={() => setSuccess(null)} aria-label="Dismiss Message" className="p-1 text-[#F2F7FF]">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -495,7 +495,7 @@ export default function TableAssignments() {
                 <button
                   type="button"
                   onClick={() => router.push(`/commander/td/${errorInfo.tournamentId}/tables`)}
-                  className="px-3 py-2 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold flex items-center gap-1.5"
+                  className="px-3 py-2 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5" /> Open TD Console
                 </button>
@@ -514,10 +514,10 @@ export default function TableAssignments() {
 
         {/* Bulk Tournament Allocation Toolbar */}
         {bulkMode && (
-          <div className="mx-4 mt-3 p-4 bg-[#0A1829] border border-[#22D3EE]/40 rounded-2xl space-y-3">
+          <div className="mx-4 mt-3 p-4 bg-[#0A1829] border border-[#1054AE]/40 rounded-2xl space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-bold text-[#22D3EE]">Bulk Table Allocation</p>
+                <p className="text-sm font-bold text-[#F2F7FF]">Bulk Table Allocation</p>
                 <p className="text-xs text-[#BDD0E2]">
                   {bulkSelectedIds.length ? `${bulkSelectedIds.length} Tables Selected` : 'Select Tables To Assign Or Release.'}{!tournaments.length && ' Open A Tournament To Enable Tournament Assignment.'}
                 </p>
@@ -526,7 +526,7 @@ export default function TableAssignments() {
                 <button
                   type="button"
                   onClick={() => setBulkSelectedIds(tables.filter(t => t.mode === 'inactive' || !t.mode).map(t => t.id))}
-                  className="px-3 py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#86DAFF]"
+                  className="px-3 py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#F2F7FF]"
                 >
                   Select All Idle
                 </button>
@@ -598,7 +598,7 @@ export default function TableAssignments() {
             <span className="text-xs text-[#BDD0E2]">
               Showing: <strong className="text-white capitalize">{filterMode}</strong> ({filteredTables.length} Tables)
             </span>
-            <button type="button" onClick={() => setFilterMode('all')} className="text-xs text-[#86DAFF] font-semibold">
+            <button type="button" onClick={() => setFilterMode('all')} className="text-xs text-[#F2F7FF] font-semibold">
               Show All
             </button>
           </div>
@@ -709,9 +709,9 @@ export default function TableAssignments() {
 
               <div className="p-5 space-y-4">
                 {(selectedTable.active_players || 0) > 0 && selectedTable.mode !== 'inactive' && assignMode !== selectedTable.mode && (
-                  <div className="p-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 text-[#22D3EE] mt-0.5 flex-shrink-0" />
-                    <p className="text-xs text-[#22D3EE]">
+                  <div className="p-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-[#F2F7FF] mt-0.5 flex-shrink-0" />
+                    <p className="text-xs text-[#F2F7FF]">
                       {selectedTable.active_players} Player{selectedTable.active_players !== 1 ? 's Are' : ' Is'} Currently Seated At This Table. Changing Mode Will Affect Active Sessions.
                     </p>
                   </div>
@@ -727,7 +727,7 @@ export default function TableAssignments() {
                       <button
                         type="button"
                         onClick={() => router.push(`/commander/td/${errorInfo.tournamentId}/tables`)}
-                        className="w-full py-2.5 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold flex items-center justify-center gap-1.5"
+                        className="w-full py-2.5 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5"
                       >
                         <ExternalLink className="w-3.5 h-3.5" /> Break Table In TD Console
                       </button>
@@ -741,8 +741,8 @@ export default function TableAssignments() {
                   <div className="grid grid-cols-3 gap-2">
                     {[
                       { mode: 'inactive', label: 'Inactive', icon: Power, color: '#BDD0E2' },
-                      { mode: 'cash', label: 'Cash Game', icon: DollarSign, color: '#5AA9FF' },
-                      { mode: 'tournament', label: 'Tournament', icon: Trophy, color: '#22D3EE' },
+                      { mode: 'cash', label: 'Cash Game', icon: DollarSign, color: '#F2F7FF' },
+                      { mode: 'tournament', label: 'Tournament', icon: Trophy, color: '#F2F7FF' },
                     ].map(opt => (
                       <button
                         key={opt.mode}
@@ -766,7 +766,7 @@ export default function TableAssignments() {
                 {/* Cash Game Type & Stakes Picker (Dynamic from /api/commander/game-types) */}
                 {assignMode === 'cash' && (
                   <div className="space-y-3 p-4 bg-[#132A42]/50 border border-[#445E77] rounded-xl">
-                    <p className="text-xs text-[#86DAFF] font-semibold uppercase tracking-wider">
+                    <p className="text-xs text-[#F2F7FF] font-semibold uppercase tracking-wider">
                       Select Cash Game & Stakes
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -784,8 +784,8 @@ export default function TableAssignments() {
                             }}
                             className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
                               isPicked
-                                ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
-                                : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] hover:border-[#86DAFF]'
+                                ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
+                                : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] hover:border-[#1054AE]'
                             }`}
                           >
                             {code} {gt.stakes}
@@ -800,7 +800,7 @@ export default function TableAssignments() {
                         <select id="assignment-game"
                           value={QUICK_GAME_CODES.includes(String(cashGameType).toUpperCase()) ? String(cashGameType).toUpperCase() : cashGameType}
                           onChange={e => setCashGameType(e.target.value)}
-                          className="w-full px-3 py-2.5 bg-[#0A1829] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2.5 bg-[#0A1829] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1054AE]"
                         >
                           {Array.from(new Set([
                             ...QUICK_GAME_CODES,
@@ -818,7 +818,7 @@ export default function TableAssignments() {
                           value={cashStakes}
                           onChange={e => setCashStakes(e.target.value)}
                           placeholder="$1/$3"
-                          className="w-full px-3 py-2.5 bg-[#0A1829] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2.5 bg-[#0A1829] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                     </div>
@@ -845,10 +845,10 @@ export default function TableAssignments() {
                             onClick={() => setSelectedTournament(t.id)}
                             className="w-full text-left px-4 py-3 rounded-xl border-2 transition-all"
                             style={selectedTournament === t.id
-                              ? { borderColor: '#22D3EE', background: '#22D3EE15' }
+                              ? { borderColor: '#1054AE', background: '#1054AE15' }
                               : { borderColor: '#2A4560', background: '#2A456030' }}
                           >
-                            <p className={`text-sm font-semibold ${selectedTournament === t.id ? 'text-[#22D3EE]' : 'text-white'}`}>
+                            <p className={`text-sm font-semibold ${selectedTournament === t.id ? 'text-[#F2F7FF]' : 'text-white'}`}>
                               {t.name}
                             </p>
                             <p className="text-xs text-[#BDD0E2]">

@@ -20,12 +20,12 @@ export default function TableToolLinks({ table, onMap = false }) {
       <nav aria-label={`Tools For Table ${table.table_number ?? table.number}`} className="mb-3 flex min-w-0 max-w-full flex-wrap gap-2">
         {destinations.map(([label, route]) => (
           <Link key={route} href={{ pathname: `/commander/${route}`, query: { tableId: table.id } }}
-            className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]">
+            className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#F2F7FF]">
             {label}
           </Link>
         ))}
         <button type="button" aria-expanded={showHistory} onClick={(e) => { e.stopPropagation(); setShowHistory((v) => !v); }}
-          className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]">
+          className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#F2F7FF]">
           {showHistory ? 'Hide Table History' : 'Table History'}
         </button>
       </nav>

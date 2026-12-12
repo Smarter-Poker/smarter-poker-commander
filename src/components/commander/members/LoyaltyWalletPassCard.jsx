@@ -31,9 +31,9 @@ import { apiData, asObject } from '../../../lib/commander/apiShape';
 const TIER_THRESHOLDS = {
   Bronze: { min: 0, max: 200, color: '#BDD0E2', bg: '#132A42' },
   Silver: { min: 200, max: 600, color: '#F2F7FF', bg: '#132A42' },
-  Gold: { min: 600, max: 1500, color: '#22D3EE', bg: '#0D192E' },
-  Platinum: { min: 1500, max: 3500, color: '#86DAFF', bg: '#07377E' },
-  Diamond: { min: 3500, max: 3500, color: '#38BDF8', bg: '#0C55C0' },
+  Gold: { min: 600, max: 1500, color: '#F2F7FF', bg: '#0D192E' },
+  Platinum: { min: 1500, max: 3500, color: '#F2F7FF', bg: '#07377E' },
+  Diamond: { min: 3500, max: 3500, color: '#F2F7FF', bg: '#0C55C0' },
 };
 
 function computeTierProgressPct(tierInfo) {
@@ -219,7 +219,7 @@ export default function LoyaltyWalletPassCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center">
-            <Award className="w-4 h-4 text-[#86DAFF]" />
+            <Award className="w-4 h-4 text-[#F2F7FF]" />
           </div>
           <div>
             <h3 className="text-sm font-bold text-[#F2F7FF]">Unified Live & Online Loyalty</h3>
@@ -230,7 +230,7 @@ export default function LoyaltyWalletPassCard({
         <div className="flex items-center gap-2">
           {tierInfo && (
             <span
-              className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border border-[#38BDF8]/40"
+              className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border border-[#1054AE]/40"
               style={{ backgroundColor: tierMeta.bg, color: tierMeta.color }}
             >
               <Award className="w-3.5 h-3.5" />
@@ -266,7 +266,7 @@ export default function LoyaltyWalletPassCard({
           role="status"
           className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold flex items-center gap-2 border ${
             feedback.type === 'success'
-              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
               : 'bg-[#2A0A0A] border-[#DC2626]/50 text-[#FCA5A5]'
           }`}
         >
@@ -279,7 +279,7 @@ export default function LoyaltyWalletPassCard({
 
       {loading && !loyaltyData ? (
         <div className="py-8 flex items-center justify-center gap-2 text-xs text-[#BDD0E2]">
-          <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin" />
           <span>Loading Unified Loyalty Profile...</span>
         </div>
       ) : (
@@ -289,7 +289,7 @@ export default function LoyaltyWalletPassCard({
             <div className="rounded-xl bg-[#040D18] border border-[#445E77] p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-[#F2F7FF]">
-                  Combined Loyalty Score: <strong className="text-[#86DAFF]">{tierInfo.combinedScore.toLocaleString('en-US')}</strong>
+                  Combined Loyalty Score: <strong className="text-[#F2F7FF]">{tierInfo.combinedScore.toLocaleString('en-US')}</strong>
                 </span>
                 <span className="text-[#BDD0E2]">
                   {tierInfo.nextTier
@@ -310,24 +310,24 @@ export default function LoyaltyWalletPassCard({
                   className="h-full rounded-full transition-all duration-300"
                   style={{
                     width: `${progressPct}%`,
-                    backgroundColor: '#1981EC',
+                    backgroundColor: '#1054AE',
                   }}
                 />
               </div>
 
               <div className="grid grid-cols-3 gap-2 pt-1">
                 <div className="rounded-lg bg-[#0A1829] border border-[#132A42] p-2.5 text-center">
-                  <Clock className="w-3.5 h-3.5 text-[#86DAFF] mx-auto mb-1" />
+                  <Clock className="w-3.5 h-3.5 text-[#F2F7FF] mx-auto mb-1" />
                   <p className="text-sm font-bold text-[#F2F7FF]">{tierInfo.liveHours}h</p>
                   <p className="text-[10px] text-[#BDD0E2]">Live Hours</p>
                 </div>
                 <div className="rounded-lg bg-[#0A1829] border border-[#132A42] p-2.5 text-center">
-                  <Globe className="w-3.5 h-3.5 text-[#22D3EE] mx-auto mb-1" />
+                  <Globe className="w-3.5 h-3.5 text-[#F2F7FF] mx-auto mb-1" />
                   <p className="text-sm font-bold text-[#F2F7FF]">{tierInfo.onlinePoints.toLocaleString('en-US')}</p>
                   <p className="text-[10px] text-[#BDD0E2]">Club Arena Points</p>
                 </div>
                 <div className="rounded-lg bg-[#0A1829] border border-[#132A42] p-2.5 text-center">
-                  <Trophy className="w-3.5 h-3.5 text-[#38BDF8] mx-auto mb-1" />
+                  <Trophy className="w-3.5 h-3.5 text-[#F2F7FF] mx-auto mb-1" />
                   <p className="text-sm font-bold text-[#F2F7FF]">{tierInfo.tournamentsPlayed}</p>
                   <p className="text-[10px] text-[#BDD0E2]">Tournaments</p>
                 </div>
@@ -338,7 +338,7 @@ export default function LoyaltyWalletPassCard({
           {/* Club Arena Sync Controls */}
           <div className="rounded-xl bg-[#040D18] border border-[#445E77] p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                 Club Arena Online Sync
               </p>
               {loyaltyData?.last_synced_at && (
@@ -360,7 +360,7 @@ export default function LoyaltyWalletPassCard({
                   value={clubArenaHandle}
                   onChange={(e) => setClubArenaHandle(e.target.value)}
                   placeholder="Enter Club Arena Username"
-                  className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1981EC]"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                 />
               </div>
               <div>
@@ -375,7 +375,7 @@ export default function LoyaltyWalletPassCard({
                   value={onlinePointsInput}
                   onChange={(e) => setOnlinePointsInput(e.target.value)}
                   placeholder="0"
-                  className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1981EC]"
+                  className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                 />
               </div>
             </div>
@@ -384,7 +384,7 @@ export default function LoyaltyWalletPassCard({
               type="button"
               onClick={handleSyncLoyalty}
               disabled={syncing}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-[#FFFFFF] text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
             >
               {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
               <span>{syncing ? 'Syncing Club Arena Loyalty...' : 'Sync Club Arena Loyalty'}</span>
@@ -393,10 +393,10 @@ export default function LoyaltyWalletPassCard({
 
           {/* Digital Wallet Pass Preview */}
           {walletPass && (
-            <div className="rounded-xl bg-gradient-to-br from-[#07377E] via-[#0D192E] to-[#040D18] border border-[#38BDF8]/50 p-4 space-y-3">
+            <div className="rounded-xl bg-gradient-to-br from-[#07377E] via-[#0D192E] to-[#040D18] border border-[#1054AE]/50 p-4 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                     Digital Wallet Pass
                   </p>
                   <p className="text-base font-bold text-[#FFFFFF] mt-0.5">
@@ -406,7 +406,7 @@ export default function LoyaltyWalletPassCard({
                     <p className="text-xs text-[#BDD0E2]">{walletPass.venueLocation}</p>
                   )}
                 </div>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#040D18]/70 border border-[#38BDF8]/40 text-xs font-bold text-[#86DAFF]">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#040D18]/70 border border-[#1054AE]/40 text-xs font-bold text-[#F2F7FF]">
                   <Wallet className="w-3.5 h-3.5" />
                   {walletPass.tier}
                 </span>
@@ -416,16 +416,16 @@ export default function LoyaltyWalletPassCard({
                 <div className="rounded-lg bg-[#040D18]/60 border border-[#445E77]/60 p-2.5">
                   <p className="text-[10px] uppercase tracking-wider text-[#BDD0E2]">Member</p>
                   <p className="text-sm font-bold text-[#F2F7FF] truncate mt-0.5">{walletPass.memberName}</p>
-                  <p className="text-[11px] font-mono text-[#86DAFF] truncate">
+                  <p className="text-[11px] font-mono text-[#F2F7FF] truncate">
                     #{walletPass.memberNumber || 'N/A'}
                   </p>
                 </div>
                 <div className="rounded-lg bg-[#040D18]/60 border border-[#445E77]/60 p-2.5">
                   <p className="text-[10px] uppercase tracking-wider text-[#BDD0E2] flex items-center gap-1">
-                    <QrCode className="w-3 h-3 text-[#22D3EE]" />
+                    <QrCode className="w-3 h-3 text-[#F2F7FF]" />
                     Pass Barcode
                   </p>
-                  <p className="text-xs font-mono font-bold text-[#22D3EE] truncate mt-1">
+                  <p className="text-xs font-mono font-bold text-[#F2F7FF] truncate mt-1">
                     {walletPass.barcodeValue}
                   </p>
                   <p className="text-[10px] text-[#7F97B0] truncate mt-0.5">
@@ -435,7 +435,7 @@ export default function LoyaltyWalletPassCard({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#BDD0E2]">
-                <span className="inline-flex items-center gap-1 text-[#5AA9FF] font-semibold">
+                <span className="inline-flex items-center gap-1 text-[#F2F7FF] font-semibold">
                   <ShieldCheck className="w-3.5 h-3.5" />
                   Phone Wallet Signing Not Set Up
                 </span>

@@ -341,14 +341,14 @@ export default function AnalyticsDailyReport() {
                   onClick={handleExportCsv}
                   className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
+                  <Download className="w-4 h-4 text-[#F2F7FF]" /> CSV
                 </button>
                 <button
                   type="button"
                   onClick={handlePrint}
                   className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
                 >
-                  <Printer className="w-4 h-4 text-[#86DAFF]" /> Print
+                  <Printer className="w-4 h-4 text-[#F2F7FF]" /> Print
                 </button>
               </>
             )}
@@ -368,9 +368,9 @@ export default function AnalyticsDailyReport() {
             role="status"
             className={`mx-4 mt-3 px-4 py-2.5 rounded-xl border text-xs font-semibold ${
               toast.type === 'success'
-                ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
                 : toast.type === 'info'
-                  ? 'bg-[#0C55C0]/20 border-[#1981EC]/50 text-[#86DAFF]'
+                  ? 'bg-[#0C55C0]/20 border-[#1054AE]/50 text-[#F2F7FF]'
                   : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
             }`}
           >
@@ -410,7 +410,7 @@ export default function AnalyticsDailyReport() {
           </div>
 
           {loading ? (
-            <div className="text-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto" /></div>
+            <div className="text-center py-20"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto" /></div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchAnalytics()} />
           ) : data.length === 0 ? (
@@ -430,13 +430,13 @@ export default function AnalyticsDailyReport() {
               {/* Period Summary KPIs */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {[
-                  { label: 'Total Sessions', val: totals.sessions.toLocaleString(), avg: `${avg(totals.sessions)}/Day`, icon: Users, color: '#1981EC' },
-                  { label: 'Player-Days', val: totals.playerDays.toLocaleString(), avg: `${avg(totals.playerDays)} Players/Day`, icon: Users, color: '#5AA9FF' },
-                  { label: 'Table / Play Hours', val: `${totals.tableHours.toFixed(1)}h`, avg: `${avg(totals.tableHours)}h/Day`, icon: Clock, color: '#22D3EE' },
-                  { label: 'Time Revenue', val: fmtMoney(totals.timeRevenue), avg: `${fmtMoney(totals.timeRevenue / Math.max(totals.days, 1))}/Day`, icon: DollarSign, color: '#5AA9FF' },
-                  { label: 'Tournament Fees', val: fmtMoney(totals.tournamentFees), avg: '', icon: Trophy, color: '#3B82F6' },
-                  { label: 'Net Drop', val: fmtMoney(totals.netDrop), avg: '', icon: CreditCard, color: totals.netDrop >= 0 ? '#5AA9FF' : '#EF4444' },
-                  { label: 'Waitlist Seated', val: `${totals.waitlistSeated}/${totals.waitlistEntries}`, avg: totals.waitlistEntries > 0 ? `${Math.round((totals.waitlistSeated / totals.waitlistEntries) * 100)}% Conv` : '', icon: TrendingUp, color: '#86DAFF' },
+                  { label: 'Total Sessions', val: totals.sessions.toLocaleString(), avg: `${avg(totals.sessions)}/Day`, icon: Users, color: '#F2F7FF' },
+                  { label: 'Player-Days', val: totals.playerDays.toLocaleString(), avg: `${avg(totals.playerDays)} Players/Day`, icon: Users, color: '#F2F7FF' },
+                  { label: 'Table / Play Hours', val: `${totals.tableHours.toFixed(1)}h`, avg: `${avg(totals.tableHours)}h/Day`, icon: Clock, color: '#F2F7FF' },
+                  { label: 'Time Revenue', val: fmtMoney(totals.timeRevenue), avg: `${fmtMoney(totals.timeRevenue / Math.max(totals.days, 1))}/Day`, icon: DollarSign, color: '#F2F7FF' },
+                  { label: 'Tournament Fees', val: fmtMoney(totals.tournamentFees), avg: '', icon: Trophy, color: '#F2F7FF' },
+                  { label: 'Net Drop', val: fmtMoney(totals.netDrop), avg: '', icon: CreditCard, color: totals.netDrop >= 0 ? '#1054AE' : '#EF4444' },
+                  { label: 'Waitlist Seated', val: `${totals.waitlistSeated}/${totals.waitlistEntries}`, avg: totals.waitlistEntries > 0 ? `${Math.round((totals.waitlistSeated / totals.waitlistEntries) * 100)}% Conv` : '', icon: TrendingUp, color: '#F2F7FF' },
                   { label: 'Incidents', val: totals.incidents, avg: '', icon: AlertTriangle, color: '#EF4444' },
                 ].map((c) => (
                   <CommanderMetricCard
@@ -456,10 +456,10 @@ export default function AnalyticsDailyReport() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
                   {dowAverages.map((b) => (
                     <div key={b.day} className="bg-[#040D18] border border-[#445E77]/60 rounded-xl p-2.5 text-center">
-                      <p className="text-xs font-bold text-[#86DAFF]">{b.day}</p>
+                      <p className="text-xs font-bold text-[#F2F7FF]">{b.day}</p>
                       <p className="text-base font-bold text-white mt-1">{b.avgSessions}</p>
                       <p className="text-xs text-[#93A9C0]">Sessions</p>
-                      <p className="text-xs text-[#5AA9FF] font-semibold mt-1">{fmtMoney(b.avgRevenue)}</p>
+                      <p className="text-xs text-[#F2F7FF] font-semibold mt-1">{fmtMoney(b.avgRevenue)}</p>
                     </div>
                   ))}
                 </div>
@@ -478,7 +478,7 @@ export default function AnalyticsDailyReport() {
                         <div key={d.date} className="flex items-center gap-2">
                           <div className="text-xs text-[#BDD0E2] w-14 text-right shrink-0">{dateLabel}</div>
                           <div className="flex-1 h-5 bg-[#132A42] rounded overflow-hidden">
-                            <div className="h-full bg-[#1981EC] rounded flex items-center justify-end pr-2" style={{ width: `${Math.max(pct, val > 0 ? 4 : 0)}%` }}>
+                            <div className="h-full bg-[#1054AE] rounded flex items-center justify-end pr-2" style={{ width: `${Math.max(pct, val > 0 ? 4 : 0)}%` }}>
                               {pct > 18 && <span className="text-xs text-white font-bold">{val}</span>}
                             </div>
                           </div>
@@ -538,8 +538,8 @@ export default function AnalyticsDailyReport() {
                           </td>
                           <td className="p-3 text-right text-[#F2F7FF]">{asNumber(d.total_sessions)}</td>
                           <td className="p-3 text-right text-[#F2F7FF]">{asNumber(d.unique_players)}</td>
-                          <td className="p-3 text-right text-[#86DAFF]">{asNumber(d.table_hours, asNumber(d.total_play_hours)).toFixed(1)}</td>
-                          <td className="p-3 text-right font-semibold text-[#5AA9FF]">
+                          <td className="p-3 text-right text-[#F2F7FF]">{asNumber(d.table_hours, asNumber(d.total_play_hours)).toFixed(1)}</td>
+                          <td className="p-3 text-right font-semibold text-[#F2F7FF]">
                             {fmtMoney(asNumber(d.time_revenue) + asNumber(d.tournament_fees))}
                           </td>
                           <td className="p-3 text-right text-[#F2F7FF]">{asNumber(d.waitlist_seated)}</td>

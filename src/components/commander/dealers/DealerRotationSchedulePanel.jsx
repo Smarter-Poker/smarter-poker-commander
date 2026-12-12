@@ -43,8 +43,8 @@ export default function DealerRotationSchedulePanel({ venueId, refreshKey = 0 } 
     <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
       <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-[#1981EC]/15 flex items-center justify-center">
-            <RotateCw className="w-5 h-5 text-[#86DAFF]" />
+          <div className="w-9 h-9 rounded-lg bg-[#1054AE]/15 flex items-center justify-center">
+            <RotateCw className="w-5 h-5 text-[#F2F7FF]" />
           </div>
           <div>
             <h2 className="text-sm font-bold text-white">30-Minute Push Schedule &amp; String Rotation</h2>
@@ -57,7 +57,7 @@ export default function DealerRotationSchedulePanel({ venueId, refreshKey = 0 } 
           type="button"
           onClick={loadSchedule}
           disabled={loading}
-          className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] inline-flex items-center gap-1.5"
+          className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1.5"
         >
           {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
           Refresh
@@ -76,7 +76,7 @@ export default function DealerRotationSchedulePanel({ venueId, refreshKey = 0 } 
           <div>
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-semibold text-[#9FB3C8] uppercase">Active Rotation String</span>
-              <span className="text-xs text-[#86DAFF] font-semibold">
+              <span className="text-xs text-[#F2F7FF] font-semibold">
                 {data.current_string?.break_slots || 0} Break Slot(s)
               </span>
             </div>
@@ -89,10 +89,10 @@ export default function DealerRotationSchedulePanel({ venueId, refreshKey = 0 } 
                     key={`${slot.slot_type}-${slot.table_number || slot.break_index || idx}`}
                     className="p-2.5 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between gap-2"
                   >
-                    <span className="text-xs font-bold text-[#86DAFF] flex items-center gap-1">
+                    <span className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1">
                       {slot.slot_type === 'break' ? (
                         <>
-                          <Coffee className="w-3.5 h-3.5 text-[#22D3EE]" /> Break #{slot.break_index}
+                          <Coffee className="w-3.5 h-3.5 text-[#F2F7FF]" /> Break #{slot.break_index}
                         </>
                       ) : (
                         `Table ${slot.table_number}`
@@ -108,10 +108,10 @@ export default function DealerRotationSchedulePanel({ venueId, refreshKey = 0 } 
           {/* Next 30-Minute Pushes */}
           {pushes.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#BDD0E2]">
-              <Clock className="w-4 h-4 text-[#22D3EE]" />
+              <Clock className="w-4 h-4 text-[#F2F7FF]" />
               <span className="font-semibold text-white">Upcoming Pushes:</span>
               {pushes.map((p) => (
-                <span key={p.push_index} className="px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#2A4560] text-[#86DAFF] font-mono">
+                <span key={p.push_index} className="px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#2A4560] text-[#F2F7FF] font-mono">
                   Push #{p.push_index} ({p.duration_minutes}m)
                 </span>
               ))}

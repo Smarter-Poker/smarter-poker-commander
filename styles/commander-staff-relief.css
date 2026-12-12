@@ -33,7 +33,7 @@
     box-shadow: var(--sd-key-depth);
   }
   body.cmd-sd:has([data-staff-workspace]) [role="dialog"][aria-modal="true"][style*="inset:"] button:is(
-    [style*="background:#22d3ee" i], [style*="background: #22d3ee" i], [style*="background: rgb(34, 211, 238)"]
+    [style*="background:#1054ae" i], [style*="background: #1054ae" i], [style*="background: rgb(16, 84, 174)"]
   ) {
     background-image: var(--sd-cobalt) !important;
     box-shadow: var(--sd-key-depth);

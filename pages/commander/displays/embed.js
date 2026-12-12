@@ -176,7 +176,7 @@ export default function PublicEmbedDisplayPage() {
                 />
               ) : (
                 <div className={`${isCompact ? 'w-8 h-8' : 'w-10 h-10'} rounded-xl bg-[#132240] border border-[#445E77] flex items-center justify-center shrink-0`}>
-                  <Layers className="w-5 h-5 text-[#22D3EE]" />
+                  <Layers className="w-5 h-5 text-[#F2F7FF]" />
                 </div>
               )}
               <div className="min-w-0">
@@ -190,12 +190,12 @@ export default function PublicEmbedDisplayPage() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-xs font-bold text-[#5AA9FF]">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/40 text-xs font-bold text-[#F2F7FF]">
                 <Activity className="w-3.5 h-3.5" />
                 Live Feed
               </span>
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#132240] border border-[#1E3A5F] text-xs font-semibold text-[#A9BDD1] tabular-nums">
-                <Clock className="w-3.5 h-3.5 text-[#86DAFF]" />
+                <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" />
                 {updatedTimeLabel}
               </span>
             </div>
@@ -204,7 +204,7 @@ export default function PublicEmbedDisplayPage() {
           {/* Missing Venue ID State */}
           {router.isReady && !venueId && (
             <div className="bg-[#0D192E] border border-[#445E77] rounded-2xl p-6 text-center">
-              <AlertTriangle className="w-8 h-8 text-[#22D3EE] mx-auto mb-2" />
+              <AlertTriangle className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
               <p className="text-base font-bold text-[#F2F7FF]">Venue ID Required</p>
               <p className="text-xs text-[#9FB3C8] mt-1">
                 Pass A Valid Venue ID Parameter To Display Live Room Games.
@@ -224,7 +224,7 @@ export default function PublicEmbedDisplayPage() {
               <button
                 type="button"
                 onClick={() => fetchFeed()}
-                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-bold text-[#86DAFF]"
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-bold text-[#F2F7FF]"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Retry
@@ -235,7 +235,7 @@ export default function PublicEmbedDisplayPage() {
           {/* Loading Skeleton */}
           {loading && venueId && (
             <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-2xl p-6 text-center">
-              <RefreshCw className="w-6 h-6 text-[#22D3EE] animate-spin mx-auto mb-2" />
+              <RefreshCw className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto mb-2" />
               <p className="text-sm font-semibold text-[#A9BDD1]">Loading Live Room Board...</p>
             </div>
           )}
@@ -247,19 +247,19 @@ export default function PublicEmbedDisplayPage() {
               <section aria-label="Room Telemetry Summary" className="grid grid-cols-3 gap-2.5">
                 <div className={`bg-[#0D192E] border border-[#1E3A5F] rounded-xl ${isCompact ? 'p-2.5' : 'p-3.5'} text-center`}>
                   <p className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">Tables Running</p>
-                  <p className={`${isCompact ? 'text-xl' : 'text-2xl'} font-black text-[#22D3EE] tabular-nums mt-0.5`}>
+                  <p className={`${isCompact ? 'text-xl' : 'text-2xl'} font-black text-[#F2F7FF] tabular-nums mt-0.5`}>
                     {tablesRunning}
                   </p>
                 </div>
                 <div className={`bg-[#0D192E] border border-[#1E3A5F] rounded-xl ${isCompact ? 'p-2.5' : 'p-3.5'} text-center`}>
                   <p className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">Open Seats</p>
-                  <p className={`${isCompact ? 'text-xl' : 'text-2xl'} font-black text-[#5AA9FF] tabular-nums mt-0.5`}>
+                  <p className={`${isCompact ? 'text-xl' : 'text-2xl'} font-black text-[#F2F7FF] tabular-nums mt-0.5`}>
                     {openSeats}
                   </p>
                 </div>
                 <div className={`bg-[#0D192E] border border-[#1E3A5F] rounded-xl ${isCompact ? 'p-2.5' : 'p-3.5'} text-center`}>
                   <p className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">Waitlist Total</p>
-                  <p className={`${isCompact ? 'text-xl' : 'text-2xl'} font-black text-[#86DAFF] tabular-nums mt-0.5`}>
+                  <p className={`${isCompact ? 'text-xl' : 'text-2xl'} font-black text-[#F2F7FF] tabular-nums mt-0.5`}>
                     {totalWaiting}
                   </p>
                 </div>
@@ -274,12 +274,12 @@ export default function PublicEmbedDisplayPage() {
                       return (
                         <div
                           key={promo.id || idx}
-                          className="bg-[#132240] border border-[#22D3EE]/40 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
+                          className="bg-[#132240] border border-[#1054AE]/40 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <Sparkles className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
-                              <span className="text-xs font-extrabold uppercase tracking-wider text-[#22D3EE] truncate">
+                              <Sparkles className="w-3.5 h-3.5 text-[#F2F7FF] shrink-0" />
+                              <span className="text-xs font-extrabold uppercase tracking-wider text-[#F2F7FF] truncate">
                                 {formatPromoType(promo.promotion_type)}
                               </span>
                             </div>
@@ -291,7 +291,7 @@ export default function PublicEmbedDisplayPage() {
                             )}
                           </div>
                           {prizeLabel && (
-                            <span className="shrink-0 px-3 py-1 rounded-lg bg-[#0A1829] border border-[#22D3EE]/50 text-sm font-black text-[#22D3EE] tabular-nums">
+                            <span className="shrink-0 px-3 py-1 rounded-lg bg-[#0A1829] border border-[#1054AE]/50 text-sm font-black text-[#F2F7FF] tabular-nums">
                               {prizeLabel}
                             </span>
                           )}
@@ -306,7 +306,7 @@ export default function PublicEmbedDisplayPage() {
               <section aria-label="Live Cash Games And Waitlist" className="bg-[#0D192E] border border-[#1E3A5F] rounded-2xl overflow-hidden">
                 <div className="cmd-device-band px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Users className="w-4 h-4 text-[#86DAFF]" />
+                    <Users className="w-4 h-4 text-[#F2F7FF]" />
                     <h2 className="text-sm font-extrabold text-[#F2F7FF] uppercase tracking-wider">
                       Live Cash Games &amp; Waitlist
                     </h2>
@@ -345,7 +345,7 @@ export default function PublicEmbedDisplayPage() {
                               {ruleLabels.map((label) => (
                                 <span
                                   key={label}
-                                  className="px-2 py-0.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[11px] font-bold text-[#22D3EE]"
+                                  className="px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/40 text-[11px] font-bold text-[#F2F7FF]"
                                 >
                                   {label}
                                 </span>
@@ -356,11 +356,11 @@ export default function PublicEmbedDisplayPage() {
 
                         <div className="flex items-center gap-2 shrink-0">
                           {g.open_seats > 0 && (
-                            <span className="px-2.5 py-1 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-xs font-extrabold text-[#5AA9FF] tabular-nums">
+                            <span className="px-2.5 py-1 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 text-xs font-extrabold text-[#F2F7FF] tabular-nums">
                               {g.open_seats} Open
                             </span>
                           )}
-                          <span className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-extrabold text-[#86DAFF] tabular-nums">
+                          <span className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-extrabold text-[#F2F7FF] tabular-nums">
                             {g.waitlist_count} Waiting
                           </span>
                         </div>
@@ -375,7 +375,7 @@ export default function PublicEmbedDisplayPage() {
               <section aria-label="Upcoming Tournaments" className="bg-[#0D192E] border border-[#1E3A5F] rounded-2xl overflow-hidden">
                 <div className="cmd-device-band px-4 py-2.5 bg-[#132240] border-b border-[#1E3A5F] flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Trophy className="w-4 h-4 text-[#22D3EE]" />
+                    <Trophy className="w-4 h-4 text-[#F2F7FF]" />
                     <h2 className="text-sm font-extrabold text-[#F2F7FF] uppercase tracking-wider">
                       Upcoming Tournaments
                     </h2>
@@ -410,8 +410,8 @@ export default function PublicEmbedDisplayPage() {
                               <span
                                 className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-bold ${
                                   isLive
-                                    ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
-                                    : 'bg-[#1981EC]/15 text-[#5AA9FF] border border-[#1981EC]/40'
+                                    ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40'
+                                    : 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40'
                                 }`}
                               >
                                 {formatTournamentStatus(t.status)}
@@ -426,7 +426,7 @@ export default function PublicEmbedDisplayPage() {
 
                           <div className="shrink-0 text-right">
                             {t.current_entries > 0 ? (
-                              <span className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-extrabold text-[#86DAFF] tabular-nums">
+                              <span className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-extrabold text-[#F2F7FF] tabular-nums">
                                 {isLive && t.players_remaining > 0
                                   ? `${t.players_remaining}/${t.current_entries} Left`
                                   : `${t.current_entries} Entries`}

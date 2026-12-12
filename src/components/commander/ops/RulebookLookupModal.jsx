@@ -154,7 +154,7 @@ export default function RulebookLookupModal({
               className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
               style={{ background: '#132240', border: '1px solid #1E3A5F' }}
             >
-              <BookOpen className="w-5 h-5" style={{ color: '#22D3EE' }} aria-hidden="true" />
+              <BookOpen className="w-5 h-5" style={{ color: '#F2F7FF' }} aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-bold truncate" style={{ color: '#FFFFFF' }}>
@@ -189,7 +189,7 @@ export default function RulebookLookupModal({
             className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl"
             style={{ background: '#0D192E', border: '1px solid #445E77' }}
           >
-            <Search className="w-4 h-4 shrink-0" style={{ color: '#86DAFF' }} aria-hidden="true" />
+            <Search className="w-4 h-4 shrink-0" style={{ color: '#F2F7FF' }} aria-hidden="true" />
             <input
               ref={searchInputRef}
               type="text"
@@ -224,9 +224,9 @@ export default function RulebookLookupModal({
                   onClick={() => setCategory(cat)}
                   className="px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
                   style={{
-                    background: active ? '#1981EC' : '#132240',
+                    background: active ? '#1054AE' : '#132240',
                     color: active ? '#FFFFFF' : '#A9BDD1',
-                    border: `1px solid ${active ? '#5AA9FF' : '#1E3A5F'}`,
+                    border: `1px solid ${active ? '#1054AE' : '#1E3A5F'}`,
                   }}
                 >
                   {cat}
@@ -240,7 +240,7 @@ export default function RulebookLookupModal({
               Showing {results.length} Of {TDA_RULES.length} Rules
             </span>
             {typeof onSelectRule === 'function' && (
-              <span className="font-semibold" style={{ color: '#22D3EE' }}>
+              <span className="font-semibold" style={{ color: '#F2F7FF' }}>
                 Tap {selectLabel} To Attach Standardized Citation
               </span>
             )}
@@ -272,7 +272,7 @@ export default function RulebookLookupModal({
                   style={{
                     background: '#132240',
                     border: '1px solid #445E77',
-                    color: '#86DAFF',
+                    color: '#F2F7FF',
                   }}
                 >
                   Reset Filters
@@ -293,7 +293,7 @@ export default function RulebookLookupModal({
                   className="rounded-xl p-4 space-y-3"
                   style={{
                     background: '#0D192E',
-                    border: `1px solid ${isHighlighted ? '#22D3EE' : '#1E3A5F'}`,
+                    border: `1px solid ${isHighlighted ? '#1054AE' : '#1E3A5F'}`,
                   }}
                 >
                   {/* Top Row */}
@@ -302,9 +302,9 @@ export default function RulebookLookupModal({
                       <span
                         className="px-2.5 py-1 rounded-lg text-xs font-bold"
                         style={{
-                          background: isHouse ? 'rgba(90, 169, 255, 0.16)' : 'rgba(34, 211, 238, 0.14)',
-                          color: isHouse ? '#5AA9FF' : '#22D3EE',
-                          border: `1px solid ${isHouse ? 'rgba(90, 169, 255, 0.4)' : 'rgba(34, 211, 238, 0.4)'}`,
+                          background: isHouse ? 'rgba(16, 84, 174, 0.16)' : 'rgba(16, 84, 174, 0.14)',
+                          color: isHouse ? '#1054AE' : '#1054AE',
+                          border: `1px solid ${isHouse ? 'rgba(16, 84, 174, 0.4)' : 'rgba(16, 84, 174, 0.4)'}`,
                         }}
                       >
                         {isHouse ? `Cash Rule ${rule.number}` : `Rule ${rule.number}`}
@@ -318,7 +318,7 @@ export default function RulebookLookupModal({
                         className="px-2.5 py-0.5 rounded-md text-xs font-semibold"
                         style={{
                           background: '#132240',
-                          color: '#86DAFF',
+                          color: '#F2F7FF',
                           border: '1px solid #1E3A5F',
                         }}
                       >
@@ -347,13 +347,13 @@ export default function RulebookLookupModal({
                     className="rounded-lg p-3 space-y-1"
                     style={{
                       background: '#132240',
-                      borderLeft: '3px solid #22D3EE',
+                      borderLeft: '3px solid #1054AE',
                       borderTop: '1px solid #1E3A5F',
                       borderRight: '1px solid #1E3A5F',
                       borderBottom: '1px solid #1E3A5F',
                     }}
                   >
-                    <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: '#22D3EE' }}>
+                    <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: '#F2F7FF' }}>
                       <Gavel className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>Floor Ruling Guidance</span>
                     </div>
@@ -369,7 +369,7 @@ export default function RulebookLookupModal({
                   >
                     <code
                       className="text-xs font-mono px-2 py-1 rounded-md truncate max-w-full"
-                      style={{ background: '#0A1829', color: '#86DAFF', border: '1px solid #1E3A5F' }}
+                      style={{ background: '#0A1829', color: '#F2F7FF', border: '1px solid #1E3A5F' }}
                     >
                       {citation}
                     </code>
@@ -380,12 +380,12 @@ export default function RulebookLookupModal({
                         className="px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
                         style={{
                           background: isCopied
-                            ? 'rgba(90, 169, 255, 0.18)'
+                            ? 'rgba(16, 84, 174, 0.18)'
                             : isCopyFailed
                               ? 'rgba(239, 68, 68, 0.18)'
                               : '#132240',
-                          color: isCopied ? '#5AA9FF' : isCopyFailed ? '#EF4444' : '#86DAFF',
-                          border: `1px solid ${isCopied ? '#5AA9FF' : isCopyFailed ? '#EF4444' : '#445E77'}`,
+                          color: isCopied ? '#1054AE' : isCopyFailed ? '#EF4444' : '#1054AE',
+                          border: `1px solid ${isCopied ? '#1054AE' : isCopyFailed ? '#EF4444' : '#445E77'}`,
                         }}
                       >
                         {isCopied ? (
@@ -409,9 +409,9 @@ export default function RulebookLookupModal({
                           onClick={() => handleSelect(rule)}
                           className="px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
                           style={{
-                            background: '#1981EC',
+                            background: '#1054AE',
                             color: '#FFFFFF',
-                            border: '1px solid #5AA9FF',
+                            border: '1px solid #1054AE',
                           }}
                         >
                           <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
@@ -432,7 +432,7 @@ export default function RulebookLookupModal({
           style={{ background: '#0D192E', borderTop: '1px solid #1E3A5F', color: '#9FB3C8' }}
         >
           <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: '#5AA9FF' }} aria-hidden="true" />
+            <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: '#F2F7FF' }} aria-hidden="true" />
             <span>Floor Decisions Prioritize Fairness &amp; Best Interest Of The Game</span>
           </span>
           <button

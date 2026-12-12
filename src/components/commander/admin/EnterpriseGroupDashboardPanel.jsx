@@ -153,7 +153,7 @@ export default function EnterpriseGroupDashboardPanel({
       <div className="rounded-xl bg-[#0A1829] border border-[#445E77] p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-center">
-            <Layers className="w-5 h-5 text-[#86DAFF]" />
+            <Layers className="w-5 h-5 text-[#F2F7FF]" />
           </div>
           <div>
             <h2 className="text-lg font-bold text-[#F2F7FF]">Enterprise Group Command Center</h2>
@@ -168,7 +168,7 @@ export default function EnterpriseGroupDashboardPanel({
             type="button"
             onClick={() => loadGroupMetrics()}
             disabled={loading}
-            className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#0D192E] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#0D192E] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh Snapshot
@@ -177,7 +177,7 @@ export default function EnterpriseGroupDashboardPanel({
             type="button"
             onClick={handleExportCsv}
             disabled={filteredProperties.length === 0}
-            className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-40"
+            className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-40"
           >
             <Download className="w-3.5 h-3.5" />
             Export Group CSV
@@ -211,49 +211,49 @@ export default function EnterpriseGroupDashboardPanel({
           label="Total Properties"
           value={Number(totals.total_properties || 0).toLocaleString('en-US')}
           icon={Building2}
-          accent="#86DAFF"
+          accent="#1054AE"
         />
         <KpiCard
           label="Active Tables"
           value={Number(totals.total_active_tables || 0).toLocaleString('en-US')}
           icon={Layers}
-          accent="#22D3EE"
+          accent="#1054AE"
         />
         <KpiCard
           label="Seated Players"
           value={Number(totals.total_seated_players || 0).toLocaleString('en-US')}
           icon={Users}
-          accent="#38BDF8"
+          accent="#1054AE"
         />
         <KpiCard
           label="Live Waitlist"
           value={Number(totals.total_waitlist || 0).toLocaleString('en-US')}
           icon={Clock}
-          accent="#5AA9FF"
+          accent="#1054AE"
         />
         <KpiCard
           label="Active Tournaments"
           value={Number(totals.total_active_tournaments || 0).toLocaleString('en-US')}
           icon={Trophy}
-          accent="#86DAFF"
+          accent="#1054AE"
         />
         <KpiCard
           label="Daily Drop"
           value={formatCurrency(totals.total_daily_drop)}
           icon={DollarSign}
-          accent="#5AA9FF"
+          accent="#1054AE"
         />
       </div>
 
       {/* Busiest Property Spotlight */}
       {busiest && (
-        <div className="rounded-xl bg-[#0D192E] border border-[#1981EC]/50 p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="rounded-xl bg-[#0D192E] border border-[#1054AE]/50 p-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#07377E] border border-[#38BDF8]/40 flex items-center justify-center">
-              <Award className="w-5 h-5 text-[#86DAFF]" />
+            <div className="w-9 h-9 rounded-lg bg-[#07377E] border border-[#1054AE]/40 flex items-center justify-center">
+              <Award className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#86DAFF]">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#F2F7FF]">
                 Busiest Property
               </p>
               <p className="text-base font-bold text-[#F2F7FF]">
@@ -273,17 +273,17 @@ export default function EnterpriseGroupDashboardPanel({
               <strong className="text-[#F2F7FF]">{busiest.seated_players}</strong> Seated
             </span>
             <span>
-              <strong className="text-[#22D3EE]">{busiest.waitlist_count}</strong> Waitlist
+              <strong className="text-[#F2F7FF]">{busiest.waitlist_count}</strong> Waitlist
             </span>
             <span>
-              <strong className="text-[#5AA9FF]">{formatCurrency(busiest.daily_drop)}</strong> Drop
+              <strong className="text-[#F2F7FF]">{formatCurrency(busiest.daily_drop)}</strong> Drop
             </span>
             {typeof onSwitchVenue === 'function' && (
               <button
                 type="button"
                 disabled={switchingVenue}
                 onClick={() => onSwitchVenue({ id: busiest.venue_id, name: busiest.venue_name })}
-                className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
               >
                 <ArrowRightLeft className="w-3.5 h-3.5" />
                 Switch To Property
@@ -304,7 +304,7 @@ export default function EnterpriseGroupDashboardPanel({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Property Name, City, Or State"
               aria-label="Search Properties"
-              className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1981EC]"
+              className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
             />
           </div>
 
@@ -320,7 +320,7 @@ export default function EnterpriseGroupDashboardPanel({
                 onClick={() => setStatusFilter(opt.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                   statusFilter === opt.id
-                    ? 'bg-[#0C55C0] border-[#38BDF8] text-[#FFFFFF]'
+                    ? 'bg-[#0C55C0] border-[#1054AE] text-[#FFFFFF]'
                     : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF]'
                 }`}
               >
@@ -332,7 +332,7 @@ export default function EnterpriseGroupDashboardPanel({
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
               aria-label="Sort Properties By"
-              className="px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] focus:outline-none focus:border-[#1981EC]"
+              className="px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
             >
               <option value="seated_players">Sort By Seated Players</option>
               <option value="daily_drop">Sort By Daily Drop</option>
@@ -346,7 +346,7 @@ export default function EnterpriseGroupDashboardPanel({
         {/* Property Comparison Table */}
         {loading && !groupData ? (
           <div className="py-12 flex items-center justify-center gap-2 text-sm text-[#BDD0E2]">
-            <Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" />
             <span>Loading Multi-Property Snapshot...</span>
           </div>
         ) : filteredProperties.length === 0 ? (
@@ -383,7 +383,7 @@ export default function EnterpriseGroupDashboardPanel({
                         <div className="font-semibold text-[#F2F7FF] flex items-center gap-2">
                           <span>{prop.venue_name}</span>
                           {isBusiest && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#07377E] border border-[#38BDF8]/40 text-[#86DAFF]">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#07377E] border border-[#1054AE]/40 text-[#F2F7FF]">
                               Peak Traffic
                             </span>
                           )}
@@ -394,7 +394,7 @@ export default function EnterpriseGroupDashboardPanel({
                       </td>
                       <td className="py-3 px-3">
                         {prop.status === 'online' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#0C55C0]/15 border border-[#5AA9FF]/40 text-[#5AA9FF]">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#0C55C0]/15 border border-[#1054AE]/40 text-[#F2F7FF]">
                             <CheckCircle2 className="w-3 h-3" />
                             Online
                           </span>
@@ -407,16 +407,16 @@ export default function EnterpriseGroupDashboardPanel({
                       <td className="py-3 px-3 text-right font-semibold text-[#F2F7FF]">
                         {prop.active_tables}
                       </td>
-                      <td className="py-3 px-3 text-right font-semibold text-[#86DAFF]">
+                      <td className="py-3 px-3 text-right font-semibold text-[#F2F7FF]">
                         {prop.seated_players}
                       </td>
-                      <td className="py-3 px-3 text-right font-semibold text-[#22D3EE]">
+                      <td className="py-3 px-3 text-right font-semibold text-[#F2F7FF]">
                         {prop.waitlist_count}
                       </td>
                       <td className="py-3 px-3 text-right font-semibold text-[#F2F7FF]">
                         {prop.active_tournaments}
                       </td>
-                      <td className="py-3 px-3 text-right font-bold text-[#5AA9FF]">
+                      <td className="py-3 px-3 text-right font-bold text-[#F2F7FF]">
                         {formatCurrency(prop.daily_drop)}
                       </td>
                       <td className="py-3 px-3">
@@ -429,7 +429,7 @@ export default function EnterpriseGroupDashboardPanel({
                                 key={al.code}
                                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
                                   al.code === 'high_waitlist' || al.code === 'open_table_recommended'
-                                    ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                                    ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
                                     : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                                 }`}
                               >
@@ -456,7 +456,7 @@ export default function EnterpriseGroupDashboardPanel({
                               type="button"
                               disabled={switchingVenue}
                               onClick={() => onSwitchVenue({ id: prop.venue_id, name: prop.venue_name })}
-                              className="px-2.5 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-xs font-semibold text-[#FFFFFF] flex items-center gap-1 disabled:opacity-50"
+                              className="px-2.5 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-xs font-semibold text-[#FFFFFF] flex items-center gap-1 disabled:opacity-50"
                             >
                               <ArrowRightLeft className="w-3 h-3" />
                               Switch

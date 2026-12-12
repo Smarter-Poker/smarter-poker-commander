@@ -40,14 +40,14 @@ const REALTIME_TIMEOUT_MS = 4000;
 
 const TONE_STYLE = {
   ready: {
-    bg: 'rgba(90, 169, 255, 0.14)',
-    border: 'rgba(134, 218, 255, 0.5)',
-    color: '#86DAFF',
+    bg: 'rgba(16, 84, 174, 0.14)',
+    border: 'rgba(16, 84, 174, 0.5)',
+    color: '#F2F7FF',
     label: 'Ready',
   },
   warn: {
-    bg: 'rgba(34, 211, 238, 0.14)',
-    border: 'rgba(34, 211, 238, 0.55)',
+    bg: 'rgba(16, 84, 174, 0.14)',
+    border: 'rgba(16, 84, 174, 0.55)',
     color: '#FCD34D',
     label: 'Attention Needed',
   },
@@ -58,9 +58,9 @@ const TONE_STYLE = {
     label: 'Action Required',
   },
   running: {
-    bg: 'rgba(56, 189, 248, 0.14)',
-    border: 'rgba(134, 218, 255, 0.45)',
-    color: '#86DAFF',
+    bg: 'rgba(16, 84, 174, 0.14)',
+    border: 'rgba(16, 84, 174, 0.45)',
+    color: '#F2F7FF',
     label: 'Checking',
   },
 };
@@ -494,7 +494,7 @@ export default function FloorReadinessDiagnosticModal({
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Activity size={20} color="#86DAFF" aria-hidden="true" />
+              <Activity size={20} color="#F2F7FF" aria-hidden="true" />
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>
                 Pre-Shift Floor Readiness Diagnostic
               </h2>
@@ -522,7 +522,7 @@ export default function FloorReadinessDiagnosticModal({
           <SatinPanel depth="row" style={{ padding: '12px 14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                <Server size={18} color="#86DAFF" aria-hidden="true" />
+                <Server size={18} color="#F2F7FF" aria-hidden="true" />
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>API & Database Round-Trip</div>
                   <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>{apiProbe.detail}</div>
@@ -536,7 +536,7 @@ export default function FloorReadinessDiagnosticModal({
           <SatinPanel depth="row" style={{ padding: '12px 14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                <Radio size={18} color="#86DAFF" aria-hidden="true" />
+                <Radio size={18} color="#F2F7FF" aria-hidden="true" />
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Realtime WebSocket Sync</div>
                   <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>{realtimeProbe.detail}</div>
@@ -555,12 +555,12 @@ export default function FloorReadinessDiagnosticModal({
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
                 {pushProbe.status === 'error'
                   ? <BellOff size={18} color="#FCA5A5" aria-hidden="true" />
-                  : <Bell size={18} color="#86DAFF" aria-hidden="true" />}
+                  : <Bell size={18} color="#F2F7FF" aria-hidden="true" />}
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Web Push Alerts & PWA Status</div>
                   <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>{pushProbe.detail}</div>
                   {pushProbe.browserPush?.isIos && (
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 4, fontSize: 11, color: '#86DAFF' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 4, fontSize: 11, color: '#F2F7FF' }}>
                       <Smartphone size={12} aria-hidden="true" />
                       {pushProbe.browserPush.isStandalone ? 'iOS Standalone Home Screen App' : 'iOS Safari Browser Tab'}
                     </div>
@@ -575,7 +575,7 @@ export default function FloorReadinessDiagnosticModal({
           <SatinPanel depth="row" style={{ padding: '12px 14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                <Tablet size={18} color="#86DAFF" aria-hidden="true" />
+                <Tablet size={18} color="#F2F7FF" aria-hidden="true" />
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Paired Table Tablets & Battery Health</div>
                   <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>{tabletsProbe.detail}</div>
@@ -626,9 +626,9 @@ export default function FloorReadinessDiagnosticModal({
                           borderRadius: 999,
                           fontSize: 11,
                           fontWeight: 700,
-                          background: t.is_online ? 'rgba(90, 169, 255, 0.16)' : 'rgba(239, 68, 68, 0.16)',
-                          border: `1px solid ${t.is_online ? 'rgba(134, 218, 255, 0.5)' : 'rgba(248, 113, 113, 0.5)'}`,
-                          color: t.is_online ? '#86DAFF' : '#FCA5A5',
+                          background: t.is_online ? 'rgba(16, 84, 174, 0.16)' : 'rgba(239, 68, 68, 0.16)',
+                          border: `1px solid ${t.is_online ? 'rgba(16, 84, 174, 0.5)' : 'rgba(248, 113, 113, 0.5)'}`,
+                          color: t.is_online ? '#1054AE' : '#FCA5A5',
                         }}
                       >
                         {t.is_online ? <Wifi size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}
@@ -664,8 +664,8 @@ export default function FloorReadinessDiagnosticModal({
                             borderRadius: 999,
                             fontSize: 11,
                             fontWeight: 600,
-                            background: 'rgba(56, 189, 248, 0.12)',
-                            border: '1px solid rgba(134, 218, 255, 0.35)',
+                            background: 'rgba(16, 84, 174, 0.12)',
+                            border: '1px solid rgba(16, 84, 174, 0.35)',
                             color: '#BDD0E2',
                           }}
                         >

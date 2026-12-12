@@ -77,11 +77,11 @@ export default function InterestTriggerBanner({ onGameLaunched }) {
   const displayGroups = readyGroups.length > 0 ? readyGroups : groups.slice(0, 3);
 
   return (
-    <section className="rounded-2xl bg-[#0A1829] border border-[#22D3EE]/50 p-4 space-y-3">
+    <section className="rounded-2xl bg-[#0A1829] border border-[#1054AE]/50 p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#22D3EE]/15 flex items-center justify-center">
-            <Flame className="w-4 h-4 text-[#22D3EE]" />
+          <div className="w-8 h-8 rounded-lg bg-[#1054AE]/15 flex items-center justify-center">
+            <Flame className="w-4 h-4 text-[#F2F7FF]" />
           </div>
           <div>
             <h2 className="text-sm font-bold text-white">Player Interest Crowd-Triggers</h2>
@@ -93,7 +93,7 @@ export default function InterestTriggerBanner({ onGameLaunched }) {
         <button
           type="button"
           onClick={loadTriggers}
-          className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5"
+          className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           Refresh
@@ -104,7 +104,7 @@ export default function InterestTriggerBanner({ onGameLaunched }) {
         <div
           className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
             statusMsg.type === 'success'
-              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
               : 'bg-[#2A0A0A] border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -120,7 +120,7 @@ export default function InterestTriggerBanner({ onGameLaunched }) {
               key={group.key}
               className={`rounded-xl p-3.5 bg-[#040D18] border flex flex-col justify-between gap-3 ${
                 group.ready_to_launch
-                  ? 'border-[#5AA9FF] shadow-lg shadow-[#5AA9FF]/10'
+                  ? 'border-[#1054AE] shadow-lg shadow-[#1054AE]/10'
                   : 'border-[#2A4560]'
               }`}
             >
@@ -128,15 +128,15 @@ export default function InterestTriggerBanner({ onGameLaunched }) {
                 <div>
                   <p className="text-sm font-bold text-white">{group.label}</p>
                   <p className="text-xs text-[#9FB3C8] flex items-center gap-1 mt-0.5">
-                    <Users className="w-3.5 h-3.5 text-[#86DAFF]" />
+                    <Users className="w-3.5 h-3.5 text-[#F2F7FF]" />
                     {group.count} Interested ({group.checked_in_count} Checked In)
                   </p>
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                     group.ready_to_launch
-                      ? 'bg-[#0C55C0]/20 text-[#5AA9FF] border border-[#5AA9FF]/50 animate-pulse'
-                      : 'bg-[#1981EC]/15 text-[#86DAFF] border border-[#1981EC]/40'
+                      ? 'bg-[#0C55C0]/20 text-[#F2F7FF] border border-[#1054AE]/50 animate-pulse'
+                      : 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40'
                   }`}
                 >
                   {group.ready_to_launch ? 'Ready To Launch' : `Need ${group.players_needed} More`}

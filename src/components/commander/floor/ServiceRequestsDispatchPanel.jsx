@@ -11,13 +11,13 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 
 const TYPE_META = {
-  chips: { label: 'Chip Runner', icon: Coins, color: '#22D3EE' },
-  chip_runner: { label: 'Chip Runner', icon: Coins, color: '#22D3EE' },
-  drink: { label: 'Drink Service', icon: Utensils, color: '#38BDF8' },
-  food: { label: 'Food Service', icon: Utensils, color: '#38BDF8' },
-  deck: { label: 'Deck Change', icon: Layers, color: '#5AA9FF' },
-  deck_change: { label: 'Deck Change', icon: Layers, color: '#5AA9FF' },
-  brush: { label: 'Brush / Wash', icon: Sparkles, color: '#5AA9FF' },
+  chips: { label: 'Chip Runner', icon: Coins, color: '#F2F7FF' },
+  chip_runner: { label: 'Chip Runner', icon: Coins, color: '#F2F7FF' },
+  drink: { label: 'Drink Service', icon: Utensils, color: '#F2F7FF' },
+  food: { label: 'Food Service', icon: Utensils, color: '#F2F7FF' },
+  deck: { label: 'Deck Change', icon: Layers, color: '#F2F7FF' },
+  deck_change: { label: 'Deck Change', icon: Layers, color: '#F2F7FF' },
+  brush: { label: 'Brush / Wash', icon: Sparkles, color: '#F2F7FF' },
 };
 
 function formatElapsed(createdAt, nowMs) {
@@ -94,11 +94,11 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
     >
       <div className="flex items-center justify-between gap-3 mb-3">
         <div className="flex items-center gap-2">
-          <Bell className="w-4 h-4 text-[#22D3EE]" />
+          <Bell className="w-4 h-4 text-[#F2F7FF]" />
           <h2 className="text-sm font-bold text-[#F2F7FF] uppercase tracking-wider">
             Table Service Requests
           </h2>
-          <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#22D3EE]/20 text-[#22D3EE]">
+          <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#1054AE]/20 text-[#F2F7FF]">
             {loading ? 'Loading' : error ? 'Check Queue' : `${requests.length} Open`}
           </span>
         </div>
@@ -126,7 +126,7 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {requests.map((req) => {
             const key = String(req.request_type || '').toLowerCase();
-            const meta = TYPE_META[key] || { label: req.request_type || 'Service', icon: Bell, color: '#1981EC' };
+            const meta = TYPE_META[key] || { label: req.request_type || 'Service', icon: Bell, color: '#F2F7FF' };
             const Icon = meta.icon;
             const status = String(req.status || 'pending').toLowerCase();
             const createdMs = req.created_at ? new Date(req.created_at).getTime() : NaN;

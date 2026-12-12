@@ -62,8 +62,8 @@ export default function MultiVenueRollupPanel() {
     <section className="cmd-panel p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#1981EC]/15 flex items-center justify-center">
-            <Building2 className="w-5 h-5 text-[#86DAFF]" />
+          <div className="w-10 h-10 rounded-xl bg-[#1054AE]/15 flex items-center justify-center">
+            <Building2 className="w-5 h-5 text-[#F2F7FF]" />
           </div>
           <div>
             <h2 className="text-base font-bold text-white">Multi-Venue Operator Roll-Up</h2>
@@ -76,7 +76,7 @@ export default function MultiVenueRollupPanel() {
           type="button"
           onClick={loadRollup}
           disabled={loading}
-          className="px-3.5 py-2 rounded-xl bg-[#132A42] hover:bg-[#1981EC]/30 border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5 disabled:opacity-50"
+          className="px-3.5 py-2 rounded-xl bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
         >
           {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
           Refresh Roll-Up
@@ -90,7 +90,7 @@ export default function MultiVenueRollupPanel() {
       )}
 
       {rollup && notice && (
-        <p role="status" className="rounded-xl px-3.5 py-2.5 bg-[#0A1829] border border-[#22D3EE]/40 text-xs text-[#BDD0E2]">{notice}</p>
+        <p role="status" className="rounded-xl px-3.5 py-2.5 bg-[#0A1829] border border-[#1054AE]/40 text-xs text-[#BDD0E2]">{notice}</p>
       )}
 
       {rollup && (
@@ -145,7 +145,7 @@ export default function MultiVenueRollupPanel() {
                             ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
                             : flagsMissing
                               ? 'bg-[#132A42] text-[#BDD0E2] border border-[#445E77]'
-                              : 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
+                              : 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#1054AE]/40'
                         }`}
                       >
                         {flags > 0 ? `${flags} Pending` : flagsMissing ? 'Unavailable' : 'Clear'}

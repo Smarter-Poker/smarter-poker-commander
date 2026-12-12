@@ -19,11 +19,11 @@ export function humanizeLabel(value, fallback = '') {
  * without a hover tooltip, which touch screens never show.
  */
 export const SEAT_STATES = {
-  Seated: { label: 'Seated', mark: 'S', shape: 'circle', color: '#1981EC' },
-  Open: { label: 'Open', mark: 'O', shape: 'ring', color: '#5AA9FF' },
+  Seated: { label: 'Seated', mark: 'S', shape: 'circle', color: '#F2F7FF' },
+  Open: { label: 'Open', mark: 'O', shape: 'ring', color: '#F2F7FF' },
   Unconfirmed: { label: 'Unconfirmed', mark: '?', shape: 'dashed', color: '#9FB3C8' },
-  Held: { label: 'Held', mark: 'H', shape: 'square', color: '#22D3EE' },
-  Break: { label: 'Break', mark: 'B', shape: 'diamond', color: '#22D3EE' },
+  Held: { label: 'Held', mark: 'H', shape: 'square', color: '#F2F7FF' },
+  Break: { label: 'Break', mark: 'B', shape: 'diamond', color: '#F2F7FF' },
   Alert: { label: 'Expired Or Alert', mark: '!', shape: 'triangle', color: '#EF4444' },
 };
 

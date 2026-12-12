@@ -271,7 +271,7 @@ export default function VenueOnboardingPage() {
                     >
                       {i === 0 ? <Check className="w-3 h-3" /> : s.id}
                     </div>
-                    <span className={i === 0 ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]'}>{s.label}</span>
+                    <span className={i === 0 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}>{s.label}</span>
                   </div>
                 ))}
               </div>
@@ -282,7 +282,7 @@ export default function VenueOnboardingPage() {
                 <Rocket className="w-4 h-4" />
                 Start Self-Serve Setup Now
               </Link>
-              <Link href="/commander" className="inline-flex items-center justify-center gap-2 px-4 py-2 text-[#86DAFF] hover:underline">
+              <Link href="/commander" className="inline-flex items-center justify-center gap-2 px-4 py-2 text-[#F2F7FF] hover:underline">
                 <ChevronLeft className="w-4 h-4" />
                 Return To Commander
               </Link>
@@ -304,7 +304,7 @@ export default function VenueOnboardingPage() {
       <div className="cmd-page min-h-screen font-sans">
         <main className="max-w-5xl mx-auto px-4 py-8">
           <div className="flex items-center justify-between mb-6">
-            <Link href="/commander" className="inline-flex items-center gap-2 text-[#86DAFF] hover:underline text-sm font-medium">
+            <Link href="/commander" className="inline-flex items-center gap-2 text-[#F2F7FF] hover:underline text-sm font-medium">
               <Building2 className="w-5 h-5" />
               Club Commander
             </Link>
@@ -328,7 +328,7 @@ export default function VenueOnboardingPage() {
                   return (
                     <div key={feature.title} className="cmd-panel p-5">
                       <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center mb-3">
-                        <Icon className="w-5 h-5 text-[#86DAFF]" />
+                        <Icon className="w-5 h-5 text-[#F2F7FF]" />
                       </div>
                       <h3 className="font-semibold text-white mb-1">{feature.title}</h3>
                       <p className="text-sm text-[#BDD0E2]">{feature.description}</p>
@@ -341,7 +341,7 @@ export default function VenueOnboardingPage() {
               <div className="cmd-panel p-6 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                   <div>
-                    <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#22D3EE] mb-1">
+                    <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#F2F7FF] mb-1">
                       <Layers className="w-4 h-4" />
                       <span>Instant Room Configuration</span>
                     </div>
@@ -351,7 +351,7 @@ export default function VenueOnboardingPage() {
                     </p>
                   </div>
                   {selectedBlueprintId && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold self-start sm:self-center">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold self-start sm:self-center">
                       <Check className="w-3.5 h-3.5" /> Blueprint Ready
                     </span>
                   )}
@@ -365,8 +365,8 @@ export default function VenueOnboardingPage() {
                         key={bp.id}
                         className={`rounded-xl p-4 border flex flex-col justify-between gap-4 transition-colors ${
                           isSelected
-                            ? 'bg-[#0C55C0]/20 border-[#22D3EE]'
-                            : 'bg-[#040D18] border-[#445E77] hover:border-[#86DAFF]'
+                            ? 'bg-[#0C55C0]/20 border-[#1054AE]'
+                            : 'bg-[#040D18] border-[#445E77] hover:border-[#1054AE]'
                         }`}
                       >
                         <div className="space-y-3">
@@ -376,10 +376,10 @@ export default function VenueOnboardingPage() {
                           </div>
 
                           <div className="flex flex-wrap gap-1.5">
-                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF]">
+                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]">
                               {bp.tableCount} Tables
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#22D3EE]">
+                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]">
                               {bp.billingLabel}
                             </span>
                             <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#BDD0E2]">
@@ -390,7 +390,7 @@ export default function VenueOnboardingPage() {
                           <ul className="space-y-1.5">
                             {bp.highlights.map((item) => (
                               <li key={item} className="text-xs text-[#BDD0E2] flex items-start gap-1.5">
-                                <Check className="w-3.5 h-3.5 text-[#5AA9FF] shrink-0 mt-0.5" />
+                                <Check className="w-3.5 h-3.5 text-[#F2F7FF] shrink-0 mt-0.5" />
                                 <span>{item}</span>
                               </li>
                             ))}
@@ -404,7 +404,7 @@ export default function VenueOnboardingPage() {
                           className={`w-full py-2.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
                             isSelected
                               ? 'bg-[#0C55C0] text-white'
-                              : 'bg-[#0C55C0] hover:bg-[#1981EC] text-[#F2F7FF]'
+                              : 'bg-[#0C55C0] hover:bg-[#1054AE] text-[#F2F7FF]'
                           }`}
                         >
                           {isSelected ? (
@@ -439,7 +439,7 @@ export default function VenueOnboardingPage() {
                   <section className="cmd-panel p-6 space-y-5">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       <div>
-                        <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#22D3EE] mb-1">
+                        <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#F2F7FF] mb-1">
                           <Award className="w-4 h-4" />
                           <span>Zero-Risk Sandbox Certification</span>
                         </div>
@@ -451,8 +451,8 @@ export default function VenueOnboardingPage() {
                       <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
                         <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
                           certifiedCount === CERTIFICATION_DRILLS.length
-                            ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
-                            : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
+                            ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
+                            : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
                         }`}>
                           <Award className="w-3.5 h-3.5" />
                           {certifiedCount} / {CERTIFICATION_DRILLS.length} Certified
@@ -460,7 +460,7 @@ export default function VenueOnboardingPage() {
                         <button
                           type="button"
                           onClick={handleEnableTrainingSandbox}
-                          className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                          className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
                         >
                           <PlayCircle className="w-3.5 h-3.5" />
                           {sandboxActivated ? 'Training Sandbox Active' : 'Enable Training Sandbox'}
@@ -483,7 +483,7 @@ export default function VenueOnboardingPage() {
                             key={drill.id}
                             className={`rounded-xl p-4 border flex flex-col justify-between gap-4 transition-colors ${
                               result.passed
-                                ? 'bg-[#0D192E] border-[#5AA9FF]/60'
+                                ? 'bg-[#0D192E] border-[#1054AE]/60'
                                 : 'bg-[#040D18] border-[#445E77]'
                             }`}
                           >
@@ -492,7 +492,7 @@ export default function VenueOnboardingPage() {
                                 <div>
                                   <h3 className="text-base font-bold text-[#F2F7FF]">{drill.title}</h3>
                                   <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                    <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF]">
+                                    <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]">
                                       {drill.role}
                                     </span>
                                     <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#BDD0E2]">
@@ -501,11 +501,11 @@ export default function VenueOnboardingPage() {
                                   </div>
                                 </div>
                                 {result.passed ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/50 text-[#5AA9FF] text-xs font-bold shrink-0">
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold shrink-0">
                                     <Award className="w-3.5 h-3.5" /> Certified
                                   </span>
                                 ) : (
-                                  <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-xs font-bold tabular-nums shrink-0">
+                                  <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-bold tabular-nums shrink-0">
                                     {result.completedCount}/{result.totalSteps} ({result.percentComplete}%)
                                   </span>
                                 )}
@@ -515,7 +515,7 @@ export default function VenueOnboardingPage() {
 
                               <div className="w-full h-1.5 rounded-full bg-[#0A1829] overflow-hidden">
                                 <div
-                                  className={`h-full transition-all duration-300 ${result.passed ? 'bg-[#0C55C0]' : 'bg-[#22D3EE]'}`}
+                                  className={`h-full transition-all duration-300 ${result.passed ? 'bg-[#0C55C0]' : 'bg-[#1054AE]'}`}
                                   style={{ width: `${result.percentComplete}%` }}
                                 />
                               </div>
@@ -532,17 +532,17 @@ export default function VenueOnboardingPage() {
                                       onClick={() => handleToggleDrillStep(drill.id, drillStep.id)}
                                       className={`w-full text-left px-2.5 py-2 rounded-lg border flex items-start gap-2 transition-colors ${
                                         isDone
-                                          ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/40 text-[#F2F7FF]'
+                                          ? 'bg-[#1054AE]/10 border-[#1054AE]/40 text-[#F2F7FF]'
                                           : 'bg-[#0A1829] border-[#132A42] hover:border-[#445E77] text-[#BDD0E2]'
                                       }`}
                                     >
                                       {isDone ? (
-                                        <CheckSquare className="w-4 h-4 text-[#5AA9FF] shrink-0 mt-0.5" />
+                                        <CheckSquare className="w-4 h-4 text-[#F2F7FF] shrink-0 mt-0.5" />
                                       ) : (
                                         <Square className="w-4 h-4 text-[#7F97B0] shrink-0 mt-0.5" />
                                       )}
                                       <span className="min-w-0">
-                                        <span className={`block text-xs font-semibold ${isDone ? 'text-[#5AA9FF]' : 'text-[#F2F7FF]'}`}>
+                                        <span className={`block text-xs font-semibold ${isDone ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                                           {drillStep.label}
                                         </span>
                                         <span className="block text-xs text-[#7F97B0] mt-0.5">
@@ -559,7 +559,7 @@ export default function VenueOnboardingPage() {
                               <Link
                                 href={drill.routeHint}
                                 onClick={handleEnableTrainingSandbox}
-                                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#0C55C0] border border-[#445E77] text-xs font-semibold text-[#86DAFF] hover:text-white inline-flex items-center gap-1.5 transition-colors"
+                                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#0C55C0] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:text-white inline-flex items-center gap-1.5 transition-colors"
                               >
                                 <PlayCircle className="w-3.5 h-3.5" />
                                 Practice In Sandbox
@@ -611,7 +611,7 @@ export default function VenueOnboardingPage() {
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 max-w-3xl mx-auto">
                   {STEPS.map((s) => (
                     <div key={s.id} className="flex flex-col items-center text-center p-2 rounded-lg bg-[#132A42]/40">
-                      <div className="w-10 h-10 bg-[#0C55C0]/20 border border-[#38BDF8]/30 rounded-full flex items-center justify-center text-[#86DAFF] font-semibold">
+                      <div className="w-10 h-10 bg-[#0C55C0]/20 border border-[#1054AE]/30 rounded-full flex items-center justify-center text-[#F2F7FF] font-semibold">
                         {s.id}
                       </div>
                       <span className="text-xs text-[#BDD0E2] mt-2 font-medium">{s.label}</span>
@@ -633,7 +633,7 @@ export default function VenueOnboardingPage() {
                 </button>
                 <Link
                   href="/commander/register"
-                  className="text-xs text-[#86DAFF] hover:underline font-medium"
+                  className="text-xs text-[#F2F7FF] hover:underline font-medium"
                 >
                   Prefer Instant Setup? Launch Self-Serve
                 </Link>
@@ -643,7 +643,7 @@ export default function VenueOnboardingPage() {
                 <div className="flex items-center justify-between gap-2 mb-4">
                   <h2 className="text-xl font-bold text-white">Request A Demo</h2>
                   {selectedPlan && (
-                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#0C55C0]/20 text-[#86DAFF] capitalize">
+                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#0C55C0]/20 text-[#F2F7FF] capitalize">
                       Plan: {selectedPlan}
                     </span>
                   )}
@@ -652,7 +652,7 @@ export default function VenueOnboardingPage() {
                 {/* Quick Room Starter Blueprint Selector Inside Form */}
                 <div className="mb-5 p-3 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                    <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                       Room Starter Blueprints
                     </span>
                     <span className="text-xs text-[#9FB3C8]">1-Click Pre-Fill</span>
@@ -668,8 +668,8 @@ export default function VenueOnboardingPage() {
                           aria-pressed={active}
                           className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
                             active
-                              ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
-                              : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:border-[#86DAFF]'
+                              ? 'bg-[#0C55C0] border-[#1054AE] text-[#F2F7FF]'
+                              : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]'
                           }`}
                         >
                           {bp.title}
@@ -846,7 +846,7 @@ export default function VenueOnboardingPage() {
                       </button>
                     </div>
                     {promoMessage && (
-                      <p className={`text-xs mt-1.5 ${promoStatus === 'valid' ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+                      <p className={`text-xs mt-1.5 ${promoStatus === 'valid' ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
                         {promoMessage}
                       </p>
                     )}

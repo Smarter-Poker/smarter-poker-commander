@@ -183,13 +183,13 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
       {/* Header */}
       <div className="px-5 py-4 bg-[#0D192E] border-b border-[#2A4560] flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#38BDF8]/40 flex items-center justify-center shrink-0">
-            <Trophy className="w-5 h-5 text-[#22D3EE]" />
+          <div className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#1054AE]/40 flex items-center justify-center shrink-0">
+            <Trophy className="w-5 h-5 text-[#F2F7FF]" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-base font-bold text-[#FFFFFF] truncate">Series POY Engine</h2>
-              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#1981EC]/20 text-[#86DAFF] border border-[#38BDF8]/30">
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/30">
                 {payload.formula_label}
               </span>
             </div>
@@ -204,9 +204,9 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
             href={tvPoyHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="min-h-[40px] px-3 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#86DAFF] hover:text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5"
+            className="min-h-[40px] px-3 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#F2F7FF] hover:text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5"
           >
-            <Tv className="w-4 h-4 text-[#22D3EE]" />
+            <Tv className="w-4 h-4 text-[#F2F7FF]" />
             POY TV Display
           </a>
           <button
@@ -214,13 +214,13 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
             onClick={handlePrintCertificate}
             className="min-h-[40px] px-3 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] hover:text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5"
           >
-            <Printer className="w-4 h-4 text-[#86DAFF]" />
+            <Printer className="w-4 h-4 text-[#F2F7FF]" />
             Print POY Certificate
           </button>
           <button
             type="button"
             onClick={handleDownloadCsv}
-            className="min-h-[40px] px-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5"
+            className="min-h-[40px] px-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5"
           >
             <Download className="w-4 h-4" />
             Download POY CSV
@@ -245,14 +245,14 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
             htmlFor="series-poy-formula"
             className="flex items-center gap-1.5 text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5"
           >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[#86DAFF]" />
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#F2F7FF]" />
             Scoring Formula
           </label>
           <select
             id="series-poy-formula"
             value={formula}
             onChange={(e) => setFormula(e.target.value)}
-            className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#0D192E] border border-[#445E77] text-sm text-[#FFFFFF] focus:border-[#22D3EE] focus:outline-none"
+            className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#0D192E] border border-[#445E77] text-sm text-[#FFFFFF] focus:border-[#1054AE] focus:outline-none"
           >
             {FORMULA_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -267,14 +267,14 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
             htmlFor="series-poy-year"
             className="flex items-center gap-1.5 text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5"
           >
-            <Calendar className="w-3.5 h-3.5 text-[#86DAFF]" />
+            <Calendar className="w-3.5 h-3.5 text-[#F2F7FF]" />
             Season Year
           </label>
           <select
             id="series-poy-year"
             value={year || ''}
             onChange={(e) => setYear(parseInt(e.target.value, 10))}
-            className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#0D192E] border border-[#445E77] text-sm text-[#FFFFFF] focus:border-[#22D3EE] focus:outline-none"
+            className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#0D192E] border border-[#445E77] text-sm text-[#FFFFFF] focus:border-[#1054AE] focus:outline-none"
           >
             {yearChoices.map((y) => (
               <option key={y} value={y}>
@@ -288,7 +288,7 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
           type="button"
           onClick={() => fetchPoyStandings()}
           disabled={loading}
-          className="min-h-[44px] px-4 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#86DAFF] hover:text-[#FFFFFF] text-xs font-bold flex items-center gap-2 disabled:opacity-50"
+          className="min-h-[44px] px-4 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#F2F7FF] hover:text-[#FFFFFF] text-xs font-bold flex items-center gap-2 disabled:opacity-50"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           Refresh Standings
@@ -303,19 +303,19 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
         </div>
         <div className="rounded-xl bg-[#0D192E] border border-[#2A4560] p-3">
           <p className="text-xs font-semibold text-[#7F97B0] uppercase tracking-wider">Events Scored</p>
-          <p className="text-lg font-extrabold text-[#86DAFF] mt-1 font-mono">
+          <p className="text-lg font-extrabold text-[#F2F7FF] mt-1 font-mono">
             {payload.total_events.toLocaleString()}
           </p>
         </div>
         <div className="rounded-xl bg-[#0D192E] border border-[#2A4560] p-3">
           <p className="text-xs font-semibold text-[#7F97B0] uppercase tracking-wider">Ranked Players</p>
-          <p className="text-lg font-extrabold text-[#22D3EE] mt-1 font-mono">
+          <p className="text-lg font-extrabold text-[#F2F7FF] mt-1 font-mono">
             {payload.total_players.toLocaleString()}
           </p>
         </div>
         <div className="rounded-xl bg-[#0D192E] border border-[#2A4560] p-3">
           <p className="text-xs font-semibold text-[#7F97B0] uppercase tracking-wider">Current Leader</p>
-          <p className="text-sm font-bold text-[#5AA9FF] mt-1 truncate">
+          <p className="text-sm font-bold text-[#F2F7FF] mt-1 truncate">
             {leader ? `${leader.player_name} (${Number(leader.total_points || 0).toLocaleString()} Pts)` : 'No Leader Yet'}
           </p>
         </div>
@@ -323,7 +323,7 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
 
       {/* Inline Status / Error Banner */}
       {statusNotice && (
-        <div className="mx-5 mt-4 px-4 py-2.5 rounded-xl bg-[#0C55C0]/15 border border-[#5AA9FF]/40 text-xs font-semibold text-[#F2F7FF] print:hidden">
+        <div className="mx-5 mt-4 px-4 py-2.5 rounded-xl bg-[#0C55C0]/15 border border-[#1054AE]/40 text-xs font-semibold text-[#F2F7FF] print:hidden">
           {statusNotice}
         </div>
       )}
@@ -334,7 +334,7 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
           <button
             type="button"
             onClick={() => fetchPoyStandings()}
-            className="px-3 py-1.5 rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-bold shrink-0"
+            className="px-3 py-1.5 rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-bold shrink-0"
           >
             Retry
           </button>
@@ -345,7 +345,7 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
       <div className="p-5">
         {loading ? (
           <div className="py-14 flex items-center justify-center gap-2 text-sm text-[#BDD0E2]">
-            <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" />
             <span>Calculating Series POY Standings...</span>
           </div>
         ) : standings.length === 0 ? (
@@ -383,9 +383,9 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
                             isFirst
-                              ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                              ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
                               : isTopThree
-                                ? 'bg-[#1981EC]/20 text-[#86DAFF]'
+                                ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
                                 : 'bg-[#132A42] text-[#BDD0E2]'
                           }`}
                         >
@@ -402,13 +402,13 @@ export default function SeriesPoyPanel({ venueId = null, venueName = '', onClose
                           </span>
                         </div>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono font-extrabold text-[#22D3EE]">
+                      <td className="py-3 px-3 text-right font-mono font-extrabold text-[#F2F7FF]">
                         {Number(row.total_points || 0).toLocaleString()}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-[#5AA9FF]">
+                      <td className="py-3 px-3 text-right font-mono font-bold text-[#F2F7FF]">
                         {Number(row.wins || 0).toLocaleString()}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono text-[#86DAFF]">
+                      <td className="py-3 px-3 text-right font-mono text-[#F2F7FF]">
                         {Number(row.final_tables || 0).toLocaleString()}
                       </td>
                       <td className="py-3 px-3 text-right font-mono text-[#BDD0E2]">

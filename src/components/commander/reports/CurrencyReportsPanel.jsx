@@ -113,7 +113,7 @@ function FilingRow({ filing, venueId, onFiled }) {
         overdue
           ? 'bg-[#EF4444]/10 border-[#EF4444]/35'
           : warningDay12
-            ? 'bg-[#22D3EE]/10 border-[#22D3EE]/40'
+            ? 'bg-[#1054AE]/10 border-[#1054AE]/40'
             : 'bg-[#040D18] border-[#445E77]/60'
       }`}
     >
@@ -127,7 +127,7 @@ function FilingRow({ filing, venueId, onFiled }) {
               </span>
             )}
             {warningDay12 && (
-              <span className="text-xs px-2 py-0.5 rounded border font-semibold bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40">
+              <span className="text-xs px-2 py-0.5 rounded border font-semibold bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/40">
                 Day 12 Warning
               </span>
             )}
@@ -135,7 +135,7 @@ function FilingRow({ filing, venueId, onFiled }) {
           <p className="text-xs text-[#BDD0E2]">
             Business Day {fmtDay(filing.business_date)} - In {fmtMoney(filing.total_cash_in)} / Out {fmtMoney(filing.total_cash_out)}
           </p>
-          <p className={`text-xs font-semibold ${overdue ? 'text-[#EF4444]' : 'text-[#22D3EE]'}`}>
+          <p className={`text-xs font-semibold ${overdue ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
             {overdue
               ? `Overdue Since ${fmtDay(filing.due_date)}`
               : warningDay12 && typeof filing.days_until_due === 'number'
@@ -204,8 +204,8 @@ function FilingRow({ filing, venueId, onFiled }) {
 function FlagChip({ children, tone }) {
   const tones = {
     ctr: 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/40',
-    mtl: 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40',
-    review: 'bg-[#1981EC]/15 text-[#86DAFF] border-[#1981EC]/40',
+    mtl: 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/40',
+    review: 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/40',
   };
   return <span className={`text-xs px-2 py-0.5 rounded border font-semibold ${tones[tone]}`}>{children}</span>;
 }
@@ -320,13 +320,13 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
       <div data-currency-reports={loading ? 'loading' : (day ? 'ready' : 'unavailable')} className="space-y-2">
         <div
           className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border ${
-            !attention ? 'bg-[#0A1829] border-[#445E77]' : 'bg-[#22D3EE]/10 border-[#22D3EE]/35'
+            !attention ? 'bg-[#0A1829] border-[#445E77]' : 'bg-[#1054AE]/10 border-[#1054AE]/35'
           }`}
         >
           <div className="flex items-center gap-3 min-w-0">
-            <Landmark className={`w-5 h-5 flex-shrink-0 ${!attention ? 'text-[#5AA9FF]' : 'text-[#22D3EE]'}`} />
+            <Landmark className={`w-5 h-5 flex-shrink-0 ${!attention ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`} />
             <div className="min-w-0">
-              <p className={`text-sm font-semibold ${!attention ? 'text-white' : 'text-[#22D3EE]'}`}>Currency Reports</p>
+              <p className={`text-sm font-semibold ${!attention ? 'text-white' : 'text-[#F2F7FF]'}`}>Currency Reports</p>
               <p className="text-xs text-[#BDD0E2]">{loading ? 'Loading...' : currencyReportsDetail(day, open)}</p>
             </div>
           </div>
@@ -350,9 +350,9 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
     >
       <div className="flex items-center justify-between gap-2">
         <h2 id="currency-reports-heading" className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider flex items-center gap-1.5">
-          <Landmark className="w-4 h-4 text-[#86DAFF]" /> Currency Reports (Title 31)
+          <Landmark className="w-4 h-4 text-[#F2F7FF]" /> Currency Reports (Title 31)
         </h2>
-        {loading && <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" />}
+        {loading && <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin" />}
       </div>
       <div className="grid grid-cols-3 gap-2">
         {[
@@ -367,7 +367,7 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
         ))}
       </div>
       {!loading && day && !day.trackingOk && (
-        <p className="text-xs font-semibold text-[#22D3EE]">CTR Tracking Unavailable. The Flags Above Are Current.</p>
+        <p className="text-xs font-semibold text-[#F2F7FF]">CTR Tracking Unavailable. The Flags Above Are Current.</p>
       )}
       {!loading && day && day.players.length > 0 && (
         <div className="space-y-1.5">
@@ -429,7 +429,7 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
             </div>
           )}
         </div>
-        {actionNotice && <p role="status" className="text-xs font-semibold text-[#5AA9FF]">{actionNotice}</p>}
+        {actionNotice && <p role="status" className="text-xs font-semibold text-[#F2F7FF]">{actionNotice}</p>}
         {actionError && <p role="alert" className="text-xs font-semibold text-[#EF4444]">{actionError}</p>}
         {loading ? null : !open ? (
           <p className="text-sm text-[#BDD0E2]">Unavailable</p>

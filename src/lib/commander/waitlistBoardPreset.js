@@ -8,7 +8,7 @@
 import { DESK_COLOR_KEYS } from './sdPalette';
 
 export const SMARTERDESIGN_WAITLIST_COLORS = Object.freeze({
-  headerColor: '#1981EC', // Cobalt
+  headerColor: '#1054AE', // Cobalt
   accentColor: '#BDD0E2', // Silver
   bgColor: '#040D18', // Ink
   cardBgColor: '#0A1829', // Surface

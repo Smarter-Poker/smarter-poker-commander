@@ -8,13 +8,10 @@ const StaffTwoFactorPrompt = dynamic(() => import('../security/StaffTwoFactorPro
 
 const renderGlobalHeader = (props) => <GlobalHeader {...props} />;
 
-export default function CommanderLayout({ dashboardCardIds, dashboardOpenTools, ...props }) {
-  const renderHeader = dashboardCardIds
-    ? (headerProps) => <GlobalHeader {...headerProps} showDashboardNav availableCardIds={dashboardCardIds} onOpenTools={dashboardOpenTools} />
-    : renderGlobalHeader;
+export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboardOpenTools: _unusedOpen, ...props }) {
   return (
     <>
-      <SharedCommanderLayout {...props} renderGlobalHeader={renderHeader} />
+      <SharedCommanderLayout {...props} renderGlobalHeader={renderGlobalHeader} />
       <StaffTwoFactorPrompt />
     </>
   );

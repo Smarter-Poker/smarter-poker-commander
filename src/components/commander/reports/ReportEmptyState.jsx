@@ -61,7 +61,7 @@ export default function ReportEmptyState({
           className="w-12 h-12 rounded-xl border border-[#46627D] bg-[#132A42] flex items-center justify-center mb-3"
           aria-hidden="true"
         >
-          <Icon className="w-6 h-6 text-[#86DAFF]" aria-hidden="true" />
+          <Icon className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
         </div>
 
         <Heading className="text-base sm:text-lg font-bold text-[#F2F7FF]">
@@ -76,14 +76,14 @@ export default function ReportEmptyState({
 
         {safeSteps.length > 0 && (
           <div className="w-full mt-4 pt-4 border-t border-[#445E77]/60 text-left">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#86DAFF] mb-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#F2F7FF] mb-2">
               How To Populate This Report
             </p>
             <ul className="space-y-1.5 text-sm text-[#BDD0E2]">
               {safeSteps.map((step, idx) => (
                 <li key={idx} className="flex items-start gap-2">
                   <span
-                    className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#132A42] border border-[#46627D] text-xs font-bold text-[#86DAFF] shrink-0 mt-0.5"
+                    className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#132A42] border border-[#46627D] text-xs font-bold text-[#F2F7FF] shrink-0 mt-0.5"
                     aria-hidden="true"
                   >
                     {idx + 1}

@@ -55,21 +55,21 @@ const TableBalanceAdvisorDrawer = dynamic(
 );
 
 const STATUS_CONFIG = {
-  in_use: { color: '#5AA9FF', glow: '0 0 12px rgba(90, 169, 255,0.45)', label: 'Active' },
-  available: { color: '#1981EC', glow: '0 0 8px rgba(25, 129, 236,0.3)', label: 'Open' },
-  reserved: { color: '#22D3EE', glow: '0 0 8px rgba(34, 211, 238,0.35)', label: 'Reserved' },
+  in_use: { color: '#F2F7FF', glow: '0 0 12px rgba(16, 84, 174,0.45)', label: 'Active' },
+  available: { color: '#F2F7FF', glow: '0 0 8px rgba(16, 84, 174,0.3)', label: 'Open' },
+  reserved: { color: '#F2F7FF', glow: '0 0 8px rgba(16, 84, 174,0.35)', label: 'Reserved' },
   maintenance: { color: '#9FB3C8', glow: '0 0 6px rgba(159,179,200,0.2)', label: 'Maintenance' },
   breaking: { color: '#EF4444', glow: '0 0 8px rgba(239,68,68,0.35)', label: 'Breaking' },
 };
 
 const GAME_COLORS = {
-  NLH: '#86DAFF',
-  PLO: '#5AA9FF',
-  PLO5: '#5AA9FF',
-  MIXED: '#22D3EE',
-  TOURNAMENT: '#5AA9FF',
+  NLH: '#1054AE',
+  PLO: '#1054AE',
+  PLO5: '#1054AE',
+  MIXED: '#1054AE',
+  TOURNAMENT: '#1054AE',
   OMAHA: '#EF4444',
-  NLO: '#22D3EE',
+  NLO: '#1054AE',
 };
 
 const TABLE_WIDTH = 166;
@@ -972,7 +972,7 @@ export default function FloorMap() {
         {/* Top bar */}
         <div data-page-bar="" style={{ padding: '6px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, background: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
           <p role="status" style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Activity size={14} color="#5AA9FF" aria-hidden="true" />
+            <Activity size={14} color="#F2F7FF" aria-hidden="true" />
             {loading ? 'Loading Floor Map…' : loadError ? 'Floor Map Unavailable' : <>{formatClientTime(now, { hour: 'numeric', minute: '2-digit' })} · {tables.length} Tables</>}
           </p>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1045,7 +1045,7 @@ export default function FloorMap() {
                   onClick={() => setShowTemplatesPanel((v) => !v)}
                   aria-expanded={showTemplatesPanel}
                   aria-label="Layout Templates"
-                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: showTemplatesPanel ? '#FFFFFF' : '#86DAFF', fontSize: 12, fontWeight: 700 }}
+                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: showTemplatesPanel ? '#FFFFFF' : '#1054AE', fontSize: 12, fontWeight: 700 }}
                 >
                   <Layers size={14} aria-hidden="true" /> Templates
                 </SatinButton>
@@ -1061,7 +1061,7 @@ export default function FloorMap() {
               aria-label={editMode ? 'Lock Layout' : 'Unlock To Edit'}
               style={{ ...btnStyle, width: 'auto', padding: '0 12px', gap: 6 }}
             >
-              {editMode ? <Unlock size={18} color="#86DAFF" /> : <Lock size={18} color="#9FB3C8" />}
+              {editMode ? <Unlock size={18} color="#F2F7FF" /> : <Lock size={18} color="#9FB3C8" />}
               {editMode ? 'Lock Layout' : 'Edit Layout'}
             </SatinButton>}
 
@@ -1094,7 +1094,7 @@ export default function FloorMap() {
               </SatinButton>
             )}
             {saved && (
-              <span style={{ fontSize: 12, color: '#5AA9FF', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Check size={14} /> Saved
               </span>
             )}
@@ -1109,7 +1109,7 @@ export default function FloorMap() {
                 width: 'auto',
                 padding: '0 10px',
                 gap: 5,
-                color: showBalanceAdvisor ? '#FFFFFF' : '#86DAFF',
+                color: showBalanceAdvisor ? '#FFFFFF' : '#1054AE',
                 fontSize: 12,
                 fontWeight: 700,
               }}
@@ -1127,7 +1127,7 @@ export default function FloorMap() {
                 width: 'auto',
                 padding: '0 10px',
                 gap: 5,
-                color: showDemandAdvisor ? '#FFFFFF' : '#86DAFF',
+                color: showDemandAdvisor ? '#FFFFFF' : '#1054AE',
                 fontSize: 12,
                 fontWeight: 700,
               }}
@@ -1143,7 +1143,7 @@ export default function FloorMap() {
                 width: 'auto',
                 padding: '0 10px',
                 gap: 5,
-                color: '#86DAFF',
+                color: '#F2F7FF',
                 fontSize: 12,
                 fontWeight: 700,
               }}
@@ -1159,7 +1159,7 @@ export default function FloorMap() {
                 width: 'auto',
                 padding: '0 10px',
                 gap: 5,
-                color: '#86DAFF',
+                color: '#F2F7FF',
                 fontSize: 12,
                 fontWeight: 700,
               }}
@@ -1192,14 +1192,14 @@ export default function FloorMap() {
         {/* Stats & Legend strip */}
         <div style={{ padding: '8px 16px', display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-            <StatPill label="Cash" value={cashActive} color="#5AA9FF" />
-            <StatPill label="Tourney" value={tournamentActive} color="#22D3EE" />
-            <StatPill label="Open" value={openCount} color="#1981EC" />
+            <StatPill label="Cash" value={cashActive} color="#F2F7FF" />
+            <StatPill label="Tourney" value={tournamentActive} color="#F2F7FF" />
+            <StatPill label="Open" value={openCount} color="#F2F7FF" />
             <StatPill label="Seats" value={`${occupiedSeats}/${totalSeats}`} color="#F2F7FF" />
-            {totalWaiting > 0 && <StatPill label="Waiting" value={totalWaiting} color="#86DAFF" />}
+            {totalWaiting > 0 && <StatPill label="Waiting" value={totalWaiting} color="#F2F7FF" />}
             {totalActiveCalls > 0 && <StatPill label="Floor Calls" value={totalActiveCalls} color="#EF4444" />}
             {Object.entries(waitlists || {}).map(([g, c]) => (
-              <span key={g} style={{ fontSize: 11, color: '#22D3EE', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span key={g} style={{ fontSize: 11, color: '#F2F7FF', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <AlertTriangle size={11} /> {g}: {c}
               </span>
             ))}
@@ -1228,7 +1228,7 @@ export default function FloorMap() {
             <SatinPanel depth="raised" aria-label="Saved Layout Templates" className="rounded-2xl border border-[#445E77] p-4 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Layers size={16} color="#86DAFF" aria-hidden="true" />
+                  <Layers size={16} color="#F2F7FF" aria-hidden="true" />
                   <h2 className="text-sm font-bold text-white">Saved Layout Templates ({layoutTemplates.length}/12)</h2>
                 </div>
                 <SatinButton
@@ -1250,7 +1250,7 @@ export default function FloorMap() {
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-white truncate">{tpl.name}</p>
                         {tpl.description && <p className="text-xs text-[#9FB3C8] truncate">{tpl.description}</p>}
-                        <p className="text-xs text-[#86DAFF] mt-0.5">{asArray(tpl.positions).length} Table Positions</p>
+                        <p className="text-xs text-[#F2F7FF] mt-0.5">{asArray(tpl.positions).length} Table Positions</p>
                       </div>
                       <div className="flex items-center gap-2">
                         <SatinButton
@@ -1355,7 +1355,7 @@ export default function FloorMap() {
         {/* Canvas area */}
         {loading ? (
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Loader2 size={32} color="#86DAFF" style={{ animation: 'spin 1s linear infinite' }} />
+            <Loader2 size={32} color="#F2F7FF" style={{ animation: 'spin 1s linear infinite' }} />
           </div>
         ) : loadError ? null : !tables.length ? (
           <p className="p-4">No Tables In This Room Yet.</p>
@@ -1371,9 +1371,9 @@ export default function FloorMap() {
               flex: 'none', height: 'clamp(280px, 62vh, 850px)', width: '100%', minWidth: 0, overflow: 'auto', position: 'relative',
               overscrollBehaviorX: 'contain',
               background: `
-                radial-gradient(circle at 50% 50%, rgba(25, 129, 236,0.06) 0%, transparent 70%),
-                linear-gradient(rgba(134, 218, 255, 0.04) 1px, transparent 1px),
-                linear-gradient(90deg, rgba(134, 218, 255, 0.04) 1px, transparent 1px),
+                radial-gradient(circle at 50% 50%, rgba(16, 84, 174,0.06) 0%, transparent 70%),
+                linear-gradient(rgba(16, 84, 174, 0.04) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(16, 84, 174, 0.04) 1px, transparent 1px),
                 #040D18
               `,
               backgroundSize: `100% 100%, ${GRID_SNAP_PX * zoom}px ${GRID_SNAP_PX * zoom}px, ${GRID_SNAP_PX * zoom}px ${GRID_SNAP_PX * zoom}px`,
@@ -1414,7 +1414,7 @@ export default function FloorMap() {
                 });
                 const ovalBorderColor = heatmapStyle.active && heatmapStyle.borderColor
                   ? heatmapStyle.borderColor
-                  : (hasCall ? '#EF4444' : isSelected ? '#86DAFF' : cfg.color);
+                  : (hasCall ? '#EF4444' : isSelected ? '#1054AE' : cfg.color);
                 const ovalBorderSuffix = (heatmapStyle.active || isActive || hasCall || isSelected) ? '' : '88';
                 const statusGlow = heatmapStyle.active
                   ? heatmapStyle.glow
@@ -1498,7 +1498,7 @@ export default function FloorMap() {
                       {isActive && (
                         <div style={{
                           position: 'absolute', inset: 4, borderRadius: '50%',
-                          border: '1px solid rgba(134, 218, 255, 0.3)',
+                          border: '1px solid rgba(16, 84, 174, 0.3)',
                           pointerEvents: 'none',
                         }} />
                       )}
@@ -1529,9 +1529,9 @@ export default function FloorMap() {
                         <div style={{
                           position: 'absolute', top: 6 * zoom, right: 14 * zoom,
                           fontSize: Math.max(7, 8 * zoom), fontWeight: 800,
-                          color: '#22D3EE', background: 'rgba(34, 211, 238,0.18)',
+                          color: '#F2F7FF', background: 'rgba(16, 84, 174,0.18)',
                           padding: `${1 * zoom}px ${4 * zoom}px`, borderRadius: 4 * zoom,
-                          border: '1px solid rgba(34, 211, 238,0.45)',
+                          border: '1px solid rgba(16, 84, 174,0.45)',
                           lineHeight: 1.1,
                         }}>T</div>
                       )}
@@ -1542,9 +1542,9 @@ export default function FloorMap() {
                       <div style={{
                         position: 'absolute', bottom: -10 * zoom, left: '50%',
                         transform: 'translateX(-50%)',
-                        background: '#0A1829', border: '1px solid #1981EC',
+                        background: '#0A1829', border: '1px solid #1054AE',
                         borderRadius: 999, padding: `${1.5 * zoom}px ${7 * zoom}px`,
-                        fontSize: Math.max(8, 9 * zoom), fontWeight: 700, color: '#86DAFF',
+                        fontSize: Math.max(8, 9 * zoom), fontWeight: 700, color: '#F2F7FF',
                         whiteSpace: 'nowrap', zIndex: 8,
                         boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
                         pointerEvents: 'none',
@@ -1625,7 +1625,7 @@ export default function FloorMap() {
                         <div style={{
                           position: 'absolute', top: -4, right: -4,
                           width: 14, height: 14, borderRadius: 7,
-                          background: '#22D3EE', border: '2px solid #040D18',
+                          background: '#1054AE', border: '2px solid #040D18',
                           boxShadow: '0 1px 4px rgba(0,0,0,0.4)', zIndex: 14,
                         }} />
                         <SatinButton
@@ -1685,13 +1685,13 @@ export default function FloorMap() {
         {editMode && (
           <div style={{
             position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)',
-            background: 'rgba(10, 24, 41, 0.92)', border: '1px solid #22D3EE60',
+            background: 'rgba(10, 24, 41, 0.92)', border: '1px solid #1054AE60',
             borderRadius: 12, padding: '8px 20px', zIndex: 40,
             display: 'flex', alignItems: 'center', gap: 8,
             backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
           }}>
-            <Unlock size={14} color="#22D3EE" />
-            <span style={{ fontSize: 12, color: '#22D3EE', fontWeight: 600 }}>
+            <Unlock size={14} color="#F2F7FF" />
+            <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
               Drag Tables To Match Your Room Layout · {snapToGrid ? 'Snap-To-Grid On' : 'Free Placement'} · {hasChanges ? 'Unsaved Changes' : 'Saved'}
             </span>
           </div>
@@ -1711,7 +1711,7 @@ export default function FloorMap() {
         <div role={toast.type === 'error' ? 'alert' : 'status'} style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
           display: 'flex', alignItems: 'center', gap: 8,

@@ -8,7 +8,7 @@ The written rule for how a Club Commander staff surface looks, which files imple
 
 - One image masthead at the top (section 2), nothing boxed around it.
 - Page body on the deep ink ground (`--sd-ink`), never a flat grey.
-- Panels and the member table on the satin face: the `--sd-navy` material (satin weave grain plus a lit upper-left and a shaded lower-right) with a raised edge and a lower cast shadow (section 3).
+- Panels and the member table on the satin face: the `--sd-navy` material (satin weave grain with a solid deep navy middle and subtle top/bottom edge shading only — no middle gradient wash) with a raised edge and a lower cast shadow (section 3).
 - Keys (Add Member, Scan, Import, Export, Full Profile) on the `--sd-control` face with `--sd-key-depth`; the one primary action may use `--sd-cobalt`.
 - Quick filter chips are keys too: raised, and the selected one turns cobalt while staying raised; never flat.
 - Table rows (`.cmd-satin-table`) each carry `--sd-row-depth`, so a row reads as a strip laid on the panel, not a ruled line.
@@ -22,7 +22,7 @@ The written rule for how a Club Commander staff surface looks, which files imple
 Every staff route with an entry in `src/components/commander/shared/pageHeaders.js` gets exactly one masthead, rendered once by `CommanderImageHeader.jsx` (through `CommanderLayout`'s `PageHeaderSlot`, or by `pages/_app.js` on standalone staff routes).
 
 - One frame owns the raised edge: the `::after` of `.cmd-sd-header` paints `materials/satin-bezel.webp` as a border image plus the inset highlight. The host has no border and no inset shadow, only the lower cast shadow. A second outline (host border, wrapper frame, page bar frame) is the defect reported on Staff and is refused by the census.
-- Left: the page seal in its circular chrome frame. Then the page name in bold italic Arial with the silver gradient fill. Right: the scene, `object-fit: contain` and `mix-blend-mode: screen`, never cropped or masked, kept inside the bezel.
+- Left: the page seal in its circular chrome frame. Then the page name in bold italic Arial with the silver gradient fill. Right: the scene sized tightly to its rendered aspect ratio (capped at 57%) with a smooth horizontal `mask-image` left-edge fade and `mix-blend-mode: screen`, seamlessly blending into the header with zero visible box frame, kept inside the bezel.
 - The painted "?" in the upper right is the page's only help key (`PageHelp embedded`). No return link inside the frame.
 - The title shows the page name alone (no venue or section prefix unless the registry gives a `parent`).
 - Title size: long names step down so they fit one line at 360 to 430px, never below 1.05rem and never truncated (`headerTitleFit.js`, `--cmd-title-em`, container query units on `.cmd-sd-header__copy`; PR #380). Desktop keeps the normal size.
@@ -103,7 +103,7 @@ A change to a satin surface is not done until these pass on the exact candidate 
 - **Unit and law tests** (`npm test`, required `build` check): `tests/unit/smarterdesign.law.test.js` (skin loaded, materials present, no chrome border images, one painted "?", no return link in the frame), `smarterdesignPolish.law.test.js` (Title Case, content frame equals masthead frame, minimum text size on dense pages), `headerLayoutTitle.law.test.js` (page name alone), `headerTitleFit.law.test.js` (title fit, PR #380), `printPlain.law.test.js` (print, PR #382), `staffScreensSpeed.law.test.js` (asset prefix, first-load budget wiring), `staffHeadersCensus.law.test.js` (the census is wired, blocking and covers every route).
 - **Staff census** (`tests/e2e/staff-headers.spec.ts`, run by the Login Bridge Probe workflow against production, signed in as the probe account): every non-redirect staff route shows its masthead or its PIN/admin gate, no application or page errors, and:
   - `expectRaisedEdge`: the surface (masthead, menu control, menu panel and items, help sheet and its keys, club page reminder) has at least one inset shadow with y >= 1 (the raised edge) and one outer shadow with y >= 2 (the cast shadow). For the masthead the inset is read from the bezel `::after`.
-  - `expectWholeHeaderScene`: scene loaded, `object-fit: contain`, no mask, no host border, no host inset, the bezel is `satin-bezel`, it sits on the outer edge, the scene stays inside it, and the header does not overflow the viewport.
+  - `expectWholeHeaderScene`: scene loaded, `object-fit: cover`, smooth horizontal `mask-image` fade on the left edge (zero visible box frame), no host border, no host inset, the bezel is `satin-bezel`, it sits on the outer edge, the scene stays inside it, and the header does not overflow the viewport.
   - Screenshots `<route>-header-390.png` / `-1440.png` (plus help and menu shots) in the `staff-header-screenshots` artifact.
 - **Local prechecks before push**: `npm test`, `NEXT_TELEMETRY_DISABLED=1 npm run build`, `node scripts/check-first-load-budget.mjs`, `npx eslint -c eslint.undef.config.mjs src pages`, and the pre-push hook.
 

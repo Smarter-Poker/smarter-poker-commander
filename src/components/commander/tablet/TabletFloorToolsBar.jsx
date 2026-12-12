@@ -110,7 +110,7 @@ export default function TabletFloorToolsBar({
     <div className="px-3 py-2 bg-[#16181D] border-b border-[#2D313A] flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <span
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#1E293B] text-[#38BDF8] border border-[#38BDF8]/30"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#1E293B] text-[#F2F7FF] border border-[#1054AE]/30"
           title="USB/Bluetooth RFID, NFC & Barcode Wedge Reader Active"
         >
           <CreditCard className="w-3.5 h-3.5" />
@@ -127,7 +127,7 @@ export default function TabletFloorToolsBar({
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${
                   isCritical
                     ? 'bg-[#EF4444]/20 text-[#FCA5A5] border-[#EF4444]/60 animate-pulse'
-                    : 'bg-[#22D3EE]/20 text-[#FCD34D] border-[#22D3EE]/50'
+                    : 'bg-[#1054AE]/20 text-[#FCD34D] border-[#1054AE]/50'
                 }`}
               >
                 <AlertTriangle className="w-3.5 h-3.5" />
@@ -150,7 +150,7 @@ export default function TabletFloorToolsBar({
           })
         ) : (
           <span className="inline-flex items-center gap-1 text-xs text-[#9CA3AF]">
-            <Clock className="w-3.5 h-3.5 text-[#5AA9FF]" />
+            <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" />
             All Active Seat Clocks Healthy
           </span>
         )}
@@ -158,7 +158,7 @@ export default function TabletFloorToolsBar({
 
       <div className="flex items-center gap-2">
         {feedback && (
-          <span className="inline-flex items-center gap-1 text-xs text-[#86DAFF]">
+          <span className="inline-flex items-center gap-1 text-xs text-[#F2F7FF]">
             <CheckCircle2 className="w-3.5 h-3.5" />
             {feedback}
           </span>
@@ -209,7 +209,7 @@ export default function TabletFloorToolsBar({
                 onClick={() => setRequestKind('seat_change')}
                 className={`py-2 rounded-lg text-xs font-bold border ${
                   requestKind === 'seat_change'
-                    ? 'bg-[#0C55C0] text-white border-[#1981EC]'
+                    ? 'bg-[#0C55C0] text-white border-[#1054AE]'
                     : 'bg-[#040D18] text-[#BDD0E2] border-[#445E77]'
                 }`}
               >
@@ -220,7 +220,7 @@ export default function TabletFloorToolsBar({
                 onClick={() => setRequestKind('table_change')}
                 className={`py-2 rounded-lg text-xs font-bold border ${
                   requestKind === 'table_change'
-                    ? 'bg-[#0C55C0] text-white border-[#1981EC]'
+                    ? 'bg-[#0C55C0] text-white border-[#1054AE]'
                     : 'bg-[#040D18] text-[#BDD0E2] border-[#445E77]'
                 }`}
               >

@@ -5,22 +5,22 @@
   --sd-surface: #0a1829;
   --sd-text: #f2f7ff;
   --sd-silver: #bdd0e2;
-  --sd-ice: #86daff;
+  --sd-ice: #f2f7ff;
   --sd-line: #445e77;
 
-  /* Light strikes the top lip; the lower face rolls into navy and a cast shadow. */
+  /* Solid deep navy interior with subtle top and bottom edge shading only
+     (matching the approved Members reference, zero middle gradient wash). */
   --sd-grain: url("./materials/satin-weave.webp");
-  --sd-navy: var(--sd-grain), radial-gradient(ellipse at 16% -32%, #638bb5a6, transparent 61%), radial-gradient(ellipse at 85% 115%, #234c7138, transparent 56%), linear-gradient(154deg, #1e3854, #11263c 36%, #071627 72%, #030d19);
-  /* Keys match the Members reference pixel for pixel: light strikes the top
-     lip and fades into a deep face, and a second, softer light rises above
-     the bottom lip. The face itself never fades from light to dark. */
-  --sd-key-light: linear-gradient(180deg, #ffffff26 0, #ffffff0d 24%, #ffffff00 42%, #ffffff00 72%, #ffffff0a 88%, #ffffff1a 97%, #00000026 100%);
-  /* Sampled from the approved Tables "Add Table" key. --sd-blue is its face
-     colour and replaces every baby blue in Commander. */
-  --sd-blue: #2d53d3;
-  --sd-cobalt: linear-gradient(180deg, #3b71e5 0%, #3769e2 7%, #345ddf 14%, #305ad9 21%, #2d53d3 28%, #294dc6 35%, #1f3a9e 48%, #192d85 57%, #162770 67%, #121d5d 77%, #101d51 82%, #142260 88%, #16276b 94%, #1a2c78 100%);
-  --sd-control: linear-gradient(180deg, #3c455f 0%, #2d354e 14%, #252d41 24%, #191f2c 38%, #10141e 50%, #0f141c 72%, #151925 82%, #1a1e2e 90%, #282d3f 96%, #181d2c 100%);
-  --sd-danger-key: linear-gradient(180deg, #b04a58 0%, #93323f 14%, #7a2734 24%, #5a1822 38%, #3d0f17 55%, #3a0e16 70%, #4a141e 82%, #5a1c27 90%, #7a2c38 96%, #4a1620 100%);
+  --sd-navy: var(--sd-grain), linear-gradient(180deg, #18304c 0%, #0d1f36 5%, #0a192e 10%, #0a182b 90%, #071324 95%, #040c18 100%);
+  /* Keys match the Members and Add Player reference: solid middle face with
+     crisp highlight/shadowing on the top and bottom edges only. */
+  --sd-key-light: linear-gradient(180deg, #ffffff22 0%, #ffffff08 7%, #ffffff00 12%, #ffffff00 88%, #0000001a 94%, #ffffff14 97%, #0000002e 100%);
+  /* Exact blue from the approved "Add Player" button on Waitlist Desk.
+     --sd-blue replaces every unauthorized baby blue globally in Commander. */
+  --sd-blue: #1054ae;
+  --sd-cobalt: linear-gradient(180deg, #649ff5 0%, #2468c8 6%, #1155b0 12%, #1054ae 50%, #0e4da1 84%, #2970d4 95%, #1252a8 100%);
+  --sd-control: linear-gradient(180deg, #3f5570 0%, #1c2e45 6%, #0d1c30 12%, #0c1b2e 50%, #0a1829 84%, #1f334c 95%, #0f1f33 100%);
+  --sd-danger-key: linear-gradient(180deg, #c25564 0%, #8f2d3b 6%, #6e1824 12%, #681622 50%, #5c121d 84%, #8c2a38 95%, #661621 100%);
   --sd-panel-depth: inset 0 1px 0 #c8e5f9b8, inset 1px 0 1px #7097b7a8, inset -1px -1px 1px #020812, inset 0 -3px 4px #010913a8, 0 2px 0 #020813, 0 5px 9px #000c;
   --sd-key-depth: inset 0 1px 0 #cae7ffe0, inset 1px 0 1px #81a3bfaa, inset -1px -2px 2px #020914d4, 0 2px 0 #01050d, 0 4px 6px #000c;
   --sd-row-depth: inset 0 1px 0 #a0c4e166, inset 0 -1px 0 #010814, 0 2px 2px #01060dc9;
@@ -104,17 +104,22 @@ body.cmd-sd { background: transparent; }
   position: absolute;
   inset: var(--cmd-header-rim) var(--cmd-header-rim) var(--cmd-header-rim) auto;
   z-index: -1;
-  width: calc(57% - var(--cmd-header-rim));
+  /* Size to at least 38% (capped at 480px on wide screens, 57% max) so 2.16:1
+     scenes span the right side cleanly like the Members reference while 0% of
+     the fade mask always starts at the photo's exact left pixel edge —
+     eliminating the visible rectangular box frame on every page header. */
+  min-width: min(calc(38% - var(--cmd-header-rim)), 480px);
+  width: auto;
+  max-width: calc(57% - var(--cmd-header-rim));
   height: calc(100% - 2 * var(--cmd-header-rim));
   min-height: 0;
   max-height: none;
-  max-width: none;
-  /* The library contains both panoramic and tall scenes. Cover cropped the
-     Staff table and Cashier vault; contain retains every scene edge. */
-  object-fit: contain;
+  object-fit: cover;
   object-position: right center;
-  /* Blend the scene's black photographic edge into the satin face without
-     cropping it or fading away part of the artwork with a mask. */
+  /* Feather the photo's left edge smoothly into the satin banner background
+     so every header scene transitions seamlessly like the Members reference. */
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.06) 10%, rgba(0, 0, 0, 0.30) 22%, rgba(0, 0, 0, 0.70) 36%, rgba(0, 0, 0, 0.94) 50%, #000 58%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.06) 10%, rgba(0, 0, 0, 0.30) 22%, rgba(0, 0, 0, 0.70) 36%, rgba(0, 0, 0, 0.94) 50%, #000 58%);
   mix-blend-mode: screen;
   pointer-events: none;
 }
@@ -140,7 +145,7 @@ body.cmd-sd { background: transparent; }
 .cmd-sd-header__copy { position: relative; min-width: 0; padding-right: 38px; container-type: inline-size; }
 .cmd-sd-header__parent {
   margin: 0 0 3px;
-  color: #b4dff4;
+  color: #bdd0e2;
   font-size: clamp(.75rem, 1vw, .87rem);
   font-weight: 750;
   letter-spacing: .055em;
@@ -180,7 +185,8 @@ body.cmd-sd { background: transparent; }
 @media (max-width: 600px) {
   .cmd-sd-header.cmd-sd-header { --seal-size: clamp(49px, 14vw, 75px); gap: 10px; padding: 13px 12px; }
   .cmd-sd-header__scene {
-    width: calc(58% - var(--cmd-header-rim));
+    min-width: calc(38% - var(--cmd-header-rim));
+    max-width: calc(58% - var(--cmd-header-rim));
   }
   .cmd-sd-header .cmd-sd-header__title { --cmd-title-size: clamp(1.7rem, 7vw, 2.55rem); }
   .cmd-sd-header__copy { padding-right: 49px; }
@@ -241,12 +247,12 @@ body.cmd-sd { background: transparent; }
 }
 .cmd-sd .cmd-metric-label { color: #bdd0e2; }
 .cmd-sd .cmd-metric-value { color: #f2f7ff; }
-/* A nested panel has a quieter highlight than its outer frame. */
+/* A nested panel has a quieter highlight than its outer frame — solid middle with slight top/bottom edge shading only. */
 .cmd-sd :is(.bg-\[\#0A1829\], .cmd-card) :is(.bg-\[\#0A1829\], .cmd-card):is(.border, .border-2, [class*="rounded"]) {
   border-image: none;
   border-width: 1px;
   border-color: var(--sd-line);
-  background-image: var(--sd-grain), linear-gradient(155deg, #496e922d, transparent 43%, #020b176b);
+  background-image: var(--sd-grain), linear-gradient(180deg, #5c82a822 0%, transparent 10%, transparent 90%, #020a1466 100%);
 }
 /* Dividers and hairlines read as the steel line. */
 .cmd-sd :is(.border-\[\#445E77\]) { border-color: var(--sd-line); }
@@ -277,18 +283,18 @@ body.cmd-sd { background: transparent; }
     [data-cobalt-global-header] *, [data-artwork="approved-global-header"] *,
     [class*="backdrop"], .inset-0, [role="presentation"], [aria-hidden="true"]
   )) {
-    background-image: var(--sd-grain), linear-gradient(155deg, #6083ac36, transparent 48%, #01091566);
+    background-image: var(--sd-grain), linear-gradient(180deg, #5c82a820 0%, transparent 10%, transparent 90%, #01091566 100%);
     box-shadow: var(--sd-panel-depth);
   }
 }
 
 /* ── Primary actions: cobalt bevel ───────────────────────────────────── */
-.cmd-sd :is(button, a, [role="button"], label):is(.bg-\[\#0C55C0\], .bg-\[\#1981EC\]),
+.cmd-sd :is(button, a, [role="button"], label):is(.bg-\[\#0C55C0\], .bg-\[\#1054AE\]),
 .cmd-sd .cmd-btn-primary {
   border: 1px solid #46627d;
   border-radius: 7px;
   box-shadow: var(--sd-key-depth);
-  background-color: #0c55c0;
+  background-color: #1054ae;
   background-image: var(--sd-cobalt);
   background-clip: padding-box;
   color: #fff;
@@ -296,7 +302,7 @@ body.cmd-sd { background: transparent; }
   font-weight: 700;
   letter-spacing: .02em;
 }
-.cmd-sd :is(button, a, [role="button"]).bg-\[\#0C55C0\]:hover,
+.cmd-sd :is(button, a, [role="button"]):is(.bg-\[\#0C55C0\], .bg-\[\#1054AE\]):hover,
 .cmd-sd .cmd-btn-primary:hover { filter: brightness(1.08); }
 
 /* ── Secondary actions and chips: satin keys ─────────────────────────── */
@@ -331,15 +337,15 @@ body.cmd-sd { background: transparent; }
   color-scheme: dark;
 }
 .cmd-sd :is(input[type="search"], input[type="text"], textarea, input.cmd-input):not([style*="background-image"]) {
-  background-image: radial-gradient(ellipse at 94% 120%, #21476855, transparent 62%), linear-gradient(109deg, #0c2035, #051120 61%, #0b1b2d);
+  background-image: linear-gradient(180deg, #040c17 0%, #071422 14%, #071422 88%, #0a1b2e 100%);
 }
 .cmd-sd :is(input, select, textarea, .cmd-input)::placeholder { color: #8fa6be; }
 .cmd-sd :is(input, select, textarea, .cmd-input):focus {
   outline: none;
-  border-color: #86daff;
-  box-shadow: var(--sd-field-depth), 0 0 0 2px #86daff88;
+  border-color: #f2f7ff;
+  box-shadow: var(--sd-field-depth), 0 0 0 2px #1054aecc;
 }
-.cmd-sd :is(input[type="checkbox"], input[type="radio"], input[type="range"]) { accent-color: #1981ec; }
+.cmd-sd :is(input[type="checkbox"], input[type="radio"], input[type="range"]) { accent-color: #1054ae; }
 
 /* ── Tables ──────────────────────────────────────────────────────────── */
 .cmd-sd table thead th { color: var(--sd-silver); font-family: var(--sd-type); letter-spacing: .03em; }
@@ -366,7 +372,7 @@ body.cmd-sd { background: transparent; }
 .cmd-sd table thead { background-image: var(--sd-control); }
 .cmd-sd[data-staff-workspace] table thead th { box-shadow: var(--sd-row-depth); }
 .cmd-sd table tbody tr {
-  background-image: var(--sd-grain), linear-gradient(99deg, #31557542, transparent 50%, #020b178a), url("./materials/satin-row.webp");
+  background-image: var(--sd-grain), linear-gradient(180deg, #162b4444 0%, transparent 14%, transparent 86%, #020a1466 100%), url("./materials/satin-row.webp");
   background-size: auto, 100% 100%, 100% 100%;
 }
 .cmd-sd[data-staff-workspace] table {
@@ -384,7 +390,7 @@ body.cmd-sd { background: transparent; }
 .cmd-sd table tbody td:last-child { border-radius: 0 7px 7px 0; }
 .cmd-sd .cmd-satin-table {
   padding: 5px;
-  background: linear-gradient(150deg, #416789, #112940 8%, #061323 53%, #18324f);
+  background: linear-gradient(180deg, #18304c 0%, #0b1b30 4%, #09182b 96%, #050f1d 100%);
   border-color: #354e66;
   box-shadow: var(--sd-panel-depth);
 }
@@ -421,12 +427,12 @@ body.cmd-sd { background: transparent; }
 
 /* ── Focus ───────────────────────────────────────────────────────────── */
 .cmd-sd :is(button, a, input, textarea, select, summary, [tabindex]):focus-visible {
-  outline: 2px solid #9ee3ff;
+  outline: 2px solid #f2f7ff;
   outline-offset: 2px;
 }
 
-/* Tutorial highlight in the #SMARTERDESIGN ice. */
-.cmd-sd [data-tutorial-focus] { outline-color: #86daff !important; }
+/* Tutorial highlight in approved royal blue / frost. */
+.cmd-sd [data-tutorial-focus] { outline-color: #f2f7ff !important; }
 
 @media print {
   body.cmd-sd { background: #fff; }
@@ -436,13 +442,13 @@ body.cmd-sd { background: transparent; }
 /* ── Inline-styled controls and surfaces ─────────────────────────────────
    Many pages paint with style={{ background: ... }}. The palette migration
    moved those colours too, so they are recognised here in both serialised
-   forms: server-rendered ("background:#1981EC") and browser-normalised
-   ("background: rgb(25, 129, 236)"). Inline styles outrank sheets, hence
+   forms: server-rendered ("background:#1054AE") and browser-normalised
+   ("background: rgb(16, 84, 174)"). Inline styles outrank sheets, hence
    !important on the material only (never on layout). */
 .cmd-sd :is(button, a, [role="button"]):is(
-  [style*="background:#1981EC" i], [style*="background: #1981EC" i],
+  [style*="background:#1054AE" i], [style*="background: #1054AE" i],
   [style*="background:#0C55C0" i], [style*="background: #0C55C0" i],
-  [style*="background: rgb(25, 129, 236)"], [style*="background-color: rgb(25, 129, 236)"],
+  [style*="background: rgb(16, 84, 174)"], [style*="background-color: rgb(16, 84, 174)"],
   [style*="background: rgb(12, 85, 192)"], [style*="background-color: rgb(12, 85, 192)"]) {
   border: 1px solid #46627d !important;
   border-radius: 7px !important;
@@ -563,7 +569,7 @@ body.cmd-sd { background: transparent; }
   border: 1px solid #46627d;
   border-radius: 12px;
   box-shadow: var(--sd-panel-depth);
-  background: radial-gradient(ellipse at 18% 120%, #1b5cab, transparent 60%), linear-gradient(115deg, #0c2035, #071322 58%, #040b14);
+  background: var(--sd-navy);
   color: #f1f7ff;
   font-family: var(--sd-type);
 }
@@ -614,7 +620,7 @@ body.cmd-sd { background: transparent; }
 .cmd-sd :is(.cmd-menu-panel, .standalone-approved-menu)
   :is(.active, [aria-current="page"], button[aria-expanded="true"]) {
   background: var(--sd-cobalt);
-  border-color: #58a8ee;
+  border-color: #3c82e0;
   color: white;
 }
 .cmd-sd :is(.cmd-menu-panel, .standalone-approved-menu) button:not(:disabled):hover { filter: brightness(1.13); }
@@ -681,19 +687,16 @@ body.cmd-sd { background: transparent; }
   .cmd-sd .cmd-lead-status-choices button { min-height: 44px; }
 }
 
-/* Reserve the header height while its navigation chunk loads. */
-.commander-global-header-loading { display: flex; align-items: center; min-height: calc(61px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 24px 0; box-sizing: border-box; border-bottom: 1px solid #1d374a; background: #060b10; color: #f7fafc; font: 800 20px/1.1 Arial, sans-serif; letter-spacing: -.8px; }
-.commander-global-header-loading span { color: #00aeff; }
+/* Reserve the World Hub global header height while its chunk loads. */
+.commander-global-header-loading { display: flex; align-items: center; justify-content: center; min-height: calc(clamp(58px, 10.2vw, 168px) + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 24px 0; box-sizing: border-box; background: #000; color: #f7fafc; font: 800 20px/1.1 Arial, sans-serif; letter-spacing: -.8px; }
+.commander-global-header-loading span { color: #f2f7ff; }
 
-/* Public room screens retain a full viewport below the shared brand bar. */
+/* Public room screens retain a full viewport below the shared World Hub brand bar. */
 .commander-public-screen {
-  --commander-public-viewport: calc(100dvh - 61px - env(safe-area-inset-top, 0px));
+  --commander-public-viewport: calc(100dvh - clamp(58px, 10.2vw, 168px) - env(safe-area-inset-top, 0px));
 }
 .commander-public-screen > .h-screen { height: var(--commander-public-viewport); }
 .commander-public-screen > .min-h-screen { min-height: var(--commander-public-viewport); }
 @media (min-width: 768px) {
-  .commander-global-header-loading { min-height: calc(69px + env(safe-area-inset-top, 0px)); font-size: 24px; }
-  .commander-public-screen {
-    --commander-public-viewport: calc(100dvh - 69px - env(safe-area-inset-top, 0px));
-  }
+  .commander-global-header-loading { font-size: 24px; }
 }

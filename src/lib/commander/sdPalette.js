@@ -32,13 +32,9 @@ export const SD_SWATCHES = Object.freeze([
   { hex: '#BDD0E2', label: 'Silver', role: 'neutral' },
   { hex: '#7F97B0', label: 'Steel', role: 'neutral' },
   { hex: '#445E77', label: 'Slate', role: 'neutral' },
-  { hex: '#86DAFF', label: 'Ice' },
-  { hex: '#22D3EE', label: 'Cyan' },
-  { hex: '#38BDF8', label: 'Sky' },
-  { hex: '#5AA9FF', label: 'Light Blue' },
-  { hex: '#3A8FC0', label: 'Azure' },
-  { hex: '#1981EC', label: 'Cobalt' },
-  { hex: '#0C55C0', label: 'Royal Blue' },
+  { hex: '#1054AE', label: 'Royal Blue' },
+  { hex: '#0C55C0', label: 'Cobalt' },
+  { hex: '#0B4391', label: 'Deep Royal' },
   { hex: '#07377E', label: 'Deep Cobalt' },
   { hex: '#122B46', label: 'Navy' },
   { hex: '#132A42', label: 'Deep Blue' },
@@ -50,8 +46,8 @@ export const SD_SWATCHES = Object.freeze([
   { hex: '#2A0A0A', label: 'Deep Red', role: 'semantic' },
 ].map(Object.freeze));
 
-/** A banned hue is replaced by one of the blues, so emphasis stays emphasis. */
-const REPLACEMENTS = SD_SWATCHES.filter((s) => !s.role);
+/** A banned hue is replaced by the approved Add Player royal blue / deep navy family. */
+const REPLACEMENTS = SD_SWATCHES.filter((s) => !s.role && s.hex !== '#0C55C0');
 
 // CSS colour names a saved setting might hold, as [r, g, b]. Written as numbers,
 // not hex, so scripts/smarterdesign-palette.mjs has nothing here to rewrite.
@@ -142,11 +138,15 @@ export function isBannedColor(value) {
   const c = typeof value === 'string' ? parseColor(value) : value;
   if (!c) return false;
   // Include green tints and dark felt even at low saturation. A pure teal setting
-  // also reads green beside an ice-blue or cobalt surface.
+  // also reads green beside an approved royal blue or navy surface.
   if (c.g > c.r && c.g >= c.b && c.g - c.r >= 6) return true;
   const { h, s, l } = rgbToHsl(c);
   if (s < 0.2 || l < 0.05 || l > 0.97) return false;
   if (h >= 33 && h < 180) return true;
+  // Ban unauthorized cyan / sky / ice / baby blue hues (owner direction 2026-12-12).
+  if (h >= 180 && h < 212 && s >= 0.45 && l >= 0.24) return true;
+  if (h >= 180 && h <= 216 && s >= 0.45 && l >= 0.44 && l < 0.94) return true;
+  if (h > 216 && h <= 228 && s >= 0.45 && l >= 0.56 && l < 0.94) return true;
   if (h >= 250 && h < 345) return true;
   if (h >= 235 && h < 250 && l >= 0.8) return true;
   if (h >= 345 && l >= 0.7) return true;

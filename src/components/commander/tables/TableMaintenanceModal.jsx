@@ -266,7 +266,7 @@ export default function TableMaintenanceModal({
                 <p className="text-xs text-[#9FB3C8]">No Additional Issue Details Recorded.</p>
               )}
               {activeIssue?.reported_by_name && (
-                <p className="text-xs text-[#86DAFF]">Reported By {activeIssue.reported_by_name}</p>
+                <p className="text-xs text-[#F2F7FF]">Reported By {activeIssue.reported_by_name}</p>
               )}
             </SatinPanel>
 
@@ -284,7 +284,7 @@ export default function TableMaintenanceModal({
                 value={resolutionNote}
                 onChange={(e) => setResolutionNote(e.target.value)}
                 placeholder="Describe Repair Completed Or Parts Replaced"
-                className="w-full rounded-xl border border-[#445E77] bg-[#040D18] px-3 py-2.5 text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1981EC] focus:outline-none"
+                className="w-full rounded-xl border border-[#445E77] bg-[#040D18] px-3 py-2.5 text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1054AE] focus:outline-none"
               />
             </div>
 
@@ -346,7 +346,7 @@ export default function TableMaintenanceModal({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="Describe Hardware Issue, Shuffler Fault, Or Felt Damage"
-                className="w-full rounded-xl border border-[#445E77] bg-[#040D18] px-3 py-2.5 text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1981EC] focus:outline-none"
+                className="w-full rounded-xl border border-[#445E77] bg-[#040D18] px-3 py-2.5 text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1054AE] focus:outline-none"
               />
             </div>
 
@@ -378,11 +378,11 @@ export default function TableMaintenanceModal({
         {/* Recent Hardware History */}
         <div className="border-t border-[#2A4560] pt-4">
           <div className="mb-2.5 flex items-center justify-between">
-            <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+            <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               Recent Hardware History ({history.length})
             </h3>
-            {loadingLog && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#86DAFF]" aria-hidden="true" />}
+            {loadingLog && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F2F7FF]" aria-hidden="true" />}
           </div>
 
           {history.length === 0 && recentEvents.length === 0 ? (
@@ -396,12 +396,12 @@ export default function TableMaintenanceModal({
                       <span className="font-bold text-white">
                         {item.category_label || formatMaintenanceCategory(item.category)}
                       </span>
-                      <span className="text-[#86DAFF]">
+                      <span className="text-[#F2F7FF]">
                         Resolved {formatStamp(item.resolved_at)}
                       </span>
                     </div>
                     {item.note && <p className="text-[#BDD0E2]">Issue: {item.note}</p>}
-                    {item.resolution_note && <p className="text-[#5AA9FF]">Resolution: {item.resolution_note}</p>}
+                    {item.resolution_note && <p className="text-[#F2F7FF]">Resolution: {item.resolution_note}</p>}
                     <p className="text-[#9FB3C8]">
                       Reported By {item.reported_by_name || 'Staff'} · Resolved By {item.resolved_by_name || 'Staff'}
                     </p>
@@ -418,7 +418,7 @@ export default function TableMaintenanceModal({
                       <span className="font-bold text-white">
                         {ev.action === 'table_maintenance_resolved' ? 'Maintenance Resolved' : 'Maintenance Opened'}
                       </span>
-                      <span className="text-[#86DAFF]">{formatStamp(ev.created_at)}</span>
+                      <span className="text-[#F2F7FF]">{formatStamp(ev.created_at)}</span>
                     </div>
                     <p className="text-[#9FB3C8]">
                       {ev.metadata?.category_label || formatMaintenanceCategory(ev.metadata?.category)} · By {ev.actor_name}

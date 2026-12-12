@@ -270,16 +270,16 @@ export default function FloorPhoneAlerts({ venueId, staff, calls, onNotice }) {
             borderRadius: 999,
             fontSize: 12,
             fontWeight: 700,
-            background: 'rgba(34,211,238,0.14)',
-            color: '#86DAFF',
-            border: '1px solid rgba(34,211,238,0.45)',
+            background: 'rgba(16, 84, 174,0.14)',
+            color: '#F2F7FF',
+            border: '1px solid rgba(16, 84, 174,0.45)',
             display: 'inline-flex',
             alignItems: 'center',
             gap: 5,
             whiteSpace: 'nowrap',
           }}
         >
-          <MessageSquare size={13} color="#22D3EE" aria-hidden="true" />
+          <MessageSquare size={13} color="#F2F7FF" aria-hidden="true" />
           SMS Fallback Active
         </span>
       )}
@@ -302,7 +302,7 @@ export default function FloorPhoneAlerts({ venueId, staff, calls, onNotice }) {
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
             <span style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Quiet Hours &amp; Venue Mute</span>
-            <span style={{ fontSize: 12, fontWeight: 700, color: smsFallbackActive ? '#22D3EE' : '#9FB3C8' }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: smsFallbackActive ? '#1054AE' : '#9FB3C8' }}>
               {smsFallbackActive ? 'SMS Fallback Active' : 'SMS Fallback Off'}
             </span>
           </div>

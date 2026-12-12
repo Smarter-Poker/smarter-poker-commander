@@ -279,11 +279,11 @@ export default function TableSeating() {
         ? Math.max(0, session.time_remaining - deltaSec)
         : Math.max(0, session.time_remaining);
       const color = status !== 'active'
-        ? '#22D3EE'
+        ? '#1054AE'
         : liveRem <= 0 ? '#EF4444'
           : liveRem <= 300 ? '#EF4444'
-            : liveRem <= 900 ? '#22D3EE'
-              : '#5AA9FF';
+            : liveRem <= 900 ? '#1054AE'
+              : '#1054AE';
       return { text: formatSeconds(liveRem), color };
     }
 
@@ -291,7 +291,7 @@ export default function TableSeating() {
       const elapsedSec = Math.max(0, Math.floor((nowMs - new Date(session.started_at).getTime()) / 1000));
       const hrs = Math.floor(elapsedSec / 3600);
       const mins = Math.floor((elapsedSec % 3600) / 60);
-      return { text: `${hrs}:${String(mins).padStart(2, '0')}`, color: '#86DAFF' };
+      return { text: `${hrs}:${String(mins).padStart(2, '0')}`, color: '#F2F7FF' };
     }
     return { text: null, color: '#BDD0E2' };
   };
@@ -341,12 +341,12 @@ export default function TableSeating() {
   const displayGameType = (activeGame?.game_type || table.game_type || 'Cash').toUpperCase();
   const displayStakes = activeGame?.stakes || table.stakes || '';
   const statusBadge = table.status === 'in_use'
-    ? { cls: 'bg-[#5AA9FF]/20 text-[#5AA9FF]', label: 'In Use' }
+    ? { cls: 'bg-[#1054AE]/20 text-[#F2F7FF]', label: 'In Use' }
     : table.status === 'available'
-      ? { cls: 'bg-[#0C55C0]/20 text-[#86DAFF]', label: 'Available' }
+      ? { cls: 'bg-[#0C55C0]/20 text-[#F2F7FF]', label: 'Available' }
       : table.status === 'maintenance'
         ? { cls: 'bg-[#EF4444]/20 text-[#EF4444]', label: 'Maintenance' }
-        : { cls: 'bg-[#132A42] text-[#22D3EE]', label: table.status === 'reserved' ? 'Reserved' : (table.status || 'Unknown') };
+        : { cls: 'bg-[#132A42] text-[#F2F7FF]', label: table.status === 'reserved' ? 'Reserved' : (table.status || 'Unknown') };
 
   const activeSeatSession = activeSeatNum ? seatMap[activeSeatNum] || null : null;
   const activeSeatHeld = activeSeatNum ? heldSeatsMap[String(activeSeatNum)] || null : null;
@@ -453,7 +453,7 @@ export default function TableSeating() {
                   <div
                     className="ca-seat__name"
                     style={{
-                      fontSize: sp(11, 8), fontWeight: 700, color: '#86DAFF',
+                      fontSize: sp(11, 8), fontWeight: 700, color: '#F2F7FF',
                       maxWidth: sp(100, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     }}
                   >
@@ -483,9 +483,9 @@ export default function TableSeating() {
                   const badgeDirection = isRightSide ? 'row-reverse' : 'row';
 
                   const borderColor = isOccupied
-                    ? (isPausedOrBreak ? '#22D3EE' : timer.color === '#EF4444' ? '#EF4444' : 'rgba(25, 129, 236, 0.7)')
+                    ? (isPausedOrBreak ? '#1054AE' : timer.color === '#EF4444' ? '#EF4444' : 'rgba(16, 84, 174, 0.7)')
                     : held
-                      ? '#22D3EE'
+                      ? '#1054AE'
                       : 'rgba(68, 94, 119, 0.65)';
 
                   const fullName = session?.player_name || '';
@@ -518,18 +518,18 @@ export default function TableSeating() {
                           width: sp(52, 20), height: sp(52, 20), borderRadius: '50%', flexShrink: 0,
                           display: 'flex', alignItems: 'center', justifyContent: 'center',
                           background: isOccupied
-                            ? (isPausedOrBreak ? '#0E7490' : 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)')
+                            ? (isPausedOrBreak ? '#0E7490' : 'var(--sd-cobalt, #1054AE)')
                             : held
-                              ? 'rgba(34, 211, 238, 0.18)'
+                              ? 'rgba(16, 84, 174, 0.18)'
                               : 'rgba(19, 42, 66, 0.85)',
-                          border: `2px solid ${isOccupied ? (isPausedOrBreak ? '#22D3EE' : '#1981EC') : held ? '#22D3EE' : '#445E77'}`,
+                          border: `2px solid ${isOccupied ? (isPausedOrBreak ? '#1054AE' : '#1054AE') : held ? '#1054AE' : '#445E77'}`,
                           overflow: 'hidden',
                         }}
                       >
                         {isOccupied ? (
                           <span style={{ fontSize: sp(20, 9), fontWeight: 800, color: '#fff' }}>{firstInitial}</span>
                         ) : held ? (
-                          <Lock size={14} color="#22D3EE" />
+                          <Lock size={14} color="#F2F7FF" />
                         ) : (
                           <span style={{ fontSize: sp(16, 8), fontWeight: 700, color: '#BDD0E2' }}>{seatNum}</span>
                         )}
@@ -539,7 +539,7 @@ export default function TableSeating() {
                           className="ca-seat__name"
                           style={{
                             fontSize: sp(13, 9), fontWeight: 700, lineHeight: 1.2,
-                            color: isOccupied ? '#F2F7FF' : held ? '#22D3EE' : '#BDD0E2',
+                            color: isOccupied ? '#F2F7FF' : held ? '#1054AE' : '#BDD0E2',
                             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                             maxWidth: sp(110, 42),
                           }}
@@ -572,12 +572,12 @@ export default function TableSeating() {
             {/* Bottom Summary & Legend Strip */}
             <div className="px-4 py-3 border-t border-[#2A4560] flex flex-wrap items-center justify-between gap-3 bg-[#0A1829]">
               <div className="flex items-center gap-2 text-xs text-[#BDD0E2] font-semibold">
-                <Users className="w-4 h-4 text-[#86DAFF]" />
+                <Users className="w-4 h-4 text-[#F2F7FF]" />
                 <span>{occupiedCount} / {maxSeats} Seated · {waitlist.length} On Room Waitlist</span>
               </div>
               <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#BDD0E2]">
                 <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#0C55C0]" /> Active</span>
-                <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#22D3EE]" /> Break / Low / Held</span>
+                <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#1054AE]" /> Break / Low / Held</span>
                 <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#EF4444]" /> Critical / Expired</span>
                 <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full border border-[#445E77]" /> Open Seat</span>
               </div>
@@ -613,7 +613,7 @@ export default function TableSeating() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
           display: 'flex', alignItems: 'center', gap: 8,

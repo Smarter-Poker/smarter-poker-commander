@@ -17,7 +17,7 @@ const PERIOD_OPTIONS = [
   { value: 90, label: 'Last 90 Days' }
 ];
 
-function StatCard({ icon: Icon, label, value, change, changeLabel, color = '#22D3EE' }) {
+function StatCard({ icon: Icon, label, value, change, changeLabel, color = '#F2F7FF' }) {
   const isPositive = change > 0;
   const isNegative = change < 0;
 
@@ -32,7 +32,7 @@ function StatCard({ icon: Icon, label, value, change, changeLabel, color = '#22D
         </div>
         {change !== undefined && change !== null && (
           <div className={`flex items-center gap-1 text-xs ${
-            isPositive ? 'text-[#86DAFF]' : isNegative ? 'text-red-400' : 'text-[#8FA6BE]'
+            isPositive ? 'text-[#F2F7FF]' : isNegative ? 'text-red-400' : 'text-[#8FA6BE]'
           }`}>
             {isPositive ? <TrendingUp size={14} /> : isNegative ? <TrendingDown size={14} /> : null}
             {Math.abs(change).toFixed(1)}%
@@ -50,7 +50,7 @@ function StatCard({ icon: Icon, label, value, change, changeLabel, color = '#22D
   );
 }
 
-function MiniChart({ data, color = '#22D3EE' }) {
+function MiniChart({ data, color = '#F2F7FF' }) {
   if (!data || data.length === 0) return null;
 
   const max = Math.max(...data);
@@ -159,7 +159,7 @@ function AnalyticsDashboard({
                   key={opt.value}
                   onClick={() => handlePeriodChange(opt.value)}
                   className={`w-full px-4 py-2 text-left text-sm hover:bg-[#132240] first:rounded-t-lg last:rounded-b-lg ${
-                    period === opt.value ? 'text-[#22D3EE]' : 'text-gray-300'
+                    period === opt.value ? 'text-[#F2F7FF]' : 'text-gray-300'
                   }`}
                 >
                   {opt.label}
@@ -177,28 +177,28 @@ function AnalyticsDashboard({
           label="Total Sessions"
           value={summary.total_sessions?.toLocaleString() || '0'}
           change={trends.sessions}
-          color="#3B82F6"
+          color="#F2F7FF"
         />
         <StatCard
           icon={Users}
           label="Unique Players"
           value={summary.unique_players?.toLocaleString() || '0'}
           change={trends.players}
-          color="#5AA9FF"
+          color="#F2F7FF"
         />
         <StatCard
           icon={Clock}
           label="Play Hours"
           value={summary.total_play_hours?.toFixed(0) || '0'}
           change={trends.hours}
-          color="#86DAFF"
+          color="#F2F7FF"
         />
         <StatCard
           icon={DollarSign}
           label="Total Buy-Ins"
           value={`$${(summary.total_buyin || 0).toLocaleString()}`}
           change={trends.buyin}
-          color="#22D3EE"
+          color="#F2F7FF"
         />
       </div>
 
@@ -208,9 +208,9 @@ function AnalyticsDashboard({
         <div className="cmd-panel p-4">
           <div className="flex items-center justify-between mb-4">
             <span className="text-sm font-medium text-[#9FB3C8]">Sessions</span>
-            <Activity size={16} className="text-[#22D3EE]" />
+            <Activity size={16} className="text-[#F2F7FF]" />
           </div>
-          <MiniChart data={chartData.sessions} color="#3B82F6" />
+          <MiniChart data={chartData.sessions} color="#F2F7FF" />
           <div className="text-xs text-[#8FA6BE] mt-2">Last 14 Days</div>
         </div>
 
@@ -218,9 +218,9 @@ function AnalyticsDashboard({
         <div className="cmd-panel p-4">
           <div className="flex items-center justify-between mb-4">
             <span className="text-sm font-medium text-[#9FB3C8]">Players</span>
-            <Users size={16} className="text-sky-400" />
+            <Users size={16} className="text-[#F2F7FF]" />
           </div>
-          <MiniChart data={chartData.players} color="#5AA9FF" />
+          <MiniChart data={chartData.players} color="#F2F7FF" />
           <div className="text-xs text-[#8FA6BE] mt-2">Last 14 Days</div>
         </div>
 
@@ -228,9 +228,9 @@ function AnalyticsDashboard({
         <div className="cmd-panel p-4">
           <div className="flex items-center justify-between mb-4">
             <span className="text-sm font-medium text-[#9FB3C8]">Play Hours</span>
-            <Clock size={16} className="text-[#86DAFF]" />
+            <Clock size={16} className="text-[#F2F7FF]" />
           </div>
-          <MiniChart data={chartData.hours} color="#86DAFF" />
+          <MiniChart data={chartData.hours} color="#F2F7FF" />
           <div className="text-xs text-[#8FA6BE] mt-2">Last 14 Days</div>
         </div>
       </div>
@@ -239,7 +239,7 @@ function AnalyticsDashboard({
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="cmd-panel p-4">
           <div className="flex items-center gap-2 text-[#9FB3C8] mb-2">
-            <Trophy size={16} className="text-cyan-400" />
+            <Trophy size={16} className="text-[#F2F7FF]" />
             <span className="text-sm">Tournaments</span>
           </div>
           <div className="text-xl font-bold text-white">
@@ -250,7 +250,7 @@ function AnalyticsDashboard({
 
         <div className="cmd-panel p-4">
           <div className="flex items-center gap-2 text-[#9FB3C8] mb-2">
-            <Gift size={16} className="text-sky-400" />
+            <Gift size={16} className="text-[#F2F7FF]" />
             <span className="text-sm">Promotions</span>
           </div>
           <div className="text-xl font-bold text-white">
@@ -261,7 +261,7 @@ function AnalyticsDashboard({
 
         <div className="cmd-panel p-4">
           <div className="flex items-center gap-2 text-[#9FB3C8] mb-2">
-            <Clock size={16} className="text-cyan-400" />
+            <Clock size={16} className="text-[#F2F7FF]" />
             <span className="text-sm">Avg Session</span>
           </div>
           <div className="text-xl font-bold text-white">
@@ -274,7 +274,7 @@ function AnalyticsDashboard({
 
         <div className="cmd-panel p-4">
           <div className="flex items-center gap-2 text-[#9FB3C8] mb-2">
-            <DollarSign size={16} className="text-[#86DAFF]" />
+            <DollarSign size={16} className="text-[#F2F7FF]" />
             <span className="text-sm">Avg Buy-In</span>
           </div>
           <div className="text-xl font-bold text-white">

@@ -351,7 +351,7 @@ export default function PilotVenuesPage() {
           {/* Success Criteria Overview */}
           <div className="cmd-panel p-6">
             <h2 className="font-semibold text-white mb-4 flex items-center gap-2">
-              <Target className="w-5 h-5 text-[#86DAFF]" />
+              <Target className="w-5 h-5 text-[#F2F7FF]" />
               Success Criteria (Active Pilots Average)
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -393,7 +393,7 @@ export default function PilotVenuesPage() {
           {/* Regional Progress (P0 #1: uses explicit region.code TX/CA/NV/FL) */}
           <div className="cmd-panel p-6">
             <h2 className="font-semibold text-white mb-4 flex items-center gap-2">
-              <MapPin className="w-5 h-5 text-[#86DAFF]" />
+              <MapPin className="w-5 h-5 text-[#F2F7FF]" />
               Regional Deployment Progress
             </h2>
             {unavailable ? <p className="text-[#BDD0E2]">{unavailable}</p> : (
@@ -441,7 +441,7 @@ export default function PilotVenuesPage() {
           <div className="cmd-panel overflow-hidden">
             <div className="px-6 py-4 border-b border-[#445E77]">
               <h2 className="font-semibold text-white flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-[#86DAFF]" />
+                <Building2 className="w-5 h-5 text-[#F2F7FF]" />
                 Pilot Venues{!unavailable && ` (${pilots.length})`}
               </h2>
             </div>
@@ -475,7 +475,7 @@ export default function PilotVenuesPage() {
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-4">
                           <div className="w-12 h-12 bg-[#132A42] border border-[#445E77] rounded-lg flex items-center justify-center shrink-0">
-                            <Building2 className="w-6 h-6 text-[#86DAFF]" />
+                            <Building2 className="w-6 h-6 text-[#F2F7FF]" />
                           </div>
                           <div>
                             <h3 className="font-medium text-white">{pilot.venue_name}</h3>
@@ -486,16 +486,16 @@ export default function PilotVenuesPage() {
                           </div>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap justify-end">
-                          <span className="px-2 py-1 rounded text-xs bg-[#0C55C0]/15 text-[#86DAFF] flex items-center gap-1">
+                          <span className="px-2 py-1 rounded text-xs bg-[#0C55C0]/15 text-[#F2F7FF] flex items-center gap-1">
                             <Activity className="w-3 h-3" />
                             {pilot.live_active_games ?? 'Unavailable'} Live Games / {pilot.live_tables_count ?? 'Unavailable'} Tables
                           </span>
                           <span
                             className={`px-2 py-1 rounded text-xs font-medium capitalize ${
                               pilot.status === 'active'
-                                ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]'
+                                ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
                                 : pilot.status === 'completed'
-                                  ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
+                                  ? 'bg-[#0C55C0]/20 text-[#F2F7FF]'
                                   : 'bg-[#132A42] text-[#BDD0E2]'
                             }`}
                           >
@@ -549,7 +549,7 @@ export default function PilotVenuesPage() {
           {/* Launch Readiness Checklist (Persisted + Auto-Evaluated) */}
           <div className="cmd-panel p-6">
             <h2 className="font-semibold text-white mb-4 flex items-center gap-2">
-              <Award className="w-5 h-5 text-[#86DAFF]" />
+              <Award className="w-5 h-5 text-[#F2F7FF]" />
               Launch Readiness Checklist
             </h2>
             <div className="space-y-3">
@@ -608,8 +608,8 @@ function PilotRowMetric({ label, value, pass }) {
       <div className="text-xs text-[#BDD0E2] mb-1">{label}</div>
       <div className="flex items-center gap-2">
         <span className="text-white font-medium text-sm">{value}</span>
-        {pass === true && <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />}
-        {pass === false && <AlertTriangle className="w-4 h-4 text-[#22D3EE]" />}
+        {pass === true && <CheckCircle className="w-4 h-4 text-[#F2F7FF]" />}
+        {pass === false && <AlertTriangle className="w-4 h-4 text-[#F2F7FF]" />}
       </div>
     </div>
   );
@@ -733,7 +733,7 @@ function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
             </div>
             <div className="p-3 rounded-lg bg-[#132A42]">
               <span className="text-[#BDD0E2] block">Live Telemetry</span>
-              <span className="text-[#86DAFF] font-medium text-sm">
+              <span className="text-[#F2F7FF] font-medium text-sm">
                 {pilot.live_active_games ?? 'Unavailable'} Games / {pilot.live_tables_count ?? 'Unavailable'} Tables
               </span>
             </div>
@@ -863,11 +863,11 @@ function MetricCard({ label, value, unit, target, targetUnit, status }) {
       value={<>{value}<span className="text-sm font-normal text-[#BDD0E2]">{unit}</span></>}
       labelFirst
       header={status === 'pass' ? (
-        <CheckCircle aria-label="Target Met" className="w-5 h-5 mx-auto text-[#5AA9FF]" />
+        <CheckCircle aria-label="Target Met" className="w-5 h-5 mx-auto text-[#F2F7FF]" />
       ) : status === 'fail' ? (
         <XCircle aria-label="Below Target" className="w-5 h-5 mx-auto text-[#EF4444]" />
       ) : (
-        <AlertTriangle aria-label="Unknown" className="w-5 h-5 mx-auto text-[#22D3EE]" />
+        <AlertTriangle aria-label="Unknown" className="w-5 h-5 mx-auto text-[#F2F7FF]" />
       )}
       footer={<div className="text-xs text-[#BDD0E2] mt-1">Target: {target}{targetUnit}</div>}
     />
@@ -879,13 +879,13 @@ function ChecklistItem({ checked, pending, interactive, onToggle, label, descrip
     <div className="flex items-start gap-3">
       <div
         className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 ${
-          checked ? 'bg-[#5AA9FF]/20' : 'bg-[#132A42] border border-[#445E77]'
+          checked ? 'bg-[#1054AE]/20' : 'bg-[#132A42] border border-[#445E77]'
         }`}
       >
         {checked ? (
-          <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />
+          <CheckCircle className="w-4 h-4 text-[#F2F7FF]" />
         ) : pending ? (
-          <AlertTriangle className="w-3.5 h-3.5 text-[#22D3EE]" />
+          <AlertTriangle className="w-3.5 h-3.5 text-[#F2F7FF]" />
         ) : (
           <div className="w-2 h-2 rounded-full bg-[#BDD0E2]" />
         )}

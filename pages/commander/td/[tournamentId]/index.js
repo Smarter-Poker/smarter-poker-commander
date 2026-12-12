@@ -62,15 +62,15 @@ function getOverlayRadarBadge(status, overlayAmount) {
   if (key === 'covered' || key === 'met' || overlayAmount <= 0) {
     return {
       label: 'Guarantee Covered',
-      badgeClass: 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]',
-      barColor: '#5AA9FF'
+      badgeClass: 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]',
+      barColor: '#1054AE'
     };
   }
   if (key.includes('pace') || key.includes('track') || key === 'projected_covered' || key === 'healthy') {
     return {
       label: 'On Pace To Cover',
-      badgeClass: 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]',
-      barColor: '#22D3EE'
+      badgeClass: 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]',
+      barColor: '#1054AE'
     };
   }
   if (key.includes('locked') || key.includes('closed') || key.includes('confirmed')) {
@@ -180,11 +180,11 @@ function normaliseFloor(d) {
 
 const STATUS_CONFIG = {
   scheduled: { bg: 'bg-[#BDD0E2]/10', text: 'text-[#BDD0E2]', border: 'border-[#BDD0E2]/30', label: 'Scheduled' },
-  registration: { bg: 'bg-[#0C55C0]/10', text: 'text-[#86DAFF]', border: 'border-[#1981EC]/30', label: 'Registration' },
-  running: { bg: 'bg-[#5AA9FF]/10', text: 'text-[#5AA9FF]', border: 'border-[#5AA9FF]/30', label: 'Running' },
-  paused: { bg: 'bg-[#22D3EE]/10', text: 'text-[#22D3EE]', border: 'border-[#22D3EE]/30', label: 'Paused' },
-  break: { bg: 'bg-[#22D3EE]/10', text: 'text-[#22D3EE]', border: 'border-[#22D3EE]/30', label: 'On Break' },
-  final_table: { bg: 'bg-[#0C55C0]/10', text: 'text-[#86DAFF]', border: 'border-[#1981EC]/30', label: 'Final Table' },
+  registration: { bg: 'bg-[#0C55C0]/10', text: 'text-[#F2F7FF]', border: 'border-[#1054AE]/30', label: 'Registration' },
+  running: { bg: 'bg-[#1054AE]/10', text: 'text-[#F2F7FF]', border: 'border-[#1054AE]/30', label: 'Running' },
+  paused: { bg: 'bg-[#1054AE]/10', text: 'text-[#F2F7FF]', border: 'border-[#1054AE]/30', label: 'Paused' },
+  break: { bg: 'bg-[#1054AE]/10', text: 'text-[#F2F7FF]', border: 'border-[#1054AE]/30', label: 'On Break' },
+  final_table: { bg: 'bg-[#0C55C0]/10', text: 'text-[#F2F7FF]', border: 'border-[#1054AE]/30', label: 'Final Table' },
   hand_for_hand: { bg: 'bg-[#EF4444]/10', text: 'text-[#EF4444]', border: 'border-[#EF4444]/30', label: 'Hand For Hand' },
   completed: { bg: 'bg-[#BDD0E2]/10', text: 'text-[#BDD0E2]', border: 'border-[#BDD0E2]/30', label: 'Completed' },
   cancelled: { bg: 'bg-[#EF4444]/10', text: 'text-[#EF4444]', border: 'border-[#EF4444]/30', label: 'Cancelled' }
@@ -803,7 +803,7 @@ export default function TDControlCenter() {
     return (
       <CommanderLayout title="Commander - Control Center" backHref="/commander/tournament-controls">
         <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -910,7 +910,7 @@ export default function TDControlCenter() {
                 </span>
                 {/* Multi-day: which day of the event is on the floor right now. */}
                 {tournament.is_multi_day && (
-                  <span className="px-2 py-0.5 rounded text-xs font-medium bg-[#0C55C0]/10 text-[#86DAFF] whitespace-nowrap">
+                  <span className="px-2 py-0.5 rounded text-xs font-medium bg-[#0C55C0]/10 text-[#F2F7FF] whitespace-nowrap">
                     Day {tournament.current_day || 1}
                     {tournament.total_days > 1 ? ` Of ${tournament.total_days}` : ''}
                     {tournament.flight_label ? `, ${tournament.flight_label}` : ''}
@@ -922,12 +922,12 @@ export default function TDControlCenter() {
                   </span>
                 )}
                 {alerts.on_break && (
-                  <span className="px-2 py-0.5 rounded text-xs font-medium bg-[#22D3EE]/10 text-[#22D3EE]">
+                  <span className="px-2 py-0.5 rounded text-xs font-medium bg-[#1054AE]/10 text-[#F2F7FF]">
                     Break
                   </span>
                 )}
                 {isBba && (
-                  <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE]">
+                  <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]">
                     BBA
                   </span>
                 )}
@@ -947,7 +947,7 @@ export default function TDControlCenter() {
               </button>
               <button onClick={() => setPushModal(true)} title="Push Alert To Players"
                 className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]">
-                <Bell className="w-5 h-5 text-[#86DAFF]" />
+                <Bell className="w-5 h-5 text-[#F2F7FF]" />
               </button>
               <button onClick={() => setMessageModal(true)} title="Broadcast Announcement"
                 className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]">
@@ -1003,14 +1003,14 @@ export default function TDControlCenter() {
         {/* ===== ACTIVE FLOOR-WIDE ANNOUNCEMENT BANNER ===== */}
         {clock?.clock_state?.current_message?.text && (
           <div className="px-4 pt-3">
-            <div className="bg-[#132240] border border-[#22D3EE]/40 rounded-xl px-4 py-3 flex items-center gap-3">
-              <Megaphone className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+            <div className="bg-[#132240] border border-[#1054AE]/40 rounded-xl px-4 py-3 flex items-center gap-3">
+              <Megaphone className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">Floor-Wide Announcement</p>
+                <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Floor-Wide Announcement</p>
                 <p className="text-sm font-semibold text-white truncate">{clock.clock_state.current_message.text}</p>
               </div>
               <button onClick={() => setMessageModal(true)}
-                className="min-h-[36px] px-3 rounded-lg bg-[#0D192E] border border-[#445E77] text-[#86DAFF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
+                className="min-h-[36px] px-3 rounded-lg bg-[#0D192E] border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
                 Update
               </button>
             </div>
@@ -1027,7 +1027,7 @@ export default function TDControlCenter() {
                   onClick={handleBreakToggle}
                   disabled={!!floorControlBusy}
                   className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${alerts.on_break
-                    ? 'bg-[#22D3EE] text-[#040D18]'
+                    ? 'bg-[#1054AE] text-[#040D18]'
                     : 'bg-[#132A42] text-[#F2F7FF] border border-[#445E77]'
                     }`}
                 >
@@ -1050,7 +1050,7 @@ export default function TDControlCenter() {
                   disabled={!!floorControlBusy || tournament.status === 'final_table' || (stats.players_remaining || 0) > 10}
                   className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 ${tournament.status === 'final_table'
                     ? 'bg-[#0C55C0] text-white'
-                    : 'bg-[#132A42] text-[#86DAFF] border border-[#1981EC]/40'
+                    : 'bg-[#132A42] text-[#F2F7FF] border border-[#1054AE]/40'
                     }`}
                 >
                   {floorControlBusy === 'final_table' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4" />}
@@ -1059,7 +1059,7 @@ export default function TDControlCenter() {
                 <button
                   onClick={() => setPushModal(true)}
                   disabled={!!floorControlBusy}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#0C55C0]/20 border border-[#1981EC]/40 text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#0C55C0]/30 disabled:opacity-50"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#0C55C0]/30 disabled:opacity-50"
                 >
                   <Bell className="w-4 h-4" />
                   Push Alert
@@ -1075,7 +1075,7 @@ export default function TDControlCenter() {
             <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 min-w-0">
-                  <TrendingUp className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                  <TrendingUp className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                   <span className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">
                     Guarantee Overlay Radar
                   </span>
@@ -1102,7 +1102,7 @@ export default function TDControlCenter() {
                 </div>
                 <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
                   <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Current Overlay</p>
-                  <p className={`font-bold tabular-nums ${overlayRadar.overlayAmount > 0 ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
+                  <p className={`font-bold tabular-nums ${overlayRadar.overlayAmount > 0 ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                     {overlayRadar.overlayAmount > 0 ? formatMoney(overlayRadar.overlayAmount) : 'Covered'}
                   </p>
                 </div>
@@ -1116,7 +1116,7 @@ export default function TDControlCenter() {
                 </div>
                 <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
                   <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Projected Pool</p>
-                  <p className="font-bold text-[#86DAFF] tabular-nums">
+                  <p className="font-bold text-[#F2F7FF] tabular-nums">
                     {formatMoney(Math.round(Number(overlayRadar.projectedFinalPrizePool) || 0))}
                   </p>
                 </div>
@@ -1128,13 +1128,13 @@ export default function TDControlCenter() {
         {/* ===== SYNCHRONIZED HAND-FOR-HAND TABLE TRACKER ===== */}
         {h4hActive && (
           <div className="px-4 pt-3">
-            <div className="bg-[#0A1829] border-2 border-[#22D3EE]/50 rounded-xl p-4 space-y-3">
+            <div className="bg-[#0A1829] border-2 border-[#1054AE]/50 rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
-                  <Hand className="w-5 h-5 text-[#22D3EE]" />
+                  <Hand className="w-5 h-5 text-[#F2F7FF]" />
                   <div>
                     <p className="text-sm font-bold text-[#F2F7FF]">Hand-For-Hand Table Tracker</p>
-                    <p className="text-xs text-[#86DAFF] font-semibold">
+                    <p className="text-xs text-[#F2F7FF] font-semibold">
                       Round #{h4hRoundNumber} · {h4hCompletedCount} Of {h4hTotalTables} Tables Complete
                     </p>
                   </div>
@@ -1152,9 +1152,9 @@ export default function TDControlCenter() {
               </div>
 
               {h4hAllComplete && (
-                <div className="px-3.5 py-2.5 rounded-xl bg-[#5AA9FF]/15 border border-[#5AA9FF]/50 flex items-center gap-2">
-                  <CheckCircle2 className="w-5 h-5 text-[#5AA9FF] flex-shrink-0" />
-                  <span className="text-sm font-bold text-[#5AA9FF]">
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/50 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                  <span className="text-sm font-bold text-[#F2F7FF]">
                     All Tables Complete - Ready To Deal Next Hand
                   </span>
                 </div>
@@ -1173,22 +1173,22 @@ export default function TDControlCenter() {
                         onClick={() => handleH4HTableToggle(tableNum, isComplete)}
                         className={`min-h-[48px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 active:scale-[0.98] transition-all disabled:opacity-50 ${
                           isComplete
-                            ? 'bg-[#5AA9FF]/15 border-[#5AA9FF] text-[#F2F7FF]'
+                            ? 'bg-[#1054AE]/15 border-[#1054AE] text-[#F2F7FF]'
                             : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                         }`}
                       >
                         <div className="min-w-0">
                           <span className="block text-sm font-bold text-[#F2F7FF]">Table {tableNum}</span>
-                          <span className={`block text-[11px] font-semibold ${isComplete ? 'text-[#5AA9FF]' : 'text-[#86DAFF]'}`}>
+                          <span className={`block text-[11px] font-semibold ${isComplete ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                             {isComplete ? 'Complete' : 'In Progress'}
                           </span>
                         </div>
                         {isBusy ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-[#86DAFF] flex-shrink-0" />
+                          <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF] flex-shrink-0" />
                         ) : isComplete ? (
-                          <CheckCircle2 className="w-5 h-5 text-[#5AA9FF] flex-shrink-0" />
+                          <CheckCircle2 className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                         ) : (
-                          <Hand className="w-4 h-4 text-[#86DAFF] flex-shrink-0" />
+                          <Hand className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                         )}
                       </button>
                     );
@@ -1205,7 +1205,7 @@ export default function TDControlCenter() {
                 className={`w-full min-h-[48px] px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50 ${
                   h4hAllComplete
                     ? 'bg-[#0C55C0] text-white'
-                    : 'bg-[#0C55C0] text-white border border-[#86DAFF]/40'
+                    : 'bg-[#0C55C0] text-white border border-[#1054AE]/40'
                 }`}
               >
                 {h4hBusy === 'next_hand' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
@@ -1223,11 +1223,11 @@ export default function TDControlCenter() {
             breaking. Say so, and fix it in one tap. */}
         {tableSetup && tableSetup.assigned_count < 2 && (
           <div className="px-4 pt-3">
-            <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-4">
+            <div className="bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4">
               <div className="flex items-start gap-3">
-                <LayoutGrid className="w-5 h-5 text-[#22D3EE] flex-shrink-0 mt-0.5" />
+                <LayoutGrid className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-[#22D3EE] text-sm font-bold">
+                  <p className="text-[#F2F7FF] text-sm font-bold">
                     {tableSetup.assigned_count === 0 ? 'No Tables Assigned' : 'Only One Table Assigned'}
                   </p>
                   <p className="text-[#BDD0E2] text-xs mt-1">
@@ -1247,7 +1247,7 @@ export default function TDControlCenter() {
                     setAssignCount(String(Math.max(2, suggested - (tableSetup.assigned_count || 0))));
                     setAssignModal(true);
                   }}
-                  className="flex-1 h-11 rounded-xl bg-[#22D3EE] text-black text-sm font-bold active:opacity-90"
+                  className="flex-1 h-11 rounded-xl bg-[#1054AE] text-white text-sm font-bold active:opacity-90"
                 >
                   Assign Tables
                 </button>
@@ -1350,16 +1350,16 @@ export default function TDControlCenter() {
             )}
             {alerts.can_break_table && (
               <button onClick={() => navigateTo('tables')}
-                className="w-full flex items-center gap-3 px-4 py-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl">
-                <LayoutGrid className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
-                <span className="text-[#22D3EE] text-sm font-medium flex-1 text-left">A Table Can Be Broken</span>
-                <ChevronRight className="w-4 h-4 text-[#22D3EE]" />
+                className="w-full flex items-center gap-3 px-4 py-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl">
+                <LayoutGrid className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                <span className="text-[#F2F7FF] text-sm font-medium flex-1 text-left">A Table Can Be Broken</span>
+                <ChevronRight className="w-4 h-4 text-[#F2F7FF]" />
               </button>
             )}
             {stats.late_reg_open && (
-              <div className="flex items-center gap-3 px-4 py-3 bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl">
-                <UserPlus className="w-5 h-5 text-[#86DAFF] flex-shrink-0" />
-                <span className="text-[#86DAFF] text-sm font-medium">
+              <div className="flex items-center gap-3 px-4 py-3 bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-xl">
+                <UserPlus className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                <span className="text-[#F2F7FF] text-sm font-medium">
                   Late Registration Open, {stats.levels_until_late_reg_closes} Level{stats.levels_until_late_reg_closes !== 1 ? 's' : ''} Remaining
                 </span>
               </div>
@@ -1371,10 +1371,10 @@ export default function TDControlCenter() {
         {stats.players_alternate > 0 && (
           <div className="px-4 py-2">
             <button onClick={() => router.push(`/commander/td/${tournamentId}/players?tab=alternate`)}
-              className="w-full flex items-center gap-3 px-4 py-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl active:bg-[#22D3EE]/20">
-              <UserPlus className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+              className="w-full flex items-center gap-3 px-4 py-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl active:bg-[#1054AE]/20">
+              <UserPlus className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
               <div className="flex-1 min-w-0 text-left">
-                <span className="block text-[#22D3EE] text-sm font-medium">
+                <span className="block text-[#F2F7FF] text-sm font-medium">
                   {stats.players_alternate} Alternate{stats.players_alternate !== 1 ? 's' : ''} Waiting
                 </span>
                 {alternates?.[0] && (
@@ -1383,7 +1383,7 @@ export default function TDControlCenter() {
                   </span>
                 )}
               </div>
-              <ChevronRight className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+              <ChevronRight className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
             </button>
           </div>
         )}
@@ -1399,13 +1399,13 @@ export default function TDControlCenter() {
               >
                 <div className="min-w-0">
                   <div className="flex items-center flex-wrap gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                       {currentBlindRow?.is_break
                         ? (currentBlindRow.label || 'Scheduled Break')
                         : `Level ${displayLevel}`}
                     </span>
                     {isBba && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE]">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]">
                         BBA
                       </span>
                     )}
@@ -1418,7 +1418,7 @@ export default function TDControlCenter() {
                   <p className="text-xs text-[#9FB3C8] mt-0.5">Tap To Open Fullscreen Clock Control</p>
                 </div>
                 <div className="text-right flex-shrink-0">
-                  <p className="text-2xl font-bold font-mono tabular-nums text-[#22D3EE] leading-none">
+                  <p className="text-2xl font-bold font-mono tabular-nums text-[#F2F7FF] leading-none">
                     {formatClock(liveClockSeconds)}
                   </p>
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9FB3C8] mt-1">
@@ -1433,13 +1433,13 @@ export default function TDControlCenter() {
             </div>
 
             {nextColorUp && (
-              <div className="px-3 py-2 rounded-lg bg-[#132240] border border-[#22D3EE]/35 flex items-center gap-2 text-xs">
-                <Layers className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
-                <span className="font-bold text-[#22D3EE]">Next Color-Up:</span>
+              <div className="px-3 py-2 rounded-lg bg-[#132240] border border-[#1054AE]/35 flex items-center gap-2 text-xs">
+                <Layers className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                <span className="font-bold text-[#F2F7FF]">Next Color-Up:</span>
                 <span className="text-[#F2F7FF] font-medium truncate">
                   {nextColorUp.color_up ? `${nextColorUp.color_up} Chips` : nextColorUp.label}
                 </span>
-                <span className="ml-auto flex-shrink-0 font-bold text-[#86DAFF]">
+                <span className="ml-auto flex-shrink-0 font-bold text-[#F2F7FF]">
                   {nextColorUp.minutes_until === 0 ? 'Now' : `In ${nextColorUp.minutes_until} Min`}
                 </span>
               </div>
@@ -1449,7 +1449,7 @@ export default function TDControlCenter() {
               <button
                 type="button"
                 onClick={() => navigateTo('clock')}
-                className="min-h-[44px] px-3 rounded-xl bg-[#1981EC] text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90"
+                className="min-h-[44px] px-3 rounded-xl bg-[#1054AE] text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90"
               >
                 <Monitor className="w-4 h-4" />
                 Open Clock
@@ -1457,7 +1457,7 @@ export default function TDControlCenter() {
               <button
                 type="button"
                 onClick={handleAnnounceBlinds}
-                className="min-h-[44px] px-3 rounded-xl bg-[#132240] border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
+                className="min-h-[44px] px-3 rounded-xl bg-[#132240] border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
               >
                 <Volume2 className="w-4 h-4" />
                 Announce Blinds
@@ -1472,7 +1472,7 @@ export default function TDControlCenter() {
             className="w-full bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center justify-between active:bg-[#132A42] transition-colors">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-                <UserPlus className="w-5 h-5 text-[#86DAFF]" />
+                <UserPlus className="w-5 h-5 text-[#F2F7FF]" />
               </div>
               <div className="flex flex-col items-start">
                 <span className="text-white font-semibold text-base">Add Player</span>
@@ -1490,10 +1490,10 @@ export default function TDControlCenter() {
         {['final_table', 'completed', 'hand_for_hand'].includes(tournament.status) && (
           <div className="px-4 pt-2">
             <button onClick={() => navigateTo('results')}
-              className="w-full bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#22D3EE]/20 transition-colors">
+              className="w-full bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#22D3EE]/20 flex items-center justify-center">
-                  <Trophy className="w-5 h-5 text-[#22D3EE]" />
+                <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
+                  <Trophy className="w-5 h-5 text-[#F2F7FF]" />
                 </div>
                 <div className="flex flex-col items-start">
                   <span className="text-white font-semibold text-base">Final Results</span>
@@ -1504,7 +1504,7 @@ export default function TDControlCenter() {
                   </span>
                 </div>
               </div>
-              <ChevronRight className="w-5 h-5 text-[#22D3EE]" />
+              <ChevronRight className="w-5 h-5 text-[#F2F7FF]" />
             </button>
           </div>
         )}
@@ -1519,10 +1519,10 @@ export default function TDControlCenter() {
           <div className="px-4 pt-2">
             {stats.players_bagged > 0 ? (
               <button onClick={() => setMultiDayAction('resume')}
-                className="w-full bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#5AA9FF]/20 transition-colors">
+                className="w-full bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center">
-                    <Play className="w-5 h-5 text-[#5AA9FF]" />
+                  <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
+                    <Play className="w-5 h-5 text-[#F2F7FF]" />
                   </div>
                   <div className="flex flex-col items-start">
                     <span className="text-white font-semibold text-base">
@@ -1533,15 +1533,15 @@ export default function TDControlCenter() {
                     </span>
                   </div>
                 </div>
-                <ChevronRight className="w-5 h-5 text-[#5AA9FF]" />
+                <ChevronRight className="w-5 h-5 text-[#F2F7FF]" />
               </button>
             ) : (
               <button onClick={() => setMultiDayAction('bag')}
                 disabled={!stats.players_seated}
-                className="w-full bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#22D3EE]/20 transition-colors disabled:opacity-50">
+                className="w-full bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors disabled:opacity-50">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[#22D3EE]/20 flex items-center justify-center">
-                    <Package className="w-5 h-5 text-[#22D3EE]" />
+                  <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
+                    <Package className="w-5 h-5 text-[#F2F7FF]" />
                   </div>
                   <div className="flex flex-col items-start">
                     <span className="text-white font-semibold text-base">End Day, Bag And Tag</span>
@@ -1552,7 +1552,7 @@ export default function TDControlCenter() {
                     </span>
                   </div>
                 </div>
-                <ChevronRight className="w-5 h-5 text-[#22D3EE]" />
+                <ChevronRight className="w-5 h-5 text-[#F2F7FF]" />
               </button>
             )}
             {tournament.resume_time && stats.players_bagged > 0 && (
@@ -1571,8 +1571,8 @@ export default function TDControlCenter() {
         <div className="px-4 pt-2 grid grid-cols-2 gap-2">
           <button onClick={() => navigateTo('chips')}
             className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
-            <div className="w-10 h-10 rounded-full bg-[#22D3EE]/20 flex items-center justify-center">
-              <Coins className="w-5 h-5 text-[#22D3EE]" />
+            <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
+              <Coins className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <span className="text-white font-semibold text-sm">Chip Counts</span>
             <span className="text-[#BDD0E2] text-xs text-left">Enter Stacks At The Break</span>
@@ -1580,15 +1580,15 @@ export default function TDControlCenter() {
           <button onClick={() => navigateTo('color-up')}
             className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
             <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-              <Layers className="w-5 h-5 text-[#86DAFF]" />
+              <Layers className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <span className="text-white font-semibold text-sm">Color Up</span>
             <span className="text-[#BDD0E2] text-xs text-left">Race Off A Denomination</span>
           </button>
           <button onClick={() => navigateTo('dealers')}
             className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
-            <div className="w-10 h-10 rounded-full bg-[#5AA9FF]/20 flex items-center justify-center">
-              <ArrowRightLeft className="w-5 h-5 text-[#5AA9FF]" />
+            <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
+              <ArrowRightLeft className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <span className="text-white font-semibold text-sm">Dealer Rotation</span>
             <span className="text-[#BDD0E2] text-xs text-left">Who Is Down, For How Long, Who Is Next</span>
@@ -1611,16 +1611,16 @@ export default function TDControlCenter() {
         {/* ===== STATS GRID ===== */}
         <div className="px-4 py-2">
           <div className="grid grid-cols-3 gap-2">
-            <StatCard icon={Users} label="Remaining" value={stats.players_remaining} color="#5AA9FF" />
-            <StatCard icon={Trophy} label="Entries" value={stats.total_entries} color="#1981EC" />
-            <StatCard icon={DollarSign} label="Prize Pool" value={formatMoney(stats.prize_pool)} color="#22D3EE" />
+            <StatCard icon={Users} label="Remaining" value={stats.players_remaining} color="#F2F7FF" />
+            <StatCard icon={Trophy} label="Entries" value={stats.total_entries} color="#F2F7FF" />
+            <StatCard icon={DollarSign} label="Prize Pool" value={formatMoney(stats.prize_pool)} color="#F2F7FF" />
             <StatCard icon={RefreshCw} label="Rebuys" value={stats.total_rebuys} color="#BDD0E2" />
             <StatCard icon={Star} label="Add-Ons" value={stats.total_addons} color="#BDD0E2" />
             <StatCard icon={DollarSign} label="Avg Stack" value={formatChips(stats.average_stack)} color="#BDD0E2" />
             {/* Bagged players are inside Remaining above. This breaks out how
                 many of them are in a bag rather than in a chair. */}
             {stats.players_bagged > 0 && (
-              <StatCard icon={Package} label="Bagged" value={stats.players_bagged} color="#22D3EE" />
+              <StatCard icon={Package} label="Bagged" value={stats.players_bagged} color="#F2F7FF" />
             )}
           </div>
         </div>
@@ -1630,15 +1630,15 @@ export default function TDControlCenter() {
           <div className="px-4 py-2 grid grid-cols-2 gap-2">
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3">
               <div className="flex items-center gap-1 mb-1">
-                <Trophy className="w-3.5 h-3.5" style={{ color: '#22D3EE' }} />
+                <Trophy className="w-3.5 h-3.5" style={{ color: '#F2F7FF' }} />
                 <span className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Chip Leader</span>
               </div>
               <p className="text-sm font-bold text-white truncate">{chipLeader ? chipLeader.name : '--'}</p>
-              <p className="text-xs text-[#5AA9FF] font-medium">{chipLeader ? `${formatChips(chipLeader.chips)} Chips` : ''}</p>
+              <p className="text-xs text-[#F2F7FF] font-medium">{chipLeader ? `${formatChips(chipLeader.chips)} Chips` : ''}</p>
             </div>
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3">
               <div className="flex items-center gap-1 mb-1">
-                <DollarSign className="w-3.5 h-3.5" style={{ color: '#5AA9FF' }} />
+                <DollarSign className="w-3.5 h-3.5" style={{ color: '#F2F7FF' }} />
                 <span className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Prize Pool / Paying</span>
               </div>
               <p className="text-sm font-bold text-white truncate">{formatMoney(tournament.actual_prizepool || stats.prize_pool)}</p>
@@ -1657,7 +1657,7 @@ export default function TDControlCenter() {
               Tables ({stats.tables_active})
             </h2>
             <button onClick={() => navigateTo('tables')}
-              className="text-xs text-[#86DAFF] font-medium flex items-center gap-1">
+              className="text-xs text-[#F2F7FF] font-medium flex items-center gap-1">
               View All <ChevronRight className="w-3 h-3" />
             </button>
           </div>
@@ -1666,15 +1666,15 @@ export default function TDControlCenter() {
               <button key={table.table_number}
                 onClick={() => navigateTo('tables')}
                 className={`flex-shrink-0 w-20 h-20 rounded-xl border flex flex-col items-center justify-center ${table.color === 'red' ? 'bg-[#EF4444]/10 border-[#EF4444]/30' :
-                  table.color === 'yellow' ? 'bg-[#22D3EE]/10 border-[#22D3EE]/30' :
-                    table.color === 'blue' ? 'bg-[#0C55C0]/10 border-[#1981EC]/30' :
+                  table.color === 'yellow' ? 'bg-[#1054AE]/10 border-[#1054AE]/30' :
+                    table.color === 'blue' ? 'bg-[#0C55C0]/10 border-[#1054AE]/30' :
                       'bg-[#0A1829] border-[#445E77]'
                   }`}
               >
                 <span className="text-xs text-[#BDD0E2]">Table</span>
                 <span className="text-lg font-bold text-white">{table.table_number}</span>
                 <span className={`text-xs font-medium ${table.color === 'red' ? 'text-[#EF4444]' :
-                  table.color === 'yellow' ? 'text-[#22D3EE]' :
+                  table.color === 'yellow' ? 'text-[#F2F7FF]' :
                     'text-[#BDD0E2]'
                   }`}>
                   {table.player_count}/{table.max_seats}
@@ -1700,7 +1700,7 @@ export default function TDControlCenter() {
                     <span className="text-sm text-[#F2F7FF]">{e.player_name}</span>
                   </div>
                   {e.payout_amount > 0 && (
-                    <span className="text-sm font-medium text-[#5AA9FF]">
+                    <span className="text-sm font-medium text-[#F2F7FF]">
                       {formatMoney(e.payout_amount)}
                     </span>
                   )}
@@ -1739,7 +1739,7 @@ export default function TDControlCenter() {
                       return (
                         <div key={e.entry_id + '-' + i} className="px-4 py-3 flex items-center gap-3">
                           <span className={`w-2 h-2 rounded-full flex-shrink-0 ${isEliminated ? 'bg-[#EF4444]' :
-                            isAlternate || isBagged ? 'bg-[#22D3EE]' :
+                            isAlternate || isBagged ? 'bg-[#1054AE]' :
                               isActive ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'
                             }`} />
                           <div className="flex-1 min-w-0">
@@ -1779,10 +1779,10 @@ export default function TDControlCenter() {
               onClick={e => e.stopPropagation()}>
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-full flex items-center justify-center"
-                  style={{ backgroundColor: multiDayAction === 'bag' ? 'rgba(34, 211, 238,0.2)' : 'rgba(90, 169, 255,0.2)' }}>
+                  style={{ backgroundColor: multiDayAction === 'bag' ? 'rgba(16, 84, 174,0.2)' : 'rgba(16, 84, 174,0.2)' }}>
                   {multiDayAction === 'bag'
-                    ? <Package className="w-5 h-5 text-[#22D3EE]" />
-                    : <Play className="w-5 h-5 text-[#5AA9FF]" />}
+                    ? <Package className="w-5 h-5 text-[#F2F7FF]" />
+                    : <Play className="w-5 h-5 text-[#F2F7FF]" />}
                 </div>
                 <h3 className="text-lg font-bold text-white">
                   {multiDayAction === 'bag'
@@ -1799,7 +1799,7 @@ export default function TDControlCenter() {
                   </p>
                   <p>Bag Tags Are Sent To The Print Station, One Per Player.</p>
                   <p>The Tournament Is Paused And Its Tables Are Released Back To The Room.</p>
-                  <p className="text-[#22D3EE]">
+                  <p className="text-[#F2F7FF]">
                     You Will Need To Assign Tables Again Before The Next Day Can Start.
                   </p>
                 </div>
@@ -1827,7 +1827,7 @@ export default function TDControlCenter() {
                 <button onClick={runMultiDayAction} disabled={multiDayBusy}
                   className="flex-1 py-3 rounded-xl text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2"
                   style={{
-                    backgroundColor: multiDayAction === 'bag' ? '#22D3EE' : '#5AA9FF',
+                    backgroundColor: multiDayAction === 'bag' ? '#1054AE' : '#1054AE',
                     color: multiDayAction === 'bag' ? '#000' : '#fff'
                   }}>
                   {multiDayBusy
@@ -1861,7 +1861,7 @@ export default function TDControlCenter() {
                   max="100"
                   value={assignCount}
                   onChange={e => setAssignCount(e.target.value)}
-                  className="w-full h-12 bg-[#132A42] border border-[#5A7590] rounded-xl px-4 text-[#F2F7FF] text-base focus:outline-none focus:border-[#1981EC]"
+                  className="w-full h-12 bg-[#132A42] border border-[#5A7590] rounded-xl px-4 text-[#F2F7FF] text-base focus:outline-none focus:border-[#1054AE]"
                 />
                 <p className="text-[#BDD0E2] text-xs mt-2">
                   Currently Assigned: {tableSetup?.assigned_count || 0}. Free In The Room: {tableSetup?.available_count || 0}.
@@ -1873,7 +1873,7 @@ export default function TDControlCenter() {
                   Cancel
                 </button>
                 <button onClick={handleAssignTables} disabled={assigning}
-                  className="flex-1 py-3 rounded-xl bg-[#22D3EE] text-black text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
+                  className="flex-1 py-3 rounded-xl bg-[#1054AE] text-white text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
                   {assigning ? <Loader2 className="w-4 h-4 animate-spin" /> : <LayoutGrid className="w-4 h-4" />}
                   Assign
                 </button>
@@ -1891,7 +1891,7 @@ export default function TDControlCenter() {
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-bold text-white">Broadcast Announcement</h3>
                 <button onClick={() => { setMessageModal(false); setPushModal(true); }}
-                  className="px-3 py-1.5 rounded-lg bg-[#0C55C0]/20 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5">
+                  className="px-3 py-1.5 rounded-lg bg-[#0C55C0]/20 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5">
                   <Bell className="w-3.5 h-3.5" /> Push To Players
                 </button>
               </div>
@@ -1900,7 +1900,7 @@ export default function TDControlCenter() {
                 onChange={e => setMessageText(e.target.value)}
                 placeholder="Enter Message For Clock Displays..."
                 rows={3}
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC] resize-none"
+                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] resize-none"
                 autoFocus
               />
               <div className="flex gap-2 flex-wrap">
@@ -1935,7 +1935,7 @@ export default function TDControlCenter() {
               onClick={e => e.stopPropagation()}>
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-                  <Bell className="w-5 h-5 text-[#86DAFF]" />
+                  <Bell className="w-5 h-5 text-[#F2F7FF]" />
                 </div>
                 <div>
                   <h3 className="text-lg font-bold text-white">Push Alert To Players</h3>
@@ -1948,7 +1948,7 @@ export default function TDControlCenter() {
                     key={pt.key}
                     onClick={() => setPushType(pt.key)}
                     className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-left border ${pushType === pt.key
-                      ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                      ? 'bg-[#0C55C0] border-[#1054AE] text-white'
                       : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                       }`}
                   >
@@ -1961,7 +1961,7 @@ export default function TDControlCenter() {
                 onChange={e => setPushText(e.target.value)}
                 placeholder={pushType === 'custom' ? 'Enter Custom Player Alert...' : 'Optional Custom Message Override...'}
                 rows={2}
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-sm placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC] resize-none"
+                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-sm placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] resize-none"
               />
               <div className="flex gap-3">
                 <button onClick={() => setPushModal(false)} disabled={sendingPush}
@@ -1987,7 +1987,7 @@ export default function TDControlCenter() {
               onClick={e => e.stopPropagation()}>
               <div className="text-center mb-4">
                 <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 mx-auto mb-3 flex items-center justify-center">
-                  <Star className="w-6 h-6 text-[#86DAFF]" />
+                  <Star className="w-6 h-6 text-[#F2F7FF]" />
                 </div>
                 <h3 className="text-lg font-bold text-white">Start Final Table?</h3>
                 <p className="text-sm text-[#BDD0E2] mt-1">
@@ -2019,7 +2019,7 @@ export default function TDControlCenter() {
                 <button
                   key={item.key}
                   onClick={() => navigateTo(item.key)}
-                  className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#86DAFF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
+                  className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
                     }`}
                 >
                   <Icon className="w-5 h-5" />
@@ -2036,7 +2036,7 @@ export default function TDControlCenter() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

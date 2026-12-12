@@ -944,7 +944,7 @@ export default function TournamentSettings() {
     return (
       <CommanderLayout title="Tournament Settings" backHref={backHref}>
         <div className="min-h-[60vh] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -1012,9 +1012,9 @@ export default function TournamentSettings() {
 
         {/* Paid Entries Warning Banner */}
         {hasPaidEntries && (
-          <div className="bg-[#22D3EE]/10 border-b border-[#22D3EE]/35 px-4 py-2 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
-            <p className="text-xs text-[#E0F2FE]">
+          <div className="bg-[#1054AE]/10 border-b border-[#1054AE]/35 px-4 py-2 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+            <p className="text-xs text-[#F2F7FF]">
               This Tournament Already Has {tournament.current_entries} Paid Entr{tournament.current_entries === 1 ? 'y' : 'ies'}. Changing Buy-In, Bounty, Or Starting Chips Affects Live Accounting.
             </p>
           </div>
@@ -1025,7 +1025,7 @@ export default function TournamentSettings() {
           {TABS.map(tab => (
             <button type="button" key={tab.key} onClick={() => setActiveTab(tab.key)}
               className={`px-4 py-3 text-sm font-medium flex items-center gap-2 border-b-2 -mb-px flex-shrink-0 whitespace-nowrap ${activeTab === tab.key
-                ? 'text-[#86DAFF] border-[#1981EC]'
+                ? 'text-[#F2F7FF] border-[#1054AE]'
                 : 'text-[#BDD0E2] border-transparent'
                 }`}>
               <tab.icon className="w-4 h-4" /> {tab.label}
@@ -1046,7 +1046,7 @@ export default function TournamentSettings() {
             <input type="text" value={templateName} onChange={e => setTemplateName(e.target.value)}
               placeholder={name ? `${name} Template` : 'Venue Template Name'}
               aria-label="Venue Template Name"
-              className="px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none w-52 placeholder-[#93A9C0]" />
+              className="px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none w-52 placeholder-[#93A9C0]" />
             <button type="button" onClick={saveAsTemplate} disabled={templateBusy}
               className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#0C55C0] text-white inline-flex items-center gap-1.5 disabled:opacity-50">
               {templateBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookmarkPlus className="w-3.5 h-3.5" />}
@@ -1058,7 +1058,7 @@ export default function TournamentSettings() {
               role="status"
               className={`w-full mt-2 px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 ${
                 templateNotice.type === 'success'
-                  ? 'bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF]'
+                  ? 'bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]'
                   : 'bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444]'
               }`}
             >
@@ -1087,7 +1087,7 @@ export default function TournamentSettings() {
                       <button
                         type="button"
                         onClick={() => loadSavedTemplate(tpl)}
-                        className="flex-1 flex items-center justify-between text-left hover:text-[#86DAFF]"
+                        className="flex-1 flex items-center justify-between text-left hover:text-[#F2F7FF]"
                       >
                         <span className="text-sm font-semibold text-[#F2F7FF]">{tpl.name}</span>
                         <span className="text-xs text-[#9FB3C8]">
@@ -1160,17 +1160,17 @@ export default function TournamentSettings() {
               )}
 
               {structureWarningList.length > 0 && (
-                <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/40 rounded-xl p-3">
+                <div className="bg-[#1054AE]/10 border border-[#1054AE]/40 rounded-xl p-3">
                   <div className="flex items-center gap-2 mb-2">
-                    <AlertTriangle className="w-4 h-4 text-[#22D3EE]" />
-                    <p className="text-sm font-semibold text-[#22D3EE]">
+                    <AlertTriangle className="w-4 h-4 text-[#F2F7FF]" />
+                    <p className="text-sm font-semibold text-[#F2F7FF]">
                       {structureWarningList.length.toLocaleString()} Warning{structureWarningList.length === 1 ? '' : 's'}
                     </p>
                   </div>
                   <ul className="space-y-1 mb-3">
                     {structureWarningList.map((w, i) => (
                       <li key={`warn-${i}`} className="text-xs text-[#F2F7FF] flex gap-2">
-                        <span className="text-[#22D3EE] font-mono flex-shrink-0">
+                        <span className="text-[#F2F7FF] font-mono flex-shrink-0">
                           {w.level_index == null ? '--' : `#${w.level_index + 1}`}
                         </span>
                         <span>{w.message}</span>
@@ -1181,8 +1181,8 @@ export default function TournamentSettings() {
                     type="button"
                     onClick={() => setAckedWarnings(warningsAcknowledged ? '' : warningSignature)}
                     className={`w-full min-h-[44px] rounded-lg text-sm font-semibold flex items-center justify-center gap-2 ${warningsAcknowledged
-                      ? 'bg-[#5AA9FF]/20 text-[#5AA9FF] border border-[#5AA9FF]/40'
-                      : 'bg-[#22D3EE] text-[#040D18]'}`}>
+                      ? 'bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/40'
+                      : 'bg-[#1054AE] text-[#040D18]'}`}>
                     {warningsAcknowledged ? <ShieldCheck className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
                     {warningsAcknowledged ? 'Warnings Acknowledged' : 'Acknowledge Warnings And Allow Saving'}
                   </button>
@@ -1190,9 +1190,9 @@ export default function TournamentSettings() {
               )}
 
               {structureErrorList.length === 0 && structureWarningList.length === 0 && levels.length > 0 && (
-                <div className="bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl px-3 py-2 flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#5AA9FF]" />
-                  <p className="text-xs text-[#5AA9FF] font-medium">
+                <div className="bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl px-3 py-2 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
+                  <p className="text-xs text-[#F2F7FF] font-medium">
                     Structure Checks Passed, {structureCheck.summary.playing_levels.toLocaleString()} Level{structureCheck.summary.playing_levels === 1 ? '' : 's'}
                     {structureCheck.summary.first_break_after != null
                       ? `, First Break After Level ${structureCheck.summary.first_break_after.toLocaleString()}`
@@ -1217,7 +1217,7 @@ export default function TournamentSettings() {
 
                 {/* Add Break Every N Levels Generator */}
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 flex items-center gap-2 flex-wrap">
-                  <Coffee className="w-4 h-4 text-[#22D3EE]" />
+                  <Coffee className="w-4 h-4 text-[#F2F7FF]" />
                   <span className="text-xs font-semibold text-[#BDD0E2]">Insert</span>
                   <input
                     type="number"
@@ -1242,7 +1242,7 @@ export default function TournamentSettings() {
                   <button
                     type="button"
                     onClick={addBreakEveryNLevels}
-                    className="ml-auto px-3 py-1.5 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold"
+                    className="ml-auto px-3 py-1.5 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold"
                   >
                     Apply Breaks
                   </button>
@@ -1251,9 +1251,9 @@ export default function TournamentSettings() {
                 {/* Chip Vault Inventory Planner Launcher */}
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Vault className="w-4 h-4 text-[#86DAFF] flex-shrink-0" />
+                    <Vault className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                      <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                         Chip Vault Inventory Planner
                       </p>
                       <p className="text-xs text-[#BDD0E2]">
@@ -1267,7 +1267,7 @@ export default function TournamentSettings() {
                       setMathDrawerTab('inventory');
                       setShowMathDrawer(true);
                     }}
-                    className="min-h-[40px] px-3.5 rounded-lg bg-[#0C55C0] border border-[#1981EC] text-[#FFFFFF] text-xs font-bold inline-flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
+                    className="min-h-[40px] px-3.5 rounded-lg bg-[#0C55C0] border border-[#1054AE] text-[#FFFFFF] text-xs font-bold inline-flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
                   >
                     <Vault className="w-3.5 h-3.5" />
                     Chip Vault Inventory Planner
@@ -1295,7 +1295,7 @@ export default function TournamentSettings() {
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Tournament Name</label>
                   <input type="text" value={name} onChange={e => setName(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />
                 </div>
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Scheduled Start</label>
@@ -1305,7 +1305,7 @@ export default function TournamentSettings() {
                         Edit Schedule · {tournamentStartLabel(tournament.scheduled_start, venueZone)}
                       </button>
                     : <input type="datetime-local" value={scheduledStart} onChange={e => setScheduledStart(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />}
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />}
                 </div>
               </div>
 
@@ -1362,7 +1362,7 @@ export default function TournamentSettings() {
                   <input type="number" inputMode="numeric" value={bountyAmount}
                     onChange={e => setBountyAmount(e.target.value)}
                     placeholder={tournamentType === 'pko' ? String(Math.floor(Number(buyinAmount || 0) / 2)) : '25'}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />
                 </div>
               )}
 
@@ -1376,7 +1376,7 @@ export default function TournamentSettings() {
                     </p>
                     <input type="number" inputMode="numeric" value={seatValue}
                       onChange={e => setSeatValue(e.target.value)} placeholder="500"
-                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />
                   </div>
                   <div>
                     <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Seats Awarded</label>
@@ -1385,7 +1385,7 @@ export default function TournamentSettings() {
                     </p>
                     <input type="number" inputMode="numeric" value={seatsAwarded}
                       onChange={e => setSeatsAwarded(e.target.value)} placeholder="Auto"
-                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />
                   </div>
                 </div>
               )}
@@ -1421,7 +1421,7 @@ export default function TournamentSettings() {
                   <div>
                     <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">TV Clock Preset</label>
                     <select value={clockPresetId} onChange={e => setClockPresetId(e.target.value)}
-                      className="w-full h-11 px-3 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none">
+                      className="w-full h-11 px-3 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none">
                       <option value="">Default Clock Theme</option>
                       {clockPresets.map(cp => (
                         <option key={cp.id} value={cp.id}>{cp.name}</option>
@@ -1449,7 +1449,7 @@ export default function TournamentSettings() {
                   Points Are Awarded When This Tournament Is Finalized. Leave On Automatic To Score Into Whichever Season Is Active.
                 </p>
                 <select value={leaderboardId} onChange={e => setLeaderboardId(e.target.value)}
-                  className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none">
+                  className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none">
                   <option value="">Automatic (Venue&apos;s Active Season)</option>
                   {leaderboards.map(lb => (
                     <option key={lb.id} value={lb.id}>
@@ -1458,7 +1458,7 @@ export default function TournamentSettings() {
                   ))}
                 </select>
                 {leaderboards.length === 0 && (
-                  <p className="text-xs text-[#22D3EE] mt-1">
+                  <p className="text-xs text-[#F2F7FF] mt-1">
                     No Seasons Exist Yet. Create One At Commander, Tournament Leaderboards.
                   </p>
                 )}
@@ -1469,12 +1469,12 @@ export default function TournamentSettings() {
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Buy-In ($)</label>
                   <input type="number" min="0" value={buyinAmount} onChange={e => setBuyinAmount(e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value, 10) || 0))}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />
                 </div>
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">House Fee ($)</label>
                   <input type="number" min="0" value={buyinFee} onChange={e => setBuyinFee(e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value, 10) || 0))}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />
                 </div>
               </div>
 
@@ -1483,12 +1483,12 @@ export default function TournamentSettings() {
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Starting Chips</label>
                   <input type="number" min="0" value={startingChips} onChange={e => setStartingChips(parseInt(e.target.value, 10) || 0)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />
                 </div>
                 <div>
                   <label htmlFor="registration-cutoff" className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Registration Cutoff (Levels)</label>
                   <input id="registration-cutoff" type="number" min="0" value={lateRegLevels} onChange={e => setLateRegLevels(parseInt(e.target.value, 10) || 0)}
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />
                 </div>
               </div>
 
@@ -1498,9 +1498,9 @@ export default function TournamentSettings() {
                   setMathDrawerTab('inventory');
                   setShowMathDrawer(true);
                 }}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0A1829] border border-[#1981EC]/50 text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0A1829] border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42]"
               >
-                <Vault className="w-4 h-4 text-[#22D3EE]" />
+                <Vault className="w-4 h-4 text-[#F2F7FF]" />
                 Chip Vault Inventory Planner ({Number(startingChips || 0).toLocaleString()} Starting Stack)
               </button>
 
@@ -1510,13 +1510,13 @@ export default function TournamentSettings() {
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Max Entries</label>
                   <input type="number" min="0" value={maxEntries} onChange={e => setMaxEntries(e.target.value)}
                     placeholder="Unlimited"
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none placeholder-[#93A9C0]" />
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none placeholder-[#93A9C0]" />
                 </div>
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Guarantee ($)</label>
                   <input type="number" min="0" value={guaranteedPool} onChange={e => setGuaranteedPool(e.target.value)}
                     placeholder="None"
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none placeholder-[#93A9C0]" />
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none placeholder-[#93A9C0]" />
                 </div>
               </div>
 
@@ -1632,7 +1632,7 @@ export default function TournamentSettings() {
                 </div>
                 <input type="range" min="6" max="200" value={estimatedEntries}
                   onChange={e => setEstimatedEntries(parseInt(e.target.value, 10))}
-                  className="w-full accent-[#86DAFF]" />
+                  className="w-full accent-[#1054AE]" />
                 <div className="flex justify-between text-xs text-[#BDD0E2]">
                   <span>6</span><span>50</span><span>100</span><span>150</span><span>200</span>
                 </div>
@@ -1642,17 +1642,17 @@ export default function TournamentSettings() {
               <div className={`grid gap-2 ${poolMetrics.bountyPool > 0 ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-3'}`}>
                 <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                   <p className="text-xs text-[#BDD0E2]">Prize Pool</p>
-                  <p className="text-lg font-bold text-[#5AA9FF]">${totalPool.toLocaleString()}</p>
+                  <p className="text-lg font-bold text-[#F2F7FF]">${totalPool.toLocaleString()}</p>
                 </div>
                 {poolMetrics.bountyPool > 0 && (
                   <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                     <p className="text-xs text-[#BDD0E2]">Bounty Pool</p>
-                    <p className="text-lg font-bold text-[#22D3EE]">${poolMetrics.bountyPool.toLocaleString()}</p>
+                    <p className="text-lg font-bold text-[#F2F7FF]">${poolMetrics.bountyPool.toLocaleString()}</p>
                   </div>
                 )}
                 <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                   <p className="text-xs text-[#BDD0E2]">House Revenue</p>
-                  <p className="text-lg font-bold text-[#86DAFF]">${(estimatedEntries * buyinFee).toLocaleString()}</p>
+                  <p className="text-lg font-bold text-[#F2F7FF]">${(estimatedEntries * buyinFee).toLocaleString()}</p>
                 </div>
                 <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                   <p className="text-xs text-[#BDD0E2]">Paid Places</p>
@@ -1675,11 +1675,11 @@ export default function TournamentSettings() {
 
               {/* Live Payout Sum-To-100% Validator */}
               <div className={`flex items-center justify-between gap-3 flex-wrap px-4 py-3 rounded-xl border ${payoutSumOk
-                ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/35'
+                ? 'bg-[#1054AE]/10 border-[#1054AE]/35'
                 : 'bg-[#EF4444]/10 border-[#EF4444]/40'}`}>
                 <div>
                   <span className="text-xs text-[#BDD0E2] uppercase tracking-wider block">Total Allocation Validator</span>
-                  <span className={`text-sm font-bold ${payoutSumOk ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+                  <span className={`text-sm font-bold ${payoutSumOk ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
                     {payoutSum.toFixed(2)}%
                     {payoutSumOk
                       ? ' · Valid (Totals 100%)'
@@ -1706,9 +1706,9 @@ export default function TournamentSettings() {
                 </div>
                 {payoutRows.map((p, i) => (
                   <div key={i}
-                    className={`grid grid-cols-[52px_1fr_1fr_40px] gap-2 items-center px-2 py-1.5 rounded-lg ${p.place === 1 ? 'bg-[#22D3EE]/10 border border-[#22D3EE]/30' :
+                    className={`grid grid-cols-[52px_1fr_1fr_40px] gap-2 items-center px-2 py-1.5 rounded-lg ${p.place === 1 ? 'bg-[#1054AE]/10 border border-[#1054AE]/30' :
                       p.place === 2 ? 'bg-white/5 border border-white/10' :
-                        p.place === 3 ? 'bg-[#38BDF8]/10 border border-[#38BDF8]/25' :
+                        p.place === 3 ? 'bg-[#1054AE]/10 border border-[#1054AE]/25' :
                           'bg-[#0A1829] border border-[#445E77]'
                       }`}>
                     <span className="text-sm font-bold text-white pl-1">{p.place}</span>
@@ -1718,7 +1718,7 @@ export default function TournamentSettings() {
                         className="w-20 px-2 py-1.5 bg-[#132A42] rounded text-sm text-white text-center" />
                       <span className="text-xs text-[#BDD0E2]">%</span>
                     </div>
-                    <span className="text-sm font-bold text-[#5AA9FF] text-right">${p.amount.toLocaleString()}</span>
+                    <span className="text-sm font-bold text-[#F2F7FF] text-right">${p.amount.toLocaleString()}</span>
                     <button type="button" aria-label={`Remove Place ${p.place}`} onClick={() => removePayoutPlace(i)} className="p-1 justify-self-end"><Trash2 className="w-3.5 h-3.5 text-[#EF4444]" /></button>
                   </div>
                 ))}
@@ -1726,7 +1726,7 @@ export default function TournamentSettings() {
 
               {/* Add place */}
               <button type="button" onClick={addPayoutPlace}
-                className="w-full py-3 rounded-xl bg-[#0C55C0]/10 border border-[#1981EC]/30 text-[#86DAFF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
+                className="w-full py-3 rounded-xl bg-[#0C55C0]/10 border border-[#1054AE]/30 text-[#F2F7FF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
                 <Plus className="w-4 h-4" /> Add Place
               </button>
 
@@ -1769,7 +1769,7 @@ export default function TournamentSettings() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

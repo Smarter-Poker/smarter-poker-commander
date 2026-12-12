@@ -162,7 +162,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
   if (drawings.length === 0) {
     return (
       <div className="cmd-panel p-6 text-center text-[#BDD0E2]">
-        <Ticket className="w-8 h-8 mx-auto mb-2 text-[#86DAFF]" aria-hidden="true" />
+        <Ticket className="w-8 h-8 mx-auto mb-2 text-[#F2F7FF]" aria-hidden="true" />
         <p className="text-sm">No Drawing Promotions Yet. Create A Promotion With The Type Drawing To Run One Here.</p>
       </div>
     );
@@ -193,11 +193,11 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
       </div>
 
       {msg && (
-        <div role={msg.ok ? 'status' : 'alert'} className={`rounded-xl p-3 text-sm border ${msg.ok ? 'bg-[#0C55C0]/10 border-[#5AA9FF]/40 text-[#86DAFF]' : 'bg-[#EF4444]/10 border-[#EF4444]/40 text-[#FCA5A5]'}`}>{msg.text}</div>
+        <div role={msg.ok ? 'status' : 'alert'} className={`rounded-xl p-3 text-sm border ${msg.ok ? 'bg-[#0C55C0]/10 border-[#1054AE]/40 text-[#F2F7FF]' : 'bg-[#EF4444]/10 border-[#EF4444]/40 text-[#FCA5A5]'}`}>{msg.text}</div>
       )}
 
       {loading && !state ? (
-        <div className="flex justify-center py-8"><Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" /></div>
+        <div className="flex justify-center py-8"><Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" /></div>
       ) : state && (
         <>
           <div className="cmd-panel p-4 space-y-3">
@@ -227,7 +227,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                       type="button"
                       disabled={!!busy}
                       onClick={async () => { if (await act('add_entry', { member_id: m.id, tickets: Number(tickets) || 1 }, 'add')) { setQuery(''); setResults([]); } }}
-                      className="w-full min-h-[44px] text-left px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] hover:border-[#1981EC] disabled:opacity-50"
+                      className="w-full min-h-[44px] text-left px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] hover:border-[#1054AE] disabled:opacity-50"
                     >
                       {`${m.first_name || ''} ${m.last_name || ''}`.trim() || m.name || 'Member'}
                       {m.member_number ? <span className="text-[#9FB3C8]">{` - ${m.member_number}`}</span> : null}
@@ -349,7 +349,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
             {!canDraw && <p className="text-xs text-[#9FB3C8]">An Owner Or Manager Draws The Winner.</p>}
             {canDraw && state.total_tickets === 0 && <p className="text-xs text-[#9FB3C8]">Add At Least One Ticket To Draw A Winner.</p>}
             {lastDraw && (
-              <div className="rounded-xl border border-[#5AA9FF]/40 bg-[#0C55C0]/10 p-4 text-center">
+              <div className="rounded-xl border border-[#1054AE]/40 bg-[#0C55C0]/10 p-4 text-center">
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Latest Winner</p>
                 <p className="text-2xl font-bold text-[#F2F7FF] mt-1">{lastDraw.winner?.player_name}</p>
                 <p className="text-sm text-[#BDD0E2] mt-1">{`${money(lastDraw.prize_value)} - Ticket ${lastDraw.ticket_index + 1} Of ${lastDraw.total_tickets}`}</p>
@@ -383,7 +383,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                         </button>
                       </div>
                       {award && (paid ? (
-                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#0C55C0]/15 text-[#5AA9FF] font-semibold">Paid</span>
+                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#0C55C0]/15 text-[#F2F7FF] font-semibold">Paid</span>
                       ) : award.status === 'void' ? (
                         <span className="text-xs px-2.5 py-1 rounded-full bg-[#132A42] text-[#9FB3C8] font-semibold">Voided</span>
                       ) : canDraw ? (
@@ -393,7 +393,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                             disabled={!!busy || !canPay}
                             title={canPay ? undefined : 'An Owner Or Manager Pays The Winner'}
                             onClick={() => payAward(award.id, d.winner?.player_name, d.prize_value)}
-                            className="min-h-[44px] px-3 rounded-xl bg-[#1981EC] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                            className="min-h-[44px] px-3 rounded-xl bg-[#1054AE] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                           >
                             <DollarSign className="w-4 h-4" aria-hidden="true" /> Pay Winner
                           </button>

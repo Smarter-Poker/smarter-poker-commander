@@ -177,7 +177,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
         autoComplete="off"
         value={managerPin}
         onChange={(e) => setManagerPin(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))}
-        className="w-full h-12 px-4 rounded-xl bg-[#0A1829] border border-[#5A7590] text-white text-lg text-center tracking-widest focus:outline-none focus:border-[#1981EC]"
+        className="w-full h-12 px-4 rounded-xl bg-[#0A1829] border border-[#5A7590] text-white text-lg text-center tracking-widest focus:outline-none focus:border-[#1054AE]"
       />
       <button
         onClick={approveWithManagerPin}
@@ -205,8 +205,8 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
           <div className="flex items-center gap-3 min-w-0">
             <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${isPaid ? 'bg-[#0C55C0]/20' : 'bg-[#0C55C0]/20'}`}>
               {isPaid
-                ? <CheckCircle2 className="w-5 h-5 text-[#5AA9FF]" />
-                : <DollarSign className="w-5 h-5 text-[#86DAFF]" />}
+                ? <CheckCircle2 className="w-5 h-5 text-[#F2F7FF]" />
+                : <DollarSign className="w-5 h-5 text-[#F2F7FF]" />}
             </div>
             <div className="min-w-0">
               <h3 className="text-base font-bold text-white truncate">{row.player_name || 'Player'}</h3>
@@ -227,8 +227,8 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
         <div className="px-5 py-4 space-y-4">
           {isPaid ? (
             <>
-              <div className="rounded-xl border border-[#5AA9FF]/30 bg-[#0C55C0]/10 px-4 py-3">
-                <p className="text-sm font-semibold text-[#5AA9FF]">Already Paid</p>
+              <div className="rounded-xl border border-[#1054AE]/30 bg-[#0C55C0]/10 px-4 py-3">
+                <p className="text-sm font-semibold text-[#F2F7FF]">Already Paid</p>
                 <p className="text-xs text-[#F2F7FF] mt-1">
                   {formatMoney(owed)} Handed Over On {formatWhen(row.paid_at)}.
                 </p>
@@ -244,7 +244,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Wrong Player, Wrong Amount, Mis-Tap"
-                  className="w-full h-12 px-4 rounded-xl bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]"
+                  className="w-full h-12 px-4 rounded-xl bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1054AE]"
                 />
               </div>
 
@@ -300,10 +300,10 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
                   inputMode="numeric"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  className="w-full h-14 px-4 rounded-xl bg-[#132A42] border border-[#5A7590] text-white text-2xl font-bold text-center focus:outline-none focus:border-[#1981EC]"
+                  className="w-full h-14 px-4 rounded-xl bg-[#132A42] border border-[#5A7590] text-white text-2xl font-bold text-center focus:outline-none focus:border-[#1054AE]"
                 />
                 {variance !== 0 && (
-                  <p className="text-xs text-[#22D3EE] mt-1.5">
+                  <p className="text-xs text-[#F2F7FF] mt-1.5">
                     {variance > 0
                       ? `${formatMoney(variance)} More Than The Recorded Payout. The Drawer Will Read Over By That Much.`
                       : `${formatMoney(Math.abs(variance))} Less Than The Recorded Payout. The Drawer Will Read Short By That Much.`}
@@ -336,7 +336,7 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Anything The Drawer Count Should Know"
-                  className="w-full h-12 px-4 rounded-xl bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]"
+                  className="w-full h-12 px-4 rounded-xl bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1054AE]"
                 />
               </div>
 

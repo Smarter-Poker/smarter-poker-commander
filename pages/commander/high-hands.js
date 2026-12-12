@@ -252,8 +252,8 @@ export function evaluatePokerHand(holeCardCodes = [], boardCardCodes = [], requi
 
 function getSuitColor(suit, fourColor) {
   if (suit === 'h') return '#EF4444';
-  if (suit === 'd') return fourColor ? '#38BDF8' : '#EF4444';
-  if (suit === 'c') return fourColor ? '#5AA9FF' : '#F2F7FF';
+  if (suit === 'd') return fourColor ? '#1054AE' : '#EF4444';
+  if (suit === 'c') return fourColor ? '#1054AE' : '#F2F7FF';
   return '#F2F7FF';
 }
 
@@ -1007,8 +1007,8 @@ export default function HighHands() {
 
     return (
       <div key={h.id} className="px-4 py-3 flex flex-wrap sm:flex-nowrap items-center gap-3">
-        <div className="w-10 h-10 rounded-full bg-[#22D3EE]/15 flex items-center justify-center shrink-0">
-          <Star className="w-5 h-5 text-[#22D3EE]" />
+        <div className="w-10 h-10 rounded-full bg-[#1054AE]/15 flex items-center justify-center shrink-0">
+          <Star className="w-5 h-5 text-[#F2F7FF]" />
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
@@ -1022,7 +1022,7 @@ export default function HighHands() {
               </span>
             )}
             {h.is_paid && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold">
                 Paid
               </span>
             )}
@@ -1054,7 +1054,7 @@ export default function HighHands() {
               type="button"
               onClick={() => handleVerify(h.id)}
               disabled={isBusy}
-              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#5AA9FF]/25 disabled:opacity-50"
+              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/30 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1054AE]/25 disabled:opacity-50"
               aria-label="Verify High Hand"
             >
               <CheckCircle2 className="w-4 h-4" />
@@ -1067,7 +1067,7 @@ export default function HighHands() {
               onClick={() => handlePay(h)}
               disabled={isBusy || !canPayOut}
               title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
-              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#0C55C0]/30 disabled:opacity-50"
+              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#0C55C0]/30 disabled:opacity-50"
               aria-label="Mark Paid"
             >
               <DollarSign className="w-4 h-4" />
@@ -1075,7 +1075,7 @@ export default function HighHands() {
             </button>
           )}
           {h.verified_at && h.is_paid && (
-            <span className="inline-flex items-center gap-1 text-xs text-[#5AA9FF] font-semibold px-2.5 py-1 bg-[#5AA9FF]/10 rounded-full">
+            <span className="inline-flex items-center gap-1 text-xs text-[#F2F7FF] font-semibold px-2.5 py-1 bg-[#1054AE]/10 rounded-full">
               <ShieldCheck className="w-3.5 h-3.5" />
               Verified
             </span>
@@ -1139,7 +1139,7 @@ export default function HighHands() {
             rel="noopener noreferrer"
             className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white ml-auto"
           >
-            <Tv className="w-4 h-4 text-[#22D3EE]" />
+            <Tv className="w-4 h-4 text-[#F2F7FF]" />
             <span className="hidden sm:inline">TV Display</span>
           </a>
           <button
@@ -1150,7 +1150,7 @@ export default function HighHands() {
             className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white disabled:opacity-50"
             aria-label="Export CSV"
           >
-            <Download className="w-4 h-4 text-[#38BDF8]" />
+            <Download className="w-4 h-4 text-[#F2F7FF]" />
             <span className="hidden sm:inline">Export CSV</span>
           </button>
           <button
@@ -1174,7 +1174,7 @@ export default function HighHands() {
         {message && (
           <div className={`mx-4 mt-3 px-4 py-2.5 rounded-xl text-sm font-medium border ${
             message.type === 'success'
-              ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
               : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
           }`}>
             {message.text}
@@ -1183,7 +1183,7 @@ export default function HighHands() {
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : (
           <div className="px-4 py-4 space-y-4 max-w-5xl mx-auto">
@@ -1198,7 +1198,7 @@ export default function HighHands() {
                     <div className={`w-12 h-12 rounded-xl flex items-center justify-center border ${
                       countdown?.urgent
                         ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
-                        : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                        : 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
                     }`}>
                       <Clock className="w-6 h-6" />
                     </div>
@@ -1208,11 +1208,11 @@ export default function HighHands() {
                       </p>
                       <div className="flex items-center gap-3 flex-wrap mt-0.5">
                         <span className={`text-2xl font-extrabold font-mono ${
-                          countdown?.urgent ? 'text-[#EF4444]' : 'text-[#22D3EE]'
+                          countdown?.urgent ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
                         }`}>
                           {countdown ? countdown.display : '--:--'}
                         </span>
-                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] font-bold">
+                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/30 text-[#F2F7FF] font-bold">
                           Pool: ${activePrizePool.toLocaleString()}
                           {currentRollover > 0 ? ` (+$${currentRollover.toLocaleString()} Rollover)` : ''}
                         </span>
@@ -1242,7 +1242,7 @@ export default function HighHands() {
                       onClick={handleRolloverPeriod}
                       disabled={periodBusy || !canPayOut}
                       title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
-                      className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                      className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                     >
                       <RotateCcw className="w-4 h-4" />
                       No Qualifier - Rollover Prize
@@ -1267,8 +1267,8 @@ export default function HighHands() {
             )}
 
             {/* Current Leader Hero Card */}
-            <div className="bg-gradient-to-br from-[#22D3EE]/20 to-[#0C55C0]/10 border border-[#22D3EE]/40 rounded-2xl p-5 text-center">
-              <Crown className="w-8 h-8 text-[#22D3EE] mx-auto mb-2" />
+            <div className="bg-gradient-to-br from-[#1054AE]/20 to-[#0C55C0]/10 border border-[#1054AE]/40 rounded-2xl p-5 text-center">
+              <Crown className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
               <p className="text-xs text-[#BDD0E2] uppercase tracking-wider font-semibold mb-1">
                 Current High Hand
               </p>
@@ -1277,7 +1277,7 @@ export default function HighHands() {
                   <p className="text-2xl font-bold text-white">
                     {currentHigh.hand_description || currentHigh.notes || formatRankBadge(currentHigh.hand_rank)}
                   </p>
-                  <p className="text-sm text-[#86DAFF] font-semibold mt-1">
+                  <p className="text-sm text-[#F2F7FF] font-semibold mt-1">
                     {currentHigh.player_name || currentHigh.profiles?.display_name || 'Unknown'}
                     {currentHigh.table_number ? ` · Table ${currentHigh.table_number}` : ''}
                     {Number(currentHigh.prize_amount || 0) > 0 ? ` · $${Number(currentHigh.prize_amount).toLocaleString()}` : ''}
@@ -1302,9 +1302,9 @@ export default function HighHands() {
                       type="button"
                       onClick={handleBlastCurrentHighToTvs}
                       disabled={publishingTv}
-                      className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0C55C0] border border-[#22D3EE]/50 text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#0A4AA8] disabled:opacity-50"
+                      className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0C55C0] border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#0A4AA8] disabled:opacity-50"
                     >
-                      {publishingTv ? <Loader2 className="w-4 h-4 animate-spin" /> : <Tv className="w-4 h-4 text-[#22D3EE]" />}
+                      {publishingTv ? <Loader2 className="w-4 h-4 animate-spin" /> : <Tv className="w-4 h-4 text-[#F2F7FF]" />}
                       1-Tap Publish To All TVs
                     </button>
                   </div>
@@ -1323,7 +1323,7 @@ export default function HighHands() {
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                   placeholder="Search Player, Hand, Or Table..."
-                  className="w-full min-h-[44px] pl-9 pr-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white placeholder-[#93A9C0] focus:border-[#22D3EE] focus:outline-none"
+                  className="w-full min-h-[44px] pl-9 pr-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white placeholder-[#93A9C0] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
               <div className="flex items-center gap-2">
@@ -1333,7 +1333,7 @@ export default function HighHands() {
                   value={selectedDate}
                   onChange={e => setSelectedDate(e.target.value)}
                   aria-label="Filter By Date"
-                  className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                  className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white focus:border-[#1054AE] focus:outline-none"
                 />
                 {selectedDate && (
                   <button
@@ -1388,8 +1388,8 @@ export default function HighHands() {
                 className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#132A42]/60 transition-colors"
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
-                    <Vault className="w-5 h-5 text-[#22D3EE]" />
+                  <div className="w-10 h-10 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/40 flex items-center justify-center shrink-0">
+                    <Vault className="w-5 h-5 text-[#F2F7FF]" />
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-[#F2F7FF]">Promo & BBJ Pool Ledger</h3>
@@ -1398,7 +1398,7 @@ export default function HighHands() {
                     </p>
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] shrink-0">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] shrink-0">
                   {showLedger ? 'Hide Ledger' : 'Open Ledger'}
                   {showLedger ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                 </span>
@@ -1440,7 +1440,7 @@ export default function HighHands() {
                       type="text"
                       value={form.player_name}
                       onChange={e => setForm({ ...form, player_name: e.target.value })}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       placeholder="Player Name"
                     />
                   </div>
@@ -1450,7 +1450,7 @@ export default function HighHands() {
                       type="number"
                       value={form.table_number}
                       onChange={e => setForm({ ...form, table_number: e.target.value })}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       placeholder="Table"
                     />
                   </div>
@@ -1463,7 +1463,7 @@ export default function HighHands() {
                       onChange={e => setForm({ ...form, prize_amount: e.target.value })}
                       disabled={!canSupervise}
                       title={canSupervise ? undefined : 'The Floor Sets The Prize'}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none disabled:opacity-50"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1054AE] focus:outline-none disabled:opacity-50"
                       placeholder="0.00"
                     />
                   </div>
@@ -1476,7 +1476,7 @@ export default function HighHands() {
                     onClick={() => setPickerMode('five_card')}
                     className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-colors ${
                       pickerMode === 'five_card'
-                        ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
+                        ? 'bg-[#0C55C0] border-[#1054AE] text-[#F2F7FF]'
                         : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                     }`}
                   >
@@ -1487,7 +1487,7 @@ export default function HighHands() {
                     onClick={() => setPickerMode('holdem_7')}
                     className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-colors ${
                       pickerMode === 'holdem_7'
-                        ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
+                        ? 'bg-[#0C55C0] border-[#1054AE] text-[#F2F7FF]'
                         : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                     }`}
                   >
@@ -1512,7 +1512,7 @@ export default function HighHands() {
                         onClick={() => setPickTarget('hole')}
                         className={`min-h-[38px] px-3 rounded-lg text-xs font-bold border ${
                           pickTarget === 'hole'
-                            ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
+                            ? 'bg-[#1054AE] text-[#040D18] border-[#1054AE]'
                             : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
                         }`}
                       >
@@ -1523,7 +1523,7 @@ export default function HighHands() {
                         onClick={() => setPickTarget('board')}
                         className={`min-h-[38px] px-3 rounded-lg text-xs font-bold border ${
                           pickTarget === 'board'
-                            ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
+                            ? 'bg-[#1054AE] text-[#040D18] border-[#1054AE]'
                             : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
                         }`}
                       >
@@ -1586,16 +1586,16 @@ export default function HighHands() {
 
                   {/* Auto-Evaluated Result Banner */}
                   {evaluatedHand && (
-                    <div className="px-3 py-2 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 flex items-center justify-between gap-2">
+                    <div className="px-3 py-2 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 flex items-center justify-between gap-2">
                       <div>
-                        <p className="text-xs text-[#5AA9FF] font-bold uppercase tracking-wider">
+                        <p className="text-xs text-[#F2F7FF] font-bold uppercase tracking-wider">
                           Auto-Evaluated Hand
                         </p>
                         <p className="text-sm font-bold text-white">
                           {displayHandRank(evaluatedHand.rankName)} - {evaluatedHand.description}
                         </p>
                       </div>
-                      <span className="text-xs font-mono text-[#86DAFF] font-bold">
+                      <span className="text-xs font-mono text-[#F2F7FF] font-bold">
                         Score {evaluatedHand.exactScore}
                       </span>
                     </div>
@@ -1621,7 +1621,7 @@ export default function HighHands() {
                                 className={`h-9 rounded-md border text-xs font-bold font-mono flex flex-col items-center justify-center leading-none transition-colors ${
                                   isPicked
                                     ? 'bg-[#0A1829] border-[#2A4560] opacity-25 cursor-not-allowed'
-                                    : 'bg-[#132A42] border-[#445E77] hover:border-[#22D3EE] active:bg-[#1B3753]'
+                                    : 'bg-[#132A42] border-[#445E77] hover:border-[#1054AE] active:bg-[#1B3753]'
                                 }`}
                                 style={{ color: suitColor }}
                               >
@@ -1651,7 +1651,7 @@ export default function HighHands() {
                         disabled={Boolean(evaluatedHand)}
                         className={`min-h-[44px] py-2 rounded-xl text-xs font-semibold disabled:cursor-not-allowed ${
                           form.hand_rank === rank
-                            ? 'bg-[#22D3EE] text-[#040D18]'
+                            ? 'bg-[#1054AE] text-[#040D18]'
                             : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
                         }`}
                       >
@@ -1667,7 +1667,7 @@ export default function HighHands() {
                     type="text"
                     value={form.hand_description}
                     onChange={e => setForm({ ...form, hand_description: e.target.value })}
-                    className="w-full min-h-[44px] px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                    className="w-full min-h-[44px] px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1054AE] focus:outline-none"
                     placeholder="E.g., Aces Full Of Kings, Quad Jacks"
                   />
                 </div>
@@ -1705,9 +1705,9 @@ export default function HighHands() {
                     type="button"
                     onClick={handleSubmit}
                     disabled={submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
-                    className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] font-bold text-sm flex items-center justify-center gap-2 hover:border-[#22D3EE] disabled:opacity-50"
+                    className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] font-bold text-sm flex items-center justify-center gap-2 hover:border-[#1054AE] disabled:opacity-50"
                   >
-                    {submitting && !publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5 text-[#22D3EE]" />}
+                    {submitting && !publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5 text-[#F2F7FF]" />}
                     Record High Hand
                   </button>
                   <button
@@ -1715,7 +1715,7 @@ export default function HighHands() {
                     onClick={handlePublishToAllTvs}
                     disabled={!canSupervise || submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
                     title={canSupervise ? undefined : 'The Floor Verifies And Publishes'}
-                    className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#22D3EE] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50"
+                    className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#1054AE] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
                   >
                     {publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Tv className="w-5 h-5" />}
                     1-Tap Publish To All TVs

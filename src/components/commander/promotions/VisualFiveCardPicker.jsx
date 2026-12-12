@@ -176,8 +176,8 @@ export function evaluateFiveCardHand(cards) {
 
 function getSuitColor(suitCode, fourColor) {
   if (suitCode === 'H') return '#EF4444';
-  if (suitCode === 'D') return fourColor ? '#38BDF8' : '#EF4444';
-  if (suitCode === 'C') return fourColor ? '#5AA9FF' : '#F2F7FF';
+  if (suitCode === 'D') return fourColor ? '#1054AE' : '#EF4444';
+  if (suitCode === 'C') return fourColor ? '#1054AE' : '#F2F7FF';
   return '#F2F7FF';
 }
 
@@ -296,7 +296,7 @@ export default function VisualFiveCardPicker({
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
             Visual 5-Card Hand Verification
           </p>
           <p className="text-xs text-[#9FB3C8]">
@@ -346,7 +346,7 @@ export default function VisualFiveCardPicker({
           return (
             <div
               key={card.code}
-              className="relative h-16 rounded-xl border-2 border-[#22D3EE]/60 bg-[#0A1829] flex flex-col items-center justify-center gap-0.5"
+              className="relative h-16 rounded-xl border-2 border-[#1054AE]/60 bg-[#0A1829] flex flex-col items-center justify-center gap-0.5"
               style={{ color: suitColor }}
             >
               <button
@@ -369,12 +369,12 @@ export default function VisualFiveCardPicker({
       {evaluation ? (
         <div
           role="status"
-          className="px-3.5 py-2.5 rounded-xl bg-[#0C55C0]/15 border border-[#5AA9FF]/45 flex flex-wrap items-center justify-between gap-2"
+          className="px-3.5 py-2.5 rounded-xl bg-[#0C55C0]/15 border border-[#1054AE]/45 flex flex-wrap items-center justify-between gap-2"
         >
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-[#5AA9FF] shrink-0" aria-hidden="true" />
+            <ShieldCheck className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-[#5AA9FF]">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                 Verified 5-Card Hand Rank
               </p>
               <p className="text-sm font-extrabold text-[#F2F7FF]">
@@ -382,7 +382,7 @@ export default function VisualFiveCardPicker({
               </p>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#5AA9FF]/40 text-xs font-mono font-bold text-[#86DAFF]">
+          <span className="px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#1054AE]/40 text-xs font-mono font-bold text-[#F2F7FF]">
             {evaluation.rankName}
           </span>
         </div>
@@ -418,10 +418,10 @@ export default function VisualFiveCardPicker({
                     aria-pressed={isPicked}
                     className={`h-10 rounded-md border text-xs font-bold font-mono flex flex-col items-center justify-center leading-none transition-colors ${
                       isPicked
-                        ? 'bg-[#0C55C0]/30 border-[#22D3EE] opacity-35 cursor-not-allowed'
+                        ? 'bg-[#0C55C0]/30 border-[#1054AE] opacity-35 cursor-not-allowed'
                         : isFull
                           ? 'bg-[#0A1829] border-[#2A4560] opacity-40 cursor-not-allowed'
-                          : 'bg-[#132A42] border-[#445E77] hover:border-[#22D3EE] active:bg-[#1B3753]'
+                          : 'bg-[#132A42] border-[#445E77] hover:border-[#1054AE] active:bg-[#1B3753]'
                     }`}
                     style={{ color: suitColor }}
                   >

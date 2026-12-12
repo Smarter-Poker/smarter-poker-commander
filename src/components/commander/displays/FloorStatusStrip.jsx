@@ -51,8 +51,8 @@ export default function FloorStatusStrip({ venueId, size = 'tv' }) {
       className={tv ? 'cmd-tv-floor-strip shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-wrap items-center font-semibold text-[#F2F7FF]'
         : 'shrink-0 border-t border-[#445E77] bg-[#0A1829] px-4 py-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-sm font-semibold text-[#F2F7FF]'}>
       {!status.data && <span className="text-[#BDD0E2]">Floor Status Unavailable</span>}
-      {rotations.length > 0 && <span className="inline-flex items-center gap-2"><Repeat2 size={iconSize} className="shrink-0 text-[#86DAFF]" aria-hidden="true" /> Dealer Rotation · {rotations.map(n => `T${n}`).join(', ')}</span>}
-      {breaks.length > 0 && <span className="inline-flex items-center gap-2"><Coffee size={iconSize} className="shrink-0 text-[#86DAFF]" aria-hidden="true" /> Table Break · {breaks.map(n => `T${n}`).join(', ')}</span>}
+      {rotations.length > 0 && <span className="inline-flex items-center gap-2"><Repeat2 size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /> Dealer Rotation · {rotations.map(n => `T${n}`).join(', ')}</span>}
+      {breaks.length > 0 && <span className="inline-flex items-center gap-2"><Coffee size={iconSize} className="shrink-0 text-[#F2F7FF]" aria-hidden="true" /> Table Break · {breaks.map(n => `T${n}`).join(', ')}</span>}
     </aside>
   );
 }
