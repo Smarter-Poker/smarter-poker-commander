@@ -130,14 +130,16 @@
    Scoped to the public-screen wrapper, so chroma overlays, the waitlist's
    saved desk theme and printed boards are untouched. */
 @media screen and (forced-colors: none) {
-  .commander-public-screen > .bg-black {
+  .commander-public-screen > .bg-black,
+  .commander-public-screen > [data-tv-orientation] > .bg-black {
     background-color: var(--sd-ink);
     background-image:
       radial-gradient(ellipse 95% 58% at 50% -10%, #1d4f8494, transparent 64%),
       radial-gradient(ellipse 70% 38% at 50% 114%, #0c55c03d, transparent 62%),
       linear-gradient(180deg, #071729, #030b15 72%);
   }
-  .commander-public-screen > .bg-black .bg-black { background-color: transparent; }
+  .commander-public-screen > .bg-black .bg-black,
+  .commander-public-screen > [data-tv-orientation] > .bg-black .bg-black { background-color: transparent; }
   .commander-public-screen .cmd-tv-panel {
     background-color: var(--sd-surface);
     background-image: var(--sd-navy);
