@@ -124,6 +124,10 @@ jobs:
           PROBE_EMAIL: ${{ secrets.PROBE_EMAIL }}
           PROBE_PASSWORD: ${{ secrets.PROBE_PASSWORD }}
         run: node scripts/probe-login-bridge.mjs
+      - name: Direct + World Hub proxied smoke check (signed out, read-only)
+        id: direct_proxy_smoke
+        if: ${{ !cancelled() }}
+        run: node scripts/probe-direct-and-proxy.mjs
 
       - name: File or refresh the incident issue
         if: steps.probe.outcome == 'failure'

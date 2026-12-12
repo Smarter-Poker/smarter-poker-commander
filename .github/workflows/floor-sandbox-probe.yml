@@ -95,9 +95,9 @@ jobs:
             exit 0
           fi
           echo "ran=true" >> "$GITHUB_OUTPUT"
-          npx playwright test tests/e2e/floor-sandbox.spec.ts --project=chromium --retries=0 --reporter=line 2>&1 | tee floor-sandbox.log
+          npx playwright test tests/e2e/floor-sandbox.spec.ts tests/e2e/reports-systems-sandbox-probe.spec.ts --project=chromium --retries=0 --reporter=line 2>&1 | tee floor-sandbox.log
           status=${PIPESTATUS[0]}
-          grep -o '\[floor-sandbox\].*' floor-sandbox.log | cut -c1-500 >> "$GITHUB_STEP_SUMMARY" || true
+          grep -oE '\[(floor-sandbox|reports-sandbox)\].*' floor-sandbox.log | cut -c1-500 >> "$GITHUB_STEP_SUMMARY" || true
           if [ "$status" -ne 0 ]; then echo "### Floor sandbox probe: FAILED" >> "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
           echo "### Floor sandbox probe: PASSED (screenshots in the floor-sandbox-screenshots artifact)" >> "$GITHUB_STEP_SUMMARY"
       # Screenshots of every screen, plus the trace when a step failed.
