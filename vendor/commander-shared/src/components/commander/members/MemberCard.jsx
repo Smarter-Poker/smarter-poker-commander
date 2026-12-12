@@ -1,12 +1,14 @@
 /**
  * Printable Member Card Component
- * Renders a credit-card-sized (3.375" x 2.125") player card with:
- * - Venue name/branding
- * - Member name, number, tier
- * - QR code for scanning
- * - Member since date
  *
- * Uses @media print CSS for clean output
+ * Redesigned centered-QR layout:
+ * - Large, high-contrast QR code centered in the middle of the card and printout
+ * - Venue name & tier badge at top
+ * - Member full name & card number clearly readable beneath the QR code
+ * - Member since date & Club Commander footer
+ * - Zero tiny popups: prints via hidden iframe (waiting for QR image decode)
+ *   or delegates to parent `onPrint` (Star TSP100III direct / auto-print pipeline)
+ *
  * NO EMOJIS — Lucide icons only (per /no-emoji-commander)
  */
 import { useMemo, useRef } from 'react';
@@ -16,10 +18,14 @@ import { Printer } from 'lucide-react';
 import { legibleText } from '../../../lib/commander/sdBlue';
 
 const TIER_COLORS = {
-    standard: { bg: '#2A4560', text: '#F2F7FF', accent: '#1054AE' },
-    gold: { bg: '#78350F', text: '#E0F2FE', accent: '#1054AE' },
-    platinum: { bg: '#1E293B', text: '#F1F5F9', accent: '#A9BDD1' },
-    vip: { bg: '#0B1E3A', text: '#F3E8FF', accent: '#1054AE' },
+    daily: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
+    weekly: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
+    monthly: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
+    yearly: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
+    standard: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
+    gold: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
+    platinum: { bg: '#132A42', text: '#F2F7FF', accent: '#A9BDD1' },
+    vip: { bg: '#0B1E3A', text: '#F2F7FF', accent: '#1054AE' },
 };
 
 function escapeHtml(value) {
@@ -47,9 +53,120 @@ function formatMemberSince(createdAt) {
     return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 }
 
-export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
+/**
+ * Build the redesigned centered-QR member card HTML document.
+ *
+ * - Default `'80mm'`: full-width 80mm thermal printout (72mm printable width),
+ *   pure black on white, with a large 52mm x 52mm QR code centered in the middle.
+ * - `'cr80'`: standard 86mm x 54mm card-stock layout with a large 32mm x 32mm
+ *   QR code centered in the middle.
+ */
+export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, options = {}) {
+    if (!member) return '';
+    const format = options.format === 'cr80' ? 'cr80' : '80mm';
+    const safeVenue = escapeHtml(venueName || 'Club Commander');
+    const rawFullName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
+    const safeFullName = escapeHtml(rawFullName);
+    const safeTier = escapeHtml(String(member.membership_tier || 'Member').toUpperCase());
+    const safeMemberNumber = escapeHtml(member.member_number || getMemberCardQrPayload(member) || '');
+    const safeMemberSince = escapeHtml(formatMemberSince(member.created_at));
+    const safeQrSrc = sanitizeImageUrl(resolvedQrUrl);
+    const qrMarkup = safeQrSrc ? `<img src="${safeQrSrc}" alt="Member QR Code" />` : '';
+
+    if (format === 'cr80') {
+        return `<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Member Card - ${safeFullName}</title>
+    <style>
+      @page { size: 86mm 54mm; margin: 0; }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { width: 86mm; height: 54mm; margin: 0; padding: 0; background: #fff; color: #000; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; }
+      .card { width: 86mm; height: 54mm; padding: 2.5mm 4mm; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; border: 1.5px solid #000; }
+      .header { width: 100%; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #000; padding-bottom: 1mm; }
+      .venue { font-size: 9pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.4px; }
+      .tier { font-size: 6.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; padding: 1px 5px; border: 1px solid #000; border-radius: 2px; }
+      .middle { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; }
+      .name { font-size: 10pt; font-weight: 900; text-transform: uppercase; line-height: 1.1; margin-bottom: 1mm; }
+      .qr { width: 29mm; height: 29mm; background: #fff; padding: 1mm; display: flex; align-items: center; justify-content: center; }
+      .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+      .member-number { font-size: 7.5pt; font-weight: 800; font-family: monospace; letter-spacing: 0.5px; margin-top: 0.5mm; }
+      .footer { width: 100%; display: flex; justify-content: space-between; font-size: 6pt; font-weight: 700; border-top: 1px solid #000; padding-top: 1mm; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="header">
+        <div class="venue">${safeVenue}</div>
+        <div class="tier">${safeTier}</div>
+      </div>
+      <div class="middle">
+        <div class="name">${safeFullName}</div>
+        <div class="qr">${qrMarkup}</div>
+        <div class="member-number">${safeMemberNumber}</div>
+      </div>
+      <div class="footer">
+        <span>Member Since ${safeMemberSince}</span>
+        <span>CLUB COMMANDER</span>
+      </div>
+    </div>
+  </body>
+</html>`;
+    }
+
+    return `<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Member Card - ${safeFullName}</title>
+    <style>
+      @page { size: 80mm auto; margin: 0; }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
+      .card { width: 72mm; margin: 0 auto; padding: 5mm 3mm 6mm; text-align: center; }
+      .venue { font-size: 20px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.8px; line-height: 1.15; }
+      .tier-wrap { margin: 2mm 0 2.5mm; }
+      .tier { display: inline-block; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.2px; padding: 2px 8px; border: 1.5px solid #000; border-radius: 3px; }
+      .divider { border-top: 1.5px solid #000; margin: 2.5mm 0; }
+      .name { font-size: 19px; font-weight: 900; text-transform: uppercase; line-height: 1.15; margin: 2mm 0 1mm; word-break: break-word; }
+      .qr { width: 52mm; height: 52mm; margin: 3mm auto; padding: 2mm; background: #fff; border: 1.5px solid #000; display: flex; align-items: center; justify-content: center; }
+      .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+      .member-number { font-size: 14px; font-weight: 800; font-family: monospace; letter-spacing: 0.6px; margin: 2mm 0 1mm; }
+      .meta { font-size: 11px; font-weight: 700; margin-top: 1mm; }
+      .scan-note { font-size: 10px; font-weight: 700; margin-top: 2mm; line-height: 1.3; }
+      .footer { display: flex; justify-content: space-between; font-size: 10px; font-weight: 700; margin-top: 2.5mm; padding-top: 2mm; border-top: 1px dashed #000; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="venue">${safeVenue}</div>
+      <div class="tier-wrap"><span class="tier">${safeTier}</span></div>
+      <div class="divider"></div>
+      <div class="name">${safeFullName}</div>
+      <div class="qr">${qrMarkup}</div>
+      <div class="member-number">${safeMemberNumber}</div>
+      <div class="meta">Valid At ${safeVenue} Only</div>
+      <div class="scan-note">Scan At Desk, Cashier, Tables &amp; Tournaments</div>
+      <div class="footer">
+        <span>Member Since ${safeMemberSince}</span>
+        <span>CLUB COMMANDER</span>
+      </div>
+    </div>
+  </body>
+</html>`;
+}
+
+export default function MemberCard({
+    member,
+    venueName,
+    qrCodeUrl,
+    onPrint,
+    buttonLabel = 'Reprint Card',
+    printFormat = '80mm',
+}) {
     const cardRef = useRef(null);
-    const colors = TIER_COLORS[member?.membership_tier] || TIER_COLORS.standard;
+    const colors = TIER_COLORS[String(member?.membership_tier || '').toLowerCase()] || TIER_COLORS.standard;
     const token = getMemberCardQrPayload(member);
     const resolvedQrUrl = useMemo(() => {
         if (!token) return String(qrCodeUrl || '').trim();
@@ -59,75 +176,56 @@ export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
 
     const handlePrint = async () => {
         if (onPrint) {
-            onPrint(resolvedQrUrl);
+            onPrint(resolvedQrUrl, { member, venueName, token, format: printFormat });
             return;
         }
-        if (!member || typeof window === 'undefined') return;
+        if (!member || typeof window === 'undefined' || typeof document === 'undefined') return;
 
-        // Fallback: open print dialog with sanitized card content
-        const printWindow = window.open('', '_blank', 'width=400,height=300');
-        if (!printWindow) return;
+        const html = buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, { format: printFormat });
+        if (!html) return;
 
-        const safeVenue = escapeHtml(venueName || 'Club Commander');
-        const safeFirst = escapeHtml(member.first_name || '');
-        const safeLast = escapeHtml(member.last_name || '');
-        const safeFullName = `${safeFirst} ${safeLast}`.trim();
-        const safeTier = escapeHtml((member.membership_tier || 'standard').toUpperCase());
-        const safeMemberNumber = escapeHtml(member.member_number || '');
-        const safeMemberSince = escapeHtml(memberSinceText);
-        const safeQrSrc = sanitizeImageUrl(resolvedQrUrl);
-        const qrMarkup = safeQrSrc ? `<img src="${safeQrSrc}" alt="QR" />` : '';
+        // Zero-popup hidden iframe print (eliminates tiny 400x300 popup windows and popup-blocker errors)
+        const iframe = document.createElement('iframe');
+        iframe.setAttribute('aria-hidden', 'true');
+        iframe.setAttribute('data-commander-card-print-frame', '1');
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        iframe.style.visibility = 'hidden';
+        iframe.style.pointerEvents = 'none';
+        document.body.appendChild(iframe);
 
-        printWindow.document.open();
-        printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Member Card — ${safeFullName}</title>
-          <style>
-            @page { size: 3.375in 2.125in; margin: 0; }
-            body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-            .card { width: 3.375in; height: 2.125in; background: ${colors.bg}; color: ${colors.text}; padding: 0.15in; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; }
-            .header { display: flex; justify-content: space-between; align-items: flex-start; }
-            .venue { font-size: 9pt; font-weight: 700; letter-spacing: 0.5px; color: ${colors.accent}; }
-            .tier { font-size: 6pt; text-transform: uppercase; letter-spacing: 1px; padding: 2px 6px; border: 1px solid ${colors.accent}; border-radius: 3px; color: ${colors.accent}; }
-            .body { display: flex; align-items: center; gap: 0.12in; }
-            .qr { width: 0.85in; height: 0.85in; background: white; padding: 3px; border-radius: 4px; }
-            .qr img { width: 100%; height: 100%; }
-            .info { flex: 1; }
-            .name { font-size: 11pt; font-weight: 700; line-height: 1.2; }
-            .member-number { font-size: 8pt; color: ${colors.accent}; font-family: monospace; margin-top: 3px; }
-            .footer { display: flex; justify-content: space-between; font-size: 6pt; opacity: 0.7; }
-          </style>
-        </head>
-        <body>
-          <div class="card">
-            <div class="header">
-              <div class="venue">${safeVenue}</div>
-              <div class="tier">${safeTier}</div>
-            </div>
-            <div class="body">
-              <div class="qr">${qrMarkup}</div>
-              <div class="info">
-                <div class="name">${safeFullName}</div>
-                <div class="member-number">${safeMemberNumber}</div>
-              </div>
-            </div>
-            <div class="footer">
-              <span>Member Since ${safeMemberSince}</span>
-              <span>Powered By CLUB COMMANDER</span>
-            </div>
-          </div>
-        </body>
-      </html>
-    `);
-        printWindow.document.close();
+        let cleaned = false;
+        const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            try { iframe.remove(); } catch { /* ignore */ }
+        };
+
         try {
-            const image = printWindow.document.querySelector('.qr img');
-            if (image) await image.decode();
-            printWindow.focus();
-            printWindow.print();
-        } catch { /* print window closed or image unavailable */ }
+            const frameWin = iframe.contentWindow;
+            const frameDoc = iframe.contentDocument || frameWin?.document;
+            if (!frameWin || !frameDoc) {
+                cleanup();
+                return;
+            }
+            frameDoc.open();
+            frameDoc.write(html);
+            frameDoc.close();
+            try { frameWin.addEventListener('afterprint', cleanup, { once: true }); } catch { /* ignore */ }
+            const image = frameDoc.querySelector('.qr img');
+            if (image && typeof image.decode === 'function') {
+                await image.decode();
+            }
+            frameWin.focus();
+            frameWin.print();
+            setTimeout(cleanup, 60000);
+        } catch {
+            cleanup();
+        }
     };
 
     if (!member) return null;
@@ -135,55 +233,65 @@ export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
         return <p role="status">Member Card Requires A Valid QR Code Or Member Number.</p>;
     }
 
+    const displayName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
+    const displayNumber = member.member_number || token;
+
     return (
-        <div className="inline-block">
-            {/* Card Preview (screen version) */}
-            <div ref={cardRef} className="w-[324px] h-[204px] rounded-xl overflow-hidden shadow-2xl relative"
-                style={{ background: colors.bg }}>
-
-                <div className="absolute inset-0 p-3 flex flex-col justify-between">
-                    {/* Header */}
-                    <div className="flex items-start justify-between">
-                        <div className="text-xs font-bold tracking-wide" style={{ color: legibleText(colors.accent) }}>
-                            {venueName || 'Club Commander'}
-                        </div>
-                        <div className="text-[9px] uppercase tracking-widest px-2 py-0.5 rounded border"
-                            style={{ borderColor: colors.accent, color: legibleText(colors.accent) }}>
-                            {member.membership_tier}
-                        </div>
+        <div className="inline-block w-full max-w-[300px]">
+            {/* Redesigned Card Preview — Large Centered QR Code In The Middle */}
+            <div
+                ref={cardRef}
+                className="w-full rounded-xl overflow-hidden shadow-2xl border border-[#445E77] p-4 flex flex-col items-center text-center"
+                style={{ background: colors.bg }}
+            >
+                {/* Header */}
+                <div className="w-full flex items-center justify-between gap-2 pb-2.5 border-b border-[#445E77]/60">
+                    <div className="text-xs font-extrabold uppercase tracking-wide truncate" style={{ color: legibleText(colors.text) }}>
+                        {venueName || 'Club Commander'}
                     </div>
-
-                    {/* Body */}
-                    <div className="flex items-center gap-3">
-                        {/* QR Code */}
-                        <div className="w-[82px] h-[82px] bg-white rounded-md p-1 flex-shrink-0">
-                            <img src={resolvedQrUrl} alt="QR Code" className="w-full h-full" />
-                        </div>
-
-                        {/* Member Info */}
-                        <div className="flex-1 min-w-0">
-                            <div className="text-base font-bold truncate" style={{ color: legibleText(colors.text) }}>
-                                {member.first_name} {member.last_name}
-                            </div>
-                            <div className="text-xs font-mono mt-0.5" style={{ color: legibleText(colors.accent) }}>
-                                {member.member_number}
-                            </div>
-                        </div>
+                    <div
+                        className="text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded border shrink-0"
+                        style={{ borderColor: colors.accent, color: legibleText(colors.text) }}
+                    >
+                        {member.membership_tier || 'Member'}
                     </div>
+                </div>
 
-                    {/* Footer */}
-                    <div className="flex items-center justify-between text-[8px] opacity-60" style={{ color: legibleText(colors.text) }}>
-                        <span>Member Since {memberSinceText}</span>
-                        <span>CLUB COMMANDER</span>
-                    </div>
+                {/* Member Name */}
+                <div className="mt-3 text-base font-extrabold uppercase tracking-wide truncate w-full" style={{ color: legibleText(colors.text) }}>
+                    {displayName}
+                </div>
+
+                {/* Large Centered QR Code */}
+                <div className="my-3 w-[176px] h-[176px] bg-white rounded-lg p-2 flex items-center justify-center shadow-inner">
+                    <img
+                        src={resolvedQrUrl}
+                        alt="Member QR Code"
+                        className="w-full h-full block"
+                        style={{ imageRendering: 'pixelated' }}
+                    />
+                </div>
+
+                {/* Member Number */}
+                <div className="text-xs font-mono font-bold tracking-wider" style={{ color: legibleText(colors.text) }}>
+                    {displayNumber}
+                </div>
+
+                {/* Footer */}
+                <div className="w-full mt-3 pt-2 border-t border-[#445E77]/60 flex items-center justify-between text-[9px] text-[#BDD0E2]">
+                    <span>Member Since {memberSinceText}</span>
+                    <span className="font-bold tracking-wider">CLUB COMMANDER</span>
                 </div>
             </div>
 
             {/* Print Button */}
-            <button type="button" onClick={handlePrint}
-                className="mt-3 w-full flex items-center justify-center gap-2 py-2.5 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-medium transition-colors">
+            <button
+                type="button"
+                onClick={handlePrint}
+                className="mt-3 w-full flex items-center justify-center gap-2 py-2.5 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-semibold transition-colors"
+            >
                 <Printer className="w-4 h-4" />
-                Print Card
+                {buttonLabel}
             </button>
         </div>
     );

@@ -557,10 +557,10 @@ export default function TablesDisplay() {
   const openScanner = (type, seatNumber) => {
     setShowScanner({ type, seatNumber });
     setShowPlayerMenu(null);
-    const supportsBarcode = typeof window !== 'undefined' && 'BarcodeDetector' in window;
-    setScannerUnsupported(!supportsBarcode);
+    const hasCamera = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+    setScannerUnsupported(!hasCamera);
     setTimeout(async () => {
-      if (!supportsBarcode) return;
+      if (!hasCamera) return;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
@@ -570,19 +570,23 @@ export default function TablesDisplay() {
           scannerVideoRef.current.srcObject = stream;
           scannerVideoRef.current.play();
         }
-        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
+          import('../../../src/lib/commander/registerQrFallback'),
+          import('../../../src/lib/commander/qrDecode'),
+        ]);
+        ensureQrFallbackInstalled();
         const scanLoop = async () => {
           if (!scannerStreamRef.current || !scannerVideoRef.current) return;
           try {
-            const barcodes = await detector.detect(scannerVideoRef.current);
-            if (barcodes.length > 0) {
-              handleScan(barcodes[0].rawValue, type, seatNumber);
+            const decoded = await decodeQrFromSource(scannerVideoRef.current);
+            if (decoded?.ok && decoded.value) {
+              handleScan(decoded.value, type, seatNumber);
               return;
             }
           } catch { /* ignore frame errors */ }
-          if (scannerStreamRef.current) requestAnimationFrame(scanLoop);
+          if (scannerStreamRef.current) setTimeout(scanLoop, 180);
         };
-        setTimeout(scanLoop, 500);
+        setTimeout(scanLoop, 300);
       } catch {
         setScannerUnsupported(true);
         setToast({ type: 'error', text: 'Camera Unavailable - Use Manual QR Entry Below' });

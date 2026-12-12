@@ -13771,5 +13771,16 @@
   "TIME BILLING SESSION SUMMARY": "RESUMEN DE SESIÓN DE TIEMPO EN MESA",
   "Scanning Flatbed": "Escaneando Cama Plana",
   "Scan Flatbed": "Escanear Cama Plana",
-  "API Key Name": "Nombre De Clave API"
+  "API Key Name": "Nombre De Clave API",
+  "{{1}} BADGE": "CREDENCIAL {{1}}",
+  "STAFF QR BADGE": "CREDENCIAL QR DEL PERSONAL",
+  "Valid At {{1}} Only": "Válido Solo En {{1}}",
+  "Staff QR Badge - {{1}}": "Credencial QR Del Personal - {{1}}",
+  "Could Not Print Staff QR Badge": "No Se Pudo Imprimir La Credencial QR Del Personal",
+  "Staff QR Badge Auto-Printed On {{1}}": "Credencial QR Del Personal Autoimpresa En {{1}}",
+  "Could Not Prepare Staff QR Badge For Printing": "No Se Pudo Preparar La Credencial QR Del Personal Para Imprimir",
+  "Seat In Cash Game": "Sentar En Mesa Cash",
+  "Could Not Print Member Club Card": "No Se Pudo Imprimir La Tarjeta Del Club Del Miembro",
+  "Member Club Card Auto-Printed On {{1}}": "Tarjeta Del Club Del Miembro Autoimpresa En {{1}}",
+  "Smarter.Poker Club Commander": "Club Commander De Smarter.Poker"
 }
