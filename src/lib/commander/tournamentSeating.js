@@ -76,7 +76,7 @@ export async function claimOpenSeat(supabase, tournamentId, entryId, expectedSta
 }
 
 export async function promoteNextAlternate(supabase, tournament) {
-  const { data: alternates } = await supabase
+  const { data: alternates, error: altErr } = await supabase
     .from('commander_tournament_entries')
     .select('id, player_id, player_name, registered_at, created_at')
     .eq('tournament_id', tournament.id)
@@ -84,6 +84,11 @@ export async function promoteNextAlternate(supabase, tournament) {
     .order('registered_at', { ascending: true, nullsFirst: false })
     .order('created_at', { ascending: true })
     .limit(1);
+
+  if (altErr) {
+    console.warn('[tournamentSeating] Alternate lookup failed:', altErr.message || altErr);
+    return null;
+  }
 
   const next = alternates && alternates[0];
   if (!next) return null;
@@ -93,11 +98,16 @@ export async function promoteNextAlternate(supabase, tournament) {
   const seat = await claimOpenSeat(supabase, tournament.id, next.id, 'alternate');
   if (!seat) return null;
 
-  const { data: promoted } = await supabase
+  const { data: promoted, error: promotedErr } = await supabase
     .from('commander_tournament_entries')
     .select()
     .eq('id', next.id)
     .maybeSingle();
+
+  if (promotedErr) {
+    console.warn('[tournamentSeating] Promoted entry readback failed:', promotedErr.message || promotedErr);
+    return null;
+  }
 
   return promoted || null;
 }

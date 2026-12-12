@@ -20,6 +20,12 @@ import {
 } from '../../../src/lib/commander/roomEconomics';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { runInBatches } from '../../../src/lib/commander/batchAsync';
+import {
+  getExcludedPlayerIdsForVenue,
+  evaluateMemberExclusionRecord,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessPermission, hasPermission, hasRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 
@@ -223,7 +229,7 @@ async function handleGetRoomEconomics(req, res, sb, { venueId, timeZone, todayKe
       .neq('is_active', false),
     paged(() => sb
       .from('commander_members')
-      .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes')
+      .select('id, venue_id, user_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes')
       .eq('venue_id', venueId)),
   ]);
 
@@ -244,10 +250,29 @@ async function handleGetRoomEconomics(req, res, sb, { venueId, timeZone, todayKe
     return res.status(500).json({ success: false, error: 'Database Error' });
   }
 
+  let excludedIds;
+  try {
+    excludedIds = new Set(await getExcludedPlayerIdsForVenue(sb, venueId));
+  } catch (exErr) {
+    console.error('[analytics/room-economics] Self-exclusion lookup failed:', exErr?.message || exErr);
+    return res.status(503).json({
+      success: false,
+      code: 'EXCLUSION_CHECK_UNAVAILABLE',
+      error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+    });
+  }
+
   const games = Array.isArray(gamesRes.data) ? gamesRes.data : [];
   const cashTransactions = Array.isArray(cashRes.data) ? cashRes.data : [];
   const dealers = Array.isArray(dealersRes.data) ? dealersRes.data : [];
-  const members = Array.isArray(membersRes.data) ? membersRes.data : [];
+  const nowMs = Date.now();
+  const members = (Array.isArray(membersRes.data) ? membersRes.data : []).filter((m) => {
+    if (!m) return false;
+    if (excludedIds.has(String(m.id))) return false;
+    if (m.user_id && excludedIds.has(String(m.user_id))) return false;
+    if (evaluateMemberExclusionRecord({ member: m, nowMs }).excluded) return false;
+    return true;
+  });
 
   const activeDealersCount = dealers.filter((d) => {
     const status = String(d?.current_status || '').trim().toLowerCase();
@@ -320,7 +345,7 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
   const { data: membersData, error: membersErr } = await readAllPages(
     () => sb
       .from('commander_members')
-      .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes, comp_balance, comp_lifetime_earned')
+      .select('id, venue_id, user_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes, comp_balance, comp_lifetime_earned')
       .eq('venue_id', venueId),
     { maxRows: 50000 }
   ).then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error }));
@@ -330,7 +355,26 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
     return res.status(500).json({ success: false, error: 'Database Error' });
   }
 
-  const members = Array.isArray(membersData) ? membersData : [];
+  let excludedIds;
+  try {
+    excludedIds = new Set(await getExcludedPlayerIdsForVenue(sb, venueId));
+  } catch (exErr) {
+    console.error('[analytics/room-economics] Self-exclusion lookup failed for campaign:', exErr?.message || exErr);
+    return res.status(503).json({
+      success: false,
+      code: 'EXCLUSION_CHECK_UNAVAILABLE',
+      error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+    });
+  }
+
+  const nowMs = Date.now();
+  const members = (Array.isArray(membersData) ? membersData : []).filter((m) => {
+    if (!m) return false;
+    if (excludedIds.has(String(m.id))) return false;
+    if (m.user_id && excludedIds.has(String(m.user_id))) return false;
+    if (evaluateMemberExclusionRecord({ member: m, nowMs }).excluded) return false;
+    return true;
+  });
   const memberById = new Map(members.map((m) => [String(m.id), m]));
   const campaign = buildWinBackCampaign({
     members,
@@ -369,6 +413,7 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
   let skippedDuplicate = 0;
   let totalCompAwardedUsd = 0;
 
+  const eligibleRecipients = [];
   for (const recipient of campaign.recipients) {
     const mid = String(recipient.member_id || '');
     if (!mid) continue;
@@ -376,13 +421,19 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
       skippedDuplicate += 1;
       continue;
     }
+    eligibleRecipients.push({ recipient, mid, memberRow: memberById.get(mid) || null });
+  }
 
-    const memberRow = memberById.get(mid);
-    const offerUsd = Number(campaign.comp_offer_usd) || 0;
+  const offerUsd = Number(campaign.comp_offer_usd) || 0;
+  const compTxRowsToInsert = [];
+  const notifRowsToInsert = [];
+
+  const outcomes = await runInBatches(eligibleRecipients, 10, async ({ recipient, mid, memberRow }) => {
     const personalizedMsg = String(campaign.message_template || '')
       .replace(/\{\{first_name\}\}/gi, memberRow?.first_name || recipient.display_name || 'Player')
       .replace(/\{\{comp_offer\}\}/gi, `$${offerUsd}`);
 
+    let compTxRow = null;
     if (issueComps && offerUsd > 0 && memberRow) {
       // 2026-12-10 route audit (CMD-I): this read the balance, added the
       // offer and wrote the sum back, with the once-per-day check done as a
@@ -410,15 +461,14 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
 
       if (awardErr) {
         console.error('[analytics/room-economics] Member comp award failed:', mid, awardErr.message || awardErr);
-        continue;
+        return { status: 'failed' };
       }
       if (award && award.replayed) {
-        skippedDuplicate += 1;
-        continue;
+        return { status: 'replayed' };
       }
 
       const after = Number(award?.member?.comp_balance);
-      const { error: txErr } = await sb.from('commander_comp_transactions').insert({
+      compTxRow = {
         venue_id: venueId,
         transaction_type: 'bonus',
         amount: offerUsd,
@@ -432,16 +482,10 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
           business_date: todayKey,
           segment: recipient.segment || null,
         },
-      });
-      if (txErr) {
-        console.error('[analytics/room-economics] Comp tx insert failed:', mid, txErr.message || txErr);
-      }
-      compsCredited += 1;
-      totalCompAwardedUsd = Math.round((totalCompAwardedUsd + offerUsd) * 100) / 100;
+      };
     }
 
-    // Queue an in-app notification record (never auto-sends external SMS/email to players in bulk).
-    const { error: notifErr } = await sb.from('commander_notifications').insert({
+    const notifRow = {
       venue_id: venueId,
       notification_type: 'promotion',
       channel: 'in_app',
@@ -455,11 +499,42 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
         comp_offer_usd: offerUsd,
         segment: recipient.segment || null,
       },
-    });
+    };
+    return { status: 'ok', compTxRow, notifRow };
+  });
+
+  for (const outcome of outcomes) {
+    if (outcome.status === 'replayed') {
+      skippedDuplicate += 1;
+      continue;
+    }
+    if (outcome.status !== 'ok') continue;
+    if (outcome.compTxRow) {
+      compTxRowsToInsert.push(outcome.compTxRow);
+      compsCredited += 1;
+      totalCompAwardedUsd = Math.round((totalCompAwardedUsd + offerUsd) * 100) / 100;
+    }
+    if (outcome.notifRow) {
+      notifRowsToInsert.push(outcome.notifRow);
+    }
+  }
+
+  const BULK_CHUNK_SIZE = 200;
+  for (let i = 0; i < compTxRowsToInsert.length; i += BULK_CHUNK_SIZE) {
+    const chunk = compTxRowsToInsert.slice(i, i + BULK_CHUNK_SIZE);
+    const { error: txErr } = await sb.from('commander_comp_transactions').insert(chunk);
+    if (txErr) {
+      console.error('[analytics/room-economics] Bulk comp tx insert failed:', txErr.message || txErr);
+    }
+  }
+
+  for (let i = 0; i < notifRowsToInsert.length; i += BULK_CHUNK_SIZE) {
+    const chunk = notifRowsToInsert.slice(i, i + BULK_CHUNK_SIZE);
+    const { error: notifErr } = await sb.from('commander_notifications').insert(chunk);
     if (notifErr) {
-      console.error('[analytics/room-economics] Notification insert failed:', mid, notifErr.message || notifErr);
+      console.error('[analytics/room-economics] Bulk notification insert failed:', notifErr.message || notifErr);
     } else {
-      notificationsCreated += 1;
+      notificationsCreated += chunk.length;
     }
   }
 

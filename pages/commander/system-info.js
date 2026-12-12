@@ -154,6 +154,7 @@ export default function SystemInfoPage() {
         '/api/commander/system-info',
         signal ? { signal } : {}
       );
+      if (signal?.aborted) return;
       if (apiFailed(null, json) || !isPlainObject(json?.data)) {
         setInfo(null);
         setLoadError(apiError(null, json, 'System Information'));
@@ -167,8 +168,10 @@ export default function SystemInfoPage() {
       setInfo(null);
       setLoadError(`Could Not Load System Information${err?.message ? `: ${err.message}` : ''}`);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 

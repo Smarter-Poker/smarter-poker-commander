@@ -130,17 +130,18 @@ export default function ChurnPrediction() {
 
   const fetchPredictions = useCallback(async (maybeSignal) => {
     if (!staff?.venue_id) return;
+    // Guard: only treat arg 1 as AbortSignal when it actually IS an AbortSignal
+    // (never pass 'members' entity string or React SyntheticEvent to fetch!)
+    const validSignal = maybeSignal && typeof maybeSignal === 'object' && 'aborted' in maybeSignal
+      ? maybeSignal
+      : undefined;
     setLoading(true);
     try {
-      // Guard: only treat arg 1 as AbortSignal when it actually IS an AbortSignal
-      // (never pass 'members' entity string or React SyntheticEvent to fetch!)
-      const validSignal = maybeSignal && typeof maybeSignal === 'object' && 'aborted' in maybeSignal
-        ? maybeSignal
-        : undefined;
       const json = await commanderFetchJSON(
         `/api/commander/ai/churn-prediction?venue_id=${staff.venue_id}&limit=100`,
         validSignal ? { signal: validSignal } : {}
       );
+      if (validSignal?.aborted) return;
       if (apiFailed(null, json)) {
         setLoadError(apiError(null, json, 'Churn Predictions'));
         return;
@@ -155,7 +156,7 @@ export default function ChurnPrediction() {
       setLoadError('Could Not Load Churn Predictions');
       console.warn(err);
     } finally {
-      setLoading(false);
+      if (!validSignal?.aborted) setLoading(false);
     }
   }, [staff?.venue_id]);
 

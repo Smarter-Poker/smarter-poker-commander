@@ -9,6 +9,7 @@ import { guardWriteStaff, guardStaff } from '../../../../../../src/lib/commander
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
+import { refuseIfDayClosed } from '../../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -75,6 +76,15 @@ export default async function handler(req, res) {
       // Venue scope: a valid session for one room must never reach
       // another room's tournament. See src/lib/commander/venueScope.js.
       if (denyCrossVenue(res, _g, tournament)) return;
+
+      if (['completed', 'cancelled'].includes(String(tournament.status || '').toLowerCase())) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'TOURNAMENT_CLOSED', message: 'Cannot Process Rebuy For A Completed Or Cancelled Tournament' }
+        });
+      }
+
+      if (await refuseIfDayClosed(getSupabase(), res, tournament.venue_id)) return;
 
 
       // Validate rebuys allowed

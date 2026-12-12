@@ -11,7 +11,7 @@
  *  - Full #SMARTERDESIGN dark card UI, noindex SEOHead, touch-friendly keypad,
  *    show/hide PIN toggle, and lockout remaining-minutes messaging.
  */
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { returnToPreviousPage } from '../../../src/lib/commander/returnToPreviousPage';
 import { extractSafeRedirectParam } from '../../../src/lib/commander/safeRedirectPath';
 import { useRouter } from 'next/router';
@@ -19,6 +19,7 @@ import Link from 'next/link';
 import { Shield, Eye, EyeOff, Delete, ArrowLeft, Loader2, Lock } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { supabase } from '../../../src/lib/supabase';
+import { extractErrorMessage } from '../../../src/lib/commander/apiShape';
 
 const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'];
 
@@ -46,6 +47,7 @@ export default function PinEntry() {
   const [notice, setNotice] = useState<string | null>(null);
   const [lockedMinutes, setLockedMinutes] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
+  const loadingRef = useRef(false);
 
   function handleKeypadPress(key: string) {
     if (loading) return;
@@ -63,6 +65,8 @@ export default function PinEntry() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (loading || loadingRef.current) return;
+    loadingRef.current = true;
     setError(null);
     setNeedsSignIn(false);
     setLockedMinutes(null);
@@ -92,7 +96,7 @@ export default function PinEntry() {
         });
         if (!s.ok) {
           const j = await s.json().catch(() => ({}));
-          setError(j.error || `PIN Setup Failed (${s.status})`);
+          setError(extractErrorMessage(j, `PIN Setup Failed (${s.status})`));
           return;
         }
         setConfirmPin('');
@@ -122,22 +126,24 @@ export default function PinEntry() {
       }
 
       const j = await r.json().catch(() => ({}));
-      if (r.status === 409 || j.code === 'PIN_NOT_SET') {
+      const errCode = j?.code || (j?.error && typeof j.error === 'object' ? j.error.code : undefined);
+      if (r.status === 409 || errCode === 'PIN_NOT_SET') {
         setMode('setup');
         setActiveField('pin');
         setNotice('No Admin PIN Exists For This Account Yet. Create One Now.');
         setError(null);
         return;
       }
-      if (r.status === 429 || j.code === 'LOCKED') {
-        setLockedMinutes(Number(j.retry_after_minutes) || 15);
-        setError(j.error || 'Too Many Failed Attempts. Try Again In 15 Minutes.');
+      if (r.status === 429 || errCode === 'LOCKED') {
+        setLockedMinutes(Number(j?.retry_after_minutes) || 15);
+        setError(extractErrorMessage(j, 'Too Many Failed Attempts. Try Again In 15 Minutes.'));
         return;
       }
-      setError(j.error || `Verification Failed (${r.status})`);
+      setError(extractErrorMessage(j, `Verification Failed (${r.status})`));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Network Error');
     } finally {
+      loadingRef.current = false;
       setLoading(false);
     }
   }

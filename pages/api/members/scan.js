@@ -11,6 +11,11 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
+import {
+  evaluateMemberExclusionRecord,
+  exclusionAppliesToVenue,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -155,31 +160,56 @@ export default async function handler(req, res) {
       });
     }
 
-    // 5. Refuse actively self-excluded members (best-effort check)
+    // 4b. Refuse members marked self_excluded or carrying an active [SELF_EXCLUSION:...] note tag
+    const memberLevelVerdict = evaluateMemberExclusionRecord({ member });
+    if (memberLevelVerdict.excluded) {
+      return res.status(403).json({
+        success: false,
+        code: 'SELF_EXCLUDED',
+        error: 'Member Is Currently Self-Excluded',
+        data: { member: memberRowFor(_authResult, member), exclusion: memberLevelVerdict },
+      });
+    }
+
+    // 5. Refuse actively self-excluded members (fail closed with 503 if lookup errors)
     try {
-      const playerIds = [member.user_id, member.id].filter(Boolean).map(String);
-      const safeVenueId = String(effectiveVenueId).replace(/[^a-zA-Z0-9-]/g, '');
-      let exQ = getSupabase()
-        .from('commander_self_exclusions')
-        .select('id, player_id, venue_id, exclusion_type, reason, expires_at')
-        .in('player_id', playerIds)
-        .is('lifted_at', null)
-        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-        .limit(1);
-      if (safeVenueId) {
-        exQ = exQ.or(`venue_id.eq.${safeVenueId},scope.eq.network`);
-      }
-      const { data: exclusions } = await exQ;
-      if (exclusions && exclusions.length > 0) {
-        return res.status(403).json({
-          success: false,
-          code: 'SELF_EXCLUDED',
-          error: 'Member Is Currently Self-Excluded',
-          data: { member: memberRowFor(_authResult, member), exclusion: exclusions[0] },
-        });
+      const playerIds = [...new Set([member.user_id, member.id].filter(Boolean).map(String))];
+      if (playerIds.length > 0) {
+        const { data: exclusions, error: exErr } = await getSupabase()
+          .from('commander_self_exclusions')
+          .select('id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+          .in('player_id', playerIds)
+          .is('lifted_at', null)
+          .limit(20);
+        if (exErr) {
+          console.error('[members/scan] Self-exclusion query failed:', exErr.message || exErr);
+          return res.status(503).json({
+            success: false,
+            code: 'EXCLUSION_CHECK_UNAVAILABLE',
+            error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+          });
+        }
+        const nowMs = Date.now();
+        const activeExclusion = (exclusions || []).find(
+          (row) => exclusionAppliesToVenue(row, effectiveVenueId)
+            && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded
+        );
+        if (activeExclusion) {
+          return res.status(403).json({
+            success: false,
+            code: 'SELF_EXCLUDED',
+            error: 'Member Is Currently Self-Excluded',
+            data: { member: memberRowFor(_authResult, member), exclusion: activeExclusion },
+          });
+        }
       }
     } catch (exErr) {
-      console.warn('Scan self-exclusion check warning:', exErr);
+      console.error('[members/scan] Self-exclusion check failed:', exErr?.message || exErr);
+      return res.status(503).json({
+        success: false,
+        code: 'EXCLUSION_CHECK_UNAVAILABLE',
+        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+      });
     }
 
     const nowIso = new Date().toISOString();

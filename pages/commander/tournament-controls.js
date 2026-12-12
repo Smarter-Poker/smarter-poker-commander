@@ -178,6 +178,7 @@ export default function TournamentDirector() {
                 signal ? { signal } : {}
             );
             const json = await readJson(res);
+            if (signal?.aborted) return;
             if (apiFailed(res, json)) {
                 setLoadError(extractError(json, 'Could Not Load Tournaments'));
                 return;
@@ -191,8 +192,10 @@ export default function TournamentDirector() {
             console.warn(err);
             setLoadError('Could Not Load Tournaments');
         } finally {
-            setLoading(false);
-            setRefreshing(false);
+            if (!signal?.aborted) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
     }, [syncVenueId]);
 

@@ -26,7 +26,7 @@ import { useConfirmAction } from "../../src/components/commander/shared/ConfirmM
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
-import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { playSuccess, playClockWarning } from '../../src/lib/commander/soundEngine';
 import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAttention';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
@@ -491,14 +491,17 @@ export default function TableTabletsPage() {
 
     const fetchAll = useCallback(async (signal) => {
         if (!venueId) return;
-const headers = { };
+        const validSignal = signal instanceof AbortSignal ? signal : undefined;
+        const headers = { };
+        const reqOpts = validSignal ? { headers, signal: validSignal } : { headers };
 
         // Fetch tables - API already joins commander_games + commander_table_seats
         try {
-            const json = await commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`, { headers, signal });
+            const json = await commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`, reqOpts);
+            if (validSignal?.aborted) return;
             if (json.success) {
-                let tablesArr = Array.isArray(json.data) ? json.data
-                    : Array.isArray(json.data?.tables) ? apiData(json).tables : [];
+                const payload = apiData(json);
+                let tablesArr = Array.isArray(json.data) ? json.data : asArray(payload.tables);
 
                 // For active tables, fetch sessions to get time_remaining for countdown clocks
                 const activeTbls = tablesArr.filter(t => t.status === 'in_use');
@@ -514,15 +517,19 @@ const headers = { };
                     const cashTableNums = cashTbls.map(t => t.table_number || t.number);
                     if (cashTableNums.length > 0) {
                         try {
-                            const batchRes = await commanderFetch(`/api/commander/dealer/sessions-batch?tables=${cashTableNums.join(',')}&venue_id=${venueId}`, { headers });
+                            const batchRes = await commanderFetch(`/api/commander/dealer/sessions-batch?tables=${cashTableNums.join(',')}&venue_id=${venueId}`, reqOpts);
                             if (!batchRes.ok) throw new Error(`Request Failed (${batchRes.status})`);
-                            const batchJson = await batchRes.json();
-                            if (batchJson.success && batchJson.data) {
-                                Object.entries(batchJson.data || {}).forEach(([tNum, sessions]) => {
-                                    if (sessions.length > 0) sessionsByTable[parseInt(tNum)] = sessions;
+                            const batchJson = await readJson(batchRes);
+                            if (validSignal?.aborted) return;
+                            if (batchJson?.success) {
+                                Object.entries(apiData(batchJson)).forEach(([tNum, sessions]) => {
+                                    if (Array.isArray(sessions) && sessions.length > 0) sessionsByTable[parseInt(tNum)] = sessions;
                                 });
                             }
-                        } catch (e) { console.warn("[table-tablets.js]", e); }
+                        } catch (e) {
+                            if (e?.name === 'AbortError') throw e;
+                            console.warn("[table-tablets.js]", e);
+                        }
                     }
 
                     // Fetch tournament entries - one floor-view call per unique tournament_id
@@ -535,21 +542,27 @@ const headers = { };
                             // clock, the alternates or the eliminated feed.
                             const fRes = await commanderFetch(
                                 `/api/commander/tournaments/${tid}/floor-view?include=tournament,tables,stats`,
-                                { headers }
+                                reqOpts
                             );
                             if (!fRes.ok) throw new Error(`Request Failed (${fRes.status})`);
-                            const fJson = await fRes.json();
-                            if (fJson.success && fJson.data?.tables) {
-                                apiData(fJson).tables.forEach(ft => {
+                            const fJson = await readJson(fRes);
+                            if (validSignal?.aborted) return;
+                            const fPayload = apiData(fJson);
+                            if (fJson?.success && Array.isArray(fPayload.tables)) {
+                                fPayload.tables.forEach(ft => {
                                     tournamentEntriesByTable[ft.table_number] = {
                                         tournament_id: tid,
-                                        tournament: apiData(fJson).tournament,
-                                        stats: apiData(fJson).stats,
+                                        tournament: fPayload.tournament,
+                                        stats: fPayload.stats,
                                         players: ft.players || [] };
                                 });
                             }
-                        } catch (e) { console.warn("[table-tablets.js]", e); }
+                        } catch (e) {
+                            if (e?.name === 'AbortError') throw e;
+                            console.warn("[table-tablets.js]", e);
+                        }
                     }));
+                    if (validSignal?.aborted) return;
 
                     // Merge session data for cash tables
                     tablesArr = tablesArr.map(t => {
@@ -607,21 +620,22 @@ const headers = { };
                 if (!keepLastGood()) setLoadError(json.error?.message || (typeof json.error === 'string' ? json.error : null) || 'Could Not Load Table Tablets');
             }
         } catch (err) {
-            if (err?.name !== 'AbortError') {
-                console.warn('Failed to fetch tables:', err);
-                if (!keepLastGood()) setLoadError(err?.message || 'Could Not Load Table Tablets');
-            }
+            if (err?.name === 'AbortError') return;
+            console.warn('Failed to fetch tables:', err);
+            if (!keepLastGood()) setLoadError(err?.message || 'Could Not Load Table Tablets');
         }
 
+        if (validSignal?.aborted) return;
         lastFetchAt.current = Date.now();
         setLoading(false);
 
         // Fetch active dealer rotations - maps table_number to dealer_name
         try {
-            const rotRes = await commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, { headers });
+            const rotRes = await commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, reqOpts);
             if (!rotRes.ok) throw new Error(`Request Failed (${rotRes.status})`);
-            const rotData = await rotRes.json();
-            if (rotData.success) {
+            const rotData = await readJson(rotRes);
+            if (validSignal?.aborted) return;
+            if (rotData?.success) {
                 const rotPayload = apiData(rotData);
                 const rots = asArray(rotPayload.rotations).length > 0 ? asArray(rotPayload.rotations) : asArray(rotData.data);
                 const map = {};
@@ -635,7 +649,9 @@ const headers = { };
                 });
                 setDealerMap(map);
             }
-        } catch (err) { console.warn('Failed to fetch dealer rotations:', err); }
+        } catch (err) {
+            if (err?.name !== 'AbortError') console.warn('Failed to fetch dealer rotations:', err);
+        }
     }, [venueId, markLoaded, keepLastGood]);
 
     // Fetch tablet online status from commander_table_displays

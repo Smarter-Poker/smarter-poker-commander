@@ -16,6 +16,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import {
   PLATFORMS, RELEASES_PAGE_URL, platformFromUserAgent, isMobileUserAgent,
 } from '../../src/lib/commander/desktopRelease';
+import { readJson } from '../../src/lib/commander/apiShape';
 import styles from '../../styles/CommanderDownloads.module.css';
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
@@ -100,7 +101,8 @@ export default function DownloadsPage() {
         headers: { Accept: 'application/json' },
         ...(signal ? { signal } : {}),
       });
-      const body = await res.json().catch(() => null);
+      const body = await readJson(res);
+      if (signal?.aborted) return;
       if (res.ok && body && body.available && body.release) {
         setRelease(body.release);
         setStale(Boolean(body.stale));

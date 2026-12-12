@@ -70,7 +70,7 @@ describe('the route and the screen use it', () => {
 
   it('checks the room before the close row is written, and refuses on a failed read', () => {
     const check = closeDay.indexOf('readRoomBlockers(supabase, venueId)');
-    const write = closeDay.indexOf(".from('commander_day_closes')\n      .upsert(");
+    const write = closeDay.search(/\.from\('commander_day_closes'\)\s*\.(?:update|upsert)\(/);
     expect(check).toBeGreaterThan(-1);
     expect(write).toBeGreaterThan(check);
     expect(closeDay).toContain('if (room.error)');

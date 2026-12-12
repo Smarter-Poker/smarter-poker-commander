@@ -21,7 +21,7 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
-import { apiError } from '../../src/lib/commander/apiShape';
+import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/apiShape';
 
 const PRESET_GAMES = [
   { name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', min_buyin: 100, max_buyin: 500, max_players: 9, color: '#F2F7FF' },
@@ -117,22 +117,21 @@ export default function GameTypesPage() {
 
   const fetchGameTypes = useCallback(async (signal) => {
     if (!venueId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
     try {
-      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+      const fetchOpts = validSignal ? { signal: validSignal } : {};
       const res = await commanderFetch('/api/commander/game-types?include_inactive=true', fetchOpts);
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        setLoadError(apiError(res, json, 'Game Types'));
-        setToast({ type: 'error', text: extractErrorMessage(json, `Failed To Load Game Types (${res.status})`) });
+      const raw = await readJson(res);
+      if (validSignal?.aborted) return;
+      if (!res.ok || !raw?.success) {
+        setLoadError(apiError(res, raw, 'Game Types'));
+        setToast({ type: 'error', text: extractErrorMessage(raw, `Failed To Load Game Types (${res.status})`) });
         return;
       }
       setLoadError(null);
       // Saved colours are read through normalizeSdColor (#SMARTERDESIGN).
-      if (Array.isArray(json.data)) {
-        setGameTypes((json.data || []).map(gt => ({ ...gt, color: normalizeSdColor(gt.color, '#1054AE') })));
-      } else {
-        setGameTypes([]);
-      }
+      const json = { data: Array.isArray(raw.data) ? raw.data : asArray(apiData(raw).game_types) };
+      setGameTypes((json.data || []).map(gt => ({ ...gt, color: normalizeSdColor(gt.color, '#1054AE') })));
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
@@ -140,7 +139,7 @@ export default function GameTypesPage() {
         setToast({ type: 'error', text: 'Failed To Load Game Types' });
       }
     } finally {
-      setLoading(false);
+      if (!validSignal?.aborted) setLoading(false);
     }
   }, [venueId]);
 
