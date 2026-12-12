@@ -6,14 +6,16 @@
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Loader2, RefreshCw, Download, Printer,
+  Loader2, RefreshCw, Download, Printer, LayoutGrid,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
@@ -24,9 +26,18 @@ import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueT
 import useGroupSummary from '../../../src/hooks/useGroupSummary';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
-import KpiDrillDownDialog from '../../../src/components/commander/reports/KpiDrillDownDialog';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
-import GroupComparisonPanel, { GroupScopeToggle } from '../../../src/components/commander/reports/GroupComparisonPanel';
+import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
+import { GroupScopeToggle } from '../../../src/components/commander/reports/GroupScopeToggle';
+
+const KpiDrillDownDialog = dynamic(
+  () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
+  { ssr: false }
+);
+const GroupComparisonPanel = dynamic(
+  () => import('../../../src/components/commander/reports/GroupComparisonPanel'),
+  { ssr: false }
+);
 
 const RANGES = [
   { value: 'today', label: 'Today' },
@@ -283,7 +294,7 @@ export default function TableUtilization() {
         description="Club Commander Table Utilization And 7x24 Venue Heatmap."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Table Utilization"
           summary="True Merged Table-Open Hours, Seat Hours, Seat Occupancy Percentage, Average Seated Players, Revenue Per Table-Hour, And A Full 7x24 Venue-Timezone Heatmap. Filter By Date Range Or Table Mode."
@@ -293,30 +304,33 @@ export default function TableUtilization() {
           <div className="flex items-center gap-2 ml-auto">
             {data && (
               <>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={handleExportCsv}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
-                </button>
-                <button
-                  type="button"
+                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+                </SatinButton>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={handlePrint}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Printer className="w-4 h-4" /> Print
-                </button>
+                  <Printer className="w-4 h-4" aria-hidden="true" /> Print
+                </SatinButton>
               </>
             )}
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => fetchData()}
-              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
               aria-label="Refresh Table Utilization"
             >
-              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-            </button>
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </SatinButton>
           </div>
         </PageBar>
 
@@ -325,30 +339,26 @@ export default function TableUtilization() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex gap-2 overflow-x-auto pb-1">
               {RANGES.map((r) => (
-                <button
-                  type="button"
+                <SatinChip
                   key={r.value}
+                  selected={range === r.value}
                   onClick={() => setRange(r.value)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-                    range === r.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
-                  }`}
+                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
                 >
                   {r.label}
-                </button>
+                </SatinChip>
               ))}
             </div>
             <div className="flex gap-1.5">
               {MODES.map((m) => (
-                <button
-                  type="button"
+                <SatinChip
                   key={m.value}
+                  selected={mode === m.value}
                   onClick={() => setMode(m.value)}
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold ${
-                    mode === m.value ? 'bg-[#1981EC] text-white' : 'bg-[#0A1829] border border-[#445E77] text-[#BDD0E2]'
-                  }`}
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold"
                 >
                   {m.label}
-                </button>
+                </SatinChip>
               ))}
             </div>
           </div>
@@ -560,23 +570,41 @@ export default function TableUtilization() {
                   );
                 })}
                 {sortedTables.length === 0 && (
-                  <p className="text-sm text-[#BDD0E2] text-center py-6">No Table Data For This Period</p>
+                  <ReportEmptyState
+                    id="table-utilization-empty"
+                    icon={LayoutGrid}
+                    headingAs="h3"
+                    compact
+                    title="No Table Data For This Period"
+                    description="Once Tables Are Configured And Cash Or Tournament Games Run, Uptime, Seat Occupancy, And Hourly Heatmaps Will Populate Here."
+                    steps={[
+                      'Add Your Poker Tables And Seat Counts In Table Management.',
+                      'Open A Cash Game Or Tournament Table From The Floor Map.',
+                      'Seat Players To Track Merged Table-Open Hours And Revenue Per Table-Hour.',
+                    ]}
+                    actionLabel="Manage Tables"
+                    actionHref="/commander/tables"
+                    secondaryActionLabel="Open Floor Map"
+                    secondaryActionHref="/commander/floor"
+                  />
                 )}
               </div>
             </div>
           </div>
         )}
 
-        <KpiDrillDownDialog
-          open={Boolean(drillDown)}
-          onClose={() => setDrillDown(null)}
-          title={drillDown?.title}
-          subtitle={drillDown?.subtitle}
-          value={drillDown?.value}
-          columns={drillDown?.columns}
-          rows={drillDown?.rows}
-        />
-      </div>
+        {drillDown && (
+          <KpiDrillDownDialog
+            open={Boolean(drillDown)}
+            onClose={() => setDrillDown(null)}
+            title={drillDown?.title}
+            subtitle={drillDown?.subtitle}
+            value={drillDown?.value}
+            columns={drillDown?.columns}
+            rows={drillDown?.rows}
+          />
+        )}
+      </main>
     </CommanderLayout>
   );
 }

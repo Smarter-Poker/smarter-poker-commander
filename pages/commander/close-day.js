@@ -28,8 +28,11 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
-import CurrencyReportsPanel from '../../src/components/commander/reports/CurrencyReportsPanel';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+const CurrencyReportsPanel = dynamic(
+  () => import('../../src/components/commander/reports/CurrencyReportsPanel'),
+  { ssr: false }
+);
 import {
   DEFAULT_VARIANCE_THRESHOLD_USD,
   ADJUSTMENT_CATEGORIES,
@@ -1132,22 +1135,24 @@ export default function CloseDay() {
             <span className="text-xs text-[#BDD0E2] font-medium hidden sm:inline">
               {todayKey ? formatDateKey(todayKey, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
             </span>
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => setShowVaultMarkersDrawer(true)}
-              className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] hover:border-[#22D3EE] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5"
+              className="min-h-[44px] px-3 text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5"
             >
               <Vault className="w-3.5 h-3.5" aria-hidden="true" /> Vault &amp; Markers
-            </button>
-            <button
-              type="button"
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => fetchStatus()}
               disabled={refreshing}
               aria-label="Refresh Room Status"
-              className="p-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] hover:text-white"
+              className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
+            </SatinButton>
             {/* The progress marker used to be four bare dots, three of them the
                 colour of the bar: it read as one stray blue dot. */}
             <div className="flex items-center gap-2" role="group" aria-label={`Step ${step} Of 4: ${CLOSE_STEP_NAMES[step - 1]}`} data-close-day-progress>
@@ -1166,7 +1171,7 @@ export default function CloseDay() {
           </div>
         </PageBar>
 
-        <div className="p-4 max-w-2xl mx-auto space-y-4">
+        <main className="p-4 max-w-2xl mx-auto space-y-4">
           {loadError && (
             <LoadError message={loadError} onRetry={() => fetchStatus()} />
           )}
@@ -1199,18 +1204,22 @@ export default function CloseDay() {
                   >
                     <FileText className="w-3.5 h-3.5" /> Record Adjusting Entry
                   </SatinButton>
-                  <button
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
                     onClick={() => printZReport(todayClose)}
-                    className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753]"
+                    className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                   >
                     <Printer className="w-3.5 h-3.5" /> Print Z-Report
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
                     onClick={() => { setReopenPin(''); setReopenError(''); setShowReopenModal(true); }}
-                    className="px-3 py-2 rounded-lg bg-[#0C55C0] text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-[#0A4AA8]"
+                    className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                   >
                     <Unlock className="w-3.5 h-3.5" /> Reopen Room
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
               {Array.isArray(todayClose?.totals?.adjustments) && todayClose.totals.adjustments.length > 0 && (
@@ -1331,10 +1340,10 @@ export default function CloseDay() {
                 </p>
               </div>
               <div className="flex gap-2 shrink-0">
-                <button type="button" onClick={() => setRestoreOffer(null)} disabled={restoring} className="cmd-btn cmd-btn-secondary h-11 px-4 text-sm font-bold">Not Now</button>
-                <button type="button" onClick={handleRestoreRoom} disabled={restoring} className="cmd-btn cmd-btn-primary h-11 px-4 text-sm font-bold">
+                <SatinButton variant="secondary" onClick={() => setRestoreOffer(null)} disabled={restoring} className="min-h-[44px] px-4 text-sm font-bold">Not Now</SatinButton>
+                <SatinButton variant="primary" onClick={handleRestoreRoom} disabled={restoring} className="min-h-[44px] px-4 text-sm font-bold">
                   {restoring ? 'Restoring...' : 'Restore The Room'}
-                </button>
+                </SatinButton>
               </div>
             </div>
           )}
@@ -1378,14 +1387,15 @@ export default function CloseDay() {
                   <p className="text-xs text-[#BDD0E2] mb-3">
                     Force Close All Atomically Ends Active Games, Releases Tables To Available, Stops Time Sessions, Clears Waiting &amp; Called Waitlist Entries, And Marks The Room Closed.
                   </p>
-                  <button
+                  <SatinButton
+                    variant="primary"
                     onClick={forceCloseAll}
                     disabled={closing}
-                    className="w-full py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-50"
+                    className="w-full min-h-[48px] py-3 text-sm font-semibold flex items-center justify-center gap-2"
                   >
                     {closing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
                     Force Close All
-                  </button>
+                  </SatinButton>
                 </div>
               )}
 
@@ -1444,13 +1454,15 @@ export default function CloseDay() {
                 )}
               </div>
 
-              <button
+              <SatinButton
+                variant="primary"
+                size="lg"
                 onClick={() => setStep(2)}
                 disabled={!allClear}
-                className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-35"
+                className="w-full min-h-[52px] py-4 text-base font-semibold flex items-center justify-center gap-2"
               >
                 Next: Z-Report &amp; Reconciliation <ChevronRight className="w-5 h-5" />
-              </button>
+              </SatinButton>
             </div>
           )}
 
@@ -1458,18 +1470,22 @@ export default function CloseDay() {
           {!loadError && step === 2 && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <button
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setStep(1)}
-                  className="flex items-center gap-1.5 text-sm text-[#BDD0E2] hover:text-white font-medium"
+                  className="min-h-[44px] flex items-center gap-1.5 text-sm font-medium"
                 >
                   <ChevronLeft className="w-4 h-4" /> Back To Checklist
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() => printZReport()}
-                  className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753]"
+                  className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" /> Print Draft Z-Report
-                </button>
+                </SatinButton>
               </div>
 
               <h2 className="text-xl font-bold text-white">End-Of-Day Z-Report</h2>
@@ -1489,19 +1505,15 @@ export default function CloseDay() {
                     <DollarSign className="w-5 h-5 text-[#5AA9FF]" />
                     <h3 className="text-sm font-bold text-white uppercase tracking-wider">Cage Summary &amp; Cash Drop</h3>
                   </div>
-                  <button
-                    type="button"
+                  <SatinChip
+                    selected={blindMode}
                     onClick={handleToggleBlindMode}
                     aria-pressed={blindMode}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 transition-colors ${
-                      blindMode
-                        ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
-                        : 'bg-[#132A42] text-[#86DAFF] border-[#445E77] hover:border-[#22D3EE]'
-                    }`}
+                    className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
                   >
                     {blindMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     Blind Count Mode
-                  </button>
+                  </SatinChip>
                 </div>
 
                 {(!blindMode || blindSubmitted) ? (
@@ -1623,13 +1635,14 @@ export default function CloseDay() {
                           {formatMoney(blindPhysicalTotal > 0 ? blindPhysicalTotal : (hasActualCash ? parsedActualCash : 0))}
                         </p>
                       </div>
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
                         onClick={handleResetBlindCount}
-                        className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#BDD0E2] inline-flex items-center gap-1"
+                        className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1"
                       >
                         <RotateCcw className="w-3.5 h-3.5" /> Reset Count
-                      </button>
+                      </SatinButton>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1641,14 +1654,15 @@ export default function CloseDay() {
                             <div key={d.key} className="flex items-center justify-between gap-1.5">
                               <span className="text-xs font-semibold text-[#F2F7FF] w-16">{d.label}</span>
                               <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
+                                <SatinButton
+                                  variant="secondary"
+                                  size="sm"
                                   aria-label={`Decrease ${d.label}`}
                                   onClick={() => adjustBlindDenom(d.key, -1)}
-                                  className="w-7 h-7 rounded bg-[#132A42] border border-[#445E77] text-white flex items-center justify-center"
+                                  className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] p-0 flex items-center justify-center"
                                 >
                                   <Minus className="w-3 h-3" />
-                                </button>
+                                </SatinButton>
                                 <input
                                   type="number"
                                   min="0"
@@ -1658,14 +1672,15 @@ export default function CloseDay() {
                                   onChange={(e) => setBlindDenomExact(d.key, e.target.value)}
                                   className="w-16 bg-[#132A42] border border-[#445E77] rounded px-1.5 py-1 text-center text-xs font-bold text-white outline-none focus:border-[#1981EC]"
                                 />
-                                <button
-                                  type="button"
+                                <SatinButton
+                                  variant="secondary"
+                                  size="sm"
                                   aria-label={`Increase ${d.label}`}
                                   onClick={() => adjustBlindDenom(d.key, 1)}
-                                  className="w-7 h-7 rounded bg-[#132A42] border border-[#445E77] text-white flex items-center justify-center"
+                                  className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] p-0 flex items-center justify-center"
                                 >
                                   <Plus className="w-3 h-3" />
-                                </button>
+                                </SatinButton>
                               </div>
                               <span className="text-xs font-bold text-[#5AA9FF] w-16 text-right">
                                 {formatMoney(qty * d.value)}
@@ -1683,14 +1698,15 @@ export default function CloseDay() {
                             <div key={d.key} className="flex items-center justify-between gap-1.5">
                               <span className="text-xs font-semibold text-[#F2F7FF] w-20">{d.label}</span>
                               <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
+                                <SatinButton
+                                  variant="secondary"
+                                  size="sm"
                                   aria-label={`Decrease ${d.label}`}
                                   onClick={() => adjustBlindDenom(d.key, -1)}
-                                  className="w-7 h-7 rounded bg-[#132A42] border border-[#445E77] text-white flex items-center justify-center"
+                                  className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] p-0 flex items-center justify-center"
                                 >
                                   <Minus className="w-3 h-3" />
-                                </button>
+                                </SatinButton>
                                 <input
                                   type="number"
                                   min="0"
@@ -1700,14 +1716,15 @@ export default function CloseDay() {
                                   onChange={(e) => setBlindDenomExact(d.key, e.target.value)}
                                   className="w-16 bg-[#132A42] border border-[#445E77] rounded px-1.5 py-1 text-center text-xs font-bold text-white outline-none focus:border-[#1981EC]"
                                 />
-                                <button
-                                  type="button"
+                                <SatinButton
+                                  variant="secondary"
+                                  size="sm"
                                   aria-label={`Increase ${d.label}`}
                                   onClick={() => adjustBlindDenom(d.key, 1)}
-                                  className="w-7 h-7 rounded bg-[#132A42] border border-[#445E77] text-white flex items-center justify-center"
+                                  className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] p-0 flex items-center justify-center"
                                 >
                                   <Plus className="w-3 h-3" />
-                                </button>
+                                </SatinButton>
                               </div>
                               <span className="text-xs font-bold text-[#22D3EE] w-16 text-right">
                                 {formatMoney(qty * d.value)}
@@ -1718,14 +1735,14 @@ export default function CloseDay() {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="primary"
                       onClick={handleSubmitBlindCount}
-                      className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-bold flex items-center justify-center gap-2"
+                      className="w-full min-h-[48px] py-3 text-sm font-bold flex items-center justify-center gap-2"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       Submit Blind Count
-                    </button>
+                    </SatinButton>
                   </div>
                 ) : (
                   <div className="bg-[#040D18] border border-[#22D3EE]/50 rounded-xl p-3.5 space-y-3">
@@ -1733,13 +1750,14 @@ export default function CloseDay() {
                       <span className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
                         Blind Count Reveal: Expected Vs Physical
                       </span>
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
                         onClick={handleResetBlindCount}
-                        className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#BDD0E2] inline-flex items-center gap-1"
+                        className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1"
                       >
                         <RotateCcw className="w-3 h-3" /> Recount
-                      </button>
+                      </SatinButton>
                     </div>
 
                     <div className="grid grid-cols-3 gap-2.5">
@@ -1785,14 +1803,16 @@ export default function CloseDay() {
                                 autoComplete="off"
                                 className="flex-1 min-w-[160px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-xs font-bold tracking-widest text-center text-white focus:outline-none focus:border-[#22D3EE]"
                               />
-                              <button
+                              <SatinButton
                                 type="submit"
+                                variant="primary"
+                                size="sm"
                                 disabled={blindManagerBusy || blindManagerPin.length !== 4}
-                                className="px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                                className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
                               >
                                 {blindManagerBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
                                 Co-Sign Variance
-                              </button>
+                              </SatinButton>
                             </div>
                             {blindManagerError && (
                               <p className="text-xs font-semibold text-[#EF4444]">{blindManagerError}</p>
@@ -1847,29 +1867,33 @@ export default function CloseDay() {
                 />
               </div>
 
-              <button
+              <SatinButton
+                variant="primary"
+                size="lg"
                 onClick={() => { setPin(''); setPinError(''); setStep(3); }}
                 disabled={blindBlocked || varianceReasonMissing}
-                className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-40"
+                className="w-full min-h-[52px] py-4 text-base font-semibold flex items-center justify-center gap-2"
               >
                 {blindBlocked
                   ? (!blindSubmitted ? 'Submit Blind Count To Continue' : 'Manager PIN Co-Sign Required To Continue')
                   : varianceReasonMissing
                     ? 'Enter Variance Reason To Continue'
                     : <>Next: Manager Sign-Off <ChevronRight className="w-5 h-5" /></>}
-              </button>
+              </SatinButton>
             </div>
           )}
 
           {/* STEP 3: Manager / Owner PIN Sign-off (CD-P0-5, CD-P0-6) */}
           {!loadError && step === 3 && (
             <div className="space-y-4">
-              <button
+              <SatinButton
+                variant="ghost"
+                size="sm"
                 onClick={() => setStep(2)}
-                className="flex items-center gap-1.5 text-sm text-[#BDD0E2] hover:text-white font-medium"
+                className="min-h-[44px] flex items-center gap-1.5 text-sm font-medium"
               >
                 <ChevronLeft className="w-4 h-4" /> Back To Z-Report
-              </button>
+              </SatinButton>
 
               {venueId && (
                 <CloseoutChecklist
@@ -1881,11 +1905,11 @@ export default function CloseDay() {
 
               {/* Collapsible Pre-Close Anomaly Check (Lazy) */}
               <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
-                <button
-                  type="button"
+                <SatinButton
+                  variant="ghost"
                   onClick={() => setShowPreCloseRadar((v) => !v)}
                   aria-expanded={showPreCloseRadar}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#132A42]/50 transition-colors"
+                  className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between text-left"
                 >
                   <div className="flex items-center gap-2.5">
                     <ShieldCheck className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
@@ -1899,7 +1923,7 @@ export default function CloseDay() {
                   ) : (
                     <ChevronDown className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
                   )}
-                </button>
+                </SatinButton>
                 {showPreCloseRadar && venueId && (
                   <div className="p-3 border-t border-[#445E77]">
                     <AnomalyRadarPanel
@@ -1948,30 +1972,32 @@ export default function CloseDay() {
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, i) => {
                     if (key === null) return <div key={i} />;
                     return (
-                      <button
+                      <SatinButton
                         key={i}
-                        type="button"
+                        variant="secondary"
                         onClick={() => {
                           setPinError('');
                           if (key === 'del') setPin((prev) => prev.slice(0, -1));
                           else if (pin.length < 4) setPin((prev) => prev + key);
                         }}
-                        className="py-4 rounded-xl bg-[#132A42] text-white text-xl font-semibold hover:bg-[#1B3753] active:bg-[#1B3753]"
+                        className="py-4 min-h-[56px] text-xl font-semibold"
                       >
                         {key === 'del' ? 'Del' : key}
-                      </button>
+                      </SatinButton>
                     );
                   })}
                 </div>
 
-                <button
+                <SatinButton
+                  variant="primary"
+                  size="lg"
                   onClick={submitClose}
                   disabled={pin.length !== 4 || verifying || checklistBlocking > 0}
-                  className="w-full mt-4 py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#22558D] disabled:opacity-35"
+                  className="w-full mt-4 min-h-[52px] py-4 text-base font-semibold flex items-center justify-center gap-2"
                 >
                   {verifying ? <Loader2 className="w-5 h-5 animate-spin" /> : <Lock className="w-5 h-5" />}
                   Confirm Close &amp; Lock Room
-                </button>
+                </SatinButton>
               </div>
             </div>
           )}
@@ -2013,34 +2039,41 @@ export default function CloseDay() {
               </div>
 
               <div className="space-y-3 max-w-md mx-auto">
-                <button
+                <SatinButton
+                  variant="primary"
+                  size="lg"
                   onClick={() => printZReport(lastClose)}
-                  className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#22558D]"
+                  className="w-full min-h-[48px] py-3.5 text-base font-semibold flex items-center justify-center gap-2"
                 >
                   <Printer className="w-5 h-5" /> Print Z-Report
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton
+                  variant="primary"
+                  size="lg"
                   onClick={() => router.push('/commander/reports/daily-summary')}
-                  className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8]"
+                  className="w-full min-h-[48px] py-3.5 text-base font-semibold flex items-center justify-center gap-2"
                 >
                   <FileText className="w-5 h-5" /> View Daily Report
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="lg"
                   onClick={() => router.push('/commander/dashboard')}
-                  className="w-full py-3.5 rounded-xl bg-[#132A42] text-[#F2F7FF] text-base font-semibold hover:bg-[#1B3753]"
+                  className="w-full min-h-[48px] py-3.5 text-base font-semibold"
                 >
                   Return To Dashboard
-                </button>
+                </SatinButton>
               </div>
             </div>
           )}
 
           {/* 14-Day Close Day History Drawer (CD-P1-3) */}
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden" data-tour="cd-history">
-            <button
-              type="button"
+            <SatinButton
+              variant="ghost"
               onClick={() => setShowHistory((v) => !v)}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#132A42]/50"
+              aria-expanded={showHistory}
+              className="w-full min-h-[48px] px-4 py-3.5 flex items-center justify-between text-left"
             >
               <div className="flex items-center gap-2.5">
                 <History className="w-4 h-4 text-[#86DAFF]" />
@@ -2050,7 +2083,7 @@ export default function CloseDay() {
                 </span>
               </div>
               {showHistory ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
-            </button>
+            </SatinButton>
 
             {showHistory && (
               <div className="border-t border-[#445E77] divide-y divide-[#2A4560]">
@@ -2102,12 +2135,14 @@ export default function CloseDay() {
                         >
                           Adjust
                         </SatinButton>
-                        <button
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
                           onClick={() => printZReport(item)}
-                          className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753]"
+                          className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                         >
                           <Printer className="w-3.5 h-3.5" /> Print
-                        </button>
+                        </SatinButton>
                       </div>
                     </div>
                   );
@@ -2116,7 +2151,7 @@ export default function CloseDay() {
             )}
           </div>
           {venueId && <CloseDayTokePoolCard venueId={venueId} />}
-        </div>
+        </main>
       </div>
 
       {/* Owner PIN Unlock / Reopen Modal */}
@@ -2145,24 +2180,25 @@ export default function CloseDay() {
               value={reopenPin}
               onChange={(e) => setReopenPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
               placeholder="4-Digit Owner PIN"
+              aria-label="4-Digit Owner PIN"
               className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-center text-lg tracking-widest focus:outline-none focus:border-[#1981EC]"
             />
             <div className="flex gap-2">
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
                 onClick={() => setShowReopenModal(false)}
-                className="flex-1 py-2.5 rounded-xl bg-[#132A42] text-sm font-semibold text-[#BDD0E2]"
+                className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </SatinButton>
+              <SatinButton
+                variant="primary"
                 disabled={reopening || reopenPin.length !== 4}
                 onClick={handleReopenRoom}
-                className="flex-1 py-2.5 rounded-xl bg-[#0C55C0] text-sm font-semibold text-white disabled:opacity-40"
+                className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold"
               >
                 {reopening ? 'Unlocking...' : 'Unlock Room'}
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>
@@ -2194,16 +2230,15 @@ export default function CloseDay() {
           }}
         >
           <span>{toast.text}</span>
-          <button
+          <SatinButton
+            variant="ghost"
+            size="sm"
             onClick={() => setToast(null)}
             aria-label="Dismiss Notification"
-            style={{
-              background: 'none', border: 'none', color: '#fff',
-              cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-            }}
+            className="ml-2 min-h-[32px] min-w-[32px] p-1 text-white text-sm leading-none"
           >
             x
-          </button>
+          </SatinButton>
         </div>
       )}
     </CommanderLayout>
@@ -2243,14 +2278,15 @@ function AdvisoryItem({ icon: Icon, label, detail, ok, actionLabel, actionDisabl
         </div>
       </div>
       {actionLabel && onAction && (
-        <button
-          type="button"
+        <SatinButton
+          variant="primary"
+          size="sm"
           disabled={actionDisabled}
           onClick={onAction}
-          className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex-shrink-0 hover:bg-[#0A4AA8] disabled:opacity-50"
+          className="min-h-[44px] px-3 text-xs font-semibold flex-shrink-0"
         >
           {actionLabel}
-        </button>
+        </SatinButton>
       )}
     </div>
   );
@@ -2282,20 +2318,22 @@ function AccountingDigestBar({
           <h3 className="text-sm font-bold text-white uppercase tracking-wider">Accounting &amp; Owner Digest</h3>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={onQuickBooks}
-            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] hover:border-[#86DAFF] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-[#5AA9FF]" /> QuickBooks CSV
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={onXero}
-            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] hover:border-[#86DAFF] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-[#22D3EE]" /> Xero CSV
-          </button>
+          </SatinButton>
         </div>
       </div>
 
@@ -2308,15 +2346,16 @@ function AccountingDigestBar({
           aria-label="Owner Phone For SMS Digest"
           className="flex-1 px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-lg text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:outline-none focus:border-[#1981EC]"
         />
-        <button
-          type="button"
+        <SatinButton
+          variant="primary"
+          size="sm"
           onClick={onSendDigest}
           disabled={sendingDigest}
-          className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+          className="min-h-[44px] px-4 text-xs font-semibold flex items-center justify-center gap-1.5"
         >
           {sendingDigest ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
           {sendingDigest ? 'Sending Digest...' : 'Send Owner EOD Digest'}
-        </button>
+        </SatinButton>
       </div>
 
       {digestPreview && (

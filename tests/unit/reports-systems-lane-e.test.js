@@ -56,7 +56,7 @@ describe('Data Exports page', () => {
     expect(exportsSrc).toMatch(/await saveExportFile\(createdJob\)/);
     expect(exportsSrc).toMatch(/expiresMs < nowMs\) return 'expired'/);
     expect(exportsSrc).toMatch(/row_count === 0\) return 'empty'/);
-    expect(exportsSrc).toMatch(/state === 'completed' && \(\s*<button/);
+    expect(exportsSrc).toMatch(/state === 'completed' && \(\s*<(?:SatinButton|button)\b/);
     expect(exportsSrc).toMatch(/Number\(exp\.row_count\) >= EXPORT_ROW_CAP/);
   });
 

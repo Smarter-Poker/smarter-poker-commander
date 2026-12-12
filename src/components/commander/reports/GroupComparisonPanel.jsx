@@ -8,51 +8,15 @@
  * manager/owner has >1 authorized venue (and gracefully indicates Single-Venue View
  * when only 1 venue is authorized).
  */
-import { Building2, Download, Loader2 } from 'lucide-react';
-import { SatinButton, SatinChip } from '../shared/Satin';
+import { Download, Loader2 } from 'lucide-react';
+import { SatinButton } from '../shared/Satin';
 import { asArray, asNumber, asObject } from '../../../lib/commander/apiShape';
+export { GroupScopeToggle } from './GroupScopeToggle';
 
 function fmtMoney(v) {
   const n = asNumber(v, 0);
   const sign = n < 0 ? '-' : '';
   return `${sign}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-export function GroupScopeToggle({
-  scope = 'venue',
-  onChangeScope,
-  authorizedVenueCount = 1,
-  className = '',
-}) {
-  const hasGroup = asNumber(authorizedVenueCount, 1) > 1;
-  return (
-    <div className={`flex flex-wrap items-center gap-2 ${className}`} data-group-scope-toggle="">
-      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#BDD0E2]">
-        <Building2 className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
-        <span>Scope</span>
-      </div>
-      <SatinChip
-        selected={scope === 'venue'}
-        onClick={() => onChangeScope && onChangeScope('venue')}
-        className="min-h-[44px] px-3.5 py-2 text-xs font-semibold"
-      >
-        This Venue
-      </SatinChip>
-      {hasGroup ? (
-        <SatinChip
-          selected={scope === 'group'}
-          onClick={() => onChangeScope && onChangeScope('group')}
-          className="min-h-[44px] px-3.5 py-2 text-xs font-semibold"
-        >
-          All My Venues (Group · {authorizedVenueCount})
-        </SatinChip>
-      ) : (
-        <span className="text-xs text-[#93A9C0]">
-          Single-Venue View (Link Additional Venues For Group Consolidation)
-        </span>
-      )}
-    </div>
-  );
 }
 
 export default function GroupComparisonPanel({

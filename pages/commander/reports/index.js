@@ -6,6 +6,7 @@
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import {
   BarChart3, Users, Trophy, Clock, DollarSign, FileText, Activity,
@@ -15,6 +16,7 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
@@ -26,9 +28,17 @@ import useGroupSummary from '../../../src/hooks/useGroupSummary';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
 import { comparisonRows, headlineFigures } from '../../../src/lib/commander/periodComparison';
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
-import KpiDrillDownDialog from '../../../src/components/commander/reports/KpiDrillDownDialog';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
-import GroupComparisonPanel, { GroupScopeToggle } from '../../../src/components/commander/reports/GroupComparisonPanel';
+import { GroupScopeToggle } from '../../../src/components/commander/reports/GroupScopeToggle';
+
+const KpiDrillDownDialog = dynamic(
+  () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
+  { ssr: false }
+);
+const GroupComparisonPanel = dynamic(
+  () => import('../../../src/components/commander/reports/GroupComparisonPanel'),
+  { ssr: false }
+);
 
 const RANGES = [
   { value: 'today', label: 'Today' },
@@ -407,7 +417,7 @@ export default function ReportsHubPage() {
         description="Club Commander Poker Room Reporting And Analytics Hub."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Reports Hub"
           summary="All 14 Club Commander Reports, Live Intelligence Feeds, And Data Exports In One Place. Pick A Period To Compare Performance Against The Previous Window Or Export A Shift Summary Packet."
@@ -417,32 +427,35 @@ export default function ReportsHubPage() {
           <div className="flex items-center gap-2 ml-auto">
             {summary && (
               <>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={handleExportPacketCsv}
                   disabled={!canExport}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] flex items-center gap-1.5 disabled:opacity-50"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" /> Shift Packet CSV
-                </button>
-                <button
-                  type="button"
+                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> Shift Packet CSV
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={handlePrintPacket}
                   disabled={!canExport}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] flex items-center gap-1.5 disabled:opacity-50"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Printer className="w-4 h-4 text-[#86DAFF]" /> Print
-                </button>
+                  <Printer className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> Print
+                </SatinButton>
               </>
             )}
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => fetchSummary()}
-              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
               aria-label="Refresh Summary"
             >
-              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-            </button>
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </SatinButton>
           </div>
         </PageBar>
 
@@ -450,19 +463,14 @@ export default function ReportsHubPage() {
         <div className="px-4 py-3 space-y-2">
           <div className="flex gap-2 overflow-x-auto pb-1">
             {RANGES.map((r) => (
-              <button
-                type="button"
+              <SatinChip
                 key={r.value}
+                selected={dateRange === r.value}
                 onClick={() => setDateRange(r.value)}
-                aria-pressed={dateRange === r.value}
-                className={`px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                  dateRange === r.value
-                    ? 'bg-[#0C55C0] text-white'
-                    : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
-                }`}
+                className="min-h-[44px] px-4 py-2 text-xs font-semibold whitespace-nowrap"
               >
                 {r.label}
-              </button>
+              </SatinChip>
             ))}
           </div>
 
@@ -581,24 +589,24 @@ export default function ReportsHubPage() {
               {CORE_REPORTS.map((report) => {
                 const Icon = report.icon;
                 return (
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="card"
                     key={report.id}
                     onClick={() => navigateToReport(report)}
-                    className="w-full bg-[#0A1829] rounded-xl border border-[#445E77] p-4 flex items-center gap-4 hover:bg-[#132A42] transition-colors text-left"
+                    className="w-full p-4 flex items-center gap-4 text-left"
                   >
                     <div
                       className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
                       style={{ backgroundColor: `${report.color}18` }}
                     >
-                      <Icon className="w-6 h-6" style={{ color: report.color }} />
+                      <Icon className="w-6 h-6" style={{ color: report.color }} aria-hidden="true" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-semibold text-white">{report.title}</p>
                       <p className="text-xs text-[#BDD0E2] mt-0.5">{report.description}</p>
                     </div>
-                    <ChevronRight className="w-5 h-5 text-[#BDD0E2] shrink-0" />
-                  </button>
+                    <ChevronRight className="w-5 h-5 text-[#BDD0E2] shrink-0" aria-hidden="true" />
+                  </SatinButton>
                 );
               })}
             </div>
@@ -613,40 +621,42 @@ export default function ReportsHubPage() {
               {INTELLIGENCE_REPORTS.map((report) => {
                 const Icon = report.icon;
                 return (
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="card"
                     key={report.id}
                     onClick={() => router.push(report.href)}
-                    className="w-full bg-[#0A1829] rounded-xl border border-[#445E77] p-4 flex items-center gap-4 hover:bg-[#132A42] transition-colors text-left"
+                    className="w-full p-4 flex items-center gap-4 text-left"
                   >
                     <div
                       className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
                       style={{ backgroundColor: `${report.color}18` }}
                     >
-                      <Icon className="w-6 h-6" style={{ color: report.color }} />
+                      <Icon className="w-6 h-6" style={{ color: report.color }} aria-hidden="true" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-semibold text-white">{report.title}</p>
                       <p className="text-xs text-[#BDD0E2] mt-0.5">{report.description}</p>
                     </div>
-                    <ChevronRight className="w-5 h-5 text-[#BDD0E2] shrink-0" />
-                  </button>
+                    <ChevronRight className="w-5 h-5 text-[#BDD0E2] shrink-0" aria-hidden="true" />
+                  </SatinButton>
                 );
               })}
             </div>
           </div>
         </div>
-        <KpiDrillDownDialog
-          open={Boolean(drillDown)}
-          onClose={() => setDrillDown(null)}
-          title={drillDown?.title}
-          subtitle={drillDown?.subtitle}
-          value={drillDown?.value}
-          columns={drillDown?.columns}
-          rows={drillDown?.rows}
-          footnote={drillDown?.footnote}
-        />
-      </div>
+        {drillDown && (
+          <KpiDrillDownDialog
+            open={Boolean(drillDown)}
+            onClose={() => setDrillDown(null)}
+            title={drillDown?.title}
+            subtitle={drillDown?.subtitle}
+            value={drillDown?.value}
+            columns={drillDown?.columns}
+            rows={drillDown?.rows}
+            footnote={drillDown?.footnote}
+          />
+        )}
+      </main>
     </CommanderLayout>
   );
 }

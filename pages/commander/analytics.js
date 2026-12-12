@@ -16,6 +16,8 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -770,54 +772,56 @@ export default function AnalyticsPage() {
           summary="Executive Performance Metrics, Period Comparisons, Game Breakdown, And Top Player Leaderboards."
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button
-            type="button"
+          <SatinButton
+            variant={showRoomEconomics ? 'primary' : 'secondary'}
+            size="sm"
+            pressed={showRoomEconomics}
             onClick={() => setShowRoomEconomics((prev) => !prev)}
-            className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
-              showRoomEconomics
-                ? 'bg-[#0C55C0] border-[#1981EC] text-white'
-                : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:border-[#1981EC]'
-            }`}
+            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
           >
-            <DollarSign className="w-4 h-4 text-[#86DAFF]" />
+            <DollarSign className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
             Room Economics &amp; VIP Win-Back
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="primary"
+            size="sm"
             onClick={handleRunDailyRollup}
             disabled={rollingUp}
-            className="px-3 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
           >
-            {rollingUp ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+            {rollingUp ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" aria-hidden="true" />}
             Run Daily Rollup
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={handleExportCSV}
             disabled={currentPeriodDays.length === 0}
-            className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label="Export CSV"
           >
-            <Download className="w-4 h-4 text-[#86DAFF]" />
+            <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
             CSV
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={handlePrint}
-            className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label="Print Summary"
           >
-            <Printer className="w-4 h-4 text-[#86DAFF]" />
+            <Printer className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
             Print
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => fetchAnalytics()}
-            className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center"
+            className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
             aria-label="Refresh Analytics"
           >
-            <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-          </button>
+            <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </SatinButton>
         </PageBar>
 
         {toast && (
@@ -835,22 +839,19 @@ export default function AnalyticsPage() {
         {/* Period selector + custom date range */}
         <div className="max-w-6xl mx-auto px-4 pt-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm text-[#BDD0E2]">
-            <Calendar className="w-4 h-4 text-[#86DAFF]" />
+            <Calendar className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
             <span>{stats.periodLabel || 'Selected Period'}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {PERIOD_OPTIONS.map((p) => (
-              <button
+              <SatinChip
                 key={p.key}
-                type="button"
+                selected={period === p.key}
                 onClick={() => setPeriod(p.key)}
-                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${period === p.key
-                  ? 'bg-[#132A42] text-[#86DAFF] border-2 border-[#1981EC]'
-                  : 'bg-[#0A1829] text-[#BDD0E2] border-2 border-[#445E77] hover:bg-[#132A42]'
-                }`}
+                className="min-h-[44px] px-3.5 py-2 text-sm font-medium"
               >
                 {p.label}
-              </button>
+              </SatinChip>
             ))}
           </div>
         </div>
@@ -859,8 +860,9 @@ export default function AnalyticsPage() {
           <div className="max-w-6xl mx-auto px-4 pt-3">
             <div className="cmd-panel p-3 flex flex-wrap items-end gap-3">
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1">Start Date</label>
+                <label htmlFor="analytics-custom-start" className="block text-xs text-[#BDD0E2] mb-1">Start Date</label>
                 <input
+                  id="analytics-custom-start"
                   type="date"
                   value={customStart}
                   onChange={e => setCustomStart(e.target.value)}
@@ -868,21 +870,23 @@ export default function AnalyticsPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1">End Date</label>
+                <label htmlFor="analytics-custom-end" className="block text-xs text-[#BDD0E2] mb-1">End Date</label>
                 <input
+                  id="analytics-custom-end"
                   type="date"
                   value={customEnd}
                   onChange={e => setCustomEnd(e.target.value)}
                   className="px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-white"
                 />
               </div>
-              <button
-                type="button"
+              <SatinButton
+                variant="primary"
+                size="sm"
                 onClick={() => fetchAnalytics()}
-                className="px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold"
+                className="min-h-[44px] px-4 py-2 text-sm font-semibold"
               >
                 Compare Range
-              </button>
+              </SatinButton>
             </div>
           </div>
         )}
@@ -919,16 +923,35 @@ export default function AnalyticsPage() {
                       ? 'No Day In This Period Has Been Rolled Up Yet, So The Figures Below Read Zero.'
                       : `${missingDays.length}${missingDays.length >= 20 ? '+' : ''} Days In This Period Have Not Been Rolled Up And Are Not In The Figures Below.`}
                   </p>
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
                     onClick={handleRunDailyRollup}
                     disabled={rollingUp}
-                    className="cmd-btn px-3 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                    className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                   >
                     {rollingUp && <Loader2 className="w-4 h-4 animate-spin" />}
                     Roll Up Missing Days
-                  </button>
+                  </SatinButton>
                 </div>
+              )}
+
+              {!playersError && currentPeriodDays.length === 0 && stats.allTimeRoster === 0 && stats.totalSessions === 0 && (
+                <ReportEmptyState
+                  id="analytics-empty"
+                  icon={BarChart3}
+                  title="Analytics Ready For Your Opening Day"
+                  description="Executive Trends, Peak-Hour Heatmaps, And Top Player Leaderboards Populate Automatically As Soon As Your First Tables And Members Are Active."
+                  steps={[
+                    'Open A Cash Table Or Schedule A Tournament From The Dashboard.',
+                    'Enroll Players In The Member Directory And Start Timed Sessions.',
+                    'Run Daily Rollup After Your First Shift To Lock In Trend Comparisons.',
+                  ]}
+                  actionLabel="Open Floor Map"
+                  actionHref="/commander/floor"
+                  secondaryActionLabel="Run Daily Rollup"
+                  onSecondaryAction={handleRunDailyRollup}
+                />
               )}
 
               {/* Executive KPI Grid with Deep-Links */}
@@ -1026,18 +1049,14 @@ export default function AnalyticsPage() {
                   </h2>
                   <div className="flex items-center gap-1.5">
                     {SORT_OPTIONS.map(opt => (
-                      <button
+                      <SatinChip
                         key={opt.key}
-                        type="button"
+                        selected={playerSort === opt.key}
                         onClick={() => setPlayerSort(opt.key)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                          playerSort === opt.key
-                            ? 'bg-[#0C55C0] text-white'
-                            : 'bg-[#132A42] text-[#BDD0E2] hover:text-white'
-                        }`}
+                        className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
                       >
                         {opt.label}
-                      </button>
+                      </SatinChip>
                     ))}
                   </div>
                 </div>
