@@ -9,7 +9,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
 import { Loader2, Trophy, Sparkles, AlertTriangle } from 'lucide-react';
-import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
@@ -369,7 +369,7 @@ export default function PromotionsDisplay() {
       <TvOrientationFrame orientation={orientation}>
       <div
         onClick={goFullscreen}
-        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} relative bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
+        className="h-screen relative bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
         {/* CLUB BRANDING HEADER */}
         <div className="cmd-tv-header-stack" style={{
@@ -382,6 +382,7 @@ export default function PromotionsDisplay() {
           flexShrink: 0,
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            {isPreview && <DisplayPreviewBackButton />}
             <div style={{
               width: 54, height: 54, borderRadius: 14,
               background: 'rgba(255,255,255,0.15)',
@@ -610,10 +611,5 @@ export default function PromotionsDisplay() {
     </>
   );
 
-  if (!isPreview) return content;
-  return (
-    <CommanderLayout title="Promotions Display" backHref="/commander/dashboard?card=displays">
-      {content}
-    </CommanderLayout>
-  );
+  return content;
 }

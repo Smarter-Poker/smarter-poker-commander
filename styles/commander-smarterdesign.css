@@ -725,8 +725,11 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
 .commander-global-header-loading { display: flex; align-items: center; justify-content: center; min-height: calc(clamp(58px, 10.2vw, 168px) + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 24px 0; box-sizing: border-box; background: #000; color: #f7fafc; font: 800 20px/1.1 Arial, sans-serif; letter-spacing: -.8px; }
 .commander-global-header-loading span { color: #f2f7ff; }
 
-/* Public room screens retain a full viewport below the shared World Hub brand bar. */
+/* Public room screens retain a full viewport; subtract the World Hub brand bar only when shown. */
 .commander-public-screen {
+  --commander-public-viewport: 100dvh;
+}
+.commander-public-screen--with-header {
   --commander-public-viewport: calc(100dvh - clamp(58px, 10.2vw, 168px) - env(safe-area-inset-top, 0px));
 }
 .commander-public-screen > .h-screen,
