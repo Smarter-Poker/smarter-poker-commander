@@ -60,6 +60,10 @@ describe('the browser shards', () => {
 
   it('still run every spec the single job ran', () => {
     const step = browser.slice(browser.indexOf('- name: Dashboard, room opening and waitlist browser checks'));
+    // The list moved to scripts/ci/browser-specs.txt (2026-12-11); the step reads it.
+    expect(step).toContain('scripts/ci/browser-specs.txt');
+    expect(step).toContain('npx playwright test "${SPECS[@]}"');
+    const listed = readFileSync(new URL('../../scripts/ci/browser-specs.txt', import.meta.url), 'utf8');
     for (const spec of [
       'cobalt-dashboard', 'venue-desk-renderer', 'room-opening-authority', 'waitlist-boards',
       'tournament-director-operations', 'tournament-operations-review', 'tournament-setup',
@@ -67,7 +71,7 @@ describe('the browser shards', () => {
       'commander-metrics', 'reports-systems-lane-a', 'reports-systems-lane-b', 'reports-systems-lane-c',
       'reports-systems-lane-d', 'reports-systems-lane-e', 'reports-systems-lane-f',
     ]) {
-      expect(step).toContain(`tests/e2e/${spec}.spec.ts`);
+      expect(listed).toContain(`tests/e2e/${spec}.spec.ts`);
     }
   });
 
