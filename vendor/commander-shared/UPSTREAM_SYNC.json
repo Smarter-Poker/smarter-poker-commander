@@ -20,7 +20,7 @@
     "components/commander/home-games/RsvpForm.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/home-games/RSVPManager.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/leaderboards/LeaderboardDisplay.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
-    "components/commander/members/AddMemberModal.jsx": "fc66b70afe1bcb1a3abfe1916d2250c42338c86b",
+    "components/commander/members/AddMemberModal.jsx": "ca1df31b476eb3a95cc400a84ae8cb1a5b251752",
     "components/commander/members/IdCaptureModal.jsx": "fc66b70afe1bcb1a3abfe1916d2250c42338c86b",
     "components/commander/members/MemberCard.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/members/MemberDetailPanel.jsx": "fc66b70afe1bcb1a3abfe1916d2250c42338c86b",
@@ -72,8 +72,8 @@
     "lib/home-games/rpcBridge.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
     "lib/idscan/aamva.mjs": "8ebf82914b555343d731660d0116ddd417addfa6",
     "lib/idscan/ephemeralIdImage.mjs": "8ebf82914b555343d731660d0116ddd417addfa6",
-    "lib/idscan/licenceFace.mjs": "8ebf82914b555343d731660d0116ddd417addfa6",
-    "lib/idscan/m280Flatbed.mjs": "44c02c8a3e13aceaa9b0af3dd839c9c11a924da2",
+    "lib/idscan/licenceFace.mjs": "a7014f69591e04cf5c2cfcfc1a8f0880c1e3a9f2",
+    "lib/idscan/m280Flatbed.mjs": "a7014f69591e04cf5c2cfcfc1a8f0880c1e3a9f2",
     "lib/idscan/pdf417.mjs": "8ebf82914b555343d731660d0116ddd417addfa6",
     "lib/idscan/serialScanner.mjs": "4253eba250296fda69e2842b2fa5ac9aa2d48019"
   }

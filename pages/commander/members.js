@@ -28,9 +28,11 @@ import {
 } from '@smarter-poker/commander-shared/lib/idscan/serialScanner.mjs';
 import {
   isWebUsbSupported,
+  renderM280FrameToCanvases,
   decodeM280FlatbedFrame,
   getSharedFlatbedScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
+import { encodeEphemeralIdCanvas } from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
 import useDebounce from '../../src/hooks/useDebounce';
@@ -217,8 +219,10 @@ export default function MembersPage() {
     deviceLabel: '',
     cameraReady: false,
   });
+  const [flatbedDecoding, setFlatbedDecoding] = useState(false);
   const serialScannerRef = useRef(null);
   const flatbedScannerRef = useRef(null);
+  const flatbedDecodingRef = useRef(false);
   const showAddModalRef = useRef(false);
   const idLookupBusyRef = useRef(false);
 
@@ -399,7 +403,7 @@ export default function MembersPage() {
     }
   };
 
-  const handleScannedIdFields = useCallback(async (fields, meta = {}) => {
+  const handleScannedIdFields = useCallback(async (fields, meta = {}, idImages = null) => {
     if (!fields || !Object.keys(fields).length) {
       setToast({ type: 'error', text: 'That Scan Could Not Be Read As An ID.' });
       return false;
@@ -438,7 +442,7 @@ export default function MembersPage() {
       setSelectedMember(null);
       setShowScanModal(false);
       setOpenAddWithScanner(false);
-      setPendingScannedId({ fields, meta, source: 'scanner' });
+      setPendingScannedId({ fields, meta, source: 'scanner', ...(idImages ? { idImages } : {}) });
       setShowAddModal(true);
       const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim();
       setToast({
@@ -472,32 +476,64 @@ export default function MembersPage() {
 
   const handleFlatbedScanOnPage = useCallback(async () => {
     const flatbed = flatbedScannerRef.current || getSharedFlatbedScanner();
-    if (!flatbed) return;
-    const frame = await flatbed.captureRawFrame();
-    if (!frame || !frame.ok) {
-      if (frame && !frame.busy && frame.error) setToast({ type: 'error', text: frame.error });
-      return;
-    }
+    if (!flatbed || flatbedDecodingRef.current) return;
+    flatbedDecodingRef.current = true;
+    setFlatbedDecoding(true);
+    let rgbaSnapshot = null;
     try {
-      await Promise.all([
-        import('../../src/lib/idscan/registerPdf417Fallback'),
-        import('../../src/lib/idscan/registerFaceReader'),
-      ]);
-    } catch { /* native BarcodeDetector may still succeed */ }
-    const decoded = await decodeM280FlatbedFrame(frame, {
-      decodePdf417FromCandidates,
-      parseAamva,
-      readLicenceFace,
-      hasFaceReader,
-    });
-    if (!decoded.ok) {
-      setToast({
-        type: 'error',
-        text: 'No ID Detected On Flatbed Glass - Place ID Face-Down And Try Again.',
+      const frame = await flatbed.captureRawFrame();
+      if (!frame || !frame.ok) {
+        if (frame && !frame.busy && frame.error) setToast({ type: 'error', text: frame.error });
+        return;
+      }
+      rgbaSnapshot = frame.rgba ? new Uint8ClampedArray(frame.rgba) : null;
+      try {
+        await Promise.all([
+          import('../../src/lib/idscan/registerPdf417Fallback'),
+          import('../../src/lib/idscan/registerFaceReader'),
+        ]);
+      } catch { /* native BarcodeDetector may still succeed */ }
+      const decoded = await decodeM280FlatbedFrame(frame, {
+        decodePdf417FromCandidates,
+        parseAamva,
+        readLicenceFace,
+        hasFaceReader,
       });
-      return;
+      if (!decoded.ok) {
+        setToast({
+          type: 'error',
+          text: 'No ID Detected On Flatbed Glass - Place Front Or Back Of ID Face-Down And Try Again.',
+        });
+        return;
+      }
+      let flatbedImages = null;
+      if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
+        const rendered = renderM280FrameToCanvases(
+          rgbaSnapshot,
+          frame.width,
+          frame.height,
+          frame.info,
+        );
+        if (rendered) {
+          try {
+            const encoded = encodeEphemeralIdCanvas(rendered.croppedCanvas);
+            if (encoded) {
+              const sideKey = (decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back';
+              flatbedImages = { [sideKey]: encoded };
+            }
+          } finally {
+            rendered.dispose();
+          }
+        }
+      }
+      await handleScannedIdFields(decoded.fields, decoded.meta || {}, flatbedImages);
+    } finally {
+      flatbedDecodingRef.current = false;
+      setFlatbedDecoding(false);
+      if (rgbaSnapshot) {
+        try { rgbaSnapshot.fill(0); } catch (_err) { /* ignore */ }
+      }
     }
-    await handleScannedIdFields(decoded.fields, decoded.meta || {});
   }, [handleScannedIdFields]);
 
   // Shared tab-wide WebUSB M280 flatbed session (priority 1; AddMemberModal takes priority 10).
@@ -815,14 +851,18 @@ export default function MembersPage() {
                 {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && (
                   <SatinButton
                     variant="primary"
-                    disabled={flatbedState.status === 'scanning'}
+                    disabled={flatbedState.status === 'scanning' || flatbedDecoding}
                     onClick={handleFlatbedScanOnPage}
                     className="gap-1.5 px-3 py-2 text-sm font-medium"
                   >
-                    {flatbedState.status === 'scanning'
+                    {(flatbedState.status === 'scanning' || flatbedDecoding)
                       ? <Loader2 className="w-4 h-4 animate-spin" />
                       : <ScanLine className="w-4 h-4" />}
-                    {flatbedState.status === 'scanning' ? 'Scanning Flatbed...' : 'Scan Flatbed'}
+                    {flatbedState.status === 'scanning'
+                      ? 'Scanning Flatbed...'
+                      : flatbedDecoding
+                        ? 'Reading ID...'
+                        : 'Scan Flatbed'}
                   </SatinButton>
                 )}
                 <SatinButton

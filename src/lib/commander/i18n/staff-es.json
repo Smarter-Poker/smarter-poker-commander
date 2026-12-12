@@ -13826,5 +13826,9 @@
   "Star TSP100III": "Impresora Star TSP100III",
   "{{1}} Connected ({{2}}:{{3}}, {{4}}": "{{1}} Conectada ({{2}}:{{3}}, {{4}}",
   "{{1}} Connected (LAN {{2}}:{{3}}, {{4}}": "{{1}} Conectada (LAN {{2}}:{{3}}, {{4}}",
-  "{{1}} Connected Over Router LAN ({{2}}:{{3}}": "{{1}} Conectada Por LAN Del Router ({{2}}:{{3}}"
+  "{{1}} Connected Over Router LAN ({{2}}:{{3}}": "{{1}} Conectada Por LAN Del Router ({{2}}:{{3}}",
+  "Reading ID": "Leyendo ID",
+  "Place Front Or Back Of ID Face-Down On The Glass, Then Click Scan Or Press The Scanner Button": "Coloca El Frente O Reverso Del ID Boca Abajo En El Vidrio, Luego Haz Clic En Escanear O Presiona El Botón Del Escáner",
+  "No ID Detected On Flatbed Glass - Place Front Or Back Of ID Face-Down On The Glass And Click Scan": "No Se Detectó Ningún ID En El Vidrio Plano - Coloca El Frente O Reverso Del ID Boca Abajo En El Vidrio Y Haz Clic En Escanear",
+  "No ID Detected On Flatbed Glass - Place Front Or Back Of ID Face-Down And Try Again": "No Se Detectó Ningún ID En El Vidrio Plano - Coloca El Frente O Reverso Del ID Boca Abajo E Inténtalo De Nuevo"
 }
