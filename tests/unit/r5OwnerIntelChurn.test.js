@@ -363,6 +363,65 @@ describe('R5-4.1 — Closed-Loop Internal Churn Win-Back & Attribution', () => {
       returned: true,
     });
   });
+
+  it('recognizes ai/churn-winback notifications (metadata.source) and deduplicates multi-channel rows by idempotency_key', async () => {
+    const sentAt = new Date(Date.now() - 2 * 86400 * 1000).toISOString();
+    const idem = 'winback:201:mem-linked-1:2026-12-10';
+    harness.db.tables.commander_notifications.push(
+      {
+        id: 'n-wb-inapp',
+        venue_id: 201,
+        player_id: PLAYER_AUTH_UID,
+        notification_type: 'promotion',
+        channel: 'in_app',
+        title: 'Special $25.00 Come-Back Offer',
+        message: 'Come back soon',
+        status: 'sent',
+        sent_at: sentAt,
+        created_at: sentAt,
+        metadata: {
+          source: 'churn_winback',
+          member_id: 'mem-linked-1',
+          idempotency_key: idem,
+          comp_amount: 25,
+        },
+      },
+      {
+        id: 'n-wb-push',
+        venue_id: 201,
+        player_id: PLAYER_AUTH_UID,
+        notification_type: 'promotion',
+        channel: 'push',
+        title: 'Special $25.00 Come-Back Offer',
+        message: 'Come back soon',
+        status: 'failed',
+        sent_at: sentAt,
+        created_at: sentAt,
+        metadata: {
+          source: 'churn_winback',
+          member_id: 'mem-linked-1',
+          idempotency_key: idem,
+          comp_amount: 25,
+        },
+      }
+    );
+
+    const res = await call(churnOutreachHandler, {
+      method: 'GET',
+      headers: await staffHeader(OWNER_V1),
+      query: { venue_id: '201', window_days: '14' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.sent_count).toBe(1);
+    expect(res.body.data.per_player[0]).toMatchObject({
+      outreach_id: 'n-wb-inapp',
+      member_id: 'mem-linked-1',
+      comp_amount: 25,
+      comp_credited: true,
+      channel: 'in_app',
+    });
+  });
 });
 
 describe('R5-4.2 — Multi-Venue Group Perf Bomb Fix, linked_user_id & Export RBAC', () => {

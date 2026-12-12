@@ -5,18 +5,17 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   AlertTriangle, Loader2, ChevronDown, ChevronUp, RefreshCw, Search,
-  Download, Send, Gift, BellOff, CheckCircle2, X,
+  Download, Send, Gift, BellOff, CheckCircle2,
 } from 'lucide-react';
 import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import ReportFreshnessBar from '../../src/components/commander/reports/ReportFreshnessBar';
 import ReportPresetsBar from '../../src/components/commander/reports/ReportPresetsBar';
 import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
@@ -36,15 +35,10 @@ const KpiDrillDownDialog = dynamic(
   () => import('../../src/components/commander/reports/KpiDrillDownDialog'),
   { ssr: false }
 );
-
-function extractErrorMsg(json, fallback) {
-  if (!json) return fallback;
-  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
-  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
-    return json.error.message.trim();
-  }
-  return fallback;
-}
+const WinBackOfferDialog = dynamic(
+  () => import('../../src/components/commander/churn/WinBackOfferDialog'),
+  { ssr: false }
+);
 
 function csvCell(val) {
   if (val === null || val === undefined) return '';
@@ -56,8 +50,6 @@ function csvCell(val) {
   }
   return safe;
 }
-
-const COME_BACK_AMOUNTS = [15, 25, 50];
 
 const RISK_STYLES = {
   high: {
@@ -105,14 +97,9 @@ export default function ChurnPrediction() {
   const [attribution, setAttribution] = useState(null);
   const [attributionLoading, setAttributionLoading] = useState(false);
 
-  // Unified Internal In-App Win-Back Offer + Optional Welcome-Back Comp Modal state
-  const [winBackPlayer, setWinBackPlayer] = useState(null);
-  const [winBackOfferTitle, setWinBackOfferTitle] = useState('Come-Back Table Bonus');
-  const [winBackOfferCode, setWinBackOfferCode] = useState('WINBACK14');
-  const [winBackCompAmount, setWinBackCompAmount] = useState(25);
-  const [winBackMessage, setWinBackMessage] = useState('');
-  const [submittingWinBack, setSubmittingWinBack] = useState(false);
+  // Unified Win-Back Offer SatinDialog state
   const [offerSentIds, setOfferSentIds] = useState({});
+  const [winBackDialogPlayer, setWinBackDialogPlayer] = useState(null);
 
   useEffect(() => {
     const stored = getStaffSession();
@@ -203,42 +190,6 @@ export default function ChurnPrediction() {
     return () => controller.abort();
   }, [staff?.venue_id, fetchPredictions, fetchAttribution]);
 
-  useEffect(() => {
-    if (!winBackPlayer) return undefined;
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape' && !submittingWinBack) setWinBackPlayer(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [winBackPlayer, submittingWinBack]);
-
-  const buildWinBackMessage = (player, compAmt) => {
-    const name = player?.player_name || 'Player';
-    if (compAmt > 0) {
-      return `Hi ${name}, We Added $${compAmt} In Welcome-Back Comps To Your Club Account. Stop By Within 14 Days To Claim Your Come-Back Bonus!`;
-    }
-    return `Hi ${name}, We Miss You At The Tables! Show Code WINBACK14 Within 14 Days To Claim Your Come-Back Bonus.`;
-  };
-
-  const openWinBackOfferModal = (player) => {
-    const defaultAmt = player?.member_id ? 25 : 0;
-    setWinBackPlayer(player);
-    setWinBackOfferTitle(defaultAmt > 0 ? `$${defaultAmt} Welcome-Back Offer` : 'Come-Back Table Bonus');
-    setWinBackOfferCode(defaultAmt > 0 ? `COMEBACK${defaultAmt}` : 'WINBACK14');
-    setWinBackCompAmount(defaultAmt);
-    setWinBackMessage(buildWinBackMessage(player, defaultAmt));
-  };
-
-  const selectWinBackCompAmount = (amt) => {
-    const nextAmt = Number(amt) || 0;
-    setWinBackCompAmount(nextAmt);
-    setWinBackOfferTitle(nextAmt > 0 ? `$${nextAmt} Welcome-Back Offer` : 'Come-Back Table Bonus');
-    setWinBackOfferCode(nextAmt > 0 ? `COMEBACK${nextAmt}` : 'WINBACK14');
-    if (winBackPlayer) {
-      setWinBackMessage(buildWinBackMessage(winBackPlayer, nextAmt));
-    }
-  };
-
   const handleApplyPreset = (filters) => {
     const f = asObject(filters);
     if (['all', 'high', 'medium', 'low', 'needs_outreach'].includes(f.filter)) setFilter(f.filter);
@@ -302,77 +253,6 @@ export default function ChurnPrediction() {
       });
     } catch (err) {
       console.warn('Log outreach activity failed:', err);
-    }
-  };
-
-  const handleSendWinBackOffer = async () => {
-    if (!winBackPlayer || !staff?.venue_id || submittingWinBack) return;
-    const trimmedMessage = winBackMessage.trim();
-    if (!trimmedMessage) {
-      setToast({ type: 'error', text: 'Win-Back Message Is Required' });
-      return;
-    }
-
-    const requestedComp = winBackPlayer.member_id ? (Number(winBackCompAmount) || 0) : 0;
-    if (requestedComp < 0 || !Number.isFinite(requestedComp)) {
-      setToast({ type: 'error', text: 'Select A Valid Come-Back Comp Amount' });
-      return;
-    }
-
-    setSubmittingWinBack(true);
-    try {
-      const res = await commanderFetch('/api/commander/analytics/churn-outreach', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: staff.venue_id,
-          player_id: winBackPlayer.profile_id || winBackPlayer.member_id || winBackPlayer.player_id,
-          member_id: winBackPlayer.member_id || undefined,
-          player_name: winBackPlayer.player_name || 'Player',
-          offer_title: winBackOfferTitle.trim() || 'Come-Back Table Bonus',
-          offer_code: winBackOfferCode.trim(),
-          offer_type: requestedComp > 0 ? 'in_app_comp' : 'in_app_message',
-          channel: 'in_app',
-          comp_amount: requestedComp,
-          credit_comp: requestedComp > 0,
-          message: trimmedMessage,
-        }),
-      });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        setToast({
-          type: 'error',
-          text: extractErrorMsg(json, apiError(res, json, 'Failed To Send Win-Back Offer')),
-        });
-        return;
-      }
-
-      const payload = apiData(json);
-      const creditedAmt = payload?.comp_credited ? Number(payload?.comp_amount || requestedComp) : 0;
-
-      await logOutreachActivity(
-        winBackPlayer,
-        'win_back_outreach',
-        creditedAmt > 0
-          ? `In-App Win-Back Offer (+$${creditedAmt.toFixed(2)} Comp) Sent To ${winBackPlayer.player_name}`
-          : `In-App Win-Back Offer Sent To ${winBackPlayer.player_name}`,
-        creditedAmt > 0 ? 'In-App Offer + Comp Credit' : 'In-App Win-Back Offer'
-      );
-
-      setOfferSentIds((prev) => ({ ...prev, [winBackPlayer.player_id]: creditedAmt }));
-      updateLocalOutreachStatus(winBackPlayer.player_id, 'contacted');
-      fetchAttribution();
-      setToast({
-        type: 'success',
-        text: creditedAmt > 0
-          ? `Sent In-App Win-Back Offer & $${creditedAmt} Comp To ${winBackPlayer.player_name}`
-          : `Sent In-App Win-Back Offer To ${winBackPlayer.player_name}`,
-      });
-      setWinBackPlayer(null);
-    } catch {
-      setToast({ type: 'error', text: 'Failed To Send Win-Back Offer' });
-    } finally {
-      setSubmittingWinBack(false);
     }
   };
 
@@ -774,7 +654,7 @@ export default function ChurnPrediction() {
                           <SatinButton
                             variant={offerSentAmt !== undefined ? 'secondary' : 'primary'}
                             size="sm"
-                            onClick={() => openWinBackOfferModal(p)}
+                            onClick={() => setWinBackDialogPlayer(p)}
                             className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
                           >
                             <Gift className="w-3.5 h-3.5" aria-hidden="true" />
@@ -861,7 +741,7 @@ export default function ChurnPrediction() {
                           <SatinButton
                             variant="primary"
                             size="sm"
-                            onClick={() => openWinBackOfferModal(p)}
+                            onClick={() => setWinBackDialogPlayer(p)}
                             className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
                           >
                             <Send className="w-3.5 h-3.5" aria-hidden="true" />
@@ -895,146 +775,20 @@ export default function ChurnPrediction() {
           )}
         </div>
 
-        {/* Unified Internal In-App Win-Back Offer & Welcome-Back Comp Modal */}
-        <SatinDialog
-          id="churn-winback-offer"
-          open={Boolean(winBackPlayer)}
-          onDismiss={() => { if (!submittingWinBack) setWinBackPlayer(null); }}
-          labelledBy="churn-winback-dialog-title"
-          sheetClassName="w-full max-w-lg overflow-hidden"
-        >
-          {winBackPlayer && (
-            <>
-              <div className="px-4 py-3.5 border-b border-[#445E77] flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 id="churn-winback-dialog-title" className="text-base font-bold text-[#F2F7FF]">
-                    Send Win-Back Offer
-                  </h2>
-                  <p className="text-xs text-[#BDD0E2] truncate">
-                    {winBackPlayer.player_name} • Risk Score {winBackPlayer.risk_score} • Internal In-App Delivery
-                  </p>
-                </div>
-                <SatinButton
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setWinBackPlayer(null)}
-                  disabled={submittingWinBack}
-                  className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
-                  aria-label="Close Win-Back Offer Dialog"
-                >
-                  <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
-                </SatinButton>
-              </div>
-
-              <div className="p-4 space-y-4">
-                <div className="px-3 py-2 rounded-xl bg-[#132A42]/70 border border-[#445E77]/70 text-xs text-[#BDD0E2]">
-                  Delivers An In-App Club Offer With 14-Day Return Attribution And 7-Day Duplicate Cooldown.
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-2">
-                    Optional Welcome-Back Comp Credit
-                  </label>
-                  {winBackPlayer.member_id ? (
-                    <div className="grid grid-cols-4 gap-2">
-                      <SatinChip
-                        selected={winBackCompAmount === 0}
-                        onClick={() => selectWinBackCompAmount(0)}
-                        className="min-h-[44px] py-2.5 text-xs font-bold justify-center"
-                      >
-                        No Comp
-                      </SatinChip>
-                      {COME_BACK_AMOUNTS.map((amt) => (
-                        <SatinChip
-                          key={amt}
-                          selected={winBackCompAmount === amt}
-                          onClick={() => selectWinBackCompAmount(amt)}
-                          className="min-h-[44px] py-2.5 text-sm font-bold justify-center"
-                        >
-                          ${amt}
-                        </SatinChip>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="p-3 rounded-xl bg-[#132A42] border border-[#445E77]/60 text-xs text-[#BDD0E2] flex flex-wrap items-center justify-between gap-2">
-                      <span>Message-Only Offer: Player Has No Linked Club Member Record For Automatic Comps.</span>
-                      <Link
-                        href="/commander/comps"
-                        className="font-semibold text-[#86DAFF] underline"
-                      >
-                        Open Comps Desk
-                      </Link>
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="winback-offer-title" className="block text-xs text-[#BDD0E2] mb-1">
-                      Offer Title
-                    </label>
-                    <input
-                      id="winback-offer-title"
-                      type="text"
-                      value={winBackOfferTitle}
-                      onChange={(e) => setWinBackOfferTitle(e.target.value)}
-                      className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="winback-offer-code" className="block text-xs text-[#BDD0E2] mb-1">
-                      Offer Code
-                    </label>
-                    <input
-                      id="winback-offer-code"
-                      type="text"
-                      value={winBackOfferCode}
-                      onChange={(e) => setWinBackOfferCode(e.target.value)}
-                      className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] font-mono focus:border-[#1981EC] focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="winback-offer-message" className="block text-xs text-[#BDD0E2] mb-1">
-                    In-App Win-Back Message
-                  </label>
-                  <textarea
-                    id="winback-offer-message"
-                    rows={3}
-                    value={winBackMessage}
-                    onChange={(e) => setWinBackMessage(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none"
-                  />
-                </div>
-
-                <div className="flex gap-2 pt-1">
-                  <SatinButton
-                    variant="secondary"
-                    onClick={() => setWinBackPlayer(null)}
-                    disabled={submittingWinBack}
-                    className="min-h-[44px] px-4 py-3 text-sm font-semibold"
-                  >
-                    Cancel
-                  </SatinButton>
-                  <SatinButton
-                    variant="primary"
-                    onClick={handleSendWinBackOffer}
-                    disabled={submittingWinBack}
-                    className="flex-1 min-h-[44px] py-3 font-bold text-sm flex items-center justify-center gap-2"
-                  >
-                    {submittingWinBack ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Send className="w-4 h-4" aria-hidden="true" />}
-                    <span>
-                      {winBackPlayer.member_id && winBackCompAmount > 0
-                        ? `Send Offer & $${winBackCompAmount} Comp`
-                        : 'Send In-App Win-Back Offer'}
-                    </span>
-                  </SatinButton>
-                </div>
-              </div>
-            </>
-          )}
-        </SatinDialog>
+        {winBackDialogPlayer && staff?.venue_id && (
+          <WinBackOfferDialog
+            open={Boolean(winBackDialogPlayer)}
+            player={winBackDialogPlayer}
+            venueId={staff.venue_id}
+            onClose={() => setWinBackDialogPlayer(null)}
+            onSuccess={({ player, compAmount: sentAmt, message: okMsg }) => {
+              setOfferSentIds((prev) => ({ ...prev, [player.player_id]: sentAmt }));
+              updateLocalOutreachStatus(player.player_id, 'contacted');
+              fetchAttribution();
+              setToast({ type: 'success', text: okMsg });
+            }}
+          />
+        )}
         {drillDown && (
           <KpiDrillDownDialog
             open={Boolean(drillDown)}

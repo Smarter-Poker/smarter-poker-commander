@@ -414,6 +414,45 @@ async function installWorkflowFixtures(page: Page, baseURL: string | undefined, 
         });
       }
 
+      if (p === '/ai/churn-winback' && req.method() === 'POST') {
+        const body = req.postDataJSON() || {};
+        const compAmt = Number(body.comp_amount) || 0;
+        const record = {
+          outreach_id: `outreach-${state.outreach.length + 1}`,
+          player_id: body.player_id || body.member_id || 'mem-churn-1',
+          member_id: body.member_id || 'mem-churn-1',
+          player_name: 'Elena Regular',
+          offer_title: compAmt > 0 ? `Special $${compAmt.toFixed(2)} Come-Back Offer` : 'Special Come-Back Offer',
+          offer_code: compAmt > 0 ? `WINBACK${Math.round(compAmt)}` : 'WINBACK',
+          offer_type: compAmt > 0 ? 'combined' : 'in_app_offer',
+          comp_amount: compAmt,
+          comp_credited: compAmt > 0,
+          channel: 'in_app',
+          sent_at: NOW_ISO,
+          returned: false,
+          days_to_return: null,
+          return_source: null,
+        };
+        state.outreach.unshift(record);
+        return route.fulfill({
+          status: 201,
+          headers,
+          json: {
+            success: true,
+            data: {
+              member_id: record.member_id,
+              player_id: record.player_id,
+              comp_amount: compAmt,
+              sent_count: 1,
+              failed_count: 0,
+            },
+            message: compAmt > 0
+              ? `Sent $${compAmt.toFixed(2)} Win-Back Offer To Elena Regular`
+              : 'Sent Win-Back Offer To Elena Regular',
+          },
+        });
+      }
+
       if (p === '/analytics/churn-outreach') {
         if (req.method() === 'POST') {
           const body = req.postDataJSON() || {};
@@ -851,15 +890,16 @@ test('2. Churn Prediction: Unified Send Win-Back Offer SatinDialog + $25 Comp ->
   await gotoAndUnlock(page, '/commander/churn-prediction');
   await expect(page.getByText('Elena Regular')).toBeVisible({ timeout: 20_000 });
 
-  // Open unified Send Win-Back Offer modal
+  // Open unified Send Win-Back Offer modal (WinBackOfferDialog)
   await page.getByRole('button', { name: /Send Win-Back Offer/i }).first().click();
   const dialog = page.locator('[data-satin-dialog="churn-winback-offer"]');
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(/Internal In-App Delivery/i)).toBeVisible();
 
-  // Select $25 comp chip and submit
+  // Select $25 comp chip, approve manager confirmation, and submit
   await dialog.getByRole('button', { name: '$25', exact: true }).click();
-  await dialog.getByRole('button', { name: /Send Offer & \$25 Comp/i }).click();
+  await dialog.getByRole('button', { name: 'Review & Approve Offer' }).click();
+  await expect(dialog.getByTestId('winback-confirm-banner')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Confirm & Send Win-Back Offer' }).click();
   await expect(dialog).toHaveCount(0);
 
   // Verify 14-day return attribution panel updated with the tracked offer & comp credit badge

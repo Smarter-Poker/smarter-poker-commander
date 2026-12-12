@@ -120,7 +120,9 @@ export function computeCompToRevenueRatio({
 export function isChurnWinbackRow(row) {
   if (!row || typeof row !== 'object') return false;
   const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : null;
-  if (meta && meta.campaign_kind === CHURN_WINBACK_CAMPAIGN_KIND) return true;
+  if (meta && (meta.campaign_kind === CHURN_WINBACK_CAMPAIGN_KIND || meta.source === CHURN_WINBACK_CAMPAIGN_KIND)) {
+    return true;
+  }
   if (row.notification_type === CHURN_WINBACK_CAMPAIGN_KIND) return true;
   return false;
 }
@@ -274,7 +276,32 @@ export function computeReturnAttribution(
     (a, b) => parseMs(b.sent_at || b.created_at) - parseMs(a.sent_at || a.created_at)
   );
 
-  const perPlayer = sortedLogs.map((log) => {
+  // Deduplicate multi-channel inserts sharing the same idempotency_key (e.g. in_app + push
+  // emitted together by POST /api/commander/ai/churn-winback), preferring sent/in_app rows.
+  const dedupedLogs = [];
+  const byIdempotencyKey = new Map();
+  for (const log of sortedLogs) {
+    const meta = log.metadata && typeof log.metadata === 'object' ? log.metadata : {};
+    const idemKey = normId(meta.idempotency_key);
+    if (!idemKey) {
+      dedupedLogs.push(log);
+      continue;
+    }
+    const existingIdx = byIdempotencyKey.get(idemKey);
+    if (existingIdx === undefined) {
+      byIdempotencyKey.set(idemKey, dedupedLogs.length);
+      dedupedLogs.push(log);
+    } else {
+      const existing = dedupedLogs[existingIdx];
+      const existingScore = (existing.status === 'sent' ? 2 : 0) + (existing.channel === 'in_app' ? 1 : 0);
+      const nextScore = (log.status === 'sent' ? 2 : 0) + (log.channel === 'in_app' ? 1 : 0);
+      if (nextScore > existingScore) {
+        dedupedLogs[existingIdx] = log;
+      }
+    }
+  }
+
+  const perPlayer = dedupedLogs.map((log) => {
     const meta = log.metadata && typeof log.metadata === 'object' ? log.metadata : {};
     const sentAtIso = log.sent_at || log.created_at;
     const sentMs = parseMs(sentAtIso);
@@ -322,7 +349,7 @@ export function computeReturnAttribution(
       offer_code: String(meta.offer_code || '').trim(),
       offer_type: String(meta.offer_type || (compAmount > 0 ? 'combined' : 'in_app_offer')).trim(),
       comp_amount: compAmount,
-      comp_credited: Boolean(meta.comp_credited),
+      comp_credited: meta.comp_credited !== undefined ? Boolean(meta.comp_credited) : compAmount > 0,
       channel: String(meta.channel || log.channel || 'in_app').trim(),
       message: String(log.message || log.body || '').trim(),
       status: String(log.status || 'sent').trim(),
