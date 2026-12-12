@@ -244,6 +244,12 @@ body.cmd-sd { background: transparent; }
   max-width: 100%;
   white-space: normal;
 }
+/* Size both lines to the actual space after padding. A failed request can
+   replace a short numeric total with the full word “Unavailable”. */
+.cmd-sd .cmd-metric-card[data-metric-status] { container-type: inline-size; }
+.cmd-sd .cmd-metric-card[data-metric-status] > :is(.cmd-metric-value, .cmd-metric-label) {
+  font-size: clamp(1rem, 15cqi, 1.5rem);
+}
 .cmd-sd .cmd-metric-label { color: #bdd0e2; }
 .cmd-sd .cmd-metric-value { color: #f2f7ff; }
 /* A nested panel has a quieter highlight than its outer frame. */

@@ -376,7 +376,7 @@ export default function LeadManagementPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-6">
             {leadMetrics.map(([label, value, color]) => (
               <CommanderMetricCard key={label} label={label} value={stats ? value : unknownMetric}
-                color={color} className="p-4 text-2xl" />
+                color={color} data-metric-status={!stats || undefined} className="p-4 text-2xl" />
             ))}
           </div>
 

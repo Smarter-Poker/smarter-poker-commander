@@ -309,5 +309,11 @@ test('populated dealer cards fit the phone viewport and keep all actions accessi
           return action.left >= rect.left && action.right <= rect.right;
         });
     }), { message: 'Dealer actions fit at ' + width + 'px' }).toBe(true);
+    const badge = page.getByRole('heading', { name: /30-Minute Push Schedule/ });
+    await expect(badge).toBeVisible();
+    expect(await badge.evaluate(el => {
+      const { width, height } = el.parentElement!.previousElementSibling!.getBoundingClientRect();
+      return width === height && width > 0;
+    })).toBe(true);
   }
 });
