@@ -366,43 +366,92 @@ export async function voidTournamentEntryComp(
   if (!client || !venueId) return noVoid;
 
   let resolvedMemberId = memberId || entry?.metadata?.member_id || null;
-  const candidatePlayerId = playerId || entry?.player_id || null;
-  if (!resolvedMemberId && candidatePlayerId) {
+  let resolvedPlayerId = playerId || entry?.player_id || null;
+  if (!resolvedMemberId && resolvedPlayerId) {
     const { data: memberRow, error: memberErr } = await client
       .from('commander_members')
-      .select('id')
+      .select('id, user_id')
       .eq('venue_id', venueId)
-      .eq('user_id', candidatePlayerId)
+      .eq('user_id', resolvedPlayerId)
       .limit(1)
       .maybeSingle();
     if (memberErr) {
       console.warn('[compRateEarning] tournament comp void member lookup failed:', memberErr.message || memberErr);
-      return { ...noVoid, error: memberErr };
+      return { ...noVoid, error: memberErr.message || String(memberErr) };
     }
     resolvedMemberId = memberRow?.id || null;
+  } else if (resolvedMemberId && !resolvedPlayerId) {
+    const { data: memberRow, error: memberErr } = await client
+      .from('commander_members')
+      .select('id, user_id')
+      .eq('venue_id', venueId)
+      .eq('id', resolvedMemberId)
+      .limit(1)
+      .maybeSingle();
+    if (memberErr) {
+      console.warn('[compRateEarning] tournament comp void member user lookup failed:', memberErr.message || memberErr);
+      return { ...noVoid, error: memberErr.message || String(memberErr) };
+    }
+    resolvedPlayerId = memberRow?.user_id || null;
   }
 
-  const candidateKeys = [];
-  if (entry?.id) candidateKeys.push(`tournament-entry:${entry.id}`);
-  if (tournamentId && resolvedMemberId) candidateKeys.push(`tournament-entry:${tournamentId}:${resolvedMemberId}`);
-  const uniqueKeys = [...new Set(candidateKeys)];
-  if (uniqueKeys.length === 0) return noVoid;
-
-  const { data: origLogs, error: lookupErr } = await client
-    .from('commander_member_comp_log')
-    .select('id, member_id, venue_id, amount, type, reason, comp_category, idempotency_key')
-    .eq('venue_id', venueId)
-    .in('idempotency_key', uniqueKeys)
-    .neq('type', 'void');
-
-  if (lookupErr) {
-    console.warn('[compRateEarning] tournament comp void log lookup failed:', lookupErr.message || lookupErr);
-    return { ...noVoid, error: lookupErr };
+  // Prefer entry-scoped comp (`tournament-entry:<entryId>`). Only fall back to
+  // member-scoped comp (`tournament-entry:<tournamentId>:<memberId>`) if NO
+  // entry-scoped comp exists AND no other non-cancelled entry for this member
+  // remains in the tournament (so cancelling one re-entry cannot void a comp
+  // belonging to another still-active or eliminated entry).
+  let rows = [];
+  if (entry?.id) {
+    const { data: entryLogs, error: entryLookupErr } = await client
+      .from('commander_member_comp_log')
+      .select('id, member_id, venue_id, amount, type, reason, comp_category, idempotency_key')
+      .eq('venue_id', venueId)
+      .eq('idempotency_key', `tournament-entry:${entry.id}`)
+      .neq('type', 'void');
+    if (entryLookupErr) {
+      console.warn('[compRateEarning] tournament comp void entry log lookup failed:', entryLookupErr.message || entryLookupErr);
+      return { ...noVoid, error: entryLookupErr.message || String(entryLookupErr) };
+    }
+    rows = Array.isArray(entryLogs) ? entryLogs : [];
   }
 
-  const rows = Array.isArray(origLogs) ? origLogs : [];
+  if (rows.length === 0 && tournamentId && resolvedMemberId) {
+    const { data: remainingEntries, error: remainingErr } = await client
+      .from('commander_tournament_entries')
+      .select('id, player_id, status, metadata')
+      .eq('tournament_id', tournamentId)
+      .neq('status', 'cancelled')
+      .limit(500);
+    if (remainingErr) {
+      console.warn('[compRateEarning] tournament remaining entries lookup failed:', remainingErr.message || remainingErr);
+      return { ...noVoid, error: remainingErr.message || String(remainingErr) };
+    }
+    const otherNonCancelledExists = (remainingEntries || []).some((row) => {
+      if (!row?.id) return false;
+      if (entry?.id && String(row.id) === String(entry.id)) return false;
+      const matchesPlayer = Boolean(resolvedPlayerId && row.player_id && String(row.player_id) === String(resolvedPlayerId));
+      const matchesMetaMember = Boolean(row.metadata && String(row.metadata.member_id) === String(resolvedMemberId));
+      return matchesPlayer || matchesMetaMember;
+    });
+
+    if (!otherNonCancelledExists) {
+      const { data: memberLogs, error: memberLookupErr } = await client
+        .from('commander_member_comp_log')
+        .select('id, member_id, venue_id, amount, type, reason, comp_category, idempotency_key')
+        .eq('venue_id', venueId)
+        .eq('idempotency_key', `tournament-entry:${tournamentId}:${resolvedMemberId}`)
+        .neq('type', 'void');
+      if (memberLookupErr) {
+        console.warn('[compRateEarning] tournament comp void member log lookup failed:', memberLookupErr.message || memberLookupErr);
+        return { ...noVoid, error: memberLookupErr.message || String(memberLookupErr) };
+      }
+      rows = Array.isArray(memberLogs) ? memberLogs : [];
+    }
+  }
+
   let totalVoided = 0;
   let voidedCount = 0;
+  let firstError = null;
 
   for (const origLog of rows) {
     if (!origLog?.id || !origLog.member_id) continue;
@@ -421,7 +470,9 @@ export async function voidTournamentEntryComp(
       .maybeSingle();
 
     if (existingVoidErr) {
-      console.warn('[compRateEarning] tournament comp existing void check failed:', existingVoidErr.message || existingVoidErr);
+      const msg = existingVoidErr.message || String(existingVoidErr);
+      console.warn('[compRateEarning] tournament comp existing void check failed:', msg);
+      if (!firstError) firstError = msg;
       continue;
     }
     if (existingVoid) continue;
@@ -445,7 +496,9 @@ export async function voidTournamentEntryComp(
     });
 
     if (voidErr) {
-      console.warn('[compRateEarning] tournament comp void RPC failed:', voidErr.message || voidErr);
+      const msg = voidErr.message || String(voidErr);
+      console.warn('[compRateEarning] tournament comp void RPC failed:', msg);
+      if (!firstError) firstError = msg;
       continue;
     }
     if (voidRes?.replayed !== true) {
@@ -454,5 +507,5 @@ export async function voidTournamentEntryComp(
     }
   }
 
-  return { voided: totalVoided, voidedCount, error: null };
+  return { voided: totalVoided, voidedCount, error: firstError };
 }

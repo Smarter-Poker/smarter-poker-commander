@@ -1143,8 +1143,15 @@ export default function CompSystem() {
         return;
       }
       const d = apiData(json);
-      setExpiryReport(d);
-      setToast({ type: 'success', text: json.message || 'Comp Expiry Policy Saved' });
+      if (d?.report_truncated) {
+        setExpiryReport(null);
+        setExpiryError(d.warning || 'Policy Saved, But Aging Report Exceeded Row Limit');
+        setToast({ type: 'success', text: json.message || 'Policy Saved, But Aging Report Exceeded Row Limit' });
+      } else {
+        setExpiryError('');
+        setExpiryReport(d);
+        setToast({ type: 'success', text: json.message || 'Comp Expiry Policy Saved' });
+      }
     } catch (err) {
       console.warn('Save comp expiry policy error:', err);
       setToast({ type: 'error', text: 'Failed To Save Comp Expiry Policy. Check Your Connection.' });

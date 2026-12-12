@@ -189,19 +189,30 @@ export default async function handler(req, res) {
 
           // Return unused time to member balance (Texas cash games ONLY - NEVER tournaments)
           // Tournament tables use a one-time seat fee; no time was deducted, so none to return.
+          // Fail closed on table lookup error so unverified tables never pay cash time refunds or auto-comps.
           let isTournamentSession = false;
-          if (session.venue_id && session.table_number) {
+          let tableModeVerified = true;
+          if (session.venue_id && session.table_number != null) {
               const { data: tableRow, error: tableErr } = await getSupabase()
                   .from('commander_tables')
-                  .select('mode, table_purpose')
+                  .select('mode, table_purpose, tournament_id')
                   .eq('table_number', session.table_number)
                   .eq('venue_id', session.venue_id)
                   .maybeSingle();
-              if (tableErr) console.error('[dealer/player-unseat] table lookup failed:', tableErr.message || tableErr);
-              isTournamentSession = tableRow?.mode === 'tournament' || tableRow?.table_purpose === 'tournament';
+              if (tableErr) {
+                  console.error('[dealer/player-unseat] table lookup failed (failing closed on cash payouts):', tableErr.message || tableErr);
+                  tableModeVerified = false;
+              } else if (tableRow) {
+                  isTournamentSession =
+                      tableRow.mode === 'tournament'
+                      || tableRow.table_purpose === 'tournament'
+                      || Boolean(tableRow.tournament_id);
+              }
           }
+          const cashSessionEligible = !isTournamentSession && tableModeVerified;
 
-          if (!isTournamentSession && session.member_id && unusedMinutes > 0 && session.time_allocated_minutes > 0) {
+          let unusedMinutesReturned = 0;
+          if (cashSessionEligible && session.member_id && unusedMinutes > 0 && session.time_allocated_minutes > 0) {
               try {
                   // 2026-07-28 audit fix: was select time_balance_minutes -> add
                   // in JS -> write the sum back, so a concurrent write between
@@ -224,6 +235,8 @@ export default async function handler(req, res) {
                           unused_minutes: unusedMinutes,
                           error: refundError.message || refundError
                       });
+                  } else {
+                      unusedMinutesReturned = unusedMinutes;
                   }
               } catch (e) {
                   console.warn('Time return failed (non-fatal):', e.message);
@@ -233,7 +246,7 @@ export default async function handler(req, res) {
           // Auto-comp: award hourly comps based on play duration (cash games ONLY - NEVER tournaments)
           let compEarned = 0;
           let sessionCompEarned = 0;
-          if (!isTournamentSession && session.member_id && session.venue_id && elapsedMinutes > 0) {
+          if (cashSessionEligible && session.member_id && session.venue_id && elapsedMinutes > 0) {
               try {
                   const { data: venueSettings, error: venueSettingsErr } = await getSupabase()
                       .from('commander_venue_settings')
@@ -314,7 +327,7 @@ export default async function handler(req, res) {
                   session_id: session.id,
                   player_name: session.player_name,
                   elapsed_minutes: elapsedMinutes,
-                  unused_minutes_returned: unusedMinutes,
+                  unused_minutes_returned: unusedMinutesReturned,
                   comp_earned: compEarned,
                   session_comp_earned: sessionCompEarned
               }

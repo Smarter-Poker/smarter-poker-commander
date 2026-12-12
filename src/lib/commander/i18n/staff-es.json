@@ -13831,5 +13831,6 @@
   "All Games (Or E.g. NLH, PLO": "Todos Los Juegos (O Ej. NLH, PLO",
   "Additional Schedule Window": "Ventana De Horario Adicional",
   "Preserved On Save": "Conservado Al Guardar",
-  "Loading Comp Liability Aging Report": "Cargando Informe De Antigüedad De Comps"
+  "Loading Comp Liability Aging Report": "Cargando Informe De Antigüedad De Comps",
+  "Policy Saved, But Aging Report Exceeded Row Limit": "Política Guardada, Pero El Informe De Antigüedad Excedió El Límite De Filas"
 }

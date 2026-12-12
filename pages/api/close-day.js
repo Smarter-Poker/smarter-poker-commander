@@ -321,16 +321,17 @@ async function forceCloseRoom(req, res, staff) {
       console.warn('[close-day] Room snapshot skipped:', snapshotErr?.message || snapshotErr);
     }
 
-    // Snapshot open table & game metadata BEFORE Step 2 clears commander_tables
-    // so force-closed cash sessions still match Comp Rates and skip tournament seats.
+    // Snapshot ALL venue table & open game metadata BEFORE Step 2 clears commander_tables
+    // so force-closed cash sessions match Comp Rates and tournament tables (regardless of
+    // status='available'|'in_use'|'reserved' or tournament_id link) fail closed cleanly.
     const tableMetaByNumber = new Map();
     const gameMetaById = new Map();
     const [{ data: preCloseTables, error: preTablesErr }, { data: preCloseGames, error: preGamesErr }] = await Promise.all([
       supabase
         .from('commander_tables')
-        .select('table_number, mode, table_purpose, game_type, stakes, current_game_id')
+        .select('table_number, mode, table_purpose, tournament_id, game_type, stakes, current_game_id')
         .eq('venue_id', venueId)
-        .in('status', ['in_use', 'reserved']),
+        .limit(500),
       supabase
         .from('commander_games')
         .select('id, game_type, stakes')
@@ -348,6 +349,7 @@ async function forceCloseRoom(req, res, staff) {
         tableMetaByNumber.set(String(t.table_number), {
           mode: t.mode || null,
           table_purpose: t.table_purpose || null,
+          tournament_id: t.tournament_id || null,
           game_type: t.game_type || linkedGame?.game_type || null,
           stakes: t.stakes || linkedGame?.stakes || null,
         });
@@ -409,10 +411,18 @@ async function forceCloseRoom(req, res, staff) {
 
     const awardForceClosedSessionComps = async (session, billableMinutes) => {
       if (!session?.member_id || !(billableMinutes > 0)) return;
-      const tableMeta = (session.table_number !== null && session.table_number !== undefined)
+      // Fail closed if table snapshot failed or session table metadata is missing
+      // so tournament seats can never accidentally receive cash hourly comps.
+      if (preTablesErr) return;
+      const hasTableNumber = session.table_number !== null && session.table_number !== undefined;
+      const tableMeta = hasTableNumber
         ? (tableMetaByNumber.get(String(session.table_number)) || null)
         : null;
-      const isTournamentTable = tableMeta?.mode === 'tournament' || tableMeta?.table_purpose === 'tournament';
+      if (hasTableNumber && !tableMeta) return;
+      const isTournamentTable =
+        tableMeta?.mode === 'tournament'
+        || tableMeta?.table_purpose === 'tournament'
+        || Boolean(tableMeta?.tournament_id);
       if (isTournamentTable) return;
 
       try {

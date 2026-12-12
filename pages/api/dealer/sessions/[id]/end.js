@@ -94,12 +94,37 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: 'Active Session Not Found' });
       }
 
-      // Return unused time to member's balance.
+      // Verify table mode before paying out cash-only unused-time refunds or auto-comps.
+      // Tournament seats (or tables whose mode cannot be verified due to lookup error)
+      // fail closed so tournament play never receives cash time refunds or hourly comps.
+      let isTournamentSession = false;
+      let tableModeVerified = true;
+      if (session.venue_id && session.table_number != null) {
+        const { data: tableRow, error: tableErr } = await getSupabase()
+          .from('commander_tables')
+          .select('mode, table_purpose, tournament_id')
+          .eq('table_number', session.table_number)
+          .eq('venue_id', session.venue_id)
+          .maybeSingle();
+        if (tableErr) {
+          console.error('[dealer/sessions/end] table lookup failed (failing closed on cash payouts):', tableErr.message || tableErr);
+          tableModeVerified = false;
+        } else if (tableRow) {
+          isTournamentSession =
+            tableRow.mode === 'tournament'
+            || tableRow.table_purpose === 'tournament'
+            || Boolean(tableRow.tournament_id);
+        }
+      }
+      const cashSessionEligible = !isTournamentSession && tableModeVerified;
+
+      // Return unused time to member's balance (cash sessions ONLY - fail closed on tournament/unverified tables).
       // 2026-07-28 audit fix: was select time_balance_minutes -> add in JS ->
       // write the sum back, so a concurrent write between the read and the write
       // was erased. commander_adjust_member_balances applies
       // time_balance_minutes = time_balance_minutes + delta in one statement.
-      if (session.member_id && unusedMinutes > 0) {
+      let unusedMinutesReturned = 0;
+      if (cashSessionEligible && session.member_id && unusedMinutes > 0) {
         const { error: refundError } = await getSupabase()
           .rpc('commander_adjust_member_balances', {
             p_member_id: session.member_id,
@@ -115,13 +140,15 @@ export default async function handler(req, res) {
             unused_minutes: unusedMinutes,
             error: refundError.message || refundError
           });
+        } else {
+          unusedMinutesReturned = unusedMinutes;
         }
       }
 
-      // Auto-comp: award hourly comps based on elapsed play time
+      // Auto-comp: award hourly comps based on elapsed play time (cash sessions ONLY)
       let compEarned = 0;
       let sessionCompEarned = 0;
-      if (session.member_id && session.venue_id) {
+      if (cashSessionEligible && session.member_id && session.venue_id) {
         try {
           const { data: venueSettings, error: venueSettingsErr } = await getSupabase()
             .from('commander_venue_settings')
@@ -209,7 +236,7 @@ export default async function handler(req, res) {
         data: {
           session_id: id,
           elapsed_minutes: duration.billableMinutes,
-          unused_minutes_returned: unusedMinutes,
+          unused_minutes_returned: unusedMinutesReturned,
           comp_earned: compEarned,
           session_comp_earned: sessionCompEarned
         }

@@ -248,6 +248,22 @@ async function handleUpdatePolicy(req, res, supabase, venueId, staff) {
   }).catch((e) => console.warn('[comps/expiry] audit warning:', e?.message || e));
 
   const report = await loadVenueAgingReport(supabase, venueId);
+  if (report.truncated) {
+    return res.status(200).json({
+      success: true,
+      data: {
+        policy: {
+          comp_expiry_days: nextExpiryDays,
+          comp_expiry_warning_days: nextWarningDays,
+        },
+        policy_saved: true,
+        report_truncated: true,
+        report: null,
+        warning: 'Policy Saved, But Aging Report Exceeded Row Limit',
+      },
+      message: 'Policy Saved, But Aging Report Exceeded Row Limit',
+    });
+  }
   return res.status(200).json({
     success: true,
     data: {

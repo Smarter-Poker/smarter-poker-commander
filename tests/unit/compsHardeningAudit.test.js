@@ -433,7 +433,23 @@ describe('2. Tournament POST -> DELETE -> POST Zero Net Comp & Non-Staff Steerin
     installRichCompLedger(db);
   });
 
-  it('non-staff POST /api/tournaments/[id]/entries ignores req.body.member_id and does not mint unpaid self-reg comps', async () => {
+  it('non-staff POST /api/tournaments/[id]/entries ignores req.body.member_id and does not mint unpaid self-reg comps even when entry_investment_trigger sets total_invested', async () => {
+    // Simulate live Postgres trigger entry_investment_trigger unconditionally setting total_invested = 200 on insert
+    const origFrom = db.client.from;
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_tournament_entries') {
+        const origInsert = b.insert;
+        b.insert = (payload) => {
+          const withTrigger = Array.isArray(payload)
+            ? payload.map((row) => ({ ...row, total_invested: 200 }))
+            : { ...payload, total_invested: 200 };
+          return origInsert.call(b, withTrigger);
+        };
+      }
+      return b;
+    };
+
     const res = await call(entriesHandler, {
       method: 'POST',
       query: { id: 'trn-farm' },
@@ -441,6 +457,7 @@ describe('2. Tournament POST -> DELETE -> POST Zero Net Comp & Non-Staff Steerin
       body: { player_name: 'Self Player', member_id: 'mem-victim' },
     });
     expect(res.statusCode).toBe(201);
+    expect(res.body.data.entry.total_invested).toBe(200);
     expect(res.body.data.comp_awarded).toBeUndefined();
     expect(db.tables.commander_members.find((m) => m.id === 'mem-victim').comp_balance).toBe(10);
     expect(db.tables.commander_members.find((m) => m.id === 'mem-self').comp_balance).toBe(10);
@@ -519,6 +536,83 @@ describe('2. Tournament POST -> DELETE -> POST Zero Net Comp & Non-Staff Steerin
     });
     expect(scoped2.replayed).toBe(true);
     expect(scoped2.awarded).toBe(0);
+    expect(db.tables.commander_members[0].comp_balance).toBe(10);
+  });
+
+  it('voidTournamentEntryComp prefers entry-scoped key, preserves member-scoped comp while another non-cancelled entry remains, and surfaces void/lookup errors', async () => {
+    // 1. Seed BOTH an entry-scoped comp and a member-scoped comp for the same tournament/member
+    db.tables.commander_member_comp_log.push(
+      {
+        id: 'cl-entry-only',
+        venue_id: VENUE_ID,
+        member_id: 'mem-self',
+        amount: 5,
+        type: 'award',
+        reason: 'Entry Comp',
+        comp_category: 'tournament_entry',
+        idempotency_key: 'tournament-entry:ent-a',
+      },
+      {
+        id: 'cl-member-scoped',
+        venue_id: VENUE_ID,
+        member_id: 'mem-self',
+        amount: 5,
+        type: 'award',
+        reason: 'Member Scoped Comp',
+        comp_category: 'tournament_entry',
+        idempotency_key: 'tournament-entry:trn-farm:mem-self',
+      }
+    );
+    db.tables.commander_members[0].comp_balance = 20;
+
+    // Cancelling ent-a voids ONLY cl-entry-only and never touches cl-member-scoped
+    const vEntry = await voidTournamentEntryComp(harness.client(), {
+      tournamentId: 'trn-farm',
+      venueId: VENUE_ID,
+      entry: { id: 'ent-a', player_id: 'usr-self' },
+    });
+    expect(vEntry.error).toBeNull();
+    expect(vEntry.voided).toBe(5);
+    expect(vEntry.voidedCount).toBe(1);
+    expect(db.tables.commander_members[0].comp_balance).toBe(15);
+
+    // 2. Cancelling ent-b when another non-cancelled entry (ent-c, eliminated/active) exists does NOT void cl-member-scoped
+    db.tables.commander_tournament_entries.push(
+      { id: 'ent-b', tournament_id: 'trn-farm', player_id: 'usr-self', status: 'cancelled' },
+      { id: 'ent-c', tournament_id: 'trn-farm', player_id: 'usr-self', status: 'eliminated' }
+    );
+    const vBlocked = await voidTournamentEntryComp(harness.client(), {
+      tournamentId: 'trn-farm',
+      venueId: VENUE_ID,
+      entry: { id: 'ent-b', player_id: 'usr-self' },
+    });
+    expect(vBlocked.error).toBeNull();
+    expect(vBlocked.voided).toBe(0);
+    expect(db.tables.commander_members[0].comp_balance).toBe(15);
+
+    // Once ent-c is also cancelled, cancelling ent-c voids cl-member-scoped
+    db.tables.commander_tournament_entries[1].status = 'cancelled';
+
+    // 3. When void RPC errors, voidTournamentEntryComp surfaces error instead of masking as error: null
+    const origRpc = db.rpcHandlers.commander_txn_award_comp;
+    db.rpcHandlers.commander_txn_award_comp = () => ({ data: null, error: { message: 'void rpc failed' } });
+    const vErr = await voidTournamentEntryComp(harness.client(), {
+      tournamentId: 'trn-farm',
+      venueId: VENUE_ID,
+      entry: { id: 'ent-c', player_id: 'usr-self' },
+    });
+    expect(vErr.voided).toBe(0);
+    expect(vErr.error).toBe('void rpc failed');
+
+    // Restore RPC and verify member-scoped comp now voids cleanly
+    db.rpcHandlers.commander_txn_award_comp = origRpc;
+    const vFinal = await voidTournamentEntryComp(harness.client(), {
+      tournamentId: 'trn-farm',
+      venueId: VENUE_ID,
+      entry: { id: 'ent-c', player_id: 'usr-self' },
+    });
+    expect(vFinal.error).toBeNull();
+    expect(vFinal.voided).toBe(5);
     expect(db.tables.commander_members[0].comp_balance).toBe(10);
   });
 });
@@ -769,6 +863,30 @@ describe('5. Comp Expiry Truncation 503, All-Fail 500, Atomic Policy & GET RBAC'
     });
     expect(getRes.statusCode).toBe(503);
     expect(getRes.body.code).toBe('EXPIRY_DATA_TRUNCATED');
+
+    // PUT /api/comps/expiry still persists the policy atomically, but omits partial liability totals when truncated
+    db.rpcHandlers.fn_commander_desk_patch = (a) => {
+      const row = db.tables.commander_venue_settings[0];
+      row.desk_customization = { ...(row.desk_customization || {}), [a.p_path[0]]: a.p_value };
+      return { data: { ok: true, updated_at: new Date().toISOString() }, error: null };
+    };
+    pageCounter = 0;
+    const putRes = await call(expiryHandler, {
+      method: 'PUT',
+      headers: await staffHeader(OWNER),
+      body: { comp_expiry_days: 120, comp_expiry_warning_days: 10 },
+    });
+    expect(putRes.statusCode).toBe(200);
+    expect(putRes.body.success).toBe(true);
+    expect(putRes.body.data.policy_saved).toBe(true);
+    expect(putRes.body.data.report_truncated).toBe(true);
+    expect(putRes.body.data.report).toBeNull();
+    expect(putRes.body.data.warning).toBe('Policy Saved, But Aging Report Exceeded Row Limit');
+    expect(putRes.body.data.total_liability).toBeUndefined();
+    expect(readCompExpiryPolicy(db.tables.commander_venue_settings[0].desk_customization)).toEqual({
+      comp_expiry_days: 120,
+      comp_expiry_warning_days: 10,
+    });
   });
 });
 
@@ -980,6 +1098,160 @@ describe('6. Unified Session-End Auto-Comps, Paused Happy Hour, Close Day & Tour
     expect(stopRes.statusCode).toBe(200);
     expect(stopRes.body.data.auto_comp_awarded).toBe(0);
     expect(db.tables.commander_member_comp_log.some((l) => l.idempotency_key === 'auto-comp:sess-paused-hh')).toBe(false);
+  });
+
+  it('end.js, stop.js, and player-unseat.js fail closed on tournament tables (including tournament_id links) and table lookup errors', async () => {
+    const headers = await staffHeader(CASHIER);
+
+    // 1. Tournament table via mode='tournament' and via tournament_id link on cash-labeled table -> $0 comp and $0 unused-time refund
+    for (const tableOverrides of [
+      { mode: 'tournament', table_purpose: 'tournament', tournament_id: null },
+      { mode: 'cash', table_purpose: 'cash', tournament_id: 'trn-linked-1' },
+    ]) {
+      // end.js
+      const dbEnd = seedSessionDb();
+      dbEnd.tables.commander_tables[0] = { ...dbEnd.tables.commander_tables[0], ...tableOverrides };
+      dbEnd.tables.commander_table_sessions[0].time_allocated_minutes = 300;
+      const refundSpyEnd = vi.fn(() => ({ data: null, error: null }));
+      dbEnd.rpcHandlers.commander_adjust_member_balances = refundSpyEnd;
+      const endRes = await call(dealerEndHandler, { method: 'POST', query: { id: 'sess-paused-hh' }, headers });
+      expect(endRes.statusCode).toBe(200);
+      expect(endRes.body.data.comp_earned).toBe(0);
+      expect(endRes.body.data.session_comp_earned).toBe(0);
+      expect(endRes.body.data.unused_minutes_returned).toBe(0);
+      expect(refundSpyEnd).not.toHaveBeenCalled();
+
+      // stop.js
+      const dbStop = seedSessionDb();
+      dbStop.tables.commander_tables[0] = { ...dbStop.tables.commander_tables[0], ...tableOverrides };
+      const stopRes = await call(stopSessionHandler, { method: 'POST', query: { id: 'sess-paused-hh' }, headers });
+      expect(stopRes.statusCode).toBe(200);
+      expect(stopRes.body.data.auto_comp_awarded).toBe(0);
+      expect(stopRes.body.data.session_comp_awarded).toBe(0);
+      expect(dbStop.tables.commander_members.find((m) => m.id === 'm-1').comp_balance).toBe(0);
+
+      // player-unseat.js
+      const dbUnseat = seedSessionDb();
+      dbUnseat.tables.commander_tables[0] = { ...dbUnseat.tables.commander_tables[0], ...tableOverrides };
+      dbUnseat.tables.commander_table_sessions[0].time_allocated_minutes = 300;
+      const refundSpyUnseat = vi.fn(() => ({ data: null, error: null }));
+      dbUnseat.rpcHandlers.commander_adjust_member_balances = refundSpyUnseat;
+      const unseatRes = await call(playerUnseatHandler, { method: 'POST', headers, body: { session_id: 'sess-paused-hh' } });
+      expect(unseatRes.statusCode).toBe(200);
+      expect(unseatRes.body.data.comp_earned).toBe(0);
+      expect(unseatRes.body.data.session_comp_earned).toBe(0);
+      expect(unseatRes.body.data.unused_minutes_returned).toBe(0);
+      expect(refundSpyUnseat).not.toHaveBeenCalled();
+    }
+
+    // 2. Table lookup error fails closed across ALL three routes
+    const failTableLookup = (db) => {
+      const origFrom = db.client.from;
+      db.client.from = (table) => {
+        const b = origFrom(table);
+        if (table === 'commander_tables') {
+          const failRes = Promise.resolve({ data: null, error: { message: 'table lookup timeout' } });
+          b.maybeSingle = () => failRes;
+          b.then = (ok, bad) => failRes.then(ok, bad);
+        }
+        return b;
+      };
+    };
+
+    const dbEndErr = seedSessionDb();
+    dbEndErr.tables.commander_table_sessions[0].time_allocated_minutes = 300;
+    const refundErrEnd = vi.fn(() => ({ data: null, error: null }));
+    dbEndErr.rpcHandlers.commander_adjust_member_balances = refundErrEnd;
+    failTableLookup(dbEndErr);
+    const endErrRes = await call(dealerEndHandler, { method: 'POST', query: { id: 'sess-paused-hh' }, headers });
+    expect(endErrRes.statusCode).toBe(200);
+    expect(endErrRes.body.data.comp_earned).toBe(0);
+    expect(endErrRes.body.data.session_comp_earned).toBe(0);
+    expect(endErrRes.body.data.unused_minutes_returned).toBe(0);
+    expect(refundErrEnd).not.toHaveBeenCalled();
+
+    const dbStopErr = seedSessionDb();
+    failTableLookup(dbStopErr);
+    const stopErrRes = await call(stopSessionHandler, { method: 'POST', query: { id: 'sess-paused-hh' }, headers });
+    expect(stopErrRes.statusCode).toBe(200);
+    expect(stopErrRes.body.data.auto_comp_awarded).toBe(0);
+    expect(stopErrRes.body.data.session_comp_awarded).toBe(0);
+
+    const dbUnseatErr = seedSessionDb();
+    dbUnseatErr.tables.commander_table_sessions[0].time_allocated_minutes = 300;
+    const refundErrUnseat = vi.fn(() => ({ data: null, error: null }));
+    dbUnseatErr.rpcHandlers.commander_adjust_member_balances = refundErrUnseat;
+    failTableLookup(dbUnseatErr);
+    const unseatErrRes = await call(playerUnseatHandler, { method: 'POST', headers, body: { session_id: 'sess-paused-hh' } });
+    expect(unseatErrRes.statusCode).toBe(200);
+    expect(unseatErrRes.body.data.comp_earned).toBe(0);
+    expect(unseatErrRes.body.data.session_comp_earned).toBe(0);
+    expect(unseatErrRes.body.data.unused_minutes_returned).toBe(0);
+    expect(refundErrUnseat).not.toHaveBeenCalled();
+  });
+
+  it('close-day force_close fails closed on preTablesErr, available tournament tables, tournament_id-linked tables, and missing table metadata', async () => {
+    const mgrHeaders = await staffHeader(MANAGER);
+
+    // 1. Available tournament table (status='available'), tournament_id-linked table, and missing table_number=77 all get $0
+    const db1 = seedSessionDb();
+    db1.tables.commander_tables = [
+      { id: 'tbl-1', venue_id: VENUE_ID, table_number: 1, status: 'in_use', mode: 'cash', table_purpose: 'cash', tournament_id: null, game_type: 'holdem', stakes: '1/2' },
+      { id: 'tbl-avail-t', venue_id: VENUE_ID, table_number: 9, status: 'available', mode: 'tournament', table_purpose: 'tournament', tournament_id: null, game_type: 'holdem', stakes: null },
+      { id: 'tbl-link-t', venue_id: VENUE_ID, table_number: 10, status: 'in_use', mode: 'cash', table_purpose: 'cash', tournament_id: 'trn-77', game_type: 'holdem', stakes: '1/2' },
+    ];
+    db1.tables.commander_members.push(
+      { id: 'm-3', venue_id: VENUE_ID, first_name: 'Link', last_name: 'Tourney', membership_tier: 'monthly', comp_balance: 0, time_balance_minutes: 0 },
+      { id: 'm-4', venue_id: VENUE_ID, first_name: 'Missing', last_name: 'Table', membership_tier: 'monthly', comp_balance: 0, time_balance_minutes: 0 }
+    );
+    db1.tables.commander_table_sessions.push(
+      { id: 'sess-link-t', venue_id: VENUE_ID, member_id: 'm-3', player_name: 'Link Tourney', table_number: 10, seat_number: 1, status: 'active', started_at: '2026-12-09T18:00:00.000Z', total_paused_minutes: 0, paused_at: null, rate_per_hour: 12, time_allocated_minutes: 0 },
+      { id: 'sess-missing-t', venue_id: VENUE_ID, member_id: 'm-4', player_name: 'Missing Table', table_number: 77, seat_number: 1, status: 'active', started_at: '2026-12-09T18:00:00.000Z', total_paused_minutes: 0, paused_at: null, rate_per_hour: 12, time_allocated_minutes: 0 }
+    );
+
+    const res1 = await call(closeDayHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: { action: 'force_close', venue_id: VENUE_ID },
+    });
+    expect(res1.statusCode).toBe(200);
+    expect(db1.tables.commander_members.find((m) => m.id === 'm-1').comp_balance).toBe(11);
+    expect(db1.tables.commander_members.find((m) => m.id === 'm-2').comp_balance).toBe(0);
+    expect(db1.tables.commander_members.find((m) => m.id === 'm-3').comp_balance).toBe(0);
+    expect(db1.tables.commander_members.find((m) => m.id === 'm-4').comp_balance).toBe(0);
+
+    // 2. When preTablesErr occurs on pre-close table snapshot, force_close skips auto-comps for ALL sessions (fail closed)
+    const db2 = seedSessionDb();
+    const origFrom = db2.client.from;
+    let tableReadFailedOnce = false;
+    db2.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_tables') {
+        const origSelect = b.select;
+        b.select = (cols, opts) => {
+          if (!tableReadFailedOnce && typeof cols === 'string' && cols.includes('tournament_id')) {
+            tableReadFailedOnce = true;
+            const failed = Promise.resolve({ data: null, error: { message: 'pre-close tables read failed' } });
+            const chain = origSelect.call(b, cols, opts);
+            chain.then = (ok, bad) => failed.then(ok, bad);
+            return chain;
+          }
+          return origSelect.call(b, cols, opts);
+        };
+      }
+      return b;
+    };
+
+    const res2 = await call(closeDayHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: { action: 'force_close', venue_id: VENUE_ID },
+    });
+    expect(res2.statusCode).toBe(200);
+    expect(tableReadFailedOnce).toBe(true);
+    expect(db2.tables.commander_members.find((m) => m.id === 'm-1').comp_balance).toBe(0);
+    expect(db2.tables.commander_members.find((m) => m.id === 'm-2').comp_balance).toBe(0);
+    expect(db2.tables.commander_member_comp_log).toHaveLength(0);
   });
 });
 

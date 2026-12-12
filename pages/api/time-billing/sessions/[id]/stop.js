@@ -153,7 +153,30 @@ export default async function handler(req, res) {
       let sessionCompAwarded = 0;
       const billableMinutes = durationMinutes;
 
-      if ((session.member_id || session.player_id) && billableMinutes > 0) {
+      // Verify table mode before accruing cash-only auto-comps. Fail closed on
+      // tournament tables or table lookup errors so tournament seats never earn cash comps.
+      let isTournamentSession = false;
+      let tableModeVerified = true;
+      if (session.venue_id && session.table_number != null) {
+        const { data: tableRow, error: tableErr } = await getSupabase()
+          .from('commander_tables')
+          .select('mode, table_purpose, tournament_id')
+          .eq('table_number', session.table_number)
+          .eq('venue_id', session.venue_id)
+          .maybeSingle();
+        if (tableErr) {
+          console.error('[time-billing/stop] table lookup failed (failing closed on auto-comps):', tableErr.message || tableErr);
+          tableModeVerified = false;
+        } else if (tableRow) {
+          isTournamentSession =
+            tableRow.mode === 'tournament'
+            || tableRow.table_purpose === 'tournament'
+            || Boolean(tableRow.tournament_id);
+        }
+      }
+      const cashCompEligible = !isTournamentSession && tableModeVerified;
+
+      if (cashCompEligible && (session.member_id || session.player_id) && billableMinutes > 0) {
         try {
           const { data: compSettings, error: compSettingsErr } = await getSupabase()
             .from('commander_venue_settings')

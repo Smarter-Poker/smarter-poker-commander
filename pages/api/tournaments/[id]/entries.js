@@ -480,9 +480,11 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // --- Tournament Comp Rate Award (Staff-Confirmed Or Paid Entries Only; Member-Scoped For Self-Reg) ---
     // Non-staff callers can never steer comps to an arbitrary member_id, and unpaid
     // self-service app registrations do not mint comp dollars before payment/confirmation.
+    // Note: Do NOT inspect entry.total_invested here -- Postgres trigger
+    // entry_investment_trigger unconditionally populates total_invested on insert.
     let compAwarded = 0;
     const entryPaidOrConfirmed = isStaffCaller
-      || Boolean(entry?.payment_method || entry?.cashier_staff_id || Number(entry?.total_invested) > 0);
+      || Boolean(entry?.payment_method || entry?.cashier_staff_id);
     if (entry?.id && entryPaidOrConfirmed) {
       try {
         const compRes = await awardTournamentEntryComp(getSupabase(), {
