@@ -18,8 +18,9 @@ import { createClient } from '@supabase/supabase-js';
 import {
   Printer, RefreshCw, Check, X, RotateCcw, AlertTriangle,
   Loader2, Bell, Layers, Zap, ZapOff, Volume2, VolumeX,
-  FileText, CreditCard, Armchair, TestTube2, Usb, Monitor
+  FileText, CreditCard, Armchair, TestTube2, Usb, Monitor, Wifi
 } from 'lucide-react';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -37,9 +38,14 @@ import {
 import {
   buildEscPosReceipt,
   isDirectPrintSupported,
+  isDesktopLanPrintingAvailable,
   isSilentAutoPrintEnabled,
   setSilentAutoPrintEnabled,
   connectThermalPrinter,
+  discoverLanPrinters,
+  connectLanPrinter,
+  getSavedLanPrinter,
+  disconnectThermalPrinter,
   tryReconnectThermalPrinter,
   getConnectedPrinterInfo,
   subscribeThermalPrinter,
@@ -348,10 +354,16 @@ export default function PrintStation() {
   const [busyId, setBusyId] = useState(null);
   const [nowTick, setNowTick] = useClientNow({ asNumber: true });
   const [directPrintSupported, setDirectPrintSupported] = useState(false);
+  const [desktopLanSupported, setDesktopLanSupported] = useState(false);
   const [thermalConnected, setThermalConnected] = useState(false);
   const [printerInfo, setPrinterInfo] = useState(null);
   const [silentAutoPrint, setSilentAutoPrint] = useState(true);
   const [thermalBusy, setThermalBusy] = useState(false);
+  const [lanHost, setLanHost] = useState('');
+  const [lanPort, setLanPort] = useState('9100');
+  const [lanScanning, setLanScanning] = useState(false);
+  const [discoveredLanPrinters, setDiscoveredLanPrinters] = useState([]);
+  const [lanScanNote, setLanScanNote] = useState('');
 
   // Quick-Print Table Captain Suite modals
   const [quickModal, setQuickModal] = useState(null); // 'cash_seat' | 'member_card' | 'w2g'
@@ -389,6 +401,12 @@ export default function PrintStation() {
   // Mount: venue + preferences + station config + silent printer auto-reconnect
   useEffect(() => {
     setDirectPrintSupported(isDirectPrintSupported());
+    setDesktopLanSupported(isDesktopLanPrintingAvailable());
+    const savedLan = getSavedLanPrinter();
+    if (savedLan?.host) {
+      setLanHost(savedLan.host);
+      setLanPort(String(savedLan.port || 9100));
+    }
     const silentPref = isSilentAutoPrintEnabled();
     silentAutoPrintRef.current = silentPref;
     setSilentAutoPrint(silentPref);
@@ -402,6 +420,10 @@ export default function PrintStation() {
       setPrinterInfo(info);
       setThermalConnected(Boolean(info?.connected));
       thermalConnectedRef.current = Boolean(info?.connected);
+      if (info?.transport === 'lan' && info?.host) {
+        setLanHost(info.host);
+        setLanPort(String(info.port || 9100));
+      }
     });
 
     tryReconnectThermalPrinter().then((res) => {
@@ -807,6 +829,92 @@ export default function PrintStation() {
         setThermalConnected(false);
         setToast({ type: 'error', text: result.error || 'Could Not Connect To Thermal Printer.' });
       }
+    } finally {
+      setThermalBusy(false);
+    }
+  };
+
+  const handleScanLanPrinters = async () => {
+    setLanScanning(true);
+    setLanScanNote('');
+    try {
+      const res = await discoverLanPrinters();
+      const found = Array.isArray(res?.printers) ? res.printers : [];
+      setDiscoveredLanPrinters(found);
+      if (!res?.ok) {
+        setToast({ type: 'error', text: res?.error || 'Could Not Scan Router For LAN Printers.' });
+        return;
+      }
+      if (found.length === 0) {
+        setLanScanNote('No Port-9100 Printers Found On The Local Router Subnet. Enter The Printer IP From Its Self-Test Slip Below.');
+        return;
+      }
+      const starMatch = found.find((p) => p.isStarTsp100 && p.isThermalReceiptPrinter !== false);
+      if (starMatch) {
+        const conn = await connectLanPrinter({
+          host: starMatch.host,
+          port: starMatch.port,
+          protocol: starMatch.protocol,
+          name: starMatch.name,
+        });
+        if (conn.connected) {
+          setLanHost(starMatch.host);
+          setLanPort(String(starMatch.port || 9100));
+          setToast({
+            type: 'success',
+            text: `${conn.printer?.name || 'Star TSP100III'} Connected Over Router LAN (${starMatch.host}:${starMatch.port || 9100}).`,
+          });
+        }
+      } else {
+        setLanScanNote(`Found ${found.length} Network Printer${found.length === 1 ? '' : 's'}. Select One Below To Connect.`);
+      }
+    } finally {
+      setLanScanning(false);
+    }
+  };
+
+  const handleConnectLanPrinter = async (target) => {
+    setThermalBusy(true);
+    try {
+      const host = String(target?.host ?? lanHost).trim();
+      const port = Number(target?.port ?? lanPort) || 9100;
+      const result = await connectLanPrinter({
+        host,
+        port,
+        protocol: target?.protocol,
+        name: target?.name,
+      });
+      if (result.connected) {
+        const info = result.printer || getConnectedPrinterInfo();
+        setThermalConnected(true);
+        setPrinterInfo({ ...info, connected: true });
+        setLanHost(info.host || host);
+        setLanPort(String(info.port || port));
+        setLanScanNote('');
+        const modeLabel = result.protocol === 'star-graphic' ? 'Star Graphic Mode' : 'LAN ESC/POS';
+        setToast({
+          type: 'success',
+          text: `${info?.name || 'LAN Thermal Printer'} Connected (${info.host || host}:${info.port || port}, ${modeLabel}).`,
+        });
+      } else {
+        setToast({ type: 'error', text: result.error || 'Could Not Connect To LAN Thermal Printer.' });
+      }
+    } finally {
+      setThermalBusy(false);
+    }
+  };
+
+  const handleConnectLanIpSubmit = async (e) => {
+    e.preventDefault();
+    await handleConnectLanPrinter({ host: lanHost, port: lanPort });
+  };
+
+  const handleDisconnectLanPrinter = async () => {
+    setThermalBusy(true);
+    try {
+      await disconnectThermalPrinter({ forgetLan: true });
+      setThermalConnected(false);
+      setToast({ type: 'success', text: 'LAN Thermal Printer Disconnected.' });
     } finally {
       setThermalBusy(false);
     }
@@ -1308,7 +1416,7 @@ export default function PrintStation() {
                 <div>
                   <p className="text-sm font-bold text-white">Direct Thermal Printer (Star TSP100III / ESC-POS)</p>
                   <p className="text-xs text-[#BDD0E2]">
-                    Recognizes Star TSP100III Over WebUSB (Star Graphic Mode) Plus Standard USB / Serial Thermal Printers
+                    Recognizes Star TSP100III Over Router LAN (TCP 9100) In Desktop App Or Over WebUSB (Star Graphic Mode)
                   </p>
                 </div>
                 <span
@@ -1320,7 +1428,9 @@ export default function PrintStation() {
                   }`}
                 >
                   {thermalConnected
-                    ? `${printerInfo?.name || 'Thermal Printer'} Connected (${printerInfo?.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS'})`
+                    ? (printerInfo?.transport === 'lan' && printerInfo?.host
+                      ? `${printerInfo?.name || 'Thermal Printer'} Connected (LAN ${printerInfo.host}:${printerInfo.port || 9100}, ${printerInfo?.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS'})`
+                      : `${printerInfo?.name || 'Thermal Printer'} Connected (${printerInfo?.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS'})`)
                     : (directPrintSupported ? 'Not Connected' : 'Browser Auto-Print')}
                 </span>
               </div>
@@ -1361,6 +1471,125 @@ export default function PrintStation() {
                 >
                   <Monitor className="w-4 h-4 shrink-0" /> Open Customer Display
                 </Link>
+              </div>
+
+              {/* Router / LAN Star TSP100III (Port 9100) Panel */}
+              <div className="mt-3 rounded-xl bg-[#040D18] border border-[#445E77] p-3">
+                {desktopLanSupported ? (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Wifi className="w-4 h-4 text-[#F2F7FF] shrink-0" />
+                        <p className="text-xs font-bold text-white">Router / LAN Star TSP100III (TCP 9100)</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
+                          data-testid="scan-lan-printers-btn"
+                          onClick={handleScanLanPrinters}
+                          disabled={lanScanning || thermalBusy}
+                          className="min-h-[40px] px-3 text-xs font-bold flex items-center justify-center gap-1.5"
+                        >
+                          {lanScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wifi className="w-3.5 h-3.5" />}
+                          {lanScanning ? 'Scanning Router...' : 'Scan Router For Star TSP100III'}
+                        </SatinButton>
+                        {thermalConnected && printerInfo?.transport === 'lan' && (
+                          <SatinButton
+                            variant="ghost"
+                            size="sm"
+                            data-testid="disconnect-lan-printer-btn"
+                            onClick={handleDisconnectLanPrinter}
+                            disabled={thermalBusy}
+                            className="min-h-[40px] px-3 text-xs font-bold"
+                          >
+                            Disconnect LAN
+                          </SatinButton>
+                        )}
+                      </div>
+                    </div>
+
+                    <form onSubmit={handleConnectLanIpSubmit} className="flex flex-wrap items-center gap-2">
+                      <input
+                        data-testid="lan-printer-ip-input"
+                        aria-label="Printer LAN IP Address"
+                        type="text"
+                        inputMode="decimal"
+                        value={lanHost}
+                        onChange={(e) => setLanHost(e.target.value)}
+                        placeholder="192.168.1.50"
+                        className="flex-1 min-w-[160px] min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-3 text-xs text-white"
+                      />
+                      <input
+                        data-testid="lan-printer-port-input"
+                        aria-label="Printer LAN Port"
+                        type="text"
+                        inputMode="text"
+                        value={lanPort}
+                        onChange={(e) => setLanPort(e.target.value)}
+                        placeholder="9100"
+                        className="w-20 min-h-[40px] rounded-xl bg-[#0A1829] border border-[#445E77] px-2.5 text-xs text-white"
+                      />
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        type="submit"
+                        data-testid="connect-lan-printer-btn"
+                        disabled={thermalBusy || lanScanning}
+                        className="min-h-[40px] px-3 text-xs font-bold"
+                      >
+                        Connect LAN IP
+                      </SatinButton>
+                    </form>
+
+                    {lanScanNote && (
+                      <p className="text-xs text-[#BDD0E2]">{lanScanNote}</p>
+                    )}
+
+                    {discoveredLanPrinters.length > 0 && (
+                      <div className="space-y-1.5 pt-1" data-testid="discovered-lan-printers">
+                        {discoveredLanPrinters.map((p) => (
+                          <div
+                            key={`${p.host}:${p.port}`}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0A1829] border border-[#445E77] px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-white truncate">{p.name}</p>
+                              <p className="text-[11px] text-[#BDD0E2]">
+                                {p.host}:{p.port} &middot; {p.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS'}
+                              </p>
+                            </div>
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
+                              data-testid={`connect-discovered-lan-${p.host}`}
+                              onClick={() => handleConnectLanPrinter(p)}
+                              disabled={thermalBusy}
+                              className="min-h-[36px] px-3 text-xs font-bold shrink-0"
+                            >
+                              Connect
+                            </SatinButton>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <Wifi className="w-4 h-4 text-[#F2F7FF] shrink-0" />
+                      <p className="text-xs text-[#BDD0E2]">
+                        Router-Connected Star TSP100III (Port 9100): Open Club Commander Desktop To Auto-Discover And Print Directly Over Your Router.
+                      </p>
+                    </div>
+                    <Link
+                      href="/commander/downloads"
+                      className="min-h-[40px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] inline-flex items-center justify-center shrink-0"
+                    >
+                      Get Desktop App
+                    </Link>
+                  </div>
+                )}
               </div>
             </div>
 
