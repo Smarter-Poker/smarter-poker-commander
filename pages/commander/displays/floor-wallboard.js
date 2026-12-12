@@ -1,0 +1,696 @@
+/**
+ * Pit Boss / Podium Command Wallboard
+ * /commander/displays/floor-wallboard
+ *
+ * Zero-chrome, high-contrast 10-foot-readable live command wallboard combining:
+ *  - Room Summary KPIs (Active Tables, Occupancy, Floor Calls, Waitlist, Maintenance)
+ *  - Active Tables with Seat Occupancy & 30-Minute Dealer Push Countdowns
+ *  - Active Floor Calls with Urgency Icons + Text
+ *  - Waitlist Depth By Stakes
+ *
+ * Auth: follows the displays/dealers.js staff/display pattern (no CommanderLayout
+ * header art unless ?preview=1). Live updates via useCommanderSync + 15s refresh.
+ */
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/router';
+import {
+  Loader2, AlertTriangle, ShieldAlert, Bell, Clock, Users, Wrench,
+  Maximize2, Minimize2, Play, Pause, ArrowLeft, Layers,
+} from 'lucide-react';
+import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import SEOHead from '../../../src/components/seo/SEOHead';
+import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
+import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
+import { busEmit } from '../../../src/engine/EventBus';
+import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+
+const DOWN_DURATION_MIN = 30;
+const WARN_DOWN_MIN = 25;
+const CYCLE_VIEWS = ['all', 'tables', 'calls', 'waitlist'];
+
+function titleWords(raw) {
+  return String(raw || '')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(' ');
+}
+
+function normalizeStakesKey(raw) {
+  return String(raw || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
+export function buildWallboardModel({
+  tables = [],
+  attention = null,
+  rotationData = null,
+  rotations = [],
+  waitlist = [],
+  nowMs = 0,
+}) {
+  const tableList = asArray(tables);
+  const activeRots = asArray(rotations).filter((r) => r && !r.ended_at);
+  const currentString = asArray(rotationData?.current_string?.assignments || rotationData?.current_string);
+
+  // Map active rotation by table number or id
+  const rotByTableNum = new Map();
+  for (const r of activeRots) {
+    if (r.table_number != null) rotByTableNum.set(String(r.table_number), r);
+  }
+  const stringByTableNum = new Map();
+  for (const s of currentString) {
+    if (s?.table_number != null) stringByTableNum.set(String(s.table_number), s);
+  }
+
+  // Extract open floor calls from attention feed
+  const rawCalls = asArray(attention?.feeds?.calls?.rows);
+  const callsByTableNum = new Map();
+  const activeCalls = rawCalls.map((c, idx) => {
+    const tNum = c.table_number ?? null;
+    const priorityRaw = String(c.priority || (c.urgent ? 'urgent' : 'normal')).toLowerCase();
+    const urgency = priorityRaw === 'urgent' ? 'Urgent' : priorityRaw === 'high' ? 'High' : 'Normal';
+    const createdMs = c.created_at ? new Date(c.created_at).getTime() : NaN;
+    const waitMin = nowMs > 0 && Number.isFinite(createdMs)
+      ? Math.max(0, Math.floor((nowMs - createdMs) / 60000))
+      : null;
+    const call = {
+      id: c.id || `call-${idx}`,
+      table_number: tNum,
+      reason: titleWords(c.reason || c.label || 'Floor Call'),
+      urgency,
+      status: titleWords(c.status || 'pending'),
+      claimed_by: c.responded_by_name || null,
+      wait_minutes: waitMin,
+      detail: c.detail || c.description || '',
+    };
+    if (tNum != null) {
+      const k = String(tNum);
+      if (!callsByTableNum.has(k)) callsByTableNum.set(k, []);
+      callsByTableNum.get(k).push(call);
+    }
+    return call;
+  });
+
+  // Build active tables + maintenance tables + room KPIs
+  let totalSeats = 0;
+  let occupiedSeats = 0;
+  let maintenanceCount = 0;
+  const activeTables = [];
+
+  for (const t of tableList) {
+    const tNum = t.table_number ?? t.number ?? '?';
+    const maxSeats = Number(t.max_seats) || 9;
+    const activeGame = asArray(t.commander_games).find((g) => g && g.status !== 'closed') || null;
+    const isActive = t.status === 'in_use' || Boolean(activeGame);
+    const openIssue = t.features?.maintenance_issue && !t.features.maintenance_issue.resolved_at
+      ? t.features.maintenance_issue
+      : null;
+    const isMaintenance = t.status === 'maintenance' || Boolean(openIssue);
+    if (isMaintenance) maintenanceCount += 1;
+
+    const seatsLen = Array.isArray(t.seats) ? t.seats.filter((s) => s.status === 'occupied').length : 0;
+    const seated = Math.min(maxSeats, Math.max(Number(t.current_players) || 0, Number(t.seated_count) || 0, Number(activeGame?.current_players) || 0, seatsLen));
+    totalSeats += maxSeats;
+    occupiedSeats += isActive ? seated : 0;
+
+    if (!isActive) continue;
+
+    const rot = rotByTableNum.get(String(tNum)) || null;
+    const strSlot = stringByTableNum.get(String(tNum)) || null;
+    const dealerName = rot?.dealer_name || rot?.commander_dealers?.name || strSlot?.dealer_name || strSlot?.dealer?.name || t.dealer_name || 'Unassigned';
+    const startedAt = rot?.started_at || null;
+    const elapsedMin = startedAt && nowMs > 0
+      ? Math.max(0, Math.floor((nowMs - new Date(startedAt).getTime()) / 60000))
+      : null;
+    const pushDue = elapsedMin !== null && elapsedMin >= DOWN_DURATION_MIN;
+    const pushWarning = elapsedMin !== null && !pushDue && elapsedMin >= WARN_DOWN_MIN;
+    const minsLeft = elapsedMin !== null ? Math.max(0, DOWN_DURATION_MIN - elapsedMin) : null;
+    const tableCalls = callsByTableNum.get(String(tNum)) || [];
+
+    activeTables.push({
+      id: t.id || `table-${tNum}`,
+      table_number: tNum,
+      table_name: t.table_name || null,
+      game_type: String(activeGame?.game_type || t.game_type || 'NLH').toUpperCase(),
+      stakes: String(activeGame?.stakes || t.stakes || '').trim(),
+      seated,
+      max_seats: maxSeats,
+      occupancy_pct: maxSeats > 0 ? Math.round((seated / maxSeats) * 100) : 0,
+      dealer_name: dealerName,
+      elapsed_min: elapsedMin,
+      mins_left: minsLeft,
+      push_due: pushDue,
+      push_warning: pushWarning,
+      active_call_count: tableCalls.length,
+      has_urgent_call: tableCalls.some((c) => c.urgency === 'Urgent'),
+      maintenance_label: openIssue ? (openIssue.category_label || titleWords(openIssue.category)) : null,
+    });
+  }
+
+  activeTables.sort((a, b) => (Number(a.table_number) || 999) - (Number(b.table_number) || 999));
+
+  // Group active waitlist entries by game_type + stakes
+  const runningByGame = new Map();
+  for (const t of activeTables) {
+    const k = `${t.game_type}|${normalizeStakesKey(t.stakes)}`;
+    runningByGame.set(k, (runningByGame.get(k) || 0) + 1);
+  }
+
+  const waitlistGroupsMap = new Map();
+  let totalWaiting = 0;
+  for (const w of asArray(waitlist)) {
+    if (!w || w.status !== 'waiting') continue;
+    totalWaiting += 1;
+    const gameType = String(w.game_type || 'NLH').trim().toUpperCase();
+    const stakes = String(w.stakes || '').trim();
+    const key = `${gameType}|${normalizeStakesKey(stakes)}`;
+    if (!waitlistGroupsMap.has(key)) {
+      waitlistGroupsMap.set(key, {
+        key,
+        game_type: gameType,
+        stakes,
+        waiting_count: 0,
+        running_tables: runningByGame.get(key) || 0,
+      });
+    }
+    waitlistGroupsMap.get(key).waiting_count += 1;
+  }
+
+  const waitlistDepth = Array.from(waitlistGroupsMap.values())
+    .sort((a, b) => (b.waiting_count - a.waiting_count) || a.game_type.localeCompare(b.game_type));
+
+  const activeSeatCapacity = activeTables.reduce((sum, t) => sum + t.max_seats, 0);
+  const occupancyPct = activeSeatCapacity > 0 ? Math.round((occupiedSeats / activeSeatCapacity) * 100) : 0;
+
+  return {
+    kpis: {
+      active_tables: activeTables.length,
+      total_tables: tableList.length,
+      occupied_seats: occupiedSeats,
+      active_seat_capacity: activeSeatCapacity,
+      total_seats: totalSeats,
+      occupancy_pct: occupancyPct,
+      active_calls: activeCalls.length,
+      total_waiting: totalWaiting,
+      maintenance_tables: maintenanceCount,
+    },
+    activeTables,
+    activeCalls,
+    waitlistDepth,
+  };
+}
+
+export default function FloorWallboardDisplay() {
+  useEffect(() => { busEmit.sessionStart('commander-displays-floor-wallboard'); }, []);
+  const router = useRouter();
+  const isPreview = router.query.preview === '1';
+
+  const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
+  const [tables, setTables] = useState([]);
+  const [attention, setAttention] = useState(null);
+  const [rotationData, setRotationData] = useState(null);
+  const [rotations, setRotations] = useState([]);
+  const [waitlist, setWaitlist] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
+  const [autoCycle, setAutoCycle] = useState(false);
+  const [cycleIndex, setCycleIndex] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [now, setNow] = useClientNow();
+  const wakeLockRef = useRef(null);
+
+  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'floor-wallboard' });
+  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+
+  useEffect(() => {
+    try {
+      const s = getStaffData();
+      const vid = router.query.venue_id || router.query.venue || s?.venue_id || getVenueId() || null;
+      if (vid) setVenueId(vid);
+      if (s?.venue_name) setVenueName(s.venue_name);
+    } catch { /* ignore */ }
+  }, [router.query.venue_id, router.query.venue]);
+
+  const fetchData = useCallback(async (signal) => {
+    if (!venueId) {
+      setLoading(false);
+      return;
+    }
+    const opts = signal ? { signal } : {};
+    try {
+      const [attnRes, tablesRes, rotationRes, rotsRes, waitlistRes] = await Promise.all([
+        commanderFetch(`/api/commander/floor/attention?handoff=1&venue_id=${venueId}`, opts).catch(() => null),
+        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, opts).catch(() => null),
+        commanderFetch(`/api/commander/dealers/rotation?venue_id=${venueId}`, opts).catch(() => null),
+        commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, opts).catch(() => null),
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, opts).catch(() => null),
+      ]);
+
+      const [attnJson, tablesJson, rotationJson, rotsJson, waitlistJson] = await Promise.all(
+        [attnRes, tablesRes, rotationRes, rotsRes, waitlistRes].map((r) => (r?.ok ? r.json().catch(() => null) : null))
+      );
+      if (signal?.aborted) return;
+
+      if (attnJson?.success) setAttention(attnJson);
+      if (tablesJson?.success) {
+        const d = apiData(tablesJson);
+        setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tablesJson.data));
+      }
+      if (rotationJson?.success) setRotationData(apiData(rotationJson));
+      if (rotsJson?.success) {
+        const d = apiData(rotsJson);
+        setRotations(asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotsJson.data));
+      }
+      if (waitlistJson?.success) {
+        const d = apiData(waitlistJson);
+        setWaitlist(Array.isArray(waitlistJson.data) ? waitlistJson.data : asArray(d.entries || d.waitlist));
+      }
+
+      const healthy = Boolean(tablesJson?.success && waitlistJson?.success);
+      setFetchError(healthy ? '' : 'Some Wallboard Feeds Are Unavailable. Reconnecting.');
+      if (healthy) markGood();
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[displays/floor-wallboard]', err);
+        setFetchError('Connection Interrupted - Retrying');
+      }
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+    setNow(new Date());
+  }, [venueId, setNow, markGood]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    const poll = setInterval(() => fetchData(controller.signal), 15000);
+    const clock = setInterval(() => setNow(new Date()), 1000);
+    return () => {
+      controller.abort();
+      clearInterval(poll);
+      clearInterval(clock);
+    };
+  }, [venueId, fetchData, setNow]);
+
+  useCommanderSync(venueId, () => fetchData(), {
+    entities: ['tables', 'games', 'floor_calls', 'dealers', 'waitlist'],
+  });
+
+  // Auto-cycle focus between podium zones when enabled
+  useEffect(() => {
+    if (!autoCycle) return undefined;
+    const timer = setInterval(() => {
+      setCycleIndex((idx) => (idx + 1) % CYCLE_VIEWS.length);
+    }, 12000);
+    return () => clearInterval(timer);
+  }, [autoCycle]);
+
+  // Wake lock + fullscreen change tracking
+  useEffect(() => {
+    const requestWakeLock = async () => {
+      try {
+        if ('wakeLock' in navigator) wakeLockRef.current = await navigator.wakeLock.request('screen');
+      } catch { /* ignore */ }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') requestWakeLock();
+    };
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    requestWakeLock();
+    document.addEventListener('visibilitychange', handleVisibility);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      wakeLockRef.current?.release?.().catch?.(() => {});
+    };
+  }, []);
+
+  const toggleFullscreen = () => {
+    try {
+      if (document.fullscreenElement) {
+        const p = document.exitFullscreen?.();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } else {
+        const p = document.documentElement?.requestFullscreen?.();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+    } catch { /* ignore */ }
+  };
+
+  const nowMs = now ? now.getTime() : 0;
+  const model = useMemo(
+    () => buildWallboardModel({ tables, attention, rotationData, rotations, waitlist, nowMs }),
+    [tables, attention, rotationData, rotations, waitlist, nowMs]
+  );
+
+  const activeView = autoCycle ? CYCLE_VIEWS[cycleIndex] : 'all';
+  const showTables = activeView === 'all' || activeView === 'tables';
+  const showCalls = activeView === 'all' || activeView === 'calls';
+  const showWaitlist = activeView === 'all' || activeView === 'waitlist';
+
+  const content = (
+    <>
+      <SEOHead
+        title="Commander - Pit Boss Command Wallboard"
+        description="High-Contrast Poker Room Pit Boss And Podium Command Wallboard."
+        noindex={true}
+      />
+      <InlineStyle css={`
+        @keyframes wb-push-due { 0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.55); } 50% { box-shadow: 0 0 24px 4px rgba(239,68,68,0.75); } }
+        .wb-push-due { animation: wb-push-due 1.5s ease-in-out infinite; }
+      `} />
+
+      <div className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'min-h-screen'} bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col`}>
+        {/* Top Command Header */}
+        <header className="bg-[#0A1829] border-b border-[#445E77] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <SatinButton
+              variant="secondary"
+              onClick={() => router.push('/commander/floor').catch(() => {})}
+              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back To Floor Map
+            </SatinButton>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-black tracking-wide text-white">
+                PIT BOSS COMMAND WALLBOARD
+              </h1>
+              {venueName && <p className="text-xs font-semibold text-[#86DAFF]">{venueName}</p>}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <SatinButton
+              variant="secondary"
+              pressed={autoCycle}
+              onClick={() => { setAutoCycle((v) => !v); setCycleIndex(0); }}
+              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: autoCycle ? '#FFFFFF' : '#86DAFF' }}
+            >
+              {autoCycle ? <Pause className="w-4 h-4" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />}
+              {autoCycle ? `Auto-Cycle: ${titleWords(activeView)}` : 'Auto-Cycle Off'}
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              onClick={toggleFullscreen}
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
+              {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            </SatinButton>
+            <div className="pl-2 text-right">
+              <p className="text-2xl sm:text-3xl font-mono font-black tabular-nums text-white leading-none">
+                {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+              </p>
+            </div>
+          </div>
+        </header>
+
+        {/* Room Summary KPIs Strip */}
+        <section aria-label="Room Summary KPIs" className="bg-[#0A1829]/80 border-b border-[#2A4560] px-4 sm:px-6 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3 flex-shrink-0">
+          <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Active Tables</p>
+            <p className="text-2xl sm:text-3xl font-black text-[#5AA9FF] tabular-nums">
+              {model.kpis.active_tables}
+              <span className="text-sm font-semibold text-[#9FB3C8]"> / {model.kpis.total_tables}</span>
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Seat Occupancy</p>
+            <p className="text-2xl sm:text-3xl font-black text-white tabular-nums">
+              {model.kpis.occupied_seats}/{model.kpis.active_seat_capacity}
+              <span className="text-sm font-bold text-[#86DAFF] ml-1.5">{model.kpis.occupancy_pct}%</span>
+            </p>
+          </div>
+          <div className={`rounded-xl border px-4 py-2.5 ${model.kpis.active_calls > 0 ? 'border-[#EF4444] bg-[#EF4444]/15' : 'border-[#2A4560] bg-[#040D18]'}`}>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Active Floor Calls</p>
+            <p className={`text-2xl sm:text-3xl font-black tabular-nums ${model.kpis.active_calls > 0 ? 'text-[#EF4444]' : 'text-[#86DAFF]'}`}>
+              {model.kpis.active_calls}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Waitlist Players</p>
+            <p className="text-2xl sm:text-3xl font-black text-[#22D3EE] tabular-nums">{model.kpis.total_waiting}</p>
+          </div>
+          <div className={`rounded-xl border px-4 py-2.5 ${model.kpis.maintenance_tables > 0 ? 'border-[#EF4444]/60 bg-[#EF4444]/10' : 'border-[#2A4560] bg-[#040D18]'}`}>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Maintenance</p>
+            <p className={`text-2xl sm:text-3xl font-black tabular-nums ${model.kpis.maintenance_tables > 0 ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}`}>
+              {model.kpis.maintenance_tables}
+            </p>
+          </div>
+        </section>
+
+        {fetchError && !boardLoaded && (
+          <div role="alert" className="bg-[#3A1420] border-b border-[#EF4444]/40 px-6 py-2 flex items-center justify-center gap-2 text-base font-bold text-white">
+            <AlertTriangle className="w-5 h-5 text-[#EF4444]" aria-hidden="true" /> {fetchError}
+          </div>
+        )}
+
+        {/* Main 10-Foot Podium Grid */}
+        <main className="flex-1 p-4 sm:p-6 grid grid-cols-1 xl:grid-cols-12 gap-4 min-h-0">
+          {loading ? (
+            <div className="xl:col-span-12 flex items-center justify-center py-20">
+              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" aria-hidden="true" />
+            </div>
+          ) : (
+            <>
+              {/* Active Tables with Seat Occupancy & Dealer Push Countdowns */}
+              {showTables && (
+                <section
+                  aria-label="Active Tables And Dealer Push Countdowns"
+                  className={`${activeView === 'tables' ? 'xl:col-span-12' : 'xl:col-span-8'} rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex flex-col`}
+                >
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <h2 className="text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#86DAFF] flex items-center gap-2">
+                      <Layers className="w-5 h-5" aria-hidden="true" />
+                      Active Tables &amp; Dealer Countdowns ({model.activeTables.length})
+                    </h2>
+                    <SatinChip selected={false} onClick={() => fetchData()} style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}>
+                      Refresh Now
+                    </SatinChip>
+                  </div>
+
+                  {model.activeTables.length === 0 ? (
+                    <p className="text-xl font-bold text-[#9FB3C8] text-center py-12">No Active Tables Running</p>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {model.activeTables.map((t) => (
+                        <div
+                          key={t.id}
+                          className={`rounded-2xl border-2 p-4 flex flex-col gap-2.5 ${
+                            t.push_due || t.has_urgent_call
+                              ? 'border-[#EF4444] bg-[#EF4444]/12 wb-push-due'
+                              : t.push_warning
+                                ? 'border-[#22D3EE] bg-[#22D3EE]/12'
+                                : 'border-[#2A4560] bg-[#040D18]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-2xl font-black text-white">T{t.table_number}</span>
+                                <span className="text-lg font-extrabold text-[#86DAFF] truncate">
+                                  {t.game_type} {t.stakes}
+                                </span>
+                              </div>
+                              <p className="text-sm font-semibold text-[#BDD0E2] truncate">
+                                Dealer: {t.dealer_name}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              {t.push_due ? (
+                                <span className="inline-flex items-center gap-1 rounded-lg bg-[#EF4444] px-2.5 py-1 text-sm font-black text-white">
+                                  <Clock className="w-4 h-4" aria-hidden="true" /> PUSH DUE
+                                </span>
+                              ) : t.mins_left !== null ? (
+                                <span className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-base font-mono font-black ${
+                                  t.push_warning
+                                    ? 'border-[#22D3EE] bg-[#22D3EE]/20 text-[#22D3EE]'
+                                    : 'border-[#445E77] bg-[#132A42] text-[#86DAFF]'
+                                }`}>
+                                  <Clock className="w-4 h-4" aria-hidden="true" /> {t.mins_left}m Left
+                                </span>
+                              ) : (
+                                <span className="text-xs font-semibold text-[#9FB3C8]">No Push Timer</span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Seat Occupancy Progress */}
+                          <div>
+                            <div className="mb-1 flex items-center justify-between text-sm font-bold">
+                              <span className="flex items-center gap-1.5 text-white">
+                                <Users className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
+                                {t.seated} / {t.max_seats} Seated
+                              </span>
+                              <span className="text-[#86DAFF]">{t.max_seats - t.seated} Open</span>
+                            </div>
+                            <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#132A42]">
+                              <div
+                                className="h-full rounded-full bg-[#1981EC]"
+                                style={{ width: `${Math.min(100, t.occupancy_pct)}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {(t.active_call_count > 0 || t.maintenance_label) && (
+                            <div className="flex flex-wrap gap-2">
+                              {t.active_call_count > 0 && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-[#EF4444] px-2.5 py-0.5 text-xs font-extrabold text-white">
+                                  <Bell className="w-3.5 h-3.5" aria-hidden="true" />
+                                  {t.active_call_count} Floor {t.active_call_count === 1 ? 'Call' : 'Calls'}
+                                </span>
+                              )}
+                              {t.maintenance_label && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[#EF4444] bg-[#EF4444]/15 px-2.5 py-0.5 text-xs font-bold text-[#EF4444]">
+                                  <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                                  {t.maintenance_label}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Right Column: Active Floor Calls + Waitlist Depth By Stakes */}
+              {(showCalls || showWaitlist) && (
+                <div className={`${activeView === 'all' ? 'xl:col-span-4' : 'xl:col-span-12'} flex flex-col gap-4`}>
+                  {showCalls && (
+                    <section
+                      aria-label="Active Floor Calls"
+                      className="rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex-1"
+                    >
+                      <h2 className="mb-3 text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#EF4444] flex items-center gap-2">
+                        <Bell className="w-5 h-5" aria-hidden="true" />
+                        Active Floor Calls ({model.activeCalls.length})
+                      </h2>
+                      {model.activeCalls.length === 0 ? (
+                        <p className="text-base font-semibold text-[#BDD0E2] py-4">All Floor Calls Clear</p>
+                      ) : (
+                        <ul className="space-y-2.5">
+                          {model.activeCalls.map((call) => {
+                            const isUrgent = call.urgency === 'Urgent';
+                            const isHigh = call.urgency === 'High';
+                            return (
+                              <li
+                                key={call.id}
+                                className={`rounded-xl border-2 p-3 flex items-start justify-between gap-2.5 ${
+                                  isUrgent
+                                    ? 'border-[#EF4444] bg-[#EF4444]/18'
+                                    : isHigh
+                                      ? 'border-[#22D3EE] bg-[#22D3EE]/12'
+                                      : 'border-[#445E77] bg-[#040D18]'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-black uppercase ${
+                                      isUrgent
+                                        ? 'bg-[#EF4444] text-white'
+                                        : isHigh
+                                          ? 'bg-[#22D3EE]/25 text-[#22D3EE]'
+                                          : 'bg-[#132A42] text-[#86DAFF]'
+                                    }`}>
+                                      {isUrgent ? (
+                                        <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                                      ) : (
+                                        <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                                      )}
+                                      {call.urgency}
+                                    </span>
+                                    <span className="text-base font-black text-white">
+                                      {call.table_number != null ? `Table ${call.table_number}` : 'Floor'}
+                                    </span>
+                                  </div>
+                                  <p className="text-sm font-bold text-[#F2F7FF] mt-1">{call.reason}</p>
+                                  <p className="text-xs font-semibold text-[#BDD0E2]">
+                                    {call.claimed_by ? `Claimed By ${call.claimed_by}` : call.status}
+                                  </p>
+                                </div>
+                                {call.wait_minutes !== null && (
+                                  <span className="text-lg font-mono font-black text-white shrink-0">
+                                    {call.wait_minutes}m
+                                  </span>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </section>
+                  )}
+
+                  {showWaitlist && (
+                    <section
+                      aria-label="Waitlist Depth By Stakes"
+                      className="rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex-1"
+                    >
+                      <h2 className="mb-3 text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#22D3EE] flex items-center gap-2">
+                        <Users className="w-5 h-5" aria-hidden="true" />
+                        Waitlist Depth By Stakes ({model.kpis.total_waiting})
+                      </h2>
+                      {model.waitlistDepth.length === 0 ? (
+                        <p className="text-base font-semibold text-[#BDD0E2] py-4">No Players Waiting</p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {model.waitlistDepth.map((grp) => (
+                            <li
+                              key={grp.key}
+                              className="rounded-xl border border-[#2A4560] bg-[#040D18] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-lg font-black text-white truncate">
+                                  {grp.game_type} {grp.stakes}
+                                </p>
+                                <p className="text-xs font-semibold text-[#9FB3C8]">
+                                  {grp.running_tables} Active {grp.running_tables === 1 ? 'Table' : 'Tables'}
+                                </p>
+                              </div>
+                              <span className="rounded-xl bg-[#0C55C0]/25 border border-[#5AA9FF]/50 px-3 py-1 text-xl font-black text-[#86DAFF] tabular-nums">
+                                {grp.waiting_count}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      <TvStaleNote label={staleLabel} />
+      <TvDimOverlay config={deviceConfig} />
+    </>
+  );
+
+  if (!isPreview) return content;
+  return (
+    <CommanderLayout title="Pit Boss Command Wallboard" backHref="/commander/floor">
+      {content}
+    </CommanderLayout>
+  );
+}
