@@ -192,6 +192,7 @@ const DEFAULT_SETTINGS = {
   dual_approval_thresholds: DEFAULT_DUAL_APPROVAL_THRESHOLDS,
   // Needs Attention alert switches (each saves instantly; ON unless saved off)
   ...floorAlertSwitches(null),
+  urgent_call_phone_alerts: true,
 };
 
 /**
@@ -361,6 +362,7 @@ export default function CommanderSettingsPage() {
       game_rate_overrides: hydrateOverrides(d.game_rate_overrides),
       dual_approval_thresholds: hydrateDualApprovalThresholds(d.dual_approval_thresholds),
       ...floorAlertSwitches(d),
+      urgent_call_phone_alerts: d.urgent_call_phone_alerts !== false,
     };
 
     const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};

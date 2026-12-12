@@ -152,34 +152,78 @@ export default async function handler(req, res) {
 
     const nowIso = new Date().toISOString();
 
-    if (declined && declined.id) {
-      if (policy === 'back_of_queue') {
-        noteWrite(await supabase
-          .from('commander_seats')
-          .update({ seated_at: nowIso })
-          .eq('id', declined.id)
-          .eq('game_id', game.id), 'games/[id]/must-move-decline:commander_seats.update');
-      } else if (policy === 'cash_out') {
-        noteWrite(await supabase
-          .from('commander_seats')
-          .update({ status: 'empty', away_since: null, player_id: null, player_name: null, buyin_amount: null, seated_at: null })
-          .eq('id', declined.id)
-          .eq('game_id', game.id), 'games/[id]/must-move-decline:commander_seats.update');
-        noteWrite(await releaseTableSeatsForGameSeats(supabase, [{ game_id: game.id, seat_number: declined.seat_number }]),
-          'games/[id]/must-move-decline:commander_table_seats.update', { venueId: game.venue_id });
-      } else if (policy === 'lock_seat') {
-        noteWrite(await supabase
-          .from('commander_seats')
-          .update({ status: 'away', away_since: nowIso })
-          .eq('id', declined.id)
-          .eq('game_id', game.id), 'games/[id]/must-move-decline:commander_seats.update');
+    if (!declined || !declined.id) {
+      if (receipt) {
+        try { await settleFloorReceipt(supabase, receipt.venueId, receipt.key, { status: 'failed' }); } catch { /* non-fatal */ }
+        receipt = null;
       }
+      return res.status(409).json({
+        success: false,
+        error: { code: 'SEAT_NOT_OCCUPIED', message: 'Player Is No Longer Seated At That Seat.' },
+      });
+    }
+
+    if (policy === 'back_of_queue') {
+      const seatUpd = await supabase
+        .from('commander_seats')
+        .update({ seated_at: nowIso })
+        .eq('id', declined.id)
+        .eq('game_id', game.id);
+      noteWrite(seatUpd, 'games/[id]/must-move-decline:commander_seats.update');
+      if (seatUpd?.error) throw seatUpd.error;
+    } else if (policy === 'cash_out') {
+      const seatUpd = await supabase
+        .from('commander_seats')
+        .update({ status: 'empty', away_since: null, player_id: null, player_name: null, buyin_amount: null, seated_at: null })
+        .eq('id', declined.id)
+        .eq('game_id', game.id);
+      noteWrite(seatUpd, 'games/[id]/must-move-decline:commander_seats.update');
+      if (seatUpd?.error) throw seatUpd.error;
+
+      const mirrorUpd = await releaseTableSeatsForGameSeats(supabase, [{ game_id: game.id, seat_number: declined.seat_number }]);
+      noteWrite(mirrorUpd, 'games/[id]/must-move-decline:commander_table_seats.update', { venueId: game.venue_id });
+      if (mirrorUpd?.error) throw mirrorUpd.error;
+
+      // End any live time session for this cashed-out seat and keep current_players in sync.
+      const { data: tableRow } = await supabase
+        .from('commander_tables')
+        .select('table_number')
+        .eq('id', game.table_id)
+        .maybeSingle();
+      if (tableRow?.table_number != null) {
+        const sessUpd = await supabase
+          .from('commander_table_sessions')
+          .update({ status: 'ended', ended_at: nowIso })
+          .eq('venue_id', game.venue_id)
+          .eq('table_number', tableRow.table_number)
+          .eq('seat_number', declined.seat_number)
+          .in('status', ['active', 'paused', 'meal_break']);
+        noteWrite(sessUpd, 'games/[id]/must-move-decline:commander_table_sessions.update');
+        if (sessUpd?.error) throw sessUpd.error;
+      }
+      const nextCount = Math.max(0, (seats || []).length - 1);
+      const countUpd = await supabase
+        .from('commander_games')
+        .update({ current_players: nextCount })
+        .eq('id', game.id)
+        .eq('venue_id', game.venue_id);
+      noteWrite(countUpd, 'games/[id]/must-move-decline:commander_games.update');
+      if (countUpd?.error) throw countUpd.error;
+    } else if (policy === 'lock_seat') {
+      const seatUpd = await supabase
+        .from('commander_seats')
+        .update({ status: 'away', away_since: nowIso })
+        .eq('id', declined.id)
+        .eq('game_id', game.id);
+      noteWrite(seatUpd, 'games/[id]/must-move-decline:commander_seats.update');
+      if (seatUpd?.error) throw seatUpd.error;
     }
 
     // Record immutable audit entry
     try {
       noteWrite(await supabase.from('commander_audit_logs').insert({
         venue_id: game.venue_id,
+        staff_id: (staff && staff !== true && staff.id) || null,
         action: `must_move_declined_${policy}`,
         action_category: 'game',
         target_type: 'commander_games',

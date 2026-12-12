@@ -423,6 +423,12 @@ export default function ManagerGuidePage() {
                             <p className="text-sm text-[#86DAFF]">{item.note}</p>
                           </div>
                         )}
+                        {item.tip && (
+                          <div className="flex items-start gap-2 p-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-lg mt-4">
+                            <AlertTriangle className="w-5 h-5 text-[#22D3EE] flex-shrink-0 mt-0.5" />
+                            <p className="text-sm text-[#22D3EE]">{item.tip}</p>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -432,23 +438,23 @@ export default function ManagerGuidePage() {
                     {currentIndex > 0 ? (
                       <button
                         type="button"
-                        onClick={() => setActiveSection(GUIDE_SECTIONS[currentIndex - 1].id)}
-                        className="flex items-center gap-2 text-sm text-[#BDD0E2] hover:text-white transition-colors"
+                        onClick={() => setActiveSection(filteredSections[currentIndex - 1].id)}
+                        className="flex items-center gap-2 min-h-[44px] text-sm text-[#BDD0E2] hover:text-white transition-colors"
                       >
                         <ChevronLeft className="w-4 h-4" />
-                        <span>{GUIDE_SECTIONS[currentIndex - 1].title}</span>
+                        <span>{filteredSections[currentIndex - 1].title}</span>
                       </button>
                     ) : (
                       <div />
                     )}
 
-                    {currentIndex >= 0 && currentIndex < GUIDE_SECTIONS.length - 1 ? (
+                    {currentIndex >= 0 && currentIndex < filteredSections.length - 1 ? (
                       <button
                         type="button"
-                        onClick={() => setActiveSection(GUIDE_SECTIONS[currentIndex + 1].id)}
-                        className="flex items-center gap-2 text-sm text-[#86DAFF] hover:text-white transition-colors"
+                        onClick={() => setActiveSection(filteredSections[currentIndex + 1].id)}
+                        className="flex items-center gap-2 min-h-[44px] text-sm text-[#86DAFF] hover:text-white transition-colors"
                       >
-                        <span>{GUIDE_SECTIONS[currentIndex + 1].title}</span>
+                        <span>{filteredSections[currentIndex + 1].title}</span>
                         <ChevronRight className="w-4 h-4" />
                       </button>
                     ) : (

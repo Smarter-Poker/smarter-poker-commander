@@ -319,6 +319,9 @@ export default function MembershipPlansPage() {
 
   const validatePlanForm = (form) => {
     if (!form.name || !form.name.trim()) return 'Plan Name Is Required';
+    if (isEarnedRewardPlan({ name: form.name })) {
+      return 'Standard, Gold, Platinum, And VIP Are Earned Rewards Tiers, Not Paid Plans. Choose A Paid Access Plan Name.';
+    }
     const price = parseFloat(form.price);
     if (Number.isNaN(price) || price < 0) return 'Enter A Valid Price (0 Or Higher)';
     const compMult = parseFloat(form.comp_multiplier);

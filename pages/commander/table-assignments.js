@@ -27,6 +27,8 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
+import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
 import { TABLE_MODE_LABELS, planBulkAssignment, describeBulkPlan, parseChangedTables, changedTablesNotice } from '../../src/lib/commander/floorLabels';
 
@@ -86,6 +88,7 @@ export default function TableAssignments() {
   const [gameTypesCatalog, setGameTypesCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
+  const lastGood = useLastGoodData();
   const [errorInfo, setErrorInfo] = useState(null); // { message, code, tournamentId }
   const [success, setSuccess] = useState(null);
 
@@ -126,7 +129,7 @@ export default function TableAssignments() {
       const assignJson = await assignRes.json().catch(() => ({}));
       if (signal.aborted) return;
       if (!assignRes.ok || !assignJson.success) {
-        setLoadError(apiError(assignRes, assignJson, 'Table Assignments'));
+        if (!lastGood.fail()) setLoadError(apiError(assignRes, assignJson, 'Table Assignments'));
       } else {
         setLoadError(null);
         const payload = apiData(assignJson);
@@ -136,6 +139,7 @@ export default function TableAssignments() {
         setTournaments(tList);
         setBulkTournamentId(prev => tList.some(t => t.id === prev) ? prev : '');
         setBulkSelectedIds(prev => prev.filter(id => nextTables.some(table => table.id === id)));
+        lastGood.succeed();
         snapshot = { tables: nextTables, tournaments: tList };
       }
 
@@ -148,13 +152,13 @@ export default function TableAssignments() {
     } catch (err) {
       if (!signal.aborted && err?.name !== 'AbortError') {
         console.warn(err);
-        setLoadError('Could Not Load Table Assignments');
+        if (!lastGood.fail()) setLoadError('Could Not Load Table Assignments');
       }
     } finally {
       if (!signal.aborted) setLoading(false);
     }
     return snapshot;
-  }, []);
+  }, [lastGood]);
 
   useEffect(() => {
     const staff = getStaffSession() ? getStaffData() : null;
@@ -328,10 +332,17 @@ export default function TableAssignments() {
 
       if (conflictList.length > 0) {
         const firstConflict = conflictList[0];
-        const msg = firstConflict?.error?.message || `${conflictList.length} Table(s) Could Not Be Updated`;
+        const details = conflictList
+          .map((c) => {
+            const prefix = c?.table_number != null ? `Table ${c.table_number}: ` : '';
+            const m = c?.error?.message || 'Could Not Be Updated';
+            return m.startsWith('Table ') ? m : `${prefix}${m}`;
+          })
+          .filter(Boolean);
+        const summary = details.length > 0 ? details.join(' · ') : `${conflictList.length} Table(s) Could Not Be Updated`;
         setErrorInfo({
           code: firstConflict?.error?.code || 'TABLE_OCCUPIED',
-          message: `Updated ${updatedCount} Table(s). Skipped ${conflictList.length}: ${msg}`,
+          message: `Updated ${updatedCount} Table(s). Skipped ${conflictList.length}: ${summary}`,
           tournamentId: firstConflict?.data?.tournament_id || null,
         });
       } else {
@@ -454,6 +465,8 @@ export default function TableAssignments() {
             </button>
           </div>
         </PageBar>
+
+        <FloorDataStatus lastGood={lastGood} onRetry={() => fetchData()} />
 
         {/* Success Banner */}
         {success && (
@@ -837,7 +850,7 @@ export default function TableAssignments() {
                               {t.name}
                             </p>
                             <p className="text-xs text-[#BDD0E2]">
-                              {t.game_type || 'NLH'} · {t.status} · ${t.buyin_amount || 0} Buy-In
+                              {t.game_type || 'NLH'} · {String(t.status || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase())} · ${t.buyin_amount || 0} Buy-In
                             </p>
                           </button>
                         ))}

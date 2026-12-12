@@ -801,11 +801,14 @@ const headers = { };
         if (typeof window === 'undefined') return;
         const onOnline = () => {
             if (!venueId) return;
-            try { fetchAll(); } catch (e) { console.warn('[table-tablets] reconnect refresh failed:', e?.message || e); }
+            try {
+                fetchAll();
+                fetchDisplayStatus();
+            } catch (e) { console.warn('[table-tablets] reconnect refresh failed:', e?.message || e); }
         };
         window.addEventListener('online', onOnline);
         return () => window.removeEventListener('online', onOnline);
-    }, [venueId, fetchAll]);
+    }, [venueId, fetchAll, fetchDisplayStatus]);
 
     // Compute adjusted time_remaining accounting for seconds elapsed since last API fetch
     const adjustTime = useCallback((apiTimeRemaining) => {
@@ -1139,7 +1142,7 @@ const headers = { 'Content-Type': 'application/json' };
                 // payout never rendered, and auto_break / promoted_alternate - the
                 // two things the floor MUST see - were discarded entirely.
                 const d = json.data || {};
-                const pos = d.finishPosition ? ` - finished ${d.finishPosition}${['st', 'nd', 'rd'][d.finishPosition - 1] || 'th'}` : '';
+                const pos = d.finishPosition ? ` - Finished ${d.finishPosition}${['st', 'nd', 'rd'][d.finishPosition - 1] || 'th'}` : '';
                 const payout = d.payoutAmount ? ` · $${d.payoutAmount.toLocaleString()}` : '';
                 setToast({ type: 'success', text: `${playerName} Eliminated${pos}${payout}` });
                 setLastBustedEntry({ tournament_id: tournamentId, entry_id: entryId, player_name: playerName });
@@ -1741,13 +1744,14 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                 <div style={{ flex: 1, minWidth: 0 }}>
                                                     <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>Table {tNum}</div>
                                                     <div style={{ fontSize: 12, color: '#BDD0E2', lineHeight: 1.5 }}>
-                                                        {registryError ? 'Connection Status Unavailable' : !displayStatus ? 'Checking Pairing…' :
+                                                        {!displayStatus ? (registryError ? 'Connection Status Unavailable' : 'Checking Pairing…') :
                                                             devices.length ? devices.map(d => (
                                                                 <div key={d.device_id}>
                                                                     {d.pairing_label && `Tablet ${d.pairing_label} · `}Paired · {d.is_online ? 'Online' : 'Offline'}
                                                                     {' · '}{formatLastSeen(d.last_heartbeat)}
+                                                                    {registryError ? ' · Status Refresh Failed' : ''}
                                                                 </div>
-                                                            )) : 'No Paired Tablet Has Checked In'}
+                                                            )) : (registryError ? 'No Paired Tablet Has Checked In · Status Refresh Failed' : 'No Paired Tablet Has Checked In')}
                                                     </div>
                                                 </div>
                                                 {/* Actions */}
@@ -1831,7 +1835,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                                 {table.tournament?.name || 'Tournament'}
                                                             </div>
                                                             <div style={{ fontSize: 14, opacity: 0.9 }}>
-                                                                Table {tNum} · {table.tournament?.buyin_amount > 0 ? `$${table.tournament.buyin_amount}${table.tournament.buyin_fee ? `+$${table.tournament.buyin_fee}` : ''}  Buy-In` : 'Freeroll'} · {maxSeats}-max
+                                                                Table {tNum} · {table.tournament?.buyin_amount > 0 ? `$${table.tournament.buyin_amount}${table.tournament.buyin_fee ? `+$${table.tournament.buyin_fee}` : ''}  Buy-In` : 'Freeroll'} · {maxSeats}-Max
                                                             </div>
                                                         </div>
                                                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
@@ -1887,7 +1891,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                                 {formatStakes(game?.stakes || table.stakes)} {getFullGameName(game?.game_type || table.game_type)}
                                                             </div>
                                                             <div style={{ fontSize: 13, opacity: 0.9 }}>
-                                                                Table {tNum}{table.table_name && table.table_name !== `Table ${tNum}` ? ` · ${table.table_name}` : ''} · {maxSeats}-max
+                                                                Table {tNum}{table.table_name && table.table_name !== `Table ${tNum}` ? ` · ${table.table_name}` : ''} · {maxSeats}-Max
                                                             </div>
                                                         </div>
                                                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1895,9 +1899,9 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                                 onClick={(e) => { e.stopPropagation(); openDealerScan(tNum); }}
                                                                 style={{
                                                                     background: 'rgba(255,255,255,0.2)', border: '1px solid rgba(255,255,255,0.3)',
-                                                                    borderRadius: 8, padding: '6px 10px', cursor: 'pointer',
+                                                                    borderRadius: 8, minHeight: 44, padding: '6px 12px', cursor: 'pointer',
                                                                     display: 'flex', alignItems: 'center', gap: 4,
-                                                                    fontSize: 10, fontWeight: 700, color: '#fff' }}
+                                                                    fontSize: 11, fontWeight: 700, color: '#fff' }}
                                                                 title="Scan Dealer QR Code"
                                                             >
                                                                 <ScanLine size={12} /> Dealer

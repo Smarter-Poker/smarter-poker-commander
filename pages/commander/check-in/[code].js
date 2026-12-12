@@ -57,8 +57,14 @@ function extractErrorMsg(json, fallback) {
   return e.message || fallback;
 }
 
-const TIER_LABELS = { standard: 'Standard', gold: 'Gold', platinum: 'Platinum', vip: 'VIP' };
-const TIER_COLORS = { standard: '#BDD0E2', gold: '#22D3EE', platinum: '#A9BDD1', vip: '#5AA9FF' };
+const TIER_LABELS = {
+  daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly',
+  standard: 'Standard', gold: 'Gold', platinum: 'Platinum', vip: 'VIP',
+};
+const TIER_COLORS = {
+  daily: '#22D3EE', weekly: '#5AA9FF', monthly: '#22D3EE', yearly: '#5AA9FF',
+  standard: '#BDD0E2', gold: '#22D3EE', platinum: '#A9BDD1', vip: '#5AA9FF',
+};
 
 export default function PlayerCheckIn() {
   const router = useRouter();
@@ -70,6 +76,7 @@ export default function PlayerCheckIn() {
   const [membershipActive, setMembershipActive] = useState(false);
   const [timeBalance, setTimeBalance] = useState(0);
   const [compBalance, setCompBalance] = useState(0);
+  const [playRewards, setPlayRewards] = useState(null);
   const [activeSession, setActiveSession] = useState(null);
   const [venue, setVenue] = useState(null);
   const [activeGames, setActiveGames] = useState([]);
@@ -125,6 +132,7 @@ export default function PlayerCheckIn() {
       setLimitedView(!!d.limited);
       setTimeBalance(Number(d.time_balance_minutes) || 0);
       setCompBalance(Number(d.comp_balance) || 0);
+      setPlayRewards(d.play_rewards && typeof d.play_rewards === 'object' ? d.play_rewards : null);
       const seated = d.already_seated || null;
       setActiveSession(seated);
       if (seated && typeof seated.time_remaining === 'number') {
@@ -261,8 +269,9 @@ export default function PlayerCheckIn() {
     </div>
   );
 
-  const tierColor = TIER_COLORS[member?.membership_tier] || '#BDD0E2';
-  const tierLabel = TIER_LABELS[member?.membership_tier] || 'Standard';
+  const rawTierKey = String(member?.membership_tier || 'standard').toLowerCase();
+  const tierColor = TIER_COLORS[rawTierKey] || '#BDD0E2';
+  const tierLabel = TIER_LABELS[rawTierKey] || 'Standard';
   const t = displaySeconds !== null ? displaySeconds : activeSession?.time_remaining;
   const sessionStatus = activeSession?.status || 'active';
   const isPaused = sessionStatus === 'paused';
@@ -298,9 +307,14 @@ export default function PlayerCheckIn() {
             <h1 className="text-2xl font-bold text-white truncate">
               {member?.first_name || 'Member'}
             </h1>
-            <div className="flex items-center gap-2 mt-0.5">
+            <div className="flex items-center gap-2 mt-0.5 flex-wrap">
               <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: tierColor }} />
               <span className="text-sm font-medium" style={{ color: tierColor }}>{tierLabel} Member</span>
+              {playRewards?.enabled && (
+                <span className="text-xs font-semibold text-[#86DAFF]">
+                  · {playRewards.tier} Rewards ({Math.floor(playRewards.points || 0).toLocaleString()} Pts)
+                </span>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">

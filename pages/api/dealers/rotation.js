@@ -11,8 +11,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { businessDateKey } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { businessDateKey, businessDayStartISO } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import {
   DEFAULT_PUSH_INTERVAL_MINUTES,
@@ -73,8 +73,11 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
     const supabase = getSupabase();
-    const timeZone = await fetchVenueTimeZone(supabase, venueId).catch(() => 'America/Chicago');
-    const todayKey = businessDateKey(new Date(), timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId)
+      .catch(() => ({ timeZone: 'America/Chicago', rolloverHour: 0 }));
+    const now = new Date();
+    const todayKey = businessDateKey(now, timeZone, rolloverHour);
+    const todayStart = businessDayStartISO(now, timeZone, rolloverHour);
 
     if (req.method === 'GET') {
       const shiftMinutes = Math.max(30, Math.min(720, Number(req.query?.shift_minutes) || 240));
@@ -98,7 +101,7 @@ export default async function handler(req, res) {
           .from('commander_dealer_rotations')
           .select('id, dealer_id, dealer_name, table_number, started_at, ended_at, duration_minutes, hands_dealt, tips_reported, break_after, rotation_date')
           .eq('venue_id', venueId)
-          .eq('rotation_date', todayKey)
+          .gte('started_at', todayStart)
           .order('started_at', { ascending: false })
           .limit(500),
       ]);

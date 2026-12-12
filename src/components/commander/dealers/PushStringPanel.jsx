@@ -25,6 +25,8 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber, apiFailed, apiError, readJson } from '../../../lib/commander/apiShape';
 import { playSeatCall, playSuccess } from '../../../lib/commander/soundEngine';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
+import useLastGoodData from '../../../lib/commander/useLastGoodData';
+import FloorDataStatus from '../shared/FloorDataStatus';
 
 const INTERVAL_OPTIONS = [20, 30, 40];
 export const PUSH_STRING_ENDPOINT = '/api/commander/dealers/push-string';
@@ -105,6 +107,7 @@ export default function PushStringPanel({
   const [loading, setLoading] = useState(true);
   const [advancing, setAdvancing] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
+  const lastGood = useLastGoodData();
   const [actionError, setActionError] = useState(null);
   const [statusNote, setStatusNote] = useState(null);
 
@@ -150,6 +153,7 @@ export default function PushStringPanel({
       );
       const json = await readJson(res);
       if (apiFailed(res, json)) {
+        if (lastGood.fail()) return;
         setErrorMsg(apiError(res, json, 'Push String'));
         return;
       }
@@ -159,14 +163,16 @@ export default function PushStringPanel({
       setOnDeck(asArray(payload.on_deck));
       setOnBreak(asArray(payload.on_break));
       setLastPushAt(payload.last_push_at || null);
+      lastGood.succeed();
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.warn('[PushStringPanel] fetch error:', err);
+      if (lastGood.fail()) return;
       setErrorMsg('Could Not Load Push String');
     } finally {
       setLoading(false);
     }
-  }, [venueId, intervalMinutes]);
+  }, [venueId, intervalMinutes, lastGood]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -362,7 +368,7 @@ export default function PushStringPanel({
               Live Dealer Push String
             </h2>
             <span className="inline-flex items-center rounded-md border border-[#2A4560] bg-[#132A42] px-2 py-0.5 text-xs font-semibold text-[#86DAFF]">
-              {loading ? 'Loading Tables…' : errorMsg ? 'Tables Unavailable' : `${stringSlots.length} ${stringSlots.length === 1 ? 'table' : 'tables'}`}
+              {loading ? 'Loading Tables…' : errorMsg ? 'Tables Unavailable' : `${stringSlots.length} ${stringSlots.length === 1 ? 'Table' : 'Tables'}`}
             </span>
           </div>
           {!loading && !errorMsg && <p className="mt-1 text-xs text-[#9FB3C8]">
@@ -501,9 +507,11 @@ export default function PushStringPanel({
         </div>
       )}
 
+      <FloorDataStatus lastGood={lastGood} onRetry={() => fetchString()} />
+
       {/* Visual Horizontal Flow Strip */}
       <div className="mt-4">
-        {errorMsg ? null : loading && stringSlots.length === 0 ? (
+        {errorMsg && !lastGood.stale ? null : loading && stringSlots.length === 0 ? (
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-4 text-xs text-[#9FB3C8]">
             Loading Live Dealer Push String...
           </div>

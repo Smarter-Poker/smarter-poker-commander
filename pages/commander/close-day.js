@@ -650,6 +650,7 @@ export default function CloseDay() {
 
   const submitClose = useCallback(async () => {
     if (loadError || loading) return;
+    if (checklistBlocking > 0) return;
     if (pin.length !== 4 || verifying) return;
     setVerifying(true);
     setPinError('');
@@ -802,14 +803,14 @@ export default function CloseDay() {
         e.preventDefault();
         setPinError('');
         setPin((prev) => prev.slice(0, -1));
-      } else if (e.key === 'Enter' && pin.length === 4 && !verifying) {
+      } else if (e.key === 'Enter' && pin.length === 4 && !verifying && !(checklistBlocking > 0)) {
         e.preventDefault();
         submitClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [step, pin, verifying, showReopenModal, submitClose]);
+  }, [step, pin, verifying, checklistBlocking, showReopenModal, submitClose]);
 
   const printZReport = (record = null) => {
     const srcTotals = record ? asObject(record.totals) : {

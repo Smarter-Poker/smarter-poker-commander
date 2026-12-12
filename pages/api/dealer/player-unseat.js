@@ -270,7 +270,7 @@ export default async function handler(req, res) {
                                   p_earned_delta: compEarned,
                                   p_redeemed_delta: 0,
                                   p_type: 'auto_hourly',
-                                  p_reason: hourlyRate ? hourlyRate.reason : `Auto comp: ${elapsedMinutes} min play`,
+                                  p_reason: hourlyRate ? hourlyRate.reason : `Auto Comp: ${elapsedMinutes} Min Play`,
                                   p_comp_category: 'auto_hourly',
                                   ...(hourlyRate ? { p_notes: `rate:${hourlyRate.rate.id}` } : {}),
                                   p_idempotency_key: `auto_hourly:${session.id}`

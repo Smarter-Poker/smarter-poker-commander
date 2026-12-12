@@ -340,7 +340,7 @@ export default function TournamentSettingsPage() {
             return;
         }
         if (launchForm.clock_preset_id && !clockPresets.some(preset => String(preset.id) === String(launchForm.clock_preset_id))) {
-            setLaunchError('The saved clock preset is unavailable. Choose a clock preset or the default theme.');
+            setLaunchError('The Saved Clock Preset Is Unavailable. Choose A Clock Preset Or The Default Theme.');
             return;
         }
         setLaunchError('');
@@ -404,12 +404,12 @@ export default function TournamentSettingsPage() {
                 const data = await readJson(res);
                 if (apiFailed(res, data)) {
                     if (res.status >= 400 && res.status < 500 && res.status !== 409) submittedPayload.current = null;
-                    setLaunchError(extractError(data, 'Schedule could not be confirmed. Retry this setup to check the same event.'));
+                    setLaunchError(extractError(data, 'Schedule Could Not Be Confirmed. Retry This Setup To Check The Same Event.'));
                     return;
                 }
                 created = apiData(data).tournament;
                 if (!created?.id || String(created.id) !== launchForm.setup_request_id) {
-                    setLaunchError('Schedule could not be confirmed. Retry this setup to check the same event.');
+                    setLaunchError('Schedule Could Not Be Confirmed. Retry This Setup To Check The Same Event.');
                     return;
                 }
                 setCreatedEvent(created);
@@ -433,7 +433,7 @@ export default function TournamentSettingsPage() {
                 const json = await readJson(res);
                 const display = apiData(json).display;
                 if (apiFailed(res, json) || display?.display_mode !== 'clock' || String(display?.clock_tournament_id) !== String(created.id)) {
-                    setLaunchError('Event scheduled. Screen assignment could not be confirmed. Retry the screen assignment or open Tournament Clocks.');
+                    setLaunchError('Event Scheduled. Screen Assignment Could Not Be Confirmed. Retry The Screen Assignment Or Open Tournament Clocks.');
                     return;
                 }
             }

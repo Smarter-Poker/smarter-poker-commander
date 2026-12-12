@@ -226,12 +226,12 @@ export default function CommanderTablesPage() {
         if (batchJson?.success && batchJson.data && typeof batchJson.data === 'object') {
           fetchedAtRef.current = Date.now();
           setSessions(batchJson.data);
-        } else unavailable.push('seat sessions');
+        } else unavailable.push('Seat Sessions');
       } else {
         setSessions({});
       }
     } catch (e) {
-      if (!outdated()) unavailable.push('seat sessions');
+      if (!outdated()) unavailable.push('Seat Sessions');
     }
 
     if (outdated()) return;
@@ -257,7 +257,7 @@ export default function CommanderTablesPage() {
           }
         });
         setDealerMap(map);
-      } else unavailable.push('dealer assignments');
+      } else unavailable.push('Dealer Assignments');
 
       if (fcRes?.success) {
         const fcList = asArray(fcRes?.data);
@@ -268,9 +268,9 @@ export default function CommanderTablesPage() {
           }
         });
         setFloorCallMap(fcMap);
-      } else unavailable.push('floor calls');
+      } else unavailable.push('Floor Calls');
     } catch (err) {
-      if (!outdated()) unavailable.push('dealer assignments', 'floor calls');
+      if (!outdated()) unavailable.push('Dealer Assignments', 'Floor Calls');
     }
     if (!outdated()) {
       setMissingFeeds(unavailable);
@@ -518,7 +518,7 @@ export default function CommanderTablesPage() {
                 venueId={venueId}
               />
             )}
-            <TablesAddons venueId={venueId} games={games} onMoveGames={setMoveGames} tables={tables} openSeat={setSeatDrawer} />
+            <TablesAddons venueId={venueId} games={games} onMoveGames={setMoveGames} tables={tables} openSeat={setSeatDrawer} selectTable={setSelectedTableId} />
             {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
             {showDemandAdvisor && venueId && (
               <div style={{ marginBottom: 16 }}>
@@ -659,12 +659,12 @@ export default function CommanderTablesPage() {
                                     </div>
                                   </button>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    {/* A feeder or main game with a pending move opens Must-Move on that game. */}
-                                    {moveGames.includes(game.id) && (
+                                    {/* A feeder or main game with a pending move or active must-move link opens Must-Move on that game. */}
+                                    {(moveGames.includes(game.id) || game.is_must_move || games.some((g) => g.parent_game_id === game.id)) && (
                                       <button
                                         type="button"
-                                        onClick={() => router.push(`/commander/must-move?gameId=${game.id}`)}
-                                        className="inline-flex min-h-11 items-center rounded-lg border border-[#445E77] px-3 text-sm font-semibold text-[#86DAFF]"
+                                        onClick={(e) => { e.stopPropagation(); router.push(`/commander/must-move?gameId=${game.id}`); }}
+                                        className="inline-flex min-h-11 items-center rounded-lg border border-white/40 bg-[#0A1829]/85 px-3 text-sm font-semibold text-white hover:bg-[#0A1829]"
                                       >
                                         Manage Must-Move
                                       </button>

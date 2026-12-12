@@ -12,6 +12,7 @@
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyStaffSession, verifyWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
+import { canRoleAccessRoute } from '../../../src/lib/commander/roleAccess';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
@@ -118,9 +119,17 @@ export default async function handler(req, res) {
       }
       authorizedVenueId = Number(verified.staff.venue_id);
       actorRole = String(verified.staff.role || 'staff');
+      if (!canRoleAccessRoute(actorRole, '/commander/floor-calls') && actorRole !== 'admin') {
+        timer.flush();
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Floor Calls Access Is Required For Floor Push Alerts' },
+        });
+      }
       // Urgent floor call phone alerts (2026-12-11) go to the staff member on
       // shift, so a floor registration names who it belongs to.
-      staffId = verified.staff.id ? String(verified.staff.id) : null;
+      const rawStaffId = verified.staff.id ? String(verified.staff.id) : null;
+      staffId = rawStaffId && UUID_RE.test(rawStaffId) ? rawStaffId : null;
     } else if (scope === 'waitlist') {
       const entryId = typeof body.waitlist_entry_id === 'string' ? body.waitlist_entry_id.trim() : '';
       if (!UUID_RE.test(entryId) || !Number.isInteger(rawVenueId) || rawVenueId <= 0) {
@@ -234,7 +243,10 @@ export default async function handler(req, res) {
       value: nextSubs,
       updatedBy: null,
     });
-    if (deskSave.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
+    if (deskSave.conflict) {
+      timer.flush();
+      return res.status(409).json(DESK_CONFLICT_BODY);
+    }
     const saveErr = deskSave.error || null;
 
     if (saveErr) {

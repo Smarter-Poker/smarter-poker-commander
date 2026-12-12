@@ -30,6 +30,7 @@ export const FLOOR_ROUTES = new Set([
   '/commander/dealer-rotation',
   '/commander/floor-calls',
   '/commander/floor',
+  '/commander/open-game',
   '/commander/table-tablets',
   '/commander/table-assignments',
   '/commander/must-move',

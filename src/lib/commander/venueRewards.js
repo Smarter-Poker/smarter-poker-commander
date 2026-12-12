@@ -15,7 +15,7 @@ export const REWARD_RULE_FIELDS = Object.freeze([
 ]);
 
 // Matches the database's active-plan boundary. Names and slugs can use separators.
-const REWARD_PLAN = /^(?:standard|gold|platinum|vip)(?:[\s_-]+(?:reward|rewards|member|membership|plan|pass|tier|status|perks))*$/i;
+const REWARD_PLAN = /^(?:standard|gold|platinum|vip)(?:[\s_-]+(?:reward|rewards|member|membership|plan|pass|tier|status|perks|access|club|card|level))*$/i;
 
 export function isEarnedRewardPlan({ tier, name } = {}) {
   return [tier, name].some((value) => typeof value === 'string' && REWARD_PLAN.test(value.trim()));
