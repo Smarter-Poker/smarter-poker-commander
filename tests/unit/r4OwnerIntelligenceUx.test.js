@@ -84,10 +84,14 @@ function seedMultiVenueDb(extra = {}) {
     commander_waitlist: [],
     commander_tax_events: [],
     commander_ctr_filings: [],
+    commander_notifications: [],
     commander_notification_log: [],
+    commander_audit_logs: [],
+    commander_day_closes: [],
     commander_checkins: [],
     commander_members: [],
     commander_player_stats: [],
+    profiles: [],
     ...extra,
   });
   installDeskPatch(db);
@@ -297,17 +301,19 @@ describe('Item #16 — Comp-to-Revenue Ratio, Churn Win-Back Outreach & 14-Day R
     // Reject invalid payload
     expect(validateWinBackOutreachPayload({ player_id: 'm1', player_name: 'Alice', channel: 'carrier_pigeon', message: 'Hi' }).ok).toBe(false);
 
-    // Seed a rival venue's churn_winback log to prove GET never leaks cross-venue logs
-    harness.db.tables.commander_notification_log.push({
+    // Seed a rival venue's churn_winback notification to prove GET never leaks cross-venue rows
+    harness.db.tables.commander_notifications.push({
       id: 'rival-log-1',
-      notification_type: 'churn_winback',
+      venue_id: 999,
+      player_id: null,
+      notification_type: 'promotion',
       channel: 'in_app',
       title: 'Rival Offer',
-      body: 'Secret',
+      message: 'Secret',
       status: 'sent',
       sent_at: new Date().toISOString(),
       created_at: new Date().toISOString(),
-      metadata: { venue_id: 999, player_id: 'rival-p', player_name: 'Rival Player' },
+      metadata: { campaign_kind: 'churn_winback', venue_id: 999, player_id: 'rival-p', player_name: 'Rival Player' },
     });
 
     // POST tracked win-back offer for Venue 101
@@ -321,13 +327,14 @@ describe('Item #16 — Comp-to-Revenue Ratio, Churn Win-Back Outreach & 14-Day R
         player_name: 'Derek Fields',
         offer_title: 'Come-Back Table Bonus',
         offer_code: 'WINBACK14',
-        channel: 'sms',
+        channel: 'in_app',
         message: 'Welcome Back! Show WINBACK14 At The Desk.',
       },
     });
     expect(postRes.statusCode).toBe(201);
     expect(postRes.headers['cache-control']).toBe('private, no-store');
-    expect(postRes.body.data.outreach.notification_type).toBe('churn_winback');
+    expect(postRes.body.data.outreach.notification_type).toBe('promotion');
+    expect(postRes.body.data.outreach.metadata.campaign_kind).toBe('churn_winback');
     expect(postRes.body.data.outreach.metadata.offer_code).toBe('WINBACK14');
 
     // Add a subsequent check-in 2 hours later for m1 at Venue 101

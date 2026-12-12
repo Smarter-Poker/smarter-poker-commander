@@ -9,6 +9,7 @@
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -18,14 +19,23 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
+import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
+import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
-import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../src/lib/commander/apiShape';
+import { apiData, apiError, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { addDaysToKey, dayOfWeekOfKey, formatDateKey, isDateKey } from '../../../src/lib/commander/businessDate';
-import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+
+const KpiDrillDownDialog = dynamic(
+  () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
+  { ssr: false }
+);
 
 const RANGES = [
   { v: 7, l: '7 Days' },
@@ -45,6 +55,7 @@ function fmtMoney(v) {
 export default function AnalyticsDailyReport() {
   useEffect(() => { busEmit.sessionStart('commander-reports-analytics-daily'); }, []);
   const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
   const today = useBusinessToday();
 
   const [staff, setStaff] = useState(null);
@@ -53,6 +64,8 @@ export default function AnalyticsDailyReport() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [running, setRunning] = useState(false);
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
 
   const [range, setRange] = useState(14);
   const [customStart, setCustomStart] = useState('');
@@ -126,6 +139,7 @@ export default function AnalyticsDailyReport() {
 
       setData(rows);
       setLoadError('');
+      setDataAsOf(new Date().toISOString());
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setLoadError('Could Not Load Daily Analytics');
@@ -253,6 +267,46 @@ export default function AnalyticsDailyReport() {
     ? `${customStart || '--'} To ${customEnd || '--'}`
     : (RANGES.find((r) => r.v === range)?.l || '14 Days');
 
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (f.range === 'custom' || [7, 14, 30, 90].includes(Number(f.range))) {
+      setRange(f.range === 'custom' ? 'custom' : Number(f.range));
+    }
+    if (isDateKey(f.customStart)) setCustomStart(f.customStart);
+    if (isDateKey(f.customEnd)) setCustomEnd(f.customEnd);
+  };
+
+  const openMetricDrillDown = (metricKey, label, formattedVal) => {
+    const columns = ['Date', label, 'Sessions', 'Players', 'House Revenue'];
+    const rows = sortedDesc.slice(0, 45).map((d) => {
+      const rev = asNumber(d.time_revenue) + asNumber(d.tournament_fees);
+      const netDrop = asNumber(d.net_drop, asNumber(d.total_buyin) - asNumber(d.total_cashout));
+      let metricVal = '--';
+      if (metricKey === 'sessions') metricVal = String(asNumber(d.total_sessions));
+      else if (metricKey === 'playerDays') metricVal = String(asNumber(d.unique_players));
+      else if (metricKey === 'tableHours') metricVal = `${asNumber(d.table_hours, asNumber(d.total_play_hours)).toFixed(1)}h`;
+      else if (metricKey === 'timeRevenue') metricVal = fmtMoney(d.time_revenue);
+      else if (metricKey === 'tournamentFees') metricVal = fmtMoney(d.tournament_fees);
+      else if (metricKey === 'netDrop') metricVal = fmtMoney(netDrop);
+      else if (metricKey === 'waitlist') metricVal = `${asNumber(d.waitlist_seated)}/${asNumber(d.waitlist_entries)}`;
+      else if (metricKey === 'incidents') metricVal = String(asNumber(d.incidents_count));
+      return [
+        formatDateKey(d.date, { weekday: 'short', month: 'short', day: 'numeric' }),
+        metricVal,
+        String(asNumber(d.total_sessions)),
+        String(asNumber(d.unique_players)),
+        fmtMoney(rev),
+      ];
+    });
+    setDrillDown({
+      title: `${label} Daily Breakdown`,
+      subtitle: `${rangeLabel} (${sortedDesc.length} Recorded Days)`,
+      value: String(formattedVal),
+      columns,
+      rows,
+    });
+  };
+
   const handleExportCsv = () => {
     downloadCsv({
       filename: `analytics-daily-${range}-${today || 'export'}.csv`,
@@ -325,41 +379,45 @@ export default function AnalyticsDailyReport() {
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <div className="flex flex-wrap items-center gap-2 ml-auto">
-            <button
-              type="button"
+            <SatinButton
+              variant="primary"
+              size="sm"
               onClick={handleRunAnalyticsNow}
               disabled={running}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+              className="min-h-[44px] px-3 py-2 text-xs font-bold flex items-center gap-1.5"
             >
-              {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+              {running ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Play className="w-3.5 h-3.5" aria-hidden="true" />}
               Run Analytics Now
-            </button>
+            </SatinButton>
             {data.length > 0 && (
               <>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={handleExportCsv}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
-                </button>
-                <button
-                  type="button"
+                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={handlePrint}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Printer className="w-4 h-4 text-[#86DAFF]" /> Print
-                </button>
+                  <Printer className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> Print
+                </SatinButton>
               </>
             )}
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => fetchAnalytics()}
-              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
               aria-label="Refresh Analytics Daily"
             >
-              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-            </button>
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </SatinButton>
           </div>
         </PageBar>
 
@@ -371,39 +429,56 @@ export default function AnalyticsDailyReport() {
                 ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
                 : toast.type === 'info'
                   ? 'bg-[#0C55C0]/20 border-[#1981EC]/50 text-[#86DAFF]'
-                  : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                  : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#FCA5A5]'
             }`}
           >
             {toast.msg}
           </div>
         )}
 
-        <div className="p-4 space-y-4">
+        <main className="p-4 space-y-4">
+          <ReportFreshnessBar
+            asOf={dataAsOf}
+            timeZone={venueTimeZone || ''}
+            onRefresh={() => fetchAnalytics()}
+            refreshing={loading || running}
+          />
+
+          <ReportPresetsBar
+            venueId={staff?.venue_id}
+            reportKey="analytics_daily"
+            currentFilters={{ range, customStart, customEnd }}
+            onApplyPreset={handleApplyPreset}
+            boardPacketParams={{
+              range: range === 'custom' ? 'custom' : range <= 7 ? 'week' : range <= 30 ? 'month' : 'quarter',
+              start: range === 'custom' ? customStart : undefined,
+              end: range === 'custom' ? customEnd : undefined,
+            }}
+          />
+
           {/* Range Selector */}
           <div className="space-y-2">
             <div className="flex gap-2 overflow-x-auto pb-1">
               {RANGES.map((r) => (
-                <button
-                  type="button"
+                <SatinChip
                   key={String(r.v)}
+                  selected={range === r.v}
                   onClick={() => setRange(r.v)}
-                  className={`flex-1 min-w-[74px] py-2.5 px-3 rounded-xl text-xs font-semibold whitespace-nowrap ${
-                    range === r.v ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
-                  }`}
+                  className="flex-1 min-w-[74px] min-h-[44px] py-2.5 px-3 text-xs font-semibold whitespace-nowrap justify-center"
                 >
                   {r.l}
-                </button>
+                </SatinChip>
               ))}
             </div>
             {range === 'custom' && (
               <div className="flex flex-wrap items-center gap-3 bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
                 <label className="text-xs text-[#BDD0E2] flex items-center gap-2">
                   <span>Start Date</span>
-                  <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                  <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="min-h-[44px] bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white" />
                 </label>
                 <label className="text-xs text-[#BDD0E2] flex items-center gap-2">
                   <span>End Date</span>
-                  <input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                  <input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="min-h-[44px] bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white" />
                 </label>
               </div>
             )}
@@ -414,37 +489,49 @@ export default function AnalyticsDailyReport() {
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchAnalytics()} />
           ) : data.length === 0 ? (
-            <div className="text-center py-14 bg-[#0A1829] border border-[#445E77] rounded-2xl space-y-3">
-              <p className="text-sm font-semibold text-[#BDD0E2]">No Analytics Data For This Period</p>
-              <button
-                type="button"
-                onClick={handleRunAnalyticsNow}
-                disabled={running}
-                className="bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg px-5 py-2.5 text-xs font-bold"
-              >
-                {running ? 'Running Rollup...' : 'Run Analytics Now'}
-              </button>
-            </div>
+            <ReportEmptyState
+              id="analytics-daily-empty"
+              icon={TrendingUp}
+              title="No Analytics Data For This Period"
+              description="Daily Rollup Snapshots Summarize Sessions, Table Hours, Time Revenue, Tournament Fees, And Waitlist Conversion."
+              steps={[
+                'Select A Date Window Or Run An On-Demand Analytics Rollup Below.',
+                'Verify Active Table Sessions, Cashier Buy-Ins, Or Tournament Entries Are Recorded.',
+                'Export CSV Or Print Once Daily Snapshots Populate.',
+              ]}
+              actionLabel={running ? 'Running Rollup...' : 'Run Analytics Now'}
+              onAction={handleRunAnalyticsNow}
+            />
           ) : (
             <>
               {/* Period Summary KPIs */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {[
-                  { label: 'Total Sessions', val: totals.sessions.toLocaleString(), avg: `${avg(totals.sessions)}/Day`, icon: Users, color: '#1981EC' },
-                  { label: 'Player-Days', val: totals.playerDays.toLocaleString(), avg: `${avg(totals.playerDays)} Players/Day`, icon: Users, color: '#5AA9FF' },
-                  { label: 'Table / Play Hours', val: `${totals.tableHours.toFixed(1)}h`, avg: `${avg(totals.tableHours)}h/Day`, icon: Clock, color: '#22D3EE' },
-                  { label: 'Time Revenue', val: fmtMoney(totals.timeRevenue), avg: `${fmtMoney(totals.timeRevenue / Math.max(totals.days, 1))}/Day`, icon: DollarSign, color: '#5AA9FF' },
-                  { label: 'Tournament Fees', val: fmtMoney(totals.tournamentFees), avg: '', icon: Trophy, color: '#3B82F6' },
-                  { label: 'Net Drop', val: fmtMoney(totals.netDrop), avg: '', icon: CreditCard, color: totals.netDrop >= 0 ? '#5AA9FF' : '#EF4444' },
-                  { label: 'Waitlist Seated', val: `${totals.waitlistSeated}/${totals.waitlistEntries}`, avg: totals.waitlistEntries > 0 ? `${Math.round((totals.waitlistSeated / totals.waitlistEntries) * 100)}% Conv` : '', icon: TrendingUp, color: '#86DAFF' },
-                  { label: 'Incidents', val: totals.incidents, avg: '', icon: AlertTriangle, color: '#EF4444' },
+                  { key: 'sessions', label: 'Total Sessions', val: totals.sessions.toLocaleString(), avg: `${avg(totals.sessions)}/Day`, icon: Users, color: '#1981EC' },
+                  { key: 'playerDays', label: 'Player-Days', val: totals.playerDays.toLocaleString(), avg: `${avg(totals.playerDays)} Players/Day`, icon: Users, color: '#5AA9FF' },
+                  { key: 'tableHours', label: 'Table / Play Hours', val: `${totals.tableHours.toFixed(1)}h`, avg: `${avg(totals.tableHours)}h/Day`, icon: Clock, color: '#22D3EE' },
+                  { key: 'timeRevenue', label: 'Time Revenue', val: fmtMoney(totals.timeRevenue), avg: `${fmtMoney(totals.timeRevenue / Math.max(totals.days, 1))}/Day`, icon: DollarSign, color: '#5AA9FF' },
+                  { key: 'tournamentFees', label: 'Tournament Fees', val: fmtMoney(totals.tournamentFees), avg: '', icon: Trophy, color: '#3B82F6' },
+                  { key: 'netDrop', label: 'Net Drop', val: fmtMoney(totals.netDrop), avg: '', icon: CreditCard, color: totals.netDrop >= 0 ? '#5AA9FF' : '#EF4444' },
+                  { key: 'waitlist', label: 'Waitlist Seated', val: `${totals.waitlistSeated}/${totals.waitlistEntries}`, avg: totals.waitlistEntries > 0 ? `${Math.round((totals.waitlistSeated / totals.waitlistEntries) * 100)}% Conv` : '', icon: TrendingUp, color: '#86DAFF' },
+                  { key: 'incidents', label: 'Incidents', val: totals.incidents, avg: '', icon: AlertTriangle, color: '#EF4444' },
                 ].map((c) => (
                   <CommanderMetricCard
                     key={c.label}
-                    className="p-3.5 text-xl"
+                    className="p-3.5 text-xl cursor-pointer hover:border-[#1981EC] transition-colors"
                     label={c.label}
                     value={c.val}
                     labelFirst
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Inspect ${c.label} Breakdown`}
+                    onClick={() => openMetricDrillDown(c.key, c.label, c.val)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openMetricDrillDown(c.key, c.label, c.val);
+                      }
+                    }}
                     footer={c.avg && <div className="text-xs text-[#93A9C0] mt-0.5">{c.avg}</div>}
                   />
                 ))}
@@ -478,7 +565,7 @@ export default function AnalyticsDailyReport() {
                         <div key={d.date} className="flex items-center gap-2">
                           <div className="text-xs text-[#BDD0E2] w-14 text-right shrink-0">{dateLabel}</div>
                           <div className="flex-1 h-5 bg-[#132A42] rounded overflow-hidden">
-                            <div className="h-full bg-[#1981EC] rounded flex items-center justify-end pr-2" style={{ width: `${Math.max(pct, val > 0 ? 4 : 0)}%` }}>
+                            <div className="h-full bg-[#0C55C0] rounded flex items-center justify-end pr-2" style={{ width: `${Math.max(pct, val > 0 ? 4 : 0)}%` }}>
                               {pct > 18 && <span className="text-xs text-white font-bold">{val}</span>}
                             </div>
                           </div>
@@ -543,7 +630,7 @@ export default function AnalyticsDailyReport() {
                             {fmtMoney(asNumber(d.time_revenue) + asNumber(d.tournament_fees))}
                           </td>
                           <td className="p-3 text-right text-[#F2F7FF]">{asNumber(d.waitlist_seated)}</td>
-                          <td className={`p-3 text-right ${asNumber(d.waitlist_no_shows) > 0 ? 'text-[#EF4444] font-semibold' : 'text-[#93A9C0]'}`}>
+                          <td className={`p-3 text-right ${asNumber(d.waitlist_no_shows) > 0 ? 'text-[#FCA5A5] font-semibold' : 'text-[#93A9C0]'}`}>
                             {asNumber(d.waitlist_no_shows)}
                           </td>
                         </tr>
@@ -554,7 +641,18 @@ export default function AnalyticsDailyReport() {
               </div>
             </>
           )}
-        </div>
+        </main>
+        {drillDown && (
+          <KpiDrillDownDialog
+            open={Boolean(drillDown)}
+            onClose={() => setDrillDown(null)}
+            title={drillDown?.title}
+            subtitle={drillDown?.subtitle}
+            value={drillDown?.value}
+            columns={drillDown?.columns}
+            rows={drillDown?.rows}
+          />
+        )}
       </div>
     </CommanderLayout>
   );

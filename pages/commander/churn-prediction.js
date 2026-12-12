@@ -5,12 +5,11 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   AlertTriangle, Loader2, ChevronDown, ChevronUp, RefreshCw, Search,
-  Download, Send, Gift, BellOff, CheckCircle2, X,
+  Download, Send, Gift, BellOff, CheckCircle2,
 } from 'lucide-react';
 import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -41,15 +40,6 @@ const WinBackOfferDialog = dynamic(
   { ssr: false }
 );
 
-function extractErrorMsg(json, fallback) {
-  if (!json) return fallback;
-  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
-  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
-    return json.error.message.trim();
-  }
-  return fallback;
-}
-
 function csvCell(val) {
   if (val === null || val === undefined) return '';
   const str = String(val);
@@ -60,8 +50,6 @@ function csvCell(val) {
   }
   return safe;
 }
-
-const COME_BACK_AMOUNTS = [15, 25, 50];
 
 const RISK_STYLES = {
   high: {
@@ -108,32 +96,8 @@ export default function ChurnPrediction() {
   // Closed-Loop Tracked Win-Back Outreach & 14-Day Return Attribution state
   const [attribution, setAttribution] = useState(null);
   const [attributionLoading, setAttributionLoading] = useState(false);
-  const [trackedOfferTargetId, setTrackedOfferTargetId] = useState(null);
-  const [trackedOfferTitle, setTrackedOfferTitle] = useState('Come-Back Table Bonus');
-  const [trackedOfferCode, setTrackedOfferCode] = useState('WINBACK14');
-  const [trackedChannel, setTrackedChannel] = useState('in_app');
-  const [trackedMessage, setTrackedMessage] = useState('');
-  const [submittingTrackedOffer, setSubmittingTrackedOffer] = useState(false);
 
-  // Win-Back Outreach Modal state
-  const [outreachPlayer, setOutreachPlayer] = useState(null);
-  const [outreachTab, setOutreachTab] = useState('message'); // message | comp
-  const [channelSms, setChannelSms] = useState(true);
-  const [channelPush, setChannelPush] = useState(true);
-  const [outreachTitle, setOutreachTitle] = useState('We Miss You At The Tables');
-  const [outreachMessage, setOutreachMessage] = useState('');
-  const [outreachPhone, setOutreachPhone] = useState('');
-  const [compAmount, setCompAmount] = useState('25');
-  const [compReason, setCompReason] = useState('Welcome-Back Offer');
-  const [submittingOutreach, setSubmittingOutreach] = useState(false);
-
-  // 1-Tap Send Come-Back Offer Drawer/Modal state
-  const [comeBackPlayer, setComeBackPlayer] = useState(null);
-  const [comeBackAmount, setComeBackAmount] = useState(25);
-  const [comeBackPhone, setComeBackPhone] = useState('');
-  const [comeBackSendSms, setComeBackSendSms] = useState(true);
-  const [comeBackMessage, setComeBackMessage] = useState('');
-  const [submittingComeBack, setSubmittingComeBack] = useState(false);
+  // Unified Win-Back Offer SatinDialog state
   const [offerSentIds, setOfferSentIds] = useState({});
   const [winBackDialogPlayer, setWinBackDialogPlayer] = useState(null);
 
@@ -226,71 +190,6 @@ export default function ChurnPrediction() {
     return () => controller.abort();
   }, [staff?.venue_id, fetchPredictions, fetchAttribution]);
 
-  const recordTrackedWinBackOffer = async ({ player, offerTitle, offerCode, channel, message }) => {
-    if (!staff?.venue_id || !player) return { ok: false, error: 'Missing Context' };
-    try {
-      const res = await commanderFetch('/api/commander/analytics/churn-outreach', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: staff.venue_id,
-          player_id: player.profile_id || player.member_id || player.player_id,
-          member_id: player.member_id || undefined,
-          player_name: player.player_name || 'Player',
-          offer_title: offerTitle || 'Win-Back Offer',
-          offer_code: offerCode || '',
-          channel: channel || 'in_app',
-          message,
-        }),
-      });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        return { ok: false, error: apiError(res, json, 'Record Win-Back Offer') };
-      }
-      fetchAttribution();
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'Could Not Record Tracked Win-Back Offer' };
-    }
-  };
-
-  const openTrackedOfferComposer = (player) => {
-    setTrackedOfferTargetId(player.player_id);
-    setTrackedOfferTitle('Come-Back Table Bonus');
-    setTrackedOfferCode('WINBACK14');
-    setTrackedChannel(player.phone ? 'sms' : player.email ? 'email' : 'in_app');
-    setTrackedMessage(
-      `Hi ${player.player_name}, We Miss You At The Tables! Show Code WINBACK14 Within 14 Days To Claim Your Come-Back Bonus.`
-    );
-  };
-
-  const handleSubmitTrackedOffer = async (player) => {
-    if (!player || submittingTrackedOffer) return;
-    if (!trackedMessage.trim()) {
-      setToast({ type: 'error', text: 'Win-Back Message Is Required' });
-      return;
-    }
-    setSubmittingTrackedOffer(true);
-    try {
-      const result = await recordTrackedWinBackOffer({
-        player,
-        offerTitle: trackedOfferTitle.trim() || 'Come-Back Table Bonus',
-        offerCode: trackedOfferCode.trim(),
-        channel: trackedChannel,
-        message: trackedMessage.trim(),
-      });
-      if (!result.ok) {
-        setToast({ type: 'error', text: result.error });
-        return;
-      }
-      updateLocalOutreachStatus(player.player_id, 'contacted');
-      setTrackedOfferTargetId(null);
-      setToast({ type: 'success', text: `Tracked Win-Back Offer Logged For ${player.player_name}` });
-    } finally {
-      setSubmittingTrackedOffer(false);
-    }
-  };
-
   const handleApplyPreset = (filters) => {
     const f = asObject(filters);
     if (['all', 'high', 'medium', 'low', 'needs_outreach'].includes(f.filter)) setFilter(f.filter);
@@ -319,133 +218,6 @@ export default function ChurnPrediction() {
 
   // Wrap callback so useCommanderSync entity string ('members') is NEVER forwarded as AbortSignal
   useCommanderSync(staff?.venue_id || '', () => fetchPredictions(), { entities: ['members'] });
-
-  const openOutreachModal = (player, initialTab = 'message') => {
-    setOutreachPlayer(player);
-    setOutreachTab(initialTab);
-    setOutreachPhone(player.phone || '');
-    setChannelSms(Boolean(player.phone));
-    setChannelPush(Boolean(player.profile_id));
-    setOutreachTitle('We Miss You At The Tables');
-    setOutreachMessage(`Hi ${player.player_name}, We Have Not Seen You In ${player.days_since_visit} Days. Stop By This Week For A Special Welcome-Back Seat!`);
-    setCompAmount('25');
-    setCompReason('Welcome-Back Offer');
-  };
-
-  const openComeBackDrawer = (player) => {
-    const defaultAmt = 25;
-    setComeBackPlayer(player);
-    setComeBackAmount(defaultAmt);
-    setComeBackPhone(player.phone || '');
-    setComeBackSendSms(Boolean(player.phone || player.profile_id));
-    setComeBackMessage(
-      `Hi ${player.player_name}, We Added $${defaultAmt} In Come-Back Comps To Your Account. Come Back To The Tables Soon!`
-    );
-  };
-
-  const selectComeBackAmount = (amt) => {
-    setComeBackAmount(amt);
-    if (comeBackPlayer) {
-      setComeBackMessage(
-        `Hi ${comeBackPlayer.player_name}, We Added $${amt} In Come-Back Comps To Your Account. Come Back To The Tables Soon!`
-      );
-    }
-  };
-
-  const handleSendComeBackOffer = async () => {
-    if (!comeBackPlayer || !staff?.venue_id || submittingComeBack) return;
-    const amt = Number(comeBackAmount);
-    if (!Number.isFinite(amt) || amt <= 0) {
-      setToast({ type: 'error', text: 'Select A Valid Come-Back Comp Amount' });
-      return;
-    }
-
-    const targetPlayerId = comeBackPlayer.profile_id || comeBackPlayer.member_id || comeBackPlayer.player_id;
-    if (!targetPlayerId) {
-      setToast({ type: 'error', text: 'Player Identifier Required For Come-Back Offer' });
-      return;
-    }
-
-    setSubmittingComeBack(true);
-    try {
-      const compRes = await commanderFetch('/api/commander/comps/transactions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: staff.venue_id,
-          player_id: targetPlayerId,
-          member_id: comeBackPlayer.member_id || undefined,
-          amount: amt,
-          description: `Come-Back Offer ($${amt} Comp Credit)`,
-        }),
-      });
-      const compJson = await readJson(compRes);
-      if (!compRes.ok || compJson?.success === false) {
-        setToast({ type: 'error', text: extractErrorMsg(compJson, 'Failed To Issue Come-Back Comp') });
-        return;
-      }
-
-      let smsSent = false;
-      const targetPhone = comeBackPhone.trim() || comeBackPlayer.phone || '';
-      if (comeBackSendSms && (targetPhone || comeBackPlayer.profile_id)) {
-        const smsText = comeBackMessage.trim()
-          || `Hi ${comeBackPlayer.player_name}, We Added $${amt} In Come-Back Comps To Your Account. Come Back To The Tables Soon!`;
-        try {
-          const smsRes = await commanderFetch('/api/commander/notifications/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              venue_id: staff.venue_id,
-              player_id: comeBackPlayer.profile_id || undefined,
-              phone: targetPhone || undefined,
-              type: 'promotion',
-              channels: targetPhone ? ['sms', 'in_app'] : ['in_app'],
-              title: 'Special Come-Back Offer',
-              message: smsText,
-              metadata: {
-                source: 'churn_come_back_offer',
-                comp_amount: amt,
-                risk_score: comeBackPlayer.risk_score,
-              },
-            }),
-          });
-          const smsJson = await readJson(smsRes);
-          if (smsRes.ok && smsJson?.success !== false) {
-            smsSent = true;
-          }
-        } catch (smsErr) {
-          console.warn('Come-back SMS dispatch failed:', smsErr);
-        }
-      }
-
-      await logOutreachActivity(
-        comeBackPlayer,
-        'win_back_outreach',
-        `Come-Back Offer ($${amt.toFixed(2)}) Sent To ${comeBackPlayer.player_name}`,
-        smsSent ? 'Comp Credit + SMS Invitation' : 'Comp Credit Issued'
-      );
-      await recordTrackedWinBackOffer({
-        player: comeBackPlayer,
-        offerTitle: `$${amt} Come-Back Offer`,
-        offerCode: `COMEBACK${amt}`,
-        channel: smsSent ? 'sms' : 'in_app',
-        message: comeBackMessage.trim() || `Issued $${amt} Come-Back Comp Credit.`,
-      });
-      setOfferSentIds((prev) => ({ ...prev, [comeBackPlayer.player_id]: amt }));
-      updateLocalOutreachStatus(comeBackPlayer.player_id, 'contacted');
-      setToast({
-        type: 'success',
-        text: smsSent
-          ? `Sent $${amt} Come-Back Comp & SMS To ${comeBackPlayer.player_name}`
-          : `Issued $${amt} Come-Back Comp To ${comeBackPlayer.player_name}`,
-      });
-      setComeBackPlayer(null);
-    } catch {
-      setToast({ type: 'error', text: 'Failed To Send Come-Back Offer' });
-    } finally {
-      setSubmittingComeBack(false);
-    }
-  };
 
   const updateLocalOutreachStatus = (playerId, status) => {
     const nowIso = new Date().toISOString();
@@ -481,115 +253,6 @@ export default function ChurnPrediction() {
       });
     } catch (err) {
       console.warn('Log outreach activity failed:', err);
-    }
-  };
-
-  const handleSendOutreach = async () => {
-    if (!outreachPlayer || !staff?.venue_id) return;
-    const channels = [];
-    if (channelSms) channels.push('sms');
-    if (channelPush) channels.push('push');
-    if (channels.length === 0) channels.push('in_app');
-
-    const targetPhone = outreachPhone.trim() || outreachPlayer.phone || null;
-    if (!outreachPlayer.profile_id && !targetPhone) {
-      setToast({ type: 'error', text: 'Enter A Phone Number Or Select A Linked Member' });
-      return;
-    }
-    if (!outreachMessage.trim()) {
-      setToast({ type: 'error', text: 'Win-Back Message Is Required' });
-      return;
-    }
-
-    setSubmittingOutreach(true);
-    try {
-      const res = await commanderFetch('/api/commander/notifications/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: staff.venue_id,
-          player_id: outreachPlayer.profile_id || undefined,
-          phone: targetPhone || undefined,
-          type: 'promotion',
-          channels,
-          title: outreachTitle.trim() || 'We Miss You At The Tables',
-          message: outreachMessage.trim(),
-          metadata: { source: 'churn_win_back', risk_score: outreachPlayer.risk_score },
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
-        setToast({ type: 'error', text: extractErrorMsg(json, 'Failed To Send Win-Back Message') });
-        return;
-      }
-
-      await logOutreachActivity(
-        outreachPlayer,
-        'win_back_outreach',
-        `Win-Back Outreach Sent To ${outreachPlayer.player_name}`,
-        `Channels: ${channels.join(', ').toUpperCase()}`
-      );
-      await recordTrackedWinBackOffer({
-        player: outreachPlayer,
-        offerTitle: outreachTitle.trim() || 'We Miss You At The Tables',
-        offerCode: 'WINBACK14',
-        channel: channelSms ? 'sms' : 'in_app',
-        message: outreachMessage.trim(),
-      });
-      updateLocalOutreachStatus(outreachPlayer.player_id, 'contacted');
-      setToast({ type: 'success', text: `Win-Back Message Sent To ${outreachPlayer.player_name}` });
-      setOutreachPlayer(null);
-    } catch {
-      setToast({ type: 'error', text: 'Failed To Send Win-Back Message' });
-    } finally {
-      setSubmittingOutreach(false);
-    }
-  };
-
-  const handleIssueComp = async () => {
-    if (!outreachPlayer || !staff?.venue_id) return;
-    if (!outreachPlayer.member_id) {
-      setToast({ type: 'error', text: 'Player Requires A Club Member Record For Comps' });
-      return;
-    }
-    const amt = parseFloat(compAmount);
-    if (!Number.isFinite(amt) || amt <= 0) {
-      setToast({ type: 'error', text: 'Enter A Valid Comp Amount' });
-      return;
-    }
-
-    setSubmittingOutreach(true);
-    try {
-      const res = await commanderFetch('/api/commander/comps/balances', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          member_id: outreachPlayer.member_id,
-          amount: amt,
-          reason: compReason.trim() || 'Welcome-Back Offer',
-          type: 'award',
-          notes: `Churn Win-Back Offer (Risk Score ${outreachPlayer.risk_score})`,
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
-        setToast({ type: 'error', text: extractErrorMsg(json, 'Failed To Issue Welcome-Back Comp') });
-        return;
-      }
-
-      await logOutreachActivity(
-        outreachPlayer,
-        'win_back_outreach',
-        `Welcome-Back Comp ($${amt.toFixed(2)}) Issued To ${outreachPlayer.player_name}`,
-        compReason.trim() || 'Welcome-Back Offer'
-      );
-      updateLocalOutreachStatus(outreachPlayer.player_id, 'contacted');
-      setToast({ type: 'success', text: `Issued $${amt.toFixed(2)} Comp To ${outreachPlayer.player_name}` });
-      setOutreachPlayer(null);
-    } catch {
-      setToast({ type: 'error', text: 'Failed To Issue Welcome-Back Comp' });
-    } finally {
-      setSubmittingOutreach(false);
     }
   };
 
@@ -827,9 +490,14 @@ export default function ChurnPrediction() {
                       <p className="font-semibold text-[#F2F7FF] truncate">
                         {row.player_name}
                         {row.offer_code ? <span className="ml-2 text-[#86DAFF] font-mono">[{row.offer_code}]</span> : null}
+                        {row.comp_credited && Number(row.comp_amount) > 0 ? (
+                          <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded bg-[#22D3EE]/15 text-[#22D3EE] font-semibold">
+                            +${Number(row.comp_amount).toFixed(0)} Comp
+                          </span>
+                        ) : null}
                       </p>
                       <p className="text-[#93A9C0] truncate">
-                        {row.offer_title} · {String(row.channel || 'in_app').toUpperCase()}
+                        {row.offer_title} · In-App Offer
                       </p>
                     </div>
                     <div className="shrink-0 text-right">
@@ -959,7 +627,7 @@ export default function ChurnPrediction() {
                             {offerSentAmt !== undefined && (
                               <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] font-semibold">
                                 <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                                Offer Sent (${offerSentAmt})
+                                {offerSentAmt > 0 ? `Offer Sent ($${offerSentAmt})` : 'Offer Sent'}
                               </span>
                             )}
                             {offerSentAmt === undefined && p.outreach_status === 'contacted' && (
@@ -1073,29 +741,11 @@ export default function ChurnPrediction() {
                           <SatinButton
                             variant="primary"
                             size="sm"
-                            onClick={() => openComeBackDrawer(p)}
-                            className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
-                          >
-                            <Gift className="w-3.5 h-3.5" aria-hidden="true" />
-                            Send Come-Back Offer
-                          </SatinButton>
-                          <SatinButton
-                            variant="primary"
-                            size="sm"
-                            onClick={() => openOutreachModal(p, 'message')}
+                            onClick={() => setWinBackDialogPlayer(p)}
                             className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
                           >
                             <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                            Send Win-Back Message
-                          </SatinButton>
-                          <SatinButton
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => openOutreachModal(p, 'comp')}
-                            className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
-                          >
-                            <Gift className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
-                            Issue Welcome-Back Comp
+                            <span>Send Win-Back Offer</span>
                           </SatinButton>
                           <SatinButton
                             variant="secondary"
@@ -1115,88 +765,7 @@ export default function ChurnPrediction() {
                             <BellOff className="w-3.5 h-3.5" aria-hidden="true" />
                             Snooze
                           </SatinButton>
-                          <SatinButton
-                            variant="primary"
-                            size="sm"
-                            onClick={() => openTrackedOfferComposer(p)}
-                            className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
-                          >
-                            <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Send Win-Back Offer</span>
-                          </SatinButton>
                         </div>
-
-                        {trackedOfferTargetId === p.player_id && (
-                          <div className="p-3.5 rounded-xl bg-[#132A42]/60 border border-[#1981EC]/50 space-y-3" data-tracked-winback-composer="">
-                            <div className="flex items-center justify-between gap-2">
-                              <p className="text-xs font-bold text-[#86DAFF]">Tracked Win-Back Offer (14-Day Attribution)</p>
-                              <SatinButton
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setTrackedOfferTargetId(null)}
-                                className="min-h-[44px] px-2.5 py-1 text-xs"
-                              >
-                                Cancel
-                              </SatinButton>
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              <div>
-                                <label className="block text-xs text-[#BDD0E2] mb-1">Offer Title</label>
-                                <input
-                                  type="text"
-                                  value={trackedOfferTitle}
-                                  onChange={(e) => setTrackedOfferTitle(e.target.value)}
-                                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#0A1829] border border-[#5A7590] text-xs text-[#F2F7FF]"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-xs text-[#BDD0E2] mb-1">Offer Code</label>
-                                <input
-                                  type="text"
-                                  value={trackedOfferCode}
-                                  onChange={(e) => setTrackedOfferCode(e.target.value)}
-                                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#0A1829] border border-[#5A7590] text-xs text-[#F2F7FF] font-mono"
-                                />
-                              </div>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs text-[#BDD0E2]">Channel:</span>
-                              {[
-                                { value: 'in_app', label: 'In-App' },
-                                { value: 'sms', label: 'SMS' },
-                                { value: 'email', label: 'Email' },
-                              ].map((ch) => (
-                                <SatinChip
-                                  key={ch.value}
-                                  selected={trackedChannel === ch.value}
-                                  onClick={() => setTrackedChannel(ch.value)}
-                                  className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
-                                >
-                                  {ch.label}
-                                </SatinChip>
-                              ))}
-                            </div>
-                            <div>
-                              <label className="block text-xs text-[#BDD0E2] mb-1">Win-Back Message</label>
-                              <textarea
-                                rows={2}
-                                value={trackedMessage}
-                                onChange={(e) => setTrackedMessage(e.target.value)}
-                                className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#5A7590] text-xs text-[#F2F7FF]"
-                              />
-                            </div>
-                            <SatinButton
-                              variant="primary"
-                              size="sm"
-                              disabled={submittingTrackedOffer}
-                              onClick={() => handleSubmitTrackedOffer(p)}
-                              className="min-h-[44px] px-4 py-2 text-xs font-semibold flex items-center gap-1.5"
-                            >
-                              {submittingTrackedOffer ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Send className="w-3.5 h-3.5" aria-hidden="true" />}
-                              <span>Log &amp; Send Win-Back Offer</span>
-                            </SatinButton>
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
@@ -1206,278 +775,6 @@ export default function ChurnPrediction() {
           )}
         </div>
 
-        {/* Win-Back Outreach & Welcome-Back Comp Modal */}
-        {outreachPlayer && (
-          <div className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Win-Back Outreach">
-            <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-lg rounded-t-2xl sm:rounded-2xl overflow-hidden">
-              <div className="px-4 py-3.5 border-b border-[#445E77] flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-bold text-white">Win-Back Outreach</h2>
-                  <p className="text-xs text-[#BDD0E2]">
-                    {outreachPlayer.player_name} • Risk Score {outreachPlayer.risk_score}
-                  </p>
-                </div>
-                <SatinButton
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setOutreachPlayer(null)}
-                  className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
-                  aria-label="Close Modal"
-                >
-                  <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
-                </SatinButton>
-              </div>
-
-              {/* Tabs */}
-              <div className="px-4 pt-3 flex gap-2">
-                <SatinButton
-                  variant={outreachTab === 'message' ? 'primary' : 'secondary'}
-                  size="sm"
-                  pressed={outreachTab === 'message'}
-                  onClick={() => setOutreachTab('message')}
-                  className="flex-1 min-h-[44px] py-2 text-xs font-semibold flex items-center justify-center gap-1.5"
-                >
-                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                  SMS & Push Message
-                </SatinButton>
-                <SatinButton
-                  variant={outreachTab === 'comp' ? 'primary' : 'secondary'}
-                  size="sm"
-                  pressed={outreachTab === 'comp'}
-                  onClick={() => setOutreachTab('comp')}
-                  className="flex-1 min-h-[44px] py-2 text-xs font-semibold flex items-center justify-center gap-1.5"
-                >
-                  <Gift className="w-3.5 h-3.5" aria-hidden="true" />
-                  Welcome-Back Comp
-                </SatinButton>
-              </div>
-
-              {outreachTab === 'message' ? (
-                <div className="p-4 space-y-3">
-                  <div>
-                    <label className="block text-xs text-[#BDD0E2] mb-1">Delivery Channels</label>
-                    <div className="flex gap-2">
-                      <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#132A42] text-xs font-medium text-white cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={channelSms}
-                          onChange={e => setChannelSms(e.target.checked)}
-                        />
-                        SMS
-                      </label>
-                      <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#132A42] text-xs font-medium text-white cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={channelPush}
-                          onChange={e => setChannelPush(e.target.checked)}
-                        />
-                        Push Notification
-                      </label>
-                    </div>
-                  </div>
-
-                  {channelSms && (
-                    <div>
-                      <label className="block text-xs text-[#BDD0E2] mb-1">Phone Number</label>
-                      <input
-                        type="tel"
-                        value={outreachPhone}
-                        onChange={e => setOutreachPhone(e.target.value)}
-                        placeholder="(555) 123-4567"
-                        className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
-                      />
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-xs text-[#BDD0E2] mb-1">Title</label>
-                    <input
-                      type="text"
-                      value={outreachTitle}
-                      onChange={e => setOutreachTitle(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-[#BDD0E2] mb-1">Message</label>
-                    <textarea
-                      rows={3}
-                      value={outreachMessage}
-                      onChange={e => setOutreachMessage(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
-                    />
-                  </div>
-
-                  <SatinButton
-                    variant="primary"
-                    onClick={handleSendOutreach}
-                    disabled={submittingOutreach}
-                    className="w-full min-h-[44px] py-3 font-semibold text-sm flex items-center justify-center gap-2"
-                  >
-                    {submittingOutreach ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" aria-hidden="true" />}
-                    Send Win-Back Outreach
-                  </SatinButton>
-                </div>
-              ) : (
-                <div className="p-4 space-y-3">
-                  {!outreachPlayer.member_id ? (
-                    <div className="p-4 rounded-xl bg-[#132A42] text-sm text-[#BDD0E2] space-y-2">
-                      <p>This Player Is Not Linked To A Club Member Profile Yet.</p>
-                      <Link
-                        href="/commander/comps"
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#86DAFF] underline"
-                      >
-                        Open Comps Desk
-                      </Link>
-                    </div>
-                  ) : (
-                    <>
-                      <div>
-                        <label className="block text-xs text-[#BDD0E2] mb-1">Comp Amount ($)</label>
-                        <input
-                          type="number"
-                          min="1"
-                          step="1"
-                          value={compAmount}
-                          onChange={e => setCompAmount(e.target.value)}
-                          className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs text-[#BDD0E2] mb-1">Reason</label>
-                        <input
-                          type="text"
-                          value={compReason}
-                          onChange={e => setCompReason(e.target.value)}
-                          className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
-                        />
-                      </div>
-                      <SatinButton
-                        variant="primary"
-                        onClick={handleIssueComp}
-                        disabled={submittingOutreach}
-                        className="w-full min-h-[44px] py-3 font-bold text-sm flex items-center justify-center gap-2"
-                      >
-                        {submittingOutreach ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" aria-hidden="true" />}
-                        Issue Welcome-Back Comp
-                      </SatinButton>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-        {/* 1-Tap Send Come-Back Offer Drawer / Modal */}
-        {comeBackPlayer && (
-          <div
-            className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Send Come-Back Offer"
-          >
-            <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-lg rounded-t-2xl sm:rounded-2xl overflow-hidden">
-              <div className="px-4 py-3.5 border-b border-[#445E77] flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-bold text-[#F2F7FF]">Send Come-Back Offer</h2>
-                  <p className="text-xs text-[#BDD0E2]">
-                    {comeBackPlayer.player_name} • Risk Score {comeBackPlayer.risk_score}
-                  </p>
-                </div>
-                <SatinButton
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setComeBackPlayer(null)}
-                  className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
-                  aria-label="Close Offer Drawer"
-                >
-                  <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
-                </SatinButton>
-              </div>
-
-              <div className="p-4 space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-2">
-                    Quick Come-Back Comp Credit
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {COME_BACK_AMOUNTS.map((amt) => (
-                      <SatinButton
-                        key={amt}
-                        variant={comeBackAmount === amt ? 'primary' : 'secondary'}
-                        pressed={comeBackAmount === amt}
-                        onClick={() => selectComeBackAmount(amt)}
-                        className="min-h-[44px] py-3 text-sm font-bold"
-                      >
-                        ${amt}
-                      </SatinButton>
-                    ))}
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2 text-xs font-medium text-[#F2F7FF] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={comeBackSendSms}
-                    onChange={(e) => setComeBackSendSms(e.target.checked)}
-                  />
-                  <span>Include Personalized SMS Invitation</span>
-                </label>
-
-                {comeBackSendSms && (
-                  <>
-                    <div>
-                      <label htmlFor="come-back-phone" className="block text-xs text-[#BDD0E2] mb-1">
-                        Player Phone Number
-                      </label>
-                      <input
-                        id="come-back-phone"
-                        type="tel"
-                        value={comeBackPhone}
-                        onChange={(e) => setComeBackPhone(e.target.value)}
-                        placeholder="(555) 123-4567"
-                        className="w-full px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="come-back-sms-msg" className="block text-xs text-[#BDD0E2] mb-1">
-                        Personalized SMS Invitation
-                      </label>
-                      <textarea
-                        id="come-back-sms-msg"
-                        rows={3}
-                        value={comeBackMessage}
-                        onChange={(e) => setComeBackMessage(e.target.value)}
-                        className="w-full px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none"
-                      />
-                    </div>
-                  </>
-                )}
-
-                <div className="flex gap-2 pt-1">
-                  <SatinButton
-                    variant="secondary"
-                    onClick={() => setComeBackPlayer(null)}
-                    disabled={submittingComeBack}
-                    className="min-h-[44px] px-4 py-3 text-sm font-semibold"
-                  >
-                    Cancel
-                  </SatinButton>
-                  <SatinButton
-                    variant="primary"
-                    onClick={handleSendComeBackOffer}
-                    disabled={submittingComeBack}
-                    className="flex-1 min-h-[44px] py-3 font-bold text-sm flex items-center justify-center gap-2"
-                  >
-                    {submittingComeBack ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" aria-hidden="true" />}
-                    <span>Send ${comeBackAmount} Come-Back Offer</span>
-                  </SatinButton>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
         {winBackDialogPlayer && staff?.venue_id && (
           <WinBackOfferDialog
             open={Boolean(winBackDialogPlayer)}

@@ -27,16 +27,25 @@ export const REPORTS_SYSTEMS_SANDBOX_ROUTES = [
   '/commander/reports',
   '/commander/reports/daily-summary',
   '/commander/reports/revenue',
+  '/commander/reports/analytics-daily',
+  '/commander/reports/staff-activity',
+  '/commander/reports/player-activity',
   '/commander/reports/tournament-results',
   '/commander/reports/table-utilization',
   '/commander/reports/waitlist-metrics',
   '/commander/reports/tax-compliance',
+  '/commander/analytics',
+  '/commander/activity',
+  '/commander/churn-prediction',
   '/commander/close-day',
-  '/commander/settings',
+  '/commander/responsible-gaming',
+  '/commander/marketplace',
+  '/commander/reputation',
   '/commander/exports',
   '/commander/downloads',
-  '/commander/reputation',
+  '/commander/settings',
   '/commander/system-info',
+  '/commander/incidents',
 ];
 
 type Api = (method: string, path: string, body?: unknown) => Promise<{ status: number; body: any }>;
@@ -128,6 +137,8 @@ test('Reports & Systems screens render cleanly in the read-only production sandb
   for (const route of REPORTS_SYSTEMS_SANDBOX_ROUTES) {
     const res = await page.goto(route, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     expect(res?.status(), `${route} HTTP status`).toBeLessThan(400);
+    // Allow initial read-only API requests to settle cleanly without stalling on long-lived streams
+    await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {});
     await expect(page.getByText(/Application error/i), `${route}: Next.js application error`).toHaveCount(0);
     await expect(page.locator('body')).not.toBeEmpty();
     const headingCount = await page.locator('h1, h2, [role="heading"]').count();
