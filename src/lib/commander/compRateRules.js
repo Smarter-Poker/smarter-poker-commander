@@ -38,18 +38,28 @@
  * Multipliers (never stacked: the single largest that applies is used)
  *   - Weekday or Weekend, by the venue-local calendar day the session started
  *     (Saturday and Sunday are the weekend), always applies;
- *   - VIP, when the member's tier is "vip" (shown as Legacy VIP Access);
- *   - Happy Hour is NOT applied: no screen stores happy hour times (the
- *     promotion editor has no start or end time), so a session cannot be
- *     known to overlap one.
+ *   - VIP, when the member's tier is "vip" (shown as Legacy VIP Access) or
+ *     earned via venue play rewards;
+ *   - Happy Hour, when the rate configures one or more schedule windows in
+ *     settings.happy_hour_windows ({ days: [0..6], start_time: 'HH:MM',
+ *     end_time: 'HH:MM' }) and the session or entry overlaps an active window
+ *     in the venue's timezone.
  *   A multiplier that is missing, not a number, or not above 0 counts as 1.
  *
- * Tournament rates: tournamentRateComp() is the rule for one entry. No route
- * calls it yet (see the changelog for why).
+ * Tournament rates: tournamentRateComp() is the rule for one entry, called
+ * idempotently from tournament registration via awardTournamentEntryComp().
  */
-import { businessDateKey, dayOfWeekOfKey } from './businessDate';
+import {
+  addDaysToKey,
+  businessDateKey,
+  dayOfWeekOfKey,
+  zonedTimeToDate,
+} from './businessDate';
 
 export const VIP_TIERS = Object.freeze(['vip']);
+export const MAX_HAPPY_HOUR_WINDOWS = 14;
+const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const DAY_SHORT_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -160,10 +170,159 @@ function multiplierValue(v) {
   return Number.isFinite(n) && n > 0 ? n : 1;
 }
 
+/** Parse a 24-hour "HH:MM" time string into { hour, minute, totalMinutes }, or null. */
+export function parseTimeHHMM(value) {
+  if (typeof value !== 'string') return null;
+  const m = HHMM_RE.exec(value.trim());
+  if (!m) return null;
+  const hour = Number(m[1]);
+  const minute = Number(m[2]);
+  return { hour, minute, totalMinutes: hour * 60 + minute };
+}
+
+/**
+ * Normalize happy-hour schedule windows from a rate object or raw array.
+ * Each valid entry has { days: number[] (0=Sun..6=Sat), start_time: 'HH:MM', end_time: 'HH:MM' }.
+ */
+export function normalizeHappyHourWindows(rawOrRate) {
+  const list = Array.isArray(rawOrRate)
+    ? rawOrRate
+    : Array.isArray(rawOrRate?.settings?.happy_hour_windows)
+      ? rawOrRate.settings.happy_hour_windows
+      : [];
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rawDays = Array.isArray(item.days) ? item.days : [];
+    const days = [...new Set(
+      rawDays
+        .map((d) => Number(d))
+        .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    )].sort((a, b) => a - b);
+    const start = parseTimeHHMM(item.start_time);
+    const end = parseTimeHHMM(item.end_time);
+    if (!days.length || !start || !end || start.totalMinutes === end.totalMinutes) continue;
+    out.push({
+      days,
+      start_time: String(item.start_time).trim(),
+      end_time: String(item.end_time).trim(),
+    });
+    if (out.length >= MAX_HAPPY_HOUR_WINDOWS) break;
+  }
+  return out;
+}
+
+/** Validate user-supplied happy_hour_windows. Returns a Title Case error message or null. */
+export function validateHappyHourWindows(raw) {
+  if (raw === undefined || raw === null) return null;
+  if (!Array.isArray(raw)) return 'Happy Hour Windows Must Be A List';
+  if (raw.length > MAX_HAPPY_HOUR_WINDOWS) {
+    return `At Most ${MAX_HAPPY_HOUR_WINDOWS} Happy Hour Windows Are Allowed`;
+  }
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return 'Each Happy Hour Window Must Be An Object';
+    }
+    if (!Array.isArray(item.days) || item.days.length === 0) {
+      return 'Select At Least One Day For Each Happy Hour Window';
+    }
+    for (const d of item.days) {
+      const n = Number(d);
+      if (!Number.isInteger(n) || n < 0 || n > 6) {
+        return 'Happy Hour Days Must Be Integers Between 0 And 6';
+      }
+    }
+    const start = parseTimeHHMM(item.start_time);
+    const end = parseTimeHHMM(item.end_time);
+    if (!start || !end) {
+      return 'Happy Hour Start And End Times Must Use HH:MM Format';
+    }
+    if (start.totalMinutes === end.totalMinutes) {
+      return 'Happy Hour Start And End Times Must Be Different';
+    }
+  }
+  return null;
+}
+
+/**
+ * True when a session interval (or instant when minutes/endedAt are absent)
+ * overlaps any active happy-hour schedule window on `rate` in the venue timezone.
+ * Handles overnight windows (e.g. 22:00 to 02:00) and DST transitions safely.
+ */
+export function isInHappyHourWindow(rate, ctx = {}) {
+  const windows = normalizeHappyHourWindows(rate);
+  if (windows.length === 0) return false;
+
+  const start = ctx.startedAt instanceof Date ? ctx.startedAt : new Date(ctx.startedAt);
+  if (Number.isNaN(start.getTime())) return false;
+  const startMs = start.getTime();
+
+  let endMs = null;
+  if (ctx.endedAt !== undefined && ctx.endedAt !== null) {
+    const parsedEnd = ctx.endedAt instanceof Date ? ctx.endedAt : new Date(ctx.endedAt);
+    if (!Number.isNaN(parsedEnd.getTime()) && parsedEnd.getTime() > startMs) {
+      endMs = parsedEnd.getTime();
+    }
+  }
+  if (endMs === null && Number.isFinite(Number(ctx.minutes)) && Number(ctx.minutes) > 0) {
+    endMs = startMs + Number(ctx.minutes) * 60000;
+  }
+
+  const tz = ctx.timeZone;
+  const startDayKey = businessDateKey(start, tz, 0);
+  if (!startDayKey) return false;
+  const endDayKey = endMs !== null ? businessDateKey(new Date(endMs), tz, 0) || startDayKey : startDayKey;
+
+  // Step from one day before startDayKey (catches overnight windows that began
+  // the evening before and run past midnight) through endDayKey (max 8 days).
+  let curKey = addDaysToKey(startDayKey, -1);
+  for (let i = 0; i < 10 && curKey; i += 1) {
+    const dow = dayOfWeekOfKey(curKey);
+    for (const w of windows) {
+      if (!w.days.includes(dow)) continue;
+      const sp = parseTimeHHMM(w.start_time);
+      const ep = parseTimeHHMM(w.end_time);
+      if (!sp || !ep) continue;
+      const winStart = zonedTimeToDate(curKey, tz, sp.hour, sp.minute);
+      const winEndKey = ep.totalMinutes > sp.totalMinutes ? curKey : addDaysToKey(curKey, 1);
+      const winEnd = zonedTimeToDate(winEndKey, tz, ep.hour, ep.minute);
+      if (!winStart || !winEnd) continue;
+      const ws = winStart.getTime();
+      const we = winEnd.getTime();
+      if (endMs === null) {
+        if (startMs >= ws && startMs < we) return true;
+      } else if (startMs < we && endMs > ws) {
+        return true;
+      }
+    }
+    if (curKey >= endDayKey) break;
+    curKey = addDaysToKey(curKey, 1);
+  }
+  return false;
+}
+
+/** Human-readable Title Case summary of happy-hour windows for the Rates tab. */
+export function formatHappyHourWindows(rawOrRate) {
+  const windows = normalizeHappyHourWindows(rawOrRate);
+  if (windows.length === 0) return '';
+  return windows
+    .map((w) => {
+      const daysKey = w.days.join(',');
+      let dayLabel;
+      if (daysKey === '0,1,2,3,4,5,6') dayLabel = 'Daily';
+      else if (daysKey === '1,2,3,4,5') dayLabel = 'Mon-Fri';
+      else if (daysKey === '0,6') dayLabel = 'Sat-Sun';
+      else dayLabel = w.days.map((d) => DAY_SHORT_NAMES[d]).join(', ');
+      return `${dayLabel} ${w.start_time} - ${w.end_time}`;
+    })
+    .join('; ');
+}
+
 /**
  * The one multiplier a rate pays at: the largest of the day multiplier
- * (weekday or weekend) and, for a VIP member, the VIP multiplier.
- * Returns { value, label } with label 'Weekday' | 'Weekend' | 'VIP'.
+ * (weekday or weekend), the VIP multiplier (for a VIP member), and the
+ * Happy Hour multiplier (when inside a configured happy-hour window).
+ * Returns { value, label } with label 'Weekday' | 'Weekend' | 'VIP' | 'Happy Hour'.
  */
 export function rateMultiplier(rate, ctx) {
   const weekend = startedOnWeekend(ctx.startedAt, ctx.timeZone);
@@ -175,6 +334,10 @@ export function rateMultiplier(rate, ctx) {
   if (VIP_TIERS.includes(tier)) {
     const vip = multiplierValue(rate.vip_multiplier);
     if (vip > best.value) best = { value: vip, label: 'VIP' };
+  }
+  if (isInHappyHourWindow(rate, ctx)) {
+    const hh = multiplierValue(rate.happy_hour_multiplier);
+    if (hh > best.value) best = { value: hh, label: 'Happy Hour' };
   }
   return best;
 }
@@ -231,7 +394,7 @@ export function sessionRateComp(rates, ctx) {
  * What a Tournament rate pays for one entry (quoted "$X/entry"). The rate
  * matches when its Game Types list is empty or names the event's game or the
  * word "tournament". Same tie-break and multipliers as the seat rates.
- * Not called by any route yet.
+ * Awarded idempotently per tournament entry via awardTournamentEntryComp().
  */
 export function tournamentRateComp(rates, ctx) {
   const games = [normalizeGame(ctx.gameType), 'tournament'].filter(Boolean);
@@ -270,13 +433,11 @@ export function describeRate(rate, allRates, { autoCompRate = 0 } = {}) {
   const minHoursText = Number.isFinite(minHours) && minHours > 0 ? `, ${round2(minHours)} Hr Or Longer` : '';
   const usedFor = `${gameText}${stakesText}${minHoursText}`;
 
-  if (type !== 'hourly' && type !== 'session') {
+  if (type !== 'hourly' && type !== 'session' && type !== 'tournament') {
     return {
       applied: false,
       usedFor,
-      example: type === 'tournament'
-        ? 'Not Paid Automatically Yet. Award Tournament Comps With Issue Comp.'
-        : 'Not Paid Automatically. Award With Issue Comp.',
+      example: 'Not Paid Automatically. Award With Issue Comp.',
       shadowedBy: null,
     };
   }
@@ -286,11 +447,9 @@ export function describeRate(rate, allRates, { autoCompRate = 0 } = {}) {
 
   const value = num(rate.comp_value);
   const probeHours = Math.max(3, Number.isFinite(minHours) ? minHours : 0);
-  const probe = {
-    gameType: games[0] || '',
-    stakes: rate.min_stakes || '',
-    hours: probeHours,
-  };
+  const probe = type === 'tournament'
+    ? { gameType: games[0] || 'tournament', stakes: null, hours: Infinity }
+    : { gameType: games[0] || '', stakes: rate.min_stakes || '', hours: probeHours };
   const winner = pickRate(allRates, type, probe);
   const shadowedBy = winner && winner.id !== rate.id ? winner : null;
 
@@ -303,11 +462,18 @@ export function describeRate(rate, allRates, { autoCompRate = 0 } = {}) {
     // A session earns the higher of the rate and the room's rake-back.
     const floor = Number(autoCompRate) > 0 ? probeHours * Number(autoCompRate) : 0;
     example = `Example: ${round2(probeHours)} Hr On A Weekday Earns ${money(round2(Math.max(base * weekday, floor)))}, On A Weekend ${money(round2(Math.max(base * weekend, floor)))}`;
-  } else {
+  } else if (type === 'session') {
     example = `Example: Each Finished Session Earns ${money(round2(value * weekday))} On A Weekday, ${money(round2(value * weekend))} On A Weekend`;
+  } else {
+    example = `Example: Each Tournament Entry Earns ${money(round2(value * weekday))} On A Weekday, ${money(round2(value * weekend))} On A Weekend`;
   }
   const vip = multiplierValue(rate.vip_multiplier);
   if (vip > Math.max(weekday, weekend)) example += `, Up To ${round2(vip)}x For VIP`;
+  const hhWindows = normalizeHappyHourWindows(rate);
+  const hh = multiplierValue(rate.happy_hour_multiplier);
+  if (hhWindows.length > 0 && hh > 1) {
+    example += `, ${round2(hh)}x During Happy Hour (${formatHappyHourWindows(hhWindows)})`;
+  }
   if (type === 'hourly' && !shadowedBy && Number(autoCompRate) > 0) example += '. Never Less Than The Auto Rake-Back Rate';
   return { applied: !shadowedBy, usedFor, example, shadowedBy };
 }

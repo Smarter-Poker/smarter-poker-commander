@@ -1,0 +1,484 @@
+/**
+ * Comp Inactivity Expiry Policy & Liability Aging API
+ * GET  /api/commander/comps/expiry - Read venue expiry policy + liability aging report
+ * PUT  /api/commander/comps/expiry - Save comp_expiry_days / comp_expiry_warning_days (Owner/Manager)
+ * POST /api/commander/comps/expiry - Explicit staff actions: 'send_warnings' | 'expire_inactive' (Owner/Manager)
+ *
+ * Manual manager/owner actions only; never runs as a background timer or cron.
+ */
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyUnless } from '../../../src/lib/commander/promotionRoles';
+import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { businessDateKey } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { logAction } from '../../../src/lib/commander/audit';
+import {
+  buildExpiryIdempotencyKey,
+  buildWarningWindowKey,
+  readCompExpiryPolicy,
+  summarizeCompLiabilityAging,
+  validateCompExpiryPolicy,
+} from '../../../src/lib/commander/compExpiry';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('comps/expiry');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+async function resolveManagerStaff(req, terminalStaff) {
+  const rawOverride = req.headers['x-staff-override'] || req.body?.override_staff_session;
+  if (!rawOverride) {
+    return { staff: terminalStaff, overrideUsed: false };
+  }
+  const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
+  const verified = await verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+  if (!verified?.staff) {
+    return { error: { status: 403, message: 'Invalid Or Expired Manager Override Session' } };
+  }
+  if (terminalStaff && terminalStaff.venue_id !== undefined && terminalStaff.venue_id !== null
+      && String(verified.staff.venue_id) !== String(terminalStaff.venue_id)) {
+    return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
+  }
+  return { staff: verified.staff, overrideUsed: true };
+}
+
+async function loadVenueAgingReport(supabase, venueId) {
+  const { data: settingsRow, error: settingsErr } = await supabase
+    .from('commander_venue_settings')
+    .select('desk_customization')
+    .eq('venue_id', venueId)
+    .maybeSingle();
+  if (settingsErr) throw settingsErr;
+
+  const policy = readCompExpiryPolicy(settingsRow?.desk_customization);
+
+  const [membersRes, logsRes] = await Promise.all([
+    readAllPages(
+      () => supabase
+        .from('commander_members')
+        .select('id, venue_id, user_id, first_name, last_name, member_number, email, phone, comp_balance, last_visit, created_at')
+        .eq('venue_id', venueId)
+        .gt('comp_balance', 0),
+      { maxRows: 50000 }
+    ),
+    readAllPages(
+      () => supabase
+        .from('commander_member_comp_log')
+        .select('id, member_id, type, created_at')
+        .eq('venue_id', venueId),
+      { maxRows: 200000 }
+    ),
+  ]);
+
+  const lastLogByMember = new Map();
+  for (const row of logsRes.rows) {
+    if (!row?.member_id || !row?.created_at) continue;
+    if (row.type === 'void' || row.type === 'expired') continue;
+    const key = String(row.member_id);
+    const prev = lastLogByMember.get(key);
+    if (!prev || String(row.created_at) > prev) {
+      lastLogByMember.set(key, String(row.created_at));
+    }
+  }
+
+  return summarizeCompLiabilityAging(membersRes.rows, {
+    lastLogByMember,
+    expiryDays: policy.comp_expiry_days,
+    warningDays: policy.comp_expiry_warning_days,
+    now: new Date(),
+  });
+}
+
+// Auth: STAFF (GET) / OWNER OR MANAGER (PUT/POST, supports PIN override)
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  try {
+    if (['POST', 'PUT'].includes(req.method)) {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else {
+      res.setHeader('Allow', ['GET', 'PUT', 'POST']);
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    const requestedVenueId = req.method === 'GET' ? req.query?.venue_id : (req.body?.venue_id ?? req.query?.venue_id);
+    if (requestedVenueId !== undefined && requestedVenueId !== null && requestedVenueId !== '') {
+      if (denyCrossVenue(res, staff, { venue_id: requestedVenueId }, 'Venue')) return;
+    }
+    const venueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
+      ? staff.venue_id
+      : requestedVenueId;
+
+    if (!venueId) {
+      return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+    }
+
+    const supabase = getSupabase();
+
+    if (req.method === 'GET') {
+      const report = await loadVenueAgingReport(supabase, venueId);
+      return res.status(200).json({
+        success: true,
+        data: {
+          ...report,
+          expiring_soon_members: report.expiring_soon_members.slice(0, 100),
+          eligible_members: report.eligible_members.slice(0, 100),
+        },
+      });
+    }
+
+    const resolved = await resolveManagerStaff(req, staff);
+    if (resolved.error) {
+      return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
+    }
+    const effectiveStaff = resolved.staff;
+    if (denyUnless(res, effectiveStaff, 'comp.expiry')) return;
+
+    if (req.method === 'PUT') {
+      return handleUpdatePolicy(req, res, supabase, venueId, effectiveStaff);
+    }
+
+    if (req.method === 'POST') {
+      const action = String(req.body?.action || '').trim().toLowerCase();
+      if (action === 'send_warnings') {
+        return handleSendWarnings(req, res, supabase, venueId, effectiveStaff);
+      }
+      if (action === 'expire_inactive') {
+        return handleExpireInactive(req, res, supabase, venueId, effectiveStaff, resolved.overrideUsed);
+      }
+      return res.status(400).json({
+        success: false,
+        error: 'Unsupported Comp Expiry Action',
+      });
+    }
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_e) { console.warn('[App] Handled exception:', _e?.message || _e); }
+    console.warn('[comps/expiry] Error:', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+  }
+}
+
+async function handleUpdatePolicy(req, res, supabase, venueId, staff) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const { data: existingRow, error: readErr } = await supabase
+    .from('commander_venue_settings')
+    .select('desk_customization')
+    .eq('venue_id', venueId)
+    .maybeSingle();
+  if (readErr) throw readErr;
+
+  const currentPolicy = readCompExpiryPolicy(existingRow?.desk_customization);
+  const nextExpiryDays = body.comp_expiry_days !== undefined
+    ? Number(body.comp_expiry_days)
+    : currentPolicy.comp_expiry_days;
+  const nextWarningDays = body.comp_expiry_warning_days !== undefined
+    ? Number(body.comp_expiry_warning_days)
+    : currentPolicy.comp_expiry_warning_days;
+
+  const validationErr = validateCompExpiryPolicy({
+    comp_expiry_days: nextExpiryDays,
+    comp_expiry_warning_days: nextWarningDays,
+  });
+  if (validationErr) {
+    return res.status(400).json({ success: false, error: validationErr });
+  }
+
+  const saveDays = await setDeskKey(supabase, {
+    venueId,
+    path: ['comp_expiry_days'],
+    value: nextExpiryDays,
+    updatedBy: staff.id || null,
+  });
+  if (saveDays.error) {
+    console.warn('[comps/expiry] failed saving comp_expiry_days:', saveDays.error.message || saveDays.error);
+    return res.status(500).json({ success: false, error: 'Failed To Save Comp Expiry Policy' });
+  }
+
+  const saveWarn = await setDeskKey(supabase, {
+    venueId,
+    path: ['comp_expiry_warning_days'],
+    value: nextWarningDays,
+    updatedBy: staff.id || null,
+  });
+  if (saveWarn.error) {
+    console.warn('[comps/expiry] failed saving comp_expiry_warning_days:', saveWarn.error.message || saveWarn.error);
+    return res.status(500).json({ success: false, error: 'Failed To Save Expiry Warning Days' });
+  }
+
+  await logAction({ action: 'update_comp_expiry_policy', category: 'comp' }, {
+    venueId,
+    staffId: staff.id,
+    targetType: 'commander_venue_settings',
+    targetId: String(venueId),
+    targetName: 'Comp Expiry Policy',
+    changes: {
+      comp_expiry_days: nextExpiryDays,
+      comp_expiry_warning_days: nextWarningDays,
+    },
+    req,
+  }).catch((e) => console.warn('[comps/expiry] audit warning:', e?.message || e));
+
+  const report = await loadVenueAgingReport(supabase, venueId);
+  return res.status(200).json({
+    success: true,
+    data: {
+      ...report,
+      expiring_soon_members: report.expiring_soon_members.slice(0, 100),
+      eligible_members: report.eligible_members.slice(0, 100),
+    },
+    message: nextExpiryDays > 0
+      ? `Comp Expiry Policy Updated To ${nextExpiryDays} Days`
+      : 'Comp Expiry Disabled (Balances Never Expire)',
+  });
+}
+
+async function handleSendWarnings(req, res, supabase, venueId, staff) {
+  const report = await loadVenueAgingReport(supabase, venueId);
+  const { comp_expiry_days: expiryDays, comp_expiry_warning_days: warningDays } = report.policy;
+
+  if (expiryDays <= 0) {
+    return res.status(400).json({
+      success: false,
+      error: 'Enable An Inactivity Expiry Policy Before Sending Expiry Warnings',
+    });
+  }
+
+  const targets = report.expiring_soon_members;
+  if (targets.length === 0) {
+    return res.status(200).json({
+      success: true,
+      data: {
+        warned_count: 0,
+        skipped_already_warned: 0,
+        total_eligible_warnings: 0,
+        total_warned_amount: 0,
+      },
+      message: `No Members Are Within ${warningDays} Days Of Comp Expiry`,
+    });
+  }
+
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+  const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
+  const windowKey = buildWarningWindowKey(expiryDays, todayKey);
+  const cutoffIso = new Date(Date.now() - warningDays * 24 * 60 * 60 * 1000).toISOString();
+
+  // Deduplicate: check warnings already sent in this active warning window
+  const recentNotifs = await readAllPages(
+    () => supabase
+      .from('commander_notifications')
+      .select('id, player_id, metadata, created_at')
+      .eq('venue_id', venueId)
+      .eq('notification_type', 'custom')
+      .gte('created_at', cutoffIso),
+    { maxRows: 50000 }
+  );
+
+  const alreadyWarnedMemberIds = new Set();
+  for (const n of recentNotifs.rows) {
+    const meta = n?.metadata && typeof n.metadata === 'object' ? n.metadata : null;
+    if (meta?.subtype === 'comp_expiry_warning' && meta?.member_id) {
+      alreadyWarnedMemberIds.add(String(meta.member_id));
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const rowsToInsert = [];
+  let skippedAlreadyWarned = 0;
+  let totalWarnedAmount = 0;
+
+  for (const m of targets) {
+    if (alreadyWarnedMemberIds.has(String(m.id))) {
+      skippedAlreadyWarned += 1;
+      continue;
+    }
+    const channel = m.user_id ? 'push' : (m.email ? 'email' : 'in_app');
+    const daysLeft = m.days_until_expiry ?? warningDays;
+    rowsToInsert.push({
+      venue_id: Number(venueId),
+      player_id: m.user_id || null,
+      notification_type: 'custom',
+      channel,
+      status: 'sent',
+      title: 'Comp Balance Expiring Soon',
+      message: `Your $${m.comp_balance.toFixed(2)} Comp Balance Will Expire In ${daysLeft} Day${daysLeft === 1 ? '' : 's'} Due To Inactivity. Visit The Club To Keep Or Redeem Your Comps.`,
+      sent_at: nowIso,
+      created_at: nowIso,
+      metadata: {
+        subtype: 'comp_expiry_warning',
+        member_id: m.id,
+        member_name: m.member_name,
+        member_email: m.email || null,
+        member_phone: m.phone || null,
+        comp_balance: m.comp_balance,
+        days_until_expiry: daysLeft,
+        warning_window_key: windowKey,
+        triggered_by_staff_id: staff.id || null,
+      },
+    });
+    totalWarnedAmount += m.comp_balance;
+  }
+
+  // Insert in chunks of 200 to stay well under PostgREST payload ceilings
+  const CHUNK_SIZE = 200;
+  for (let i = 0; i < rowsToInsert.length; i += CHUNK_SIZE) {
+    const chunk = rowsToInsert.slice(i, i + CHUNK_SIZE);
+    const { error: insErr } = await supabase
+      .from('commander_notifications')
+      .insert(chunk);
+    if (insErr) throw insErr;
+  }
+
+  totalWarnedAmount = Math.round(totalWarnedAmount * 100) / 100;
+
+  await logAction({ action: 'send_comp_expiry_warnings', category: 'comp' }, {
+    venueId,
+    staffId: staff.id,
+    targetType: 'commander_notifications',
+    targetId: windowKey,
+    targetName: 'Comp Expiry Warnings',
+    metadata: {
+      warned_count: rowsToInsert.length,
+      skipped_already_warned: skippedAlreadyWarned,
+      total_warned_amount: totalWarnedAmount,
+      warning_days: warningDays,
+      expiry_days: expiryDays,
+    },
+    req,
+  }).catch((e) => console.warn('[comps/expiry] audit warning:', e?.message || e));
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      warned_count: rowsToInsert.length,
+      skipped_already_warned: skippedAlreadyWarned,
+      total_eligible_warnings: targets.length,
+      total_warned_amount: totalWarnedAmount,
+      warning_window_key: windowKey,
+    },
+    message: rowsToInsert.length > 0
+      ? `Sent ${rowsToInsert.length} Expiry Warning${rowsToInsert.length === 1 ? '' : 's'}${skippedAlreadyWarned > 0 ? ` (${skippedAlreadyWarned} Already Warned)` : ''}`
+      : `All ${skippedAlreadyWarned} Eligible Member${skippedAlreadyWarned === 1 ? '' : 's'} Were Already Warned In This Window`,
+  });
+}
+
+async function handleExpireInactive(req, res, supabase, venueId, staff, overrideUsed) {
+  const report = await loadVenueAgingReport(supabase, venueId);
+  const { comp_expiry_days: expiryDays } = report.policy;
+
+  if (expiryDays <= 0) {
+    return res.status(400).json({
+      success: false,
+      error: 'Enable An Inactivity Expiry Policy Before Expiring Inactive Comps',
+    });
+  }
+
+  const eligible = report.eligible_members;
+  if (eligible.length === 0) {
+    return res.status(200).json({
+      success: true,
+      data: {
+        expired_count: 0,
+        replayed_count: 0,
+        failed_count: 0,
+        total_expired_amount: 0,
+      },
+      message: 'No Inactive Comp Balances Are Eligible For Expiry',
+    });
+  }
+
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+  const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
+  const authorizerName = staff.display_name || 'Manager';
+
+  let expiredCount = 0;
+  let replayedCount = 0;
+  let failedCount = 0;
+  let totalExpiredAmount = 0;
+
+  for (const member of eligible) {
+    const balance = Math.round(Number(member.comp_balance) * 100) / 100;
+    if (!(balance > 0)) continue;
+    const idemKey = buildExpiryIdempotencyKey(venueId, member.id, todayKey);
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('commander_txn_award_comp', {
+      p_member_id: member.id,
+      p_venue_id: venueId,
+      p_log_amount: -balance,
+      p_comp_delta: -balance,
+      p_time_delta: 0,
+      p_earned_delta: 0,
+      p_redeemed_delta: 0,
+      p_type: 'expired',
+      p_reason: `Inactivity Comp Expiry (${member.inactive_days} Days Inactive)`,
+      p_authorized_by: authorizerName,
+      p_authorized_pin: Boolean(overrideUsed),
+      p_processed_by: staff.id || null,
+      p_comp_category: 'other',
+      p_notes: `Policy: ${expiryDays} Days | Window: ${todayKey}`,
+      p_idempotency_key: idemKey,
+    });
+
+    if (rpcErr) {
+      console.warn('[comps/expiry] expire RPC failed for member:', member.id, rpcErr.message || rpcErr);
+      failedCount += 1;
+      continue;
+    }
+
+    if (rpcData?.replayed === true) {
+      replayedCount += 1;
+    } else {
+      expiredCount += 1;
+      totalExpiredAmount += balance;
+    }
+  }
+
+  totalExpiredAmount = Math.round(totalExpiredAmount * 100) / 100;
+
+  await logAction({ action: 'expire_inactive_comps', category: 'comp' }, {
+    venueId,
+    staffId: staff.id,
+    targetType: 'commander_member_comp_log',
+    targetId: `comp-expiry:${venueId}:${todayKey}`,
+    targetName: 'Inactive Comp Expiry',
+    metadata: {
+      expiry_days: expiryDays,
+      expired_count: expiredCount,
+      replayed_count: replayedCount,
+      failed_count: failedCount,
+      total_expired_amount: totalExpiredAmount,
+      business_date: todayKey,
+    },
+    req,
+  }).catch((e) => console.warn('[comps/expiry] audit warning:', e?.message || e));
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      expired_count: expiredCount,
+      replayed_count: replayedCount,
+      failed_count: failedCount,
+      total_expired_amount: totalExpiredAmount,
+      business_date: todayKey,
+    },
+    message: expiredCount > 0
+      ? `Expired $${totalExpiredAmount.toFixed(2)} Across ${expiredCount} Inactive Member${expiredCount === 1 ? '' : 's'}`
+      : 'All Eligible Inactive Balances Were Already Expired Today',
+  });
+}
