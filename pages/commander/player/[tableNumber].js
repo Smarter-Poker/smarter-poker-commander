@@ -539,7 +539,17 @@ export default function PlayerTableDisplay() {
         @keyframes ring-pulse { 0% { transform: scale(1); opacity: 0.6; } 100% { transform: scale(1.4); opacity: 0; } }
       `} />
 
-      <div onClick={goFullscreen}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label="Enter Fullscreen Player Display"
+        onClick={goFullscreen}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            goFullscreen();
+          }
+        }}
         className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-hidden flex flex-col">
 
         {/* Header */}
