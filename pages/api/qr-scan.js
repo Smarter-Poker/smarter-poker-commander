@@ -5,6 +5,7 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { guardStaff } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
@@ -40,9 +41,8 @@ export default async function handler(req, res) {
     if (!_staff) return;
 
     const _scopeVenueId = req.method === 'GET' ? req.query.venue_id : req.body?.venue_id;
-    if (_scopeVenueId && _staff.venue_id !== undefined && _staff.venue_id !== null
-        && String(_staff.venue_id) !== String(_scopeVenueId)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    if (_scopeVenueId && denyCrossVenue(res, _staff, { venue_id: _scopeVenueId }, 'QR Scans')) {
+      return;
     }
 
     if (req.method === 'POST') {

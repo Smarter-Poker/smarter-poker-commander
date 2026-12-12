@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
 import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { denyCrossVenue, isSameVenue } from '../../../src/lib/commander/venueScope';
 import { collectedPrizePool, effectivePrizePool } from './[id]/payout';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import { logAction } from '../../../src/lib/commander/audit';
@@ -104,7 +105,7 @@ async function listTournaments(req, res) {
     // the cross-venue branch above returns. Mirrors tournaments/[id].js.
     const staffCheck = await verifyStaffSession(req);
     const isVenueStaff = !!(staffCheck && staffCheck.staff &&
-      String(staffCheck.staff.venue_id) === String(venue_id));
+      isSameVenue(staffCheck.staff, { venue_id }));
 
     if (isVenueStaff) {
       res.setHeader('Cache-Control', 'private, no-store');
@@ -311,17 +312,27 @@ async function createTournament(req, res, staff) {
       settings
     } = req.body || {};
 
+    if (!venue_id) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Required Fields: Venue, Name, Tournament Type, Buy-In Amount, Starting Chips, And Scheduled Start' }
+      });
+    }
+
+    // Fail-closed venue check BEFORE reading venue settings or creating anything.
+    if (denyCrossVenue(res, staff, { venue_id }, 'Tournament')) return;
+
     // Allow $0 freerolls cleanly: buyin_amount >= 0, buyin_fee >= 0.
     const parsedBuyin = (buyin_amount === undefined || buyin_amount === null || buyin_amount === '') ? NaN : Number(buyin_amount);
     const parsedFee = (buyin_fee === undefined || buyin_fee === null || buyin_fee === '') ? 0 : Number(buyin_fee);
     // A missing stack or late-reg level count takes the room's Settings values
     // (Default Starting Chips, Late Registration Levels) - wave-2 QA D-8.
-    const roomSettings = venue_id ? await loadVenueSettings(venue_id, getSupabase()) : null;
+    const roomSettings = await loadVenueSettings(venue_id, getSupabase());
     const parsedChips = (starting_chips === undefined || starting_chips === null || starting_chips === '')
       ? (roomSettings ? roomSettings.default_starting_chips : NaN)
       : Number(starting_chips);
 
-    if (!venue_id || !name || !String(name).trim() || !tournament_type || !Number.isFinite(parsedBuyin) || parsedBuyin < 0 || !Number.isFinite(parsedChips) || parsedChips <= 0 || !scheduled_start) {
+    if (!name || !String(name).trim() || !tournament_type || !Number.isFinite(parsedBuyin) || parsedBuyin < 0 || !Number.isFinite(parsedChips) || parsedChips <= 0 || !scheduled_start) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Required Fields: Venue, Name, Tournament Type, Buy-In Amount, Starting Chips, And Scheduled Start' }
@@ -346,11 +357,6 @@ async function createTournament(req, res, staff) {
     const blindRejection = structureRejection(blind_structure);
     if (blindRejection) {
       return res.status(400).json({ success: false, error: blindRejection });
-    }
-
-    // Verify staff belongs to this venue
-    if (staff.venue_id !== undefined && String(staff.venue_id) !== String(venue_id)) {
-      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' } });
     }
 
     const multiDayFlag = Boolean(is_multi_day);

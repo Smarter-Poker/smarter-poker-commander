@@ -11,6 +11,8 @@ import { useState, useEffect } from 'react';
 import { X, Mail, KeyRound, Loader2, CheckCircle2, Delete, ArrowRight } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { storeCommanderSession, consumeReturnUrl } from '../../../lib/commander/staffSession';
+import { clearAdminPinSession, purgeSensitiveOperatorState } from '../../../lib/commanderLogout';
+import { safeRedirectPath } from '../../../lib/commander/safeRedirectPath';
 import { apiData } from '../../../lib/commander/apiShape';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../../lib/commander/staffPinRules';
 
@@ -131,6 +133,12 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
         return;
       }
 
+      // Shared floor terminal PIN switch: revoke any prior HttpOnly admin PIN
+      // grant and purge previous operator's cage/player/EIN/IndexedDB/SW state
+      // before installing the new staff session.
+      await clearAdminPinSession();
+      await purgeSensitiveOperatorState({ preserveReturnUrl: true });
+
       const pinStaffSession = {
         ...payload.staff,
         auth_type: 'pin',
@@ -165,7 +173,11 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
       } catch {
         // Ignore unavailable storage
       }
-      window.location.href = consumeReturnUrl();
+      const safeDest = safeRedirectPath(consumeReturnUrl(), '/commander/dashboard', {
+        allowedPrefixes: ['/commander'],
+        disallowPrefixes: ['/commander/login'],
+      });
+      window.location.href = safeDest;
     } catch (err) {
       setPinError(err?.message || 'Network Error Verifying PIN.');
     } finally {
