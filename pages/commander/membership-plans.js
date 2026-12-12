@@ -32,6 +32,7 @@ import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../..
 import { STANDARD_MEMBERSHIP_PERIODS, isEarnedRewardPlan } from '../../src/lib/commander/venueRewards';
 import { VenueRewardRules } from '../../src/components/commander/members/VenueRewards';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const DEFAULT_TIER_ORDER = STANDARD_MEMBERSHIP_PERIODS;
 const ACCESS_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
@@ -587,14 +588,14 @@ export default function MembershipPlansPage() {
         innerClassName="max-w-4xl mx-auto"
       >
         <div className="flex items-center gap-2">
-          <button
+          <SatinButton variant="secondary"
             type="button"
             onClick={() => openAutoRenewModal(plans[0] || null)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-[#F2F7FF] rounded-lg text-sm font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 hover:bg-[#1E3A5F] border border-[#445E77] text-[#F2F7FF] rounded-lg text-sm font-semibold transition-colors"
           >
             <QrCode className="w-4 h-4" /> Auto-Renew & Self-Renewal QR
-          </button>
-          <button
+          </SatinButton>
+          <SatinButton variant="primary"
             type="button"
             onClick={() => {
               if (formSaving.current || !canLeave()) return;
@@ -604,10 +605,10 @@ export default function MembershipPlansPage() {
               setCreateForm(emptyCreateForm());
               setShowCreateModal(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1054AE] hover:bg-[#1054AE] text-white rounded-lg text-sm font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2 hover:bg-[#1054AE] text-white rounded-lg text-sm font-semibold transition-colors"
           >
             <Plus className="w-4 h-4" /> Add Custom Plan
-          </button>
+          </SatinButton>
         </div>
       </PageBar>
 
@@ -1191,14 +1192,14 @@ export default function MembershipPlansPage() {
                   <code className="block text-xs text-[#F2F7FF] bg-[#0A1829] border border-[#1E3A5F] rounded-lg px-2.5 py-1.5 break-all">
                     {activeRenewalPath}
                   </code>
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={() => handleCopyRenewalLink(activeRenewalPath)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
                   >
                     {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedPortal ? 'Portal Link Copied' : 'Copy Self-Renewal Link'}
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
 

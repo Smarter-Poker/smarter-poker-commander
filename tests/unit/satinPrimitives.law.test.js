@@ -17,7 +17,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 // Vitest compiles .jsx with the classic runtime; Next uses the automatic one.
 globalThis.React = React;
 const h = React.createElement;
-const { SatinButton, SatinChip, SatinPanel, SatinDialog, SATIN_BUTTON_VARIANTS } = await import('../../src/components/commander/shared/Satin.jsx');
+const {
+  SatinButton, SatinChip, SatinPanel, SatinDialog, SATIN_BUTTON_VARIANTS,
+} = await import('../../src/components/commander/shared/Satin.jsx');
+const {
+  SatinInput, SatinSelect, SatinTextarea, SatinSwitch,
+} = await import('../../src/components/commander/shared/SatinForms.jsx');
+const {
+  SatinSkeleton, SatinEmptyState, SatinErrorCard,
+} = await import('../../src/components/commander/shared/SatinStates.jsx');
 const { resolveVariant } = await import('../../src/components/commander/shared/ConfirmModal.jsx');
 const { default: ConfirmSheet } = await import('../../src/components/commander/shared/ConfirmSheet.jsx');
 
@@ -72,6 +80,33 @@ describe('satin primitive markup', () => {
     expect(dialog).toMatch(/^<div class="cmd-satin-scrim" data-satin-scrim="">/);
     expect(dialog).toMatch(/<div class="cmd-satin-sheet" role="dialog" aria-modal="true" aria-label="Delete" data-satin-dialog="confirm-action"/);
     expect(renderToStaticMarkup(h(SatinDialog, { id: 'x', open: false }, 'x'))).toBe('');
+  });
+
+  it('SatinInput, SatinSelect, SatinTextarea, and SatinSwitch render standardized accessible form controls', () => {
+    const input = renderToStaticMarkup(h(SatinInput, { name: 'player', invalid: true }));
+    expect(input).toContain('class="cmd-satin-input"');
+    expect(input).toContain('aria-invalid="true"');
+    const select = renderToStaticMarkup(h(SatinSelect, { name: 'game' }, h('option', { value: 'nlh' }, 'NLH')));
+    expect(select).toContain('class="cmd-satin-input cmd-satin-select"');
+    const area = renderToStaticMarkup(h(SatinTextarea, { name: 'notes' }));
+    expect(area).toContain('class="cmd-satin-input cmd-satin-textarea"');
+    const sw = renderToStaticMarkup(h(SatinSwitch, { checked: true, label: 'Auto-Call' }));
+    expect(sw).toContain('role="switch"');
+    expect(sw).toContain('aria-checked="true"');
+    expect(sw).toContain('data-checked="true"');
+  });
+
+  it('SatinSkeleton, SatinEmptyState, and SatinErrorCard render unified accessible states', () => {
+    const sk = renderToStaticMarkup(h(SatinSkeleton, { rows: 4, label: 'Loading Members' }));
+    expect(sk).toContain('aria-busy="true"');
+    expect(sk.match(/cmd-satin-skeleton-row/g)?.length).toBe(4);
+    const empty = renderToStaticMarkup(h(SatinEmptyState, { title: 'No Tables', description: 'Open a table to begin', actionLabel: 'Open Table', onAction() {} }));
+    expect(empty).toContain('data-satin-empty=""');
+    expect(empty).toContain('cmd-satin-btn');
+    const err = renderToStaticMarkup(h(SatinErrorCard, { message: 'Network Error', onRetry() {} }));
+    expect(err).toContain('role="alert"');
+    expect(err).toContain('data-load-error=""');
+    expect(err).toContain('Try Again');
   });
 });
 

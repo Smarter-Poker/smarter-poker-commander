@@ -29,7 +29,7 @@ import TvOrientationFrame from '../../../src/components/commander/displays/TvOri
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
-import { SatinChip } from '../../../src/components/commander/shared/Satin';
+import { SatinChip, SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -594,11 +594,11 @@ export default function LeaderboardDisplay() {
               {boards.length > 1 && (
                 <div className="flex gap-2 justify-end mt-1.5">
                   {boards.map((b, i) => (
-                    <button
+                    <SatinButton variant="secondary"
                       key={b.id || i}
                       onClick={e => { e.stopPropagation(); setActiveIdx(i); }}
                       aria-label={b.title}
-                      className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer border-0 ${i === activeIdx ? 'w-7 bg-white' : 'w-2.5 bg-white/35 hover:bg-white/60'}`}
+                      className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer border-0 ${i === activeIdx ? 'w-7' : 'w-2.5 hover:bg-white/60'}`}
                       title={b.title}
                     />
                   ))}

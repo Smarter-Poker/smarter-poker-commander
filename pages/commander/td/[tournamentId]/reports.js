@@ -24,6 +24,7 @@ import { latestEntryCorrections, priorCorrectionRequest } from '../../../../src/
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const REPORT_ARRAYS = ['corrections', 'entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'standings', 'w2g_candidates', 'bounty_leaderboard'];
 const REPORT_OBJECTS = ['summary', 'tournament', 'counts', 'variance', 'expected_in', 'actual_in', 'expected_out', 'actual_out', 'derivation'];
@@ -511,28 +512,28 @@ td.num, th.num { text-align: right; }
                 >
                     <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
                         {tab === 'reconciliation' && (
-                            <button onClick={printReconciliation} disabled={busy || loading || !reportData?.variance}
-                                className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
+                            <SatinButton variant="secondary" onClick={printReconciliation} disabled={busy || loading || !reportData?.variance}
+                                className="h-11 px-3 rounded-xl text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
                                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} Print
-                            </button>
+                            </SatinButton>
                         )}
                         {tab === 'bounties' && (
-                            <button onClick={printBountySheet} disabled={loading || !(reportData?.bounty_leaderboard?.length > 0)}
-                                className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
+                            <SatinButton variant="secondary" onClick={printBountySheet} disabled={loading || !(reportData?.bounty_leaderboard?.length > 0)}
+                                className="h-11 px-3 rounded-xl text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
                                 <Printer className="w-4 h-4" /> Print
-                            </button>
+                            </SatinButton>
                         )}
-                        <button onClick={exportCSV} disabled={loading || !reportData}
-                            className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
+                        <SatinButton variant="secondary" onClick={exportCSV} disabled={loading || !reportData}
+                            className="h-11 px-3 rounded-xl text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
                             <Download className="w-4 h-4" /> CSV
-                        </button>
+                        </SatinButton>
                     </div>
                 </PageBar>
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
                     {/* Final Results link */}
-                    <button onClick={() => navigateTo('/results')}
-                        className="w-full bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center justify-between active:bg-[#132A42] transition-colors">
+                    <SatinButton variant="secondary" onClick={() => navigateTo('/results')}
+                        className="w-full border border-[#445E77] rounded-xl p-4 flex items-center justify-between active:bg-[#132A42] transition-colors">
                         <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center flex-shrink-0">
                                 <Trophy className="w-5 h-5 text-[#F2F7FF]" />
@@ -543,14 +544,14 @@ td.num, th.num { text-align: right; }
                             </div>
                         </div>
                         <ChevronRight className="w-5 h-5 text-[#BDD0E2] flex-shrink-0" />
-                    </button>
+                    </SatinButton>
 
                     {/* Tabs */}
                     <div className="flex gap-1.5 overflow-x-auto pb-1">
                         {REPORT_TABS.map(t => {
                             const Icon = t.icon;
                             return (
-                                <button key={t.key} aria-pressed={tab === t.key} disabled={restoring !== null} onClick={() => {
+                                <SatinButton variant={tab === t.key ? 'primary' : 'secondary'} key={t.key} aria-pressed={tab === t.key} disabled={restoring !== null} onClick={() => {
                                     if (tab === t.key) return;
                                     latestRequest.current += 1;
                                     setConfirmRestore(null);
@@ -559,11 +560,11 @@ td.num, th.num { text-align: right; }
                                     setLoading(true);
                                     setTab(t.key);
                                 }}
-                                    className={`flex-1 min-w-[72px] min-h-[44px] py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-colors ${tab === t.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
+                                    className={`flex-1 min-w-[72px] min-h-[44px] py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-colors ${tab === t.key ? 'text-white' : 'text-[#BDD0E2] active:bg-[#1B3753]'
                                         }`}>
                                     <Icon className="w-4 h-4 flex-shrink-0" />
                                     <span>{t.label}</span>
-                                </button>
+                                </SatinButton>
                             );
                         })}
                     </div>
@@ -779,15 +780,15 @@ td.num, th.num { text-align: right; }
 
                                     <div className="flex gap-1.5 overflow-x-auto pb-1">
                                         {ACTIVITY_FILTERS.map(f => (
-                                            <button
+                                            <SatinButton variant={activityFilter === f.key ? 'primary' : 'secondary'}
                                                 key={f.key}
                                                 onClick={() => { setActivityFilter(f.key); setActivityLimit(100); }}
                                                 className={`px-3 min-h-[36px] rounded-lg text-xs font-semibold flex-shrink-0 ${activityFilter === f.key
-                                                    ? 'bg-[#0C55C0] text-white'
-                                                    : 'bg-[#132A42] text-[#BDD0E2]'}`}
+                                                    ? 'text-white'
+                                                    : 'text-[#BDD0E2]'}`}
                                             >
                                                 {f.label}
-                                            </button>
+                                            </SatinButton>
                                         ))}
                                     </div>
 
@@ -822,12 +823,12 @@ td.num, th.num { text-align: right; }
                                         </div>
                                         {filteredActivities.length > activityLimit && (
                                             <div className="p-3 border-t border-[#445E77]">
-                                                <button
+                                                <SatinButton variant="secondary"
                                                     onClick={() => setActivityLimit(prev => prev + 100)}
-                                                    className="w-full min-h-[44px] rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-semibold active:bg-[#1B3753]"
+                                                    className="w-full min-h-[44px] rounded-xl text-[#F2F7FF] text-sm font-semibold active:bg-[#1B3753]"
                                                 >
                                                     Show More ({filteredActivities.length - activityLimit} Remaining)
-                                                </button>
+                                                </SatinButton>
                                             </div>
                                         )}
                                     </div>
@@ -855,7 +856,7 @@ td.num, th.num { text-align: right; }
                                             {reportData.can_correct && availableRestores.has(row.id) && priorCorrectionRequest(row) && (
                                                 confirmRestore === row.id
                                                     ? <div className="flex flex-wrap gap-2">
-                                                        <button className="min-h-11 rounded-lg bg-[#0C55C0] px-3" disabled={!!restoring} onClick={() => restorePrevious(row)}>Confirm Restore</button>
+                                                        <SatinButton variant="primary" className="min-h-11 rounded-lg px-3" disabled={!!restoring} onClick={() => restorePrevious(row)}>Confirm Restore</SatinButton>
                                                         <button className="min-h-11 px-3" disabled={!!restoring} onClick={() => setConfirmRestore(null)}>Cancel</button>
                                                     </div>
                                                     : <button className="min-h-11 underline" disabled={!!restoring} onClick={() => setConfirmRestore(row.id)}>Restore Previous Value</button>
@@ -1172,12 +1173,12 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                                 <span className="text-sm font-bold text-[#F2F7FF] flex-shrink-0">
                                     {formatMoney(Number(u.payout_amount) > 0 ? u.payout_amount : u.scheduled_amount)}
                                 </span>
-                                <button
+                                <SatinButton variant="primary"
                                     onClick={onOpenCageWindow}
-                                    className="min-h-[36px] px-3 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 active:opacity-90"
+                                    className="min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 active:opacity-90"
                                 >
                                     <DollarSign className="w-3.5 h-3.5" /> Pay
-                                </button>
+                                </SatinButton>
                             </div>
                         ))}
                     </div>
@@ -1206,12 +1207,12 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                                 <span className="text-sm font-bold text-[#EF4444] flex-shrink-0">
                                     Net {formatMoney(x.net_amount)}
                                 </span>
-                                <button
+                                <SatinButton variant="danger"
                                     onClick={onOpenTaxCompliance}
-                                    className="min-h-[36px] px-3 rounded-lg bg-[#EF4444] text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 active:opacity-90"
+                                    className="min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 active:opacity-90"
                                 >
                                     <ExternalLink className="w-3.5 h-3.5" /> Record W-2G
-                                </button>
+                                </SatinButton>
                             </div>
                         ))}
                     </div>

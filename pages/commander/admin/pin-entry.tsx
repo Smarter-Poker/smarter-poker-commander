@@ -20,6 +20,7 @@ import { Shield, Eye, EyeOff, Delete, ArrowLeft, Loader2, Lock } from 'lucide-re
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { supabase } from '../../../src/lib/supabase';
 import { extractErrorMessage } from '../../../src/lib/commander/apiShape';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'];
 
@@ -236,13 +237,13 @@ export default function PinEntry() {
             {/* Touch-friendly dark numeric keypad for wall/desk tablets */}
             <div className="grid grid-cols-3 gap-2 pt-1">
               {KEYPAD_KEYS.map((key) => (
-                <button
+                <SatinButton variant="secondary"
                   key={key}
                   type="button"
                   onClick={() => handleKeypadPress(key)}
                   disabled={loading}
                   aria-label={key === 'back' ? 'Delete Last Digit' : undefined}
-                  className="h-12 rounded-xl bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] font-semibold text-lg flex items-center justify-center transition-colors disabled:opacity-50"
+                  className="h-12 rounded-xl hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] font-semibold text-lg flex items-center justify-center transition-colors disabled:opacity-50"
                 >
                   {key === 'back' ? (
                     <Delete className="w-5 h-5" aria-hidden="true" />
@@ -251,7 +252,7 @@ export default function PinEntry() {
                   ) : (
                     key
                   )}
-                </button>
+                </SatinButton>
               ))}
             </div>
 

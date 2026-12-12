@@ -199,37 +199,37 @@ function NumericKeypad({ value, onChange, maxDigits = 10 }) {
   return (
     <div className="grid grid-cols-3 gap-2 pt-1">
       {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => (
-        <button
+        <SatinButton variant="secondary"
           key={d}
           type="button"
           onClick={() => append(d)}
-          className="py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-white text-xl font-bold active:bg-[#132A42]"
+          className="py-3.5 rounded-xl border border-[#445E77] text-white text-xl font-bold active:bg-[#132A42]"
         >
           {d}
-        </button>
+        </SatinButton>
       ))}
-      <button
+      <SatinButton variant="danger"
         type="button"
         onClick={clear}
-        className="py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#EF4444] text-sm font-bold active:bg-[#132A42]"
+        className="py-3.5 rounded-xl border border-[#445E77] text-[#EF4444] text-sm font-bold active:bg-[#132A42]"
       >
         Clear
-      </button>
-      <button
+      </SatinButton>
+      <SatinButton variant="secondary"
         type="button"
         onClick={() => append('0')}
-        className="py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-white text-xl font-bold active:bg-[#132A42]"
+        className="py-3.5 rounded-xl border border-[#445E77] text-white text-xl font-bold active:bg-[#132A42]"
       >
         0
-      </button>
-      <button
+      </SatinButton>
+      <SatinButton variant="secondary"
         type="button"
         onClick={backspace}
         aria-label="Backspace"
-        className="py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] flex items-center justify-center active:bg-[#132A42]"
+        className="py-3.5 rounded-xl border border-[#445E77] text-[#F2F7FF] flex items-center justify-center active:bg-[#132A42]"
       >
         <Delete className="w-5 h-5" />
-      </button>
+      </SatinButton>
     </div>
   );
 }
@@ -1305,14 +1305,14 @@ export default function MembershipKiosk() {
       <AlertTriangle style={{ width: 44, height: 44, color: '#F2F7FF' }} />
       <span style={{ fontSize: 20, fontWeight: 700 }}>Staff Sign-In Required</span>
       <span style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 360 }}>This Kiosk Must Be Started From A Signed-In Staff Session Before Players Can Check In.</span>
-      <button onClick={() => router.push('/commander/login')} style={{ padding: '10px 24px', background: '#0C55C0', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</button>
+      <SatinButton variant="primary" onClick={() => router.push('/commander/login')} style={{ padding: '10px 24px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</SatinButton>
     </div>
   );
 
   if (loadError) return (
     <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#F2F7FF' }}>
       <span style={{ fontSize: 18 }}>{loadError}</span>
-      <button onClick={() => setLoadError(null)} style={{ padding: '8px 20px', background: '#0C55C0', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Dismiss</button>
+      <SatinButton variant="primary" onClick={() => setLoadError(null)} style={{ padding: '8px 20px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Dismiss</SatinButton>
     </div>
   );
 
@@ -1343,7 +1343,7 @@ export default function MembershipKiosk() {
             {unlockError && <p className="text-sm text-[#EF4444] mb-2" role="alert">{unlockError}</p>}
             <div className="flex gap-2">
               <button type="button" onClick={() => { setUnlockPrompt(false); setUnlockPin(''); setUnlockError(''); }} className="flex-1 h-11 rounded-xl border border-[#2A4560] text-[#BDD0E2] font-semibold">Cancel</button>
-              <button type="submit" disabled={unlockBusy || unlockPin.length < 4} className="flex-1 h-11 rounded-xl bg-[#0C55C0] text-white font-semibold disabled:opacity-50">Unlock</button>
+              <SatinButton variant="primary" type="submit" disabled={unlockBusy || unlockPin.length < 4} className="flex-1 h-11 rounded-xl text-white font-semibold disabled:opacity-50">Unlock</SatinButton>
             </div>
           </form>
         </div>
@@ -1376,21 +1376,21 @@ export default function MembershipKiosk() {
           )}
 
           {directPrintSupported && (
-            <button
+            <SatinButton variant={thermalConnected ? 'primary' : 'secondary'}
               type="button"
               onClick={handleToggleThermalPrinter}
               disabled={thermalBusy}
               className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 disabled:opacity-50 ${
                 thermalConnected
-                  ? 'bg-[#1054AE]/15 border-[#1054AE]/60 text-[#F2F7FF]'
-                  : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF]'
+                  ? 'border-[#1054AE]/60 text-[#F2F7FF]'
+                  : 'border-[#445E77] text-[#F2F7FF]'
               }`}
             >
               {thermalBusy
                 ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 : <Printer className="w-3.5 h-3.5" aria-hidden="true" />}
               {thermalConnected ? 'Thermal Printer Ready' : 'Thermal Printer'}
-            </button>
+            </SatinButton>
           )}
 
           <div
@@ -1403,20 +1403,15 @@ export default function MembershipKiosk() {
             }}
           >
             {['en', 'es'].map(code => (
-              <button
+              <SatinButton variant={lang === code ? 'primary' : 'secondary'}
                 key={code}
                 type="button"
                 onClick={() => handleLangChange(code)}
                 aria-pressed={lang === code}
-                style={{
-                  padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: 700,
-                  cursor: 'pointer', border: lang === code ? '1px solid #1054AE' : '1px solid transparent',
-                  background: lang === code ? '#0C55C0' : 'transparent',
-                  color: lang === code ? '#F2F7FF' : '#9FB3C8',
-                }}
+                style={{ padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', border: lang === code ? '1px solid #1054AE' : '1px solid transparent', color: lang === code ? '#F2F7FF' : '#9FB3C8' }}
               >
                 {code.toUpperCase()}
-              </button>
+              </SatinButton>
             ))}
           </div>
         </div>
@@ -1456,16 +1451,16 @@ export default function MembershipKiosk() {
                 </button>
               </div>
               <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => {
                     haptic();
                     setMode('tournaments');
                   }}
-                  className="w-full py-3.5 px-4 rounded-xl text-sm font-bold border bg-[#0A1829] border-[#1054AE]/60 text-[#F2F7FF] hover:bg-[#132A42] inline-flex items-center justify-center gap-2 transition-colors"
+                  className="w-full py-3.5 px-4 rounded-xl text-sm font-bold border border-[#1054AE]/60 text-[#F2F7FF] hover:bg-[#132A42] inline-flex items-center justify-center gap-2 transition-colors"
                 >
                   Tournament Self-Registration
-                </button>
+                </SatinButton>
                 <SatinButton
                   variant="secondary"
                   size="lg"
@@ -1482,7 +1477,7 @@ export default function MembershipKiosk() {
               </div>
               {nfcSupported && (
                 <div className="mt-4">
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => {
                       haptic();
@@ -1494,13 +1489,13 @@ export default function MembershipKiosk() {
                     }}
                     className={`w-full py-3.5 px-4 rounded-xl text-sm font-bold border inline-flex items-center justify-center gap-2 transition-colors ${
                       nfcListening
-                        ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                        : 'bg-[#0A1829] border-[#1054AE]/60 text-[#F2F7FF]'
+                        ? 'border-[#1054AE] text-[#F2F7FF]'
+                        : 'border-[#1054AE]/60 text-[#F2F7FF]'
                     }`}
                   >
                     <Nfc className="w-5 h-5" aria-hidden="true" />
                     {nfcListening ? 'Hold NFC Member Card Near Reader - Tap To Cancel' : '1-Tap NFC Member Check-In'}
-                  </button>
+                  </SatinButton>
                 </div>
               )}
             </section>
@@ -1590,20 +1585,13 @@ export default function MembershipKiosk() {
           <div className="w-full max-w-md mx-auto p-6" style={{ minHeight: 'var(--commander-public-viewport, 100vh)', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
 
             {/* Top-Left Back To Home Button */}
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={reset}
-              style={{
-                position: 'fixed', top: '20px', left: '20px',
-                background: '#0A1829', border: '1px solid #445E77',
-                borderRadius: '12px', padding: '12px 18px',
-                color: '#F2F7FF', fontSize: '15px', fontWeight: '600',
-                cursor: 'pointer', display: 'flex', alignItems: 'center',
-                gap: '8px', zIndex: 50
-              }}
+              style={{ position: 'fixed', top: '20px', left: '20px', border: '1px solid #445E77', borderRadius: '12px', padding: '12px 18px', color: '#F2F7FF', fontSize: '15px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', zIndex: 50 }}
             >
               <ArrowLeft className="w-4 h-4" /> {t(lang, 'home', 'Home')}
-            </button>
+            </SatinButton>
 
             {/* ===== CHECK-IN: 3-Option Picker ===== */}
             {mode === 'checkin_pick' && (
@@ -1616,32 +1604,32 @@ export default function MembershipKiosk() {
                   <p className="text-[#BDD0E2] text-base">{t(lang, 'chooseCheckIn', 'Choose How You Would Like To Check In')}</p>
                 </div>
 
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => { haptic(); setScanQR(''); setScanError(''); setMode('checkin_scan'); }}
-                  className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
+                  className="w-full py-6 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
                   <QrCode className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'scanPlayerCard', 'Scan Player Card')}
-                </button>
+                </SatinButton>
 
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => { haptic(); setCheckinName(''); setScanError(''); setNoMatchPrompt(null); setIdQuickFillOpen(false); setMode('checkin_name'); }}
-                  className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
+                  className="w-full py-6 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
                   <Search className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'searchByName', 'Search By Name')}
-                </button>
+                </SatinButton>
 
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => { haptic(); setCheckinPhone(''); setScanError(''); setNoMatchPrompt(null); setMode('checkin_phone'); }}
-                  className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
+                  className="w-full py-6 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
                   <Phone className="w-7 h-7 text-[#F2F7FF]" />
                   {t(lang, 'searchByPhone', 'Search By Phone')}
-                </button>
+                </SatinButton>
               </div>
             )}
 
@@ -1661,25 +1649,25 @@ export default function MembershipKiosk() {
                     <div className="rounded-xl overflow-hidden border-2 border-[#1054AE] bg-black">
                       <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
                     </div>
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={stopCamera}
-                      className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                      className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold"
                     >
                       Stop Camera
-                    </button>
+                    </SatinButton>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-2">
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={() => startCameraScan((val) => handleScanCheckIn(val))}
-                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                      className="w-full py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
                     >
                       <Camera className="w-4 h-4" /> Use Front Camera Scanner
-                    </button>
+                    </SatinButton>
                     {nfcSupported && (
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={() => {
                           haptic();
@@ -1688,13 +1676,13 @@ export default function MembershipKiosk() {
                         }}
                         className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
                           nfcListening
-                            ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                            : 'bg-[#0A1829] border-[#1054AE]/60 text-[#F2F7FF]'
+                            ? 'border-[#1054AE] text-[#F2F7FF]'
+                            : 'border-[#1054AE]/60 text-[#F2F7FF]'
                         }`}
                       >
                         <Nfc className="w-4 h-4" />
                         {nfcListening ? 'Listening For NFC Card... (Tap To Stop)' : 'Tap NFC Member Card'}
-                      </button>
+                      </SatinButton>
                     )}
                   </div>
                 )}
@@ -1709,15 +1697,15 @@ export default function MembershipKiosk() {
                   className="w-full bg-[#132A42] border-2 border-[#1054AE]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
                 />
 
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => handleScanCheckIn()}
                   disabled={!scanQR.trim() || submitting}
-                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-6 h-6" />}
                   Check In
-                </button>
+                </SatinButton>
 
                 {scanError && (
                   <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
@@ -1725,13 +1713,13 @@ export default function MembershipKiosk() {
                   </div>
                 )}
 
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => { stopCamera(); stopNfc(); setMode('checkin_pick'); }}
-                  className="w-full py-4 rounded-2xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
+                  className="w-full py-4 rounded-2xl border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
                 >
                   Other Check-In Options
-                </button>
+                </SatinButton>
               </div>
             )}
 
@@ -1748,14 +1736,14 @@ export default function MembershipKiosk() {
 
                 {/* Driver's License / ID Quick-Fill (AAMVA) */}
                 {!idQuickFillOpen ? (
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => { haptic(); setIdRawInput(''); setIdQuickFillOpen(true); }}
-                    className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#1054AE]/60 text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                    className="w-full py-3 rounded-xl border border-[#1054AE]/60 text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
                     <CreditCard className="w-4 h-4" />
                     {t(lang, 'scanDriversLicense', "Scan Driver's License / ID")}
-                  </button>
+                  </SatinButton>
                 ) : (
                   <div className="rounded-xl bg-[#0A1829] border border-[#1054AE]/60 p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between">
@@ -1787,21 +1775,21 @@ export default function MembershipKiosk() {
                       className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-3 py-2 text-white text-xs font-mono placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
                     />
                     <div className="flex gap-2">
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={() => handleApplyAamva(idRawInput, 'checkin')}
                         disabled={!idRawInput.trim()}
-                        className="flex-1 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold disabled:opacity-50"
+                        className="flex-1 py-2 rounded-lg text-white text-xs font-bold disabled:opacity-50"
                       >
                         {t(lang, 'applyId', 'Apply ID')}
-                      </button>
-                      <button
+                      </SatinButton>
+                      <SatinButton variant="secondary"
                         type="button"
                         onClick={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
-                        className="px-4 py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold"
+                        className="px-4 py-2 rounded-lg text-[#BDD0E2] text-xs font-semibold"
                       >
                         {t(lang, 'cancel', 'Cancel')}
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
                 )}
@@ -1822,22 +1810,22 @@ export default function MembershipKiosk() {
                   </p>
                 )}
 
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={handleNameCheckIn}
                   disabled={checkinName.trim().length < 2 || submitting}
-                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-6 h-6" />}
                   {t(lang, 'checkIn', 'Check In')}
-                </button>
+                </SatinButton>
 
                 {scanError && (
                   <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center space-y-3">
                     <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
                     {noMatchPrompt && (
                       <div className="flex gap-2">
-                        <button
+                        <SatinButton variant="primary"
                           type="button"
                           onClick={() => {
                             setJoinName(noMatchPrompt.name || '');
@@ -1846,29 +1834,29 @@ export default function MembershipKiosk() {
                             fetchGames();
                             setMode('join_name');
                           }}
-                          className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold"
+                          className="flex-1 py-2.5 rounded-lg text-white text-sm font-semibold"
                         >
                           Join Waitlist Instead
-                        </button>
-                        <button
+                        </SatinButton>
+                        <SatinButton variant="secondary"
                           type="button"
                           onClick={() => setShowNewMemberPopup(true)}
-                          className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold"
+                          className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-sm font-semibold"
                         >
                           See Front Desk
-                        </button>
+                        </SatinButton>
                       </div>
                     )}
                   </div>
                 )}
 
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setMode('checkin_pick')}
-                  className="w-full py-4 rounded-2xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
+                  className="w-full py-4 rounded-2xl border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
                 >
                   Other Check-In Options
-                </button>
+                </SatinButton>
               </div>
             )}
 
@@ -1895,21 +1883,21 @@ export default function MembershipKiosk() {
 
                 <NumericKeypad value={checkinPhone} onChange={setCheckinPhone} />
 
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={handlePhoneCheckIn}
                   disabled={checkinPhone.replace(/\D/g, '').length < 7 || submitting}
-                  className="w-full py-4 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-4 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-6 h-6" />}
                   Check In
-                </button>
+                </SatinButton>
 
                 {scanError && (
                   <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center space-y-3">
                     <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
                     {noMatchPrompt && (
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={() => {
                           setJoinPhone(noMatchPrompt.phone || '');
@@ -1918,21 +1906,21 @@ export default function MembershipKiosk() {
                           fetchGames();
                           setMode('join_name');
                         }}
-                        className="w-full py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold"
+                        className="w-full py-2.5 rounded-lg text-white text-sm font-semibold"
                       >
                         Join Waitlist Instead
-                      </button>
+                      </SatinButton>
                     )}
                   </div>
                 )}
 
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setMode('checkin_pick')}
-                  className="w-full py-3.5 rounded-2xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
+                  className="w-full py-3.5 rounded-2xl border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
                 >
                   Other Check-In Options
-                </button>
+                </SatinButton>
               </div>
             )}
 
@@ -1952,25 +1940,25 @@ export default function MembershipKiosk() {
                     <div className="rounded-xl overflow-hidden border-2 border-[#1054AE] bg-black">
                       <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
                     </div>
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={stopCamera}
-                      className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                      className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold"
                     >
                       Stop Camera
-                    </button>
+                    </SatinButton>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-2">
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={() => startCameraScan((val) => handleScanBuyTime(val))}
-                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                      className="w-full py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
                     >
                       <Camera className="w-4 h-4" /> Use Front Camera Scanner
-                    </button>
+                    </SatinButton>
                     {nfcSupported && (
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={() => {
                           haptic();
@@ -1979,13 +1967,13 @@ export default function MembershipKiosk() {
                         }}
                         className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
                           nfcListening
-                            ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                            : 'bg-[#0A1829] border-[#1054AE]/60 text-[#F2F7FF]'
+                            ? 'border-[#1054AE] text-[#F2F7FF]'
+                            : 'border-[#1054AE]/60 text-[#F2F7FF]'
                         }`}
                       >
                         <Nfc className="w-4 h-4" />
                         {nfcListening ? 'Listening For NFC Card... (Tap To Stop)' : 'Tap NFC Member Card'}
-                      </button>
+                      </SatinButton>
                     )}
                   </div>
                 )}
@@ -2000,15 +1988,15 @@ export default function MembershipKiosk() {
                   className="w-full bg-[#132A42] border-2 border-[#1054AE]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
                 />
 
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => handleScanBuyTime()}
                   disabled={!scanQR.trim() || submitting}
-                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <ChevronRight className="w-6 h-6" />}
                   Continue
-                </button>
+                </SatinButton>
 
                 {scanError && (
                   <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
@@ -2037,7 +2025,7 @@ export default function MembershipKiosk() {
                   {TIME_PACKAGES.map(pkg => {
                     const active = selectedMinutes === pkg.minutes;
                     return (
-                      <button
+                      <SatinButton variant={active ? 'primary' : 'secondary'}
                         key={pkg.minutes}
                         type="button"
                         onClick={() => {
@@ -2046,15 +2034,15 @@ export default function MembershipKiosk() {
                           setBuyTimeIntentKey(`kiosk-${buyTimeMember?.id || 'm'}-${pkg.minutes}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
                         }}
                         className={`py-5 rounded-2xl text-center border-2 ${active
-                          ? 'bg-[#0C55C0]/25 border-[#1054AE] text-white'
-                          : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF]'
+                          ? 'border-[#1054AE] text-white'
+                          : 'border-[#445E77] text-[#F2F7FF]'
                           }`}
                       >
                         <p className="text-xl font-bold">{pkg.label}</p>
                         <p className="text-xs text-[#BDD0E2] mt-1">
                           {pkg.sub} · ${(Math.round((pkg.minutes / 60) * buyTimeRatePerHour * 100) / 100).toFixed(2)}
                         </p>
-                      </button>
+                      </SatinButton>
                     );
                   })}
                 </div>
@@ -2088,25 +2076,25 @@ export default function MembershipKiosk() {
                   </div>
                 )}
 
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => handleConfirmBuyTime({ useMemberCredit: false })}
                   disabled={submitting || buyTimeStaffPin.trim().length < 4}
-                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <CheckCircle2 className="w-6 h-6" />}
                   Confirm +{selectedMinutes} Min (${buyTimeCalculatedAmount.toFixed(2)})
-                </button>
+                </SatinButton>
 
                 {(buyTimeMember?.time_balance_minutes || 0) >= selectedMinutes && (
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => handleConfirmBuyTime({ useMemberCredit: true })}
                     disabled={submitting}
-                    className="w-full py-3.5 rounded-2xl bg-[#0C55C0]/25 border border-[#1054AE] text-[#F2F7FF] text-sm font-bold active:bg-[#0C55C0]/40 disabled:opacity-50"
+                    className="w-full py-3.5 rounded-2xl border border-[#1054AE] text-[#F2F7FF] text-sm font-bold active:bg-[#0C55C0]/40 disabled:opacity-50"
                   >
                     Transfer +{selectedMinutes} Min From Prepaid Card Balance ({buyTimeMember.time_balance_minutes}m Available)
-                  </button>
+                  </SatinButton>
                 )}
               </div>
             )}
@@ -2127,25 +2115,25 @@ export default function MembershipKiosk() {
                     <div className="rounded-xl overflow-hidden border-2 border-[#1054AE] bg-black">
                       <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
                     </div>
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={stopCamera}
-                      className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                      className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold"
                     >
                       Stop Camera
-                    </button>
+                    </SatinButton>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-2">
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={() => startCameraScan((val) => handleScanJoinWaitlist(val))}
-                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                      className="w-full py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
                     >
                       <Camera className="w-4 h-4" /> Use Front Camera Scanner
-                    </button>
+                    </SatinButton>
                     {nfcSupported && (
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={() => {
                           haptic();
@@ -2154,13 +2142,13 @@ export default function MembershipKiosk() {
                         }}
                         className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
                           nfcListening
-                            ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                            : 'bg-[#0A1829] border-[#1054AE]/60 text-[#F2F7FF]'
+                            ? 'border-[#1054AE] text-[#F2F7FF]'
+                            : 'border-[#1054AE]/60 text-[#F2F7FF]'
                         }`}
                       >
                         <Nfc className="w-4 h-4" />
                         {nfcListening ? 'Listening For NFC Card... (Tap To Stop)' : 'Tap NFC Member Card'}
-                      </button>
+                      </SatinButton>
                     )}
                   </div>
                 )}
@@ -2175,15 +2163,15 @@ export default function MembershipKiosk() {
                   className="w-full bg-[#132A42] border-2 border-[#1054AE]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
                 />
 
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => handleScanJoinWaitlist()}
                   disabled={!scanQR.trim() || submitting}
-                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Users className="w-6 h-6" />}
                   Continue To Game Select
-                </button>
+                </SatinButton>
 
                 {scanError && (
                   <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
@@ -2209,22 +2197,22 @@ export default function MembershipKiosk() {
                 <h2 className="text-2xl font-bold text-white text-center mb-1">{t(lang, 'joinWaitlist', 'Join Waitlist')}</h2>
 
                 <div className="grid grid-cols-2 gap-2.5">
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => { setScanQR(''); setScanError(''); setIdQuickFillOpen(false); setMode('scan_join'); }}
-                    className="py-3.5 px-3 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                    className="py-3.5 px-3 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
                     <QrCode className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                     <span>{t(lang, 'scanPlayerCard', 'Scan Player Card')}</span>
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => { haptic(); setIdRawInput(''); setIdQuickFillOpen(v => !v); }}
-                    className="py-3.5 px-3 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                    className="py-3.5 px-3 rounded-2xl border-2 border-[#1054AE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
                   >
                     <CreditCard className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                     <span>{t(lang, 'scanId', 'Scan ID')}</span>
-                  </button>
+                  </SatinButton>
                 </div>
 
                 {/* Driver's License / ID Quick-Fill (AAMVA) Panel */}
@@ -2259,21 +2247,21 @@ export default function MembershipKiosk() {
                       className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-3 py-2 text-white text-xs font-mono placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
                     />
                     <div className="flex gap-2">
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={() => handleApplyAamva(idRawInput, 'join')}
                         disabled={!idRawInput.trim()}
-                        className="flex-1 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold disabled:opacity-50"
+                        className="flex-1 py-2 rounded-lg text-white text-xs font-bold disabled:opacity-50"
                       >
                         {t(lang, 'applyId', 'Apply ID')}
-                      </button>
-                      <button
+                      </SatinButton>
+                      <SatinButton variant="secondary"
                         type="button"
                         onClick={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
-                        className="px-4 py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold"
+                        className="px-4 py-2 rounded-lg text-[#BDD0E2] text-xs font-semibold"
                       >
                         {t(lang, 'cancel', 'Cancel')}
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
                 )}
@@ -2312,15 +2300,15 @@ export default function MembershipKiosk() {
                   />
                 </div>
 
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => { if (joinName.trim()) { fetchGames(); setMode('join_game'); } }}
                   disabled={!joinName.trim()}
-                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   <ChevronRight className="w-6 h-6" />
                   {t(lang, 'nextSelectGame', 'Next - Select Game')}
-                </button>
+                </SatinButton>
               </div>
             )}
 
@@ -2340,13 +2328,13 @@ export default function MembershipKiosk() {
                 ) : gamesError ? (
                   <div className="text-center py-8 space-y-3">
                     <p className="text-sm text-[#EF4444] font-semibold">{gamesError}</p>
-                    <button
+                    <SatinButton variant="primary"
                       type="button"
                       onClick={fetchGames}
-                      className="px-6 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold"
+                      className="px-6 py-3 rounded-xl text-white text-sm font-semibold"
                     >
                       Retry
-                    </button>
+                    </SatinButton>
                   </div>
                 ) : availableGames.length === 0 ? (
                   <div className="text-center py-10">
@@ -2358,7 +2346,7 @@ export default function MembershipKiosk() {
                     {availableGames.map(g => {
                       const isSelected = selectedGames.some(s => s.label === g.label);
                       return (
-                        <button
+                        <SatinButton variant="primary"
                           key={g.label}
                           type="button"
                           onClick={() => {
@@ -2370,8 +2358,8 @@ export default function MembershipKiosk() {
                             }
                           }}
                           className={`py-4 px-3 rounded-2xl text-center border-2 ${isSelected
-                            ? 'bg-[#1054AE]/20 border-[#1054AE] text-white'
-                            : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] active:border-[#1054AE]'
+                            ? 'border-[#1054AE] text-white'
+                            : 'border-[#445E77] text-[#F2F7FF] active:border-[#1054AE]'
                             }`}
                         >
                           <p className="text-lg font-bold">{g.label}</p>
@@ -2384,22 +2372,22 @@ export default function MembershipKiosk() {
                               <CheckCircle2 className="w-3.5 h-3.5" /> Selected
                             </p>
                           )}
-                        </button>
+                        </SatinButton>
                       );
                     })}
                   </div>
                 )}
 
                 {selectedGames.length > 0 && (
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={submitJoinWaitlist}
                     disabled={submitting}
-                    className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
+                    className="w-full py-5 rounded-2xl text-white text-xl font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2"
                   >
                     {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <Plus className="w-6 h-6" />}
                     Join {selectedGames.length} Waitlist{selectedGames.length > 1 ? 's' : ''}
-                  </button>
+                  </SatinButton>
                 )}
 
                 <button
@@ -2480,22 +2468,22 @@ export default function MembershipKiosk() {
 
                 <p className="text-[#BDD0E2] text-sm">{t(lang, 'autoResetNotice', 'This Screen Will Reset Automatically')}</p>
                 <div className="flex flex-wrap items-center justify-center gap-3">
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={handlePrintKioskReceipt}
                     disabled={printingReceipt}
-                    className="px-6 py-4 rounded-xl bg-[#0C55C0] border border-[#1054AE]/50 text-[#F2F7FF] text-base font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2 disabled:opacity-50"
+                    className="px-6 py-4 rounded-xl border border-[#1054AE]/50 text-[#F2F7FF] text-base font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2 disabled:opacity-50"
                   >
                     {printingReceipt ? <Loader2 className="w-5 h-5 animate-spin" /> : <Printer className="w-5 h-5" />}
                     {thermalConnected ? 'Print Thermal Receipt' : 'Print Receipt'}
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={reset}
-                    className="px-10 py-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#1B3753]"
+                    className="px-10 py-4 rounded-xl border border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#1B3753]"
                   >
                     {t(lang, 'done', 'Done')}
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
             )}

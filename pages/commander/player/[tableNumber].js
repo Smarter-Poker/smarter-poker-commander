@@ -28,6 +28,7 @@ import {
 } from '../../../src/lib/commander/tableConcierge';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -574,15 +575,15 @@ export default function PlayerTableDisplay() {
             <p className="text-2xl font-mono font-bold tabular-nums text-white">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
             </p>
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={(e) => { e.stopPropagation(); setPinValue(''); setPinError(''); setPinModalOpen(true); }}
               aria-label="Dealer Mode"
               title="Switch To Dealer Mode (PIN Required)"
-              className="px-3 py-1.5 rounded-lg bg-[#040D18]/40 border border-white/25 text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-[#040D18]/60"
+              className="px-3 py-1.5 rounded-lg border border-white/25 text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-[#040D18]/60"
             >
               <Lock className="w-3.5 h-3.5" /> Dealer Mode
-            </button>
+            </SatinButton>
           </div>
         </div>
 
@@ -614,27 +615,27 @@ export default function PlayerTableDisplay() {
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
-              className="px-3.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
+              className="px-3.5 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
               <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> Food &amp; Drink
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="primary"
               type="button"
               onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
-              className="px-3.5 py-2 rounded-lg bg-[#0C55C0] text-xs font-semibold text-white flex items-center gap-1.5 active:bg-[#0A4AA8]"
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 active:bg-[#0A4AA8]"
             >
               <Coins className="w-4 h-4" /> Chip Runner
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="primary"
               type="button"
               onClick={(e) => { e.stopPropagation(); setServiceType('floor'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
-              className="px-3.5 py-2 rounded-lg bg-[#132A42] border border-[#1054AE]/50 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
+              className="px-3.5 py-2 rounded-lg border border-[#1054AE]/50 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
               <Gavel className="w-4 h-4" /> Table Service
-            </button>
+            </SatinButton>
           </div>
         </div>
 
@@ -779,19 +780,19 @@ export default function PlayerTableDisplay() {
                 };
                 const TypeIcon = IconMap[item.key] || QrCode;
                 return (
-                  <button
+                  <SatinButton variant={selected ? 'primary' : 'secondary'}
                     key={item.key}
                     type="button"
                     onClick={() => setConciergeType(item.key)}
                     className={`px-2.5 py-2 rounded-xl border text-left flex items-center gap-2 transition-colors ${
                       selected
-                        ? 'bg-[#0C55C0]/35 border-[#1054AE] text-white'
-                        : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                        ? 'border-[#1054AE] text-white'
+                        : 'border-[#445E77] text-[#BDD0E2]'
                     }`}
                   >
                     <TypeIcon className={`w-4 h-4 flex-shrink-0 ${selected ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`} />
                     <span className="text-[11px] font-bold leading-tight">{item.label}</span>
-                  </button>
+                  </SatinButton>
                 );
               })}
             </div>
@@ -800,30 +801,30 @@ export default function PlayerTableDisplay() {
             <div>
               <label className="text-[11px] font-semibold text-[#BDD0E2] block mb-1">Seat Number (Optional)</label>
               <div className="flex flex-wrap gap-1">
-                <button
+                <SatinButton variant={conciergeSeat === '' ? 'primary' : 'secondary'}
                   type="button"
                   onClick={() => setConciergeSeat('')}
                   className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                     conciergeSeat === ''
-                      ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                      : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                      ? 'border-[#1054AE] text-white'
+                      : 'border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
                   Any
-                </button>
+                </SatinButton>
                 {Array.from({ length: Math.min(10, maxSeats) }, (_, i) => String(i + 1)).map((s) => (
-                  <button
+                  <SatinButton variant={conciergeSeat === s ? 'primary' : 'secondary'}
                     key={s}
                     type="button"
                     onClick={() => setConciergeSeat(conciergeSeat === s ? '' : s)}
                     className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                       conciergeSeat === s
-                        ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                        : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                        ? 'border-[#1054AE] text-white'
+                        : 'border-[#445E77] text-[#BDD0E2]'
                     }`}
                   >
                     S{s}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
             </div>
@@ -852,15 +853,15 @@ export default function PlayerTableDisplay() {
               className="w-full px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-xs placeholder-[#BDD0E2]/55 focus:outline-none focus:border-[#1054AE]"
             />
 
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={submitConciergeRequest}
               disabled={conciergeSending}
-              className="w-full py-2.5 rounded-xl bg-[#0C55C0] border border-[#1054AE]/60 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+              className="w-full py-2.5 rounded-xl border border-[#1054AE]/60 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
               {conciergeSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />}
               {conciergeSending ? 'Sending Request...' : 'Send Concierge Request'}
-            </button>
+            </SatinButton>
 
             {/* Live Request Status + Est. Arrival Badge */}
             {conciergeRequests.length > 0 && (
@@ -956,7 +957,7 @@ export default function PlayerTableDisplay() {
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => {
                     setServiceSeat(String(selectedPlayer.seat_number));
@@ -964,17 +965,17 @@ export default function PlayerTableDisplay() {
                     setSelectedPlayer(null);
                     setServiceModalOpen(true);
                   }}
-                  className="py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+                  className="py-3 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
                   <UtensilsCrossed className="w-4 h-4" /> Order Service
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setSelectedPlayer(null)}
-                  className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold"
+                  className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold"
                 >
                   Close
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -995,9 +996,9 @@ export default function PlayerTableDisplay() {
                 <h3 className="text-lg font-bold text-white">Table-Side Service &amp; Runner Order</h3>
                 <p className="text-xs text-[#9FB3C8]">Table {tableNumber} Quick Request</p>
               </div>
-              <button type="button" onClick={() => setServiceModalOpen(false)} aria-label="Close" className="p-2 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+              <SatinButton variant="secondary" type="button" onClick={() => setServiceModalOpen(false)} aria-label="Close" className="p-2 rounded-lg text-[#BDD0E2]">
                 <X className="w-5 h-5" />
-              </button>
+              </SatinButton>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -1007,18 +1008,18 @@ export default function PlayerTableDisplay() {
                 { key: 'table_change', label: 'Brush / Table Change', Icon: ArrowLeftRight },
                 { key: 'floor', label: 'Floor Ruling', Icon: Gavel },
               ].map(({ key, label, Icon }) => (
-                <button
+                <SatinButton variant={serviceType === key ? 'primary' : 'secondary'}
                   key={key}
                   type="button"
                   onClick={() => setServiceType(key)}
                   className={`py-3.5 px-3 rounded-xl border-2 flex flex-col items-center gap-1.5 text-xs font-bold text-center ${serviceType === key
-                    ? 'bg-[#0C55C0]/25 border-[#1054AE] text-white'
-                    : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                    ? 'border-[#1054AE] text-white'
+                    : 'border-[#445E77] text-[#BDD0E2]'
                     }`}
                 >
                   <Icon className="w-5 h-5 text-[#F2F7FF]" />
                   <span>{label}</span>
-                </button>
+                </SatinButton>
               ))}
             </div>
 
@@ -1026,31 +1027,31 @@ export default function PlayerTableDisplay() {
               <label className="text-xs font-semibold text-[#BDD0E2] block mb-1.5">Seat Number (Optional)</label>
               <div className="grid grid-cols-5 gap-1.5">
                 {Array.from({ length: maxSeats }, (_, i) => String(i + 1)).map(s => (
-                  <button
+                  <SatinButton variant={serviceSeat === s ? 'primary' : 'secondary'}
                     key={s}
                     type="button"
                     onClick={() => setServiceSeat(serviceSeat === s ? '' : s)}
                     className={`py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
-                      ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                      : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                      ? 'border-[#1054AE] text-white'
+                      : 'border-[#445E77] text-[#BDD0E2]'
                       }`}
                   >
                     S{s}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
             </div>
 
             {/* Optional Pay With Comps Toggle */}
-            <button
+            <SatinButton variant={payWithComps ? 'primary' : 'secondary'}
               type="button"
               role="switch"
               aria-checked={payWithComps}
               onClick={() => setPayWithComps(prev => !prev)}
               className={`w-full px-4 py-3 rounded-xl border flex items-center justify-between text-left ${
                 payWithComps
-                  ? 'bg-[#1054AE]/15 border-[#1054AE] text-white'
-                  : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                  ? 'border-[#1054AE] text-white'
+                  : 'border-[#445E77] text-[#BDD0E2]'
               }`}
             >
               <div className="flex items-center gap-2.5">
@@ -1065,7 +1066,7 @@ export default function PlayerTableDisplay() {
               }`}>
                 <div className="w-5 h-5 rounded-full bg-white" />
               </div>
-            </button>
+            </SatinButton>
 
             <div>
               <label className="text-xs font-semibold text-[#BDD0E2] block mb-1">Quick Note (Optional)</label>
@@ -1078,15 +1079,15 @@ export default function PlayerTableDisplay() {
               />
             </div>
 
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={submitServiceRequest}
               disabled={serviceSending}
-              className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full py-3.5 rounded-xl text-white text-base font-bold flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {serviceSending ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
               Send Request
-            </button>
+            </SatinButton>
           </div>
         </div>
       )}
@@ -1117,56 +1118,56 @@ export default function PlayerTableDisplay() {
 
             <div className="grid grid-cols-3 gap-2">
               {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => (
-                <button
+                <SatinButton variant="secondary"
                   key={d}
                   type="button"
                   onClick={() => { if (pinValue.length < 4) { setPinValue(v => v + d); setPinError(''); } }}
-                  className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-white text-xl font-bold"
+                  className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
                 >
                   {d}
-                </button>
+                </SatinButton>
               ))}
-              <button
+              <SatinButton variant="danger"
                 type="button"
                 onClick={() => { setPinValue(''); setPinError(''); }}
-                className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#EF4444] text-xs font-bold"
+                className="py-3 rounded-xl border border-[#445E77] text-[#EF4444] text-xs font-bold"
               >
                 Clear
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={() => { if (pinValue.length < 4) { setPinValue(v => v + '0'); setPinError(''); } }}
-                className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-white text-xl font-bold"
+                className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
               >
                 0
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="secondary"
                 type="button"
                 aria-label="Backspace"
                 onClick={() => { setPinValue(v => v.slice(0, -1)); setPinError(''); }}
-                className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
+                className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
               >
                 <Delete className="w-5 h-5" />
-              </button>
+              </SatinButton>
             </div>
 
             <div className="flex gap-2">
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={() => setPinModalOpen(false)}
-                className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                className="flex-1 py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold"
               >
                 Cancel
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 onClick={handleVerifyDealerPin}
                 disabled={pinBusy || pinValue.length !== 4}
-                className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5"
+                className="flex-1 py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
                 {pinBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                 Unlock
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>

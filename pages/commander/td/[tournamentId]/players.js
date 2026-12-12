@@ -24,6 +24,7 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, readJson } from '../../../../src/lib/commander/apiShape';
 
 import { ticketNumber, assignmentLabel, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -846,10 +847,10 @@ export default function TDPlayers() {
                     : ' The Seat'}. Resolve Which Player Keeps The Seat.
                 </p>
               </div>
-              <button onClick={() => setReplacedByAlert(null)} aria-label="Dismiss Advisory"
-                className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+              <SatinButton variant="secondary" onClick={() => setReplacedByAlert(null)} aria-label="Dismiss Advisory"
+                className="p-1.5 rounded-lg text-[#BDD0E2]">
                 <X className="w-4 h-4" />
-              </button>
+              </SatinButton>
             </div>
           </div>
         )}
@@ -873,25 +874,25 @@ export default function TDPlayers() {
                 </div>
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => handleAutoSeatNextAlternate(nextAlternate)}
                   disabled={actionLoading === 'auto-seat-alternate'}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
+                  className="min-h-[44px] px-4 rounded-xl text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
                 >
                   {actionLoading === 'auto-seat-alternate'
                     ? <Loader2 className="w-4 h-4 animate-spin" />
                     : <UserPlus className="w-4 h-4" />}
                   Seat Next Alternate
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setBustoutAlternatePrompt(null)}
                   aria-label="Dismiss Seat Next Alternate Prompt"
-                  className="w-11 h-11 rounded-xl bg-[#132A42] text-[#BDD0E2] flex items-center justify-center"
+                  className="w-11 h-11 rounded-xl text-[#BDD0E2] flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -914,17 +915,17 @@ export default function TDPlayers() {
                   </p>
                 </div>
               </div>
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => handleAutoSeatNextAlternate(nextAlternate)}
                 disabled={actionLoading === 'auto-seat-alternate'}
-                className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
+                className="min-h-[44px] px-4 rounded-xl text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
               >
                 {actionLoading === 'auto-seat-alternate'
                   ? <Loader2 className="w-4 h-4 animate-spin" />
                   : <Zap className="w-4 h-4" />}
                 {actionLoading === 'auto-seat-alternate' ? 'Seating...' : 'Auto-Seat Next Alternate'}
-              </button>
+              </SatinButton>
             </div>
           </div>
         )}
@@ -951,10 +952,10 @@ export default function TDPlayers() {
         {/* Filter Tabs */}
         <div className="px-4 flex gap-2 pb-3 overflow-x-auto">
           {FILTERS.map(f => (
-            <button key={f.key} onClick={() => setFilter(f.key)}
+            <SatinButton variant={filter === f.key ? 'primary' : 'secondary'} key={f.key} onClick={() => setFilter(f.key)}
               className={`px-4 py-2 rounded-full text-sm font-medium flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 ${filter === f.key
-                ? 'bg-[#0C55C0] text-white'
-                : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
+                ? 'text-white'
+                : 'text-[#BDD0E2] active:bg-[#1B3753]'
                 }`}>
               {f.label}
               {f.key === 'alternate' && alternateCount > 0 && (
@@ -967,7 +968,7 @@ export default function TDPlayers() {
                   {baggedCount}
                 </span>
               )}
-            </button>
+            </SatinButton>
           ))}
         </div>
 
@@ -976,27 +977,27 @@ export default function TDPlayers() {
             so the TD can see exactly who is about to be messaged. */}
         {filter === 'alternate' && alternateCount > 0 && (
           <div className="px-4 pb-3">
-            <button
+            <SatinButton variant="primary"
               onClick={performNotifyAlternates}
               disabled={actionLoading === 'notify-alternates'}
-              className="w-full min-h-[44px] rounded-xl bg-[#0C55C0]/10 border border-[#1054AE]/30 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0C55C0]/20 disabled:opacity-50">
+              className="w-full min-h-[44px] rounded-xl border border-[#1054AE]/30 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0C55C0]/20 disabled:opacity-50">
               {actionLoading === 'notify-alternates'
                 ? <Loader2 className="w-4 h-4 animate-spin" />
                 : <Bell className="w-4 h-4" />}
               {actionLoading === 'notify-alternates'
                 ? 'Sending...'
                 : `Notify All ${alternateCount.toLocaleString()} Alternate${alternateCount === 1 ? '' : 's'} Of Their Position`}
-            </button>
+            </SatinButton>
           </div>
         )}
 
         {/* Player List */}
         <div className="px-4 space-y-1">
           {filtered.map(player => (
-            <button
+            <SatinButton variant="secondary"
               key={player.entry_id}
               onClick={() => { setTicketName(null); setSelectedPlayer(player); }}
-              className="w-full flex items-center gap-3 px-4 py-3 bg-[#0A1829] rounded-xl border border-[#445E77] active:bg-[#132A42] text-left"
+              className="w-full flex items-center gap-3 px-4 py-3 rounded-xl border border-[#445E77] active:bg-[#132A42] text-left"
             >
               {player.avatar_url ? (
                 <img src={player.avatar_url} alt="" width={36} height={36} loading="lazy" decoding="async" className="w-9 h-9 rounded-full object-cover flex-shrink-0 border-2 border-[#445E77]" />
@@ -1035,7 +1036,7 @@ export default function TDPlayers() {
                 </span>
               )}
               <ChevronDown className="w-4 h-4 text-[#BDD0E2] rotate-[-90deg]" />
-            </button>
+            </SatinButton>
           ))}
           {filtered.length === 0 && (
             <div className="text-center py-12">
@@ -1091,8 +1092,8 @@ export default function TDPlayers() {
                     </label>
                     <p className="normal-case">{club.name}</p>
                     <p>{selectedPlayer.player_name} → {ticketName.trim()}</p>
-                    <button disabled={actionLoading === 'ticket' || !ticketName.trim() || ticketName.trim() === selectedPlayer.player_name}
-                      onClick={saveTicketName} className="rounded-lg p-2 bg-[#0C55C0] disabled:opacity-50">Confirm Ticket Correction</button>
+                    <SatinButton variant="primary" disabled={actionLoading === 'ticket' || !ticketName.trim() || ticketName.trim() === selectedPlayer.player_name}
+                      onClick={saveTicketName} className="rounded-lg p-2 disabled:opacity-50">Confirm Ticket Correction</SatinButton>
                   </div>
               )}
               <div className="space-y-2">
@@ -1163,10 +1164,10 @@ export default function TDPlayers() {
                 )}
               </div>
 
-              <button onClick={() => setSelectedPlayer(null)}
-                className="w-full mt-3 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-base font-medium active:bg-[#1B3753]">
+              <SatinButton variant="secondary" onClick={() => setSelectedPlayer(null)}
+                className="w-full mt-3 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753]">
                 Cancel
-              </button>
+              </SatinButton>
           </DirectorActionSheet>
         )}
 
@@ -1187,20 +1188,20 @@ export default function TDPlayers() {
               />
               <div className="flex gap-2 flex-wrap mb-4">
                 {[1000, 5000, 10000, 25000, 50000, 100000].map(v => (
-                  <button key={v} onClick={() => setChipValue(String(v))}
-                    className="px-3 py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-sm active:bg-[#1B3753]">
+                  <SatinButton variant="secondary" key={v} onClick={() => setChipValue(String(v))}
+                    className="px-3 py-2 rounded-lg text-[#BDD0E2] text-sm active:bg-[#1B3753]">
                     {formatChips(v)}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
               <div className="flex gap-3">
-                <button onClick={() => setChipModal(null)}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
-                <button onClick={handleUpdateChips}
+                <SatinButton variant="secondary" onClick={() => setChipModal(null)}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
+                <SatinButton variant="primary" onClick={handleUpdateChips}
                   disabled={!chipValue || actionLoading === 'chips'}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50">
+                  className="flex-1 py-3 rounded-xl text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50">
                   {actionLoading === 'chips' ? 'Saving...' : 'Save'}
-                </button>
+                </SatinButton>
               </div>
           </DirectorActionSheet>
         )}
@@ -1222,14 +1223,14 @@ export default function TDPlayers() {
               {floor?.tables && (
                 <div className="flex gap-2 flex-wrap mb-3">
                   {floor.tables.filter(t => t.available_seats > 0).map(t => (
-                    <button key={t.table_number} onClick={() => {
+                    <SatinButton variant={moveTable === String(t.table_number) ? 'primary' : 'secondary'} key={t.table_number} onClick={() => {
                       setMoveTable(String(t.table_number));
                       setMoveSeat('');
                     }}
-                      className={`px-3 py-2 rounded-lg text-sm ${moveTable === String(t.table_number) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
+                      className={`px-3 py-2 rounded-lg text-sm ${moveTable === String(t.table_number) ? 'text-white' : 'text-[#BDD0E2] active:bg-[#1B3753]'
                         }`}>
                       T{t.table_number} ({t.available_seats} Open)
-                    </button>
+                    </SatinButton>
                   ))}
                 </div>
               )}
@@ -1262,17 +1263,17 @@ export default function TDPlayers() {
                         const player = t.players.find(p => p.seat_number === s);
                         const isSelected = moveSeat === String(s);
                         return (
-                          <button key={s} onClick={() => !isOccupied && setMoveSeat(String(s))}
+                          <SatinButton variant="primary" key={s} onClick={() => !isOccupied && setMoveSeat(String(s))}
                             disabled={isOccupied}
-                            className={`relative rounded-xl p-2 text-center border-2 transition-all ${isSelected ? 'bg-[#0C55C0]/20 border-[#1054AE] text-[#F2F7FF]' :
-                              isOccupied ? 'bg-[#132240]/40 border-[#445E77] text-[#9FB3C8]/50 cursor-not-allowed' :
-                                'bg-[#1054AE]/10 border-[#1054AE]/40 text-[#F2F7FF] active:bg-[#1054AE]/20'
+                            className={`relative rounded-xl p-2 text-center border-2 transition-all ${isSelected ? 'border-[#1054AE] text-[#F2F7FF]' :
+                              isOccupied ? 'border-[#445E77] text-[#9FB3C8]/50 cursor-not-allowed' :
+                                'border-[#1054AE]/40 text-[#F2F7FF] active:bg-[#1054AE]/20'
                               }`}>
                             <div className="text-lg font-bold">{s}</div>
                             <div className="text-[9px] truncate">
                               {isOccupied ? (player?.player_name?.split(' ')[0] || 'Taken') : 'Open'}
                             </div>
-                          </button>
+                          </SatinButton>
                         );
                       })}
                     </div>
@@ -1300,15 +1301,15 @@ export default function TDPlayers() {
                 {assignmentLabel(moveModal.table_number, moveModal.seat_number)} → {assignmentLabel(moveTable, moveSeat)}
               </p>}
               <div className="flex gap-3 sticky bottom-0 bg-[#0A1829] py-1">
-                <button onClick={closeMoveModal}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
-                <p className="normal-case">{club.name}</p><button onClick={handleMove}
+                <SatinButton variant="secondary" onClick={closeMoveModal}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
+                <p className="normal-case">{club.name}</p><SatinButton variant="primary" onClick={handleMove}
                   disabled={!moveTable || !moveSeat || actionLoading === 'move'}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50">
+                  className="flex-1 py-3 rounded-xl text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50">
                   {actionLoading === 'move'
                     ? (moveMode === 'assign' ? 'Seating...' : 'Moving...')
                     : (moveMode === 'assign' ? 'Confirm Assignment' : 'Confirm Move')}
-                </button>
+                </SatinButton>
               </div>
           </DirectorActionSheet>
         )}
@@ -1361,8 +1362,8 @@ export default function TDPlayers() {
                 </div>
               )}
               <div className="flex gap-3">
-                <button onClick={() => setConfirmAction(null)}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
+                <SatinButton variant="secondary" onClick={() => setConfirmAction(null)}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
                 <button onClick={executeConfirmedAction}
                   className="flex-1 py-3 rounded-xl font-bold active:opacity-80"
                   style={{
@@ -1424,14 +1425,14 @@ export default function TDPlayers() {
 
 function ActionBtn({ icon: Icon, label, color, danger, onClick, loading }) {
   return (
-    <button onClick={onClick} disabled={loading}
-      className={`w-full flex items-center gap-3 px-4 py-4 rounded-xl active:scale-[0.98] transition-transform disabled:opacity-50 ${danger ? 'bg-[#EF4444]/10 border border-[#EF4444]/30' : 'bg-[#132A42]/50 border border-[#445E77]'
+    <SatinButton variant={danger ? 'danger' : 'secondary'} onClick={onClick} disabled={loading}
+      className={`w-full flex items-center gap-3 px-4 py-4 rounded-xl active:scale-[0.98] transition-transform disabled:opacity-50 ${danger ? 'border border-[#EF4444]/30' : 'border border-[#445E77]'
         }`}>
       {loading
         ? <Loader2 className="w-5 h-5 animate-spin" style={{ color }} />
         : <Icon className="w-5 h-5" style={{ color }} />
       }
       <span className="text-base font-medium text-[#F2F7FF]">{label}</span>
-    </button>
+    </SatinButton>
   );
 }

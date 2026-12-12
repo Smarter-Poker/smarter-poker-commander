@@ -51,6 +51,7 @@ import {
 import { useBusinessToday } from '../../src/hooks/useVenueTimeZone';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 // ═══════════════════════════════════════════════════════════════
 // HELPERS
@@ -594,53 +595,53 @@ export default function StaffSchedule() {
             className="max-w-6xl mx-auto px-4 py-1.5"
           >
             <div className="flex flex-wrap items-center gap-2 ml-auto">
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => fetchData()}
                 aria-label="Refresh Schedule"
                 title="Refresh Schedule"
-                className="w-11 h-11 rounded-lg bg-[#0A1829] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#1054AE]"
+                className="w-11 h-11 rounded-lg border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#1054AE]"
               >
                 <RefreshCw className="w-4 h-4" />
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => window.print()}
-                className="h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#1054AE] inline-flex items-center gap-1.5"
+                className="h-11 px-3 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#1054AE] inline-flex items-center gap-1.5"
                 title="Print Wall Schedule"
               >
                 <Printer className="w-4 h-4 text-[#F2F7FF]" />
                 <span>Print</span>
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 onClick={handleExportCsv}
                 disabled={weekShifts.length === 0}
-                className="h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#1054AE] inline-flex items-center gap-1.5 disabled:opacity-50"
+                className="h-11 px-3 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#1054AE] inline-flex items-center gap-1.5 disabled:opacity-50"
                 title="Export CSV"
               >
                 <Download className="w-4 h-4 text-[#F2F7FF]" />
                 <span>CSV</span>
-              </button>
+              </SatinButton>
               {isManager && (
                 <>
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={() => setShowCopyConfirm(true)}
                     disabled={!weekStart}
-                    className="h-11 px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] inline-flex items-center gap-1.5"
+                    className="h-11 px-3 rounded-lg border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] inline-flex items-center gap-1.5"
                   >
                     <Copy className="w-4 h-4" />
                     <span>Copy Prev Week</span>
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => setShowBroadcastModal(true)}
-                    className="h-11 px-3.5 rounded-lg bg-[#0C55C0] border border-[#1054AE]/50 text-xs font-semibold text-white hover:bg-[#1054AE] inline-flex items-center gap-1.5"
+                    className="h-11 px-3.5 rounded-lg border border-[#1054AE]/50 text-xs font-semibold text-white hover:bg-[#1054AE] inline-flex items-center gap-1.5"
                   >
                     <Send className="w-4 h-4" />
                     <span>Send Schedule</span>
-                  </button>
+                  </SatinButton>
                 </>
               )}
             </div>
@@ -663,14 +664,14 @@ export default function StaffSchedule() {
 
           {/* Week Navigator */}
           <div className="no-print cmd-panel px-4 py-3 flex items-center justify-between gap-3">
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={() => changeWeek(-1)}
               aria-label="Previous Week"
-              className="w-11 h-11 rounded-lg bg-[#040D18] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#1054AE]"
+              className="w-11 h-11 rounded-lg border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#1054AE]"
             >
               <ChevronLeft className="w-5 h-5" />
-            </button>
+            </SatinButton>
             <div className="text-center">
               <p className="text-base font-bold text-white">{weekLabel || 'Loading Week...'}</p>
               <button
@@ -681,14 +682,14 @@ export default function StaffSchedule() {
                 Jump To Today
               </button>
             </div>
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={() => changeWeek(1)}
               aria-label="Next Week"
-              className="w-11 h-11 rounded-lg bg-[#040D18] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#1054AE]"
+              className="w-11 h-11 rounded-lg border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#1054AE]"
             >
               <ChevronRight className="w-5 h-5" />
-            </button>
+            </SatinButton>
           </div>
 
           {/* Stats Bar */}
@@ -728,14 +729,14 @@ export default function StaffSchedule() {
                 />
               </div>
               {isManager && (
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setShowCoverageConfig((prev) => !prev)}
-                  className="h-10 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#BDD0E2] hover:text-white inline-flex items-center gap-1.5"
+                  className="h-10 px-3 rounded-lg border border-[#445E77] text-xs font-semibold text-[#BDD0E2] hover:text-white inline-flex items-center gap-1.5"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 text-[#F2F7FF]" />
                   <span>Coverage Targets</span>
-                </button>
+                </SatinButton>
               )}
             </div>
 
@@ -768,18 +769,18 @@ export default function StaffSchedule() {
                 if (f.value !== 'all' && count === 0) return null;
                 const active = roleFilter === f.value;
                 return (
-                  <button
+                  <SatinButton variant={active ? 'primary' : 'secondary'}
                     key={f.value}
                     type="button"
                     onClick={() => setRoleFilter(f.value)}
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                       active
-                        ? 'bg-[#0C55C0] border-[#1054AE]/60 text-white'
-                        : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                        ? 'border-[#1054AE]/60 text-white'
+                        : 'border-[#445E77] text-[#BDD0E2] hover:text-white'
                     }`}
                   >
                     {f.label} ({count})
-                  </button>
+                  </SatinButton>
                 );
               })}
             </div>
@@ -879,7 +880,7 @@ export default function StaffSchedule() {
                               >
                                 <div className="flex flex-col gap-1.5">
                                   {dayShifts.map((s) => (
-                                    <button
+                                    <SatinButton variant="secondary"
                                       key={s.id}
                                       type="button"
                                       disabled={!isManager}
@@ -891,11 +892,7 @@ export default function StaffSchedule() {
                                       className={`w-full text-left rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors ${
                                         isManager ? 'cursor-pointer hover:brightness-125' : 'cursor-default'
                                       }`}
-                                      style={{
-                                        background: `${roleColor}1A`,
-                                        border: `1px solid ${roleColor}55`,
-                                        color: '#F2F7FF',
-                                      }}
+                                      style={{ border: `1px solid ${roleColor}55`, color: '#F2F7FF' }}
                                       title={isManager ? 'Tap To Edit Or Delete Shift' : undefined}
                                     >
                                       <div className="leading-snug">{formatTime12(s.start_time)}</div>
@@ -903,7 +900,7 @@ export default function StaffSchedule() {
                                       {s.notes && (
                                         <div className="text-xs text-[#F2F7FF] truncate mt-0.5">{s.notes}</div>
                                       )}
-                                    </button>
+                                    </SatinButton>
                                   ))}
 
                                   {isManager && (
@@ -998,15 +995,15 @@ export default function StaffSchedule() {
 
               {/* Add Shift FAB (Managers only) */}
               {isManager && (
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => setShiftModalState({ mode: 'add', defaultDate: null, defaultStaffId: null })}
                   aria-label="Add Shift"
                   title="Add Shift"
-                  className="no-print fixed bottom-6 right-6 w-14 h-14 rounded-full bg-[#0C55C0] border-2 border-[#1054AE]/60 text-white shadow-lg flex items-center justify-center hover:bg-[#1054AE] z-20"
+                  className="no-print fixed bottom-6 right-6 w-14 h-14 rounded-full border-2 border-[#1054AE]/60 text-white shadow-lg flex items-center justify-center hover:bg-[#1054AE] z-20"
                 >
                   <Plus className="w-7 h-7" />
-                </button>
+                </SatinButton>
               )}
             </div>
           )}
@@ -1268,21 +1265,21 @@ function ShiftModal({
             <label className="block text-sm font-semibold text-white mb-1">Day</label>
             <div className="grid grid-cols-7 gap-1">
               {weekDays.map((day) => (
-                <button
+                <SatinButton variant="primary"
                   key={day.date}
                   type="button"
                   onClick={() => setDate(day.date)}
                   className={`py-2 rounded-lg text-xs font-semibold text-center border transition-colors ${
                     date === day.date
-                      ? 'bg-[#0C55C0] border-[#1054AE] text-white'
+                      ? 'border-[#1054AE] text-white'
                       : day.isToday
-                        ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
-                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                        ? 'border-[#1054AE]/40 text-[#F2F7FF]'
+                        : 'border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
                   <div>{day.label}</div>
                   <div className="text-sm font-extrabold">{day.dayNum}</div>
-                </button>
+                </SatinButton>
               ))}
             </div>
           </div>
@@ -1294,18 +1291,18 @@ function ShiftModal({
               {presets.map((p) => {
                 const active = startTime === p.start && endTime === p.end;
                 return (
-                  <button
+                  <SatinButton variant={active ? 'primary' : 'secondary'}
                     key={p.label}
                     type="button"
                     onClick={() => { setStartTime(p.start); setEndTime(p.end); setFormError(''); }}
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                       active
-                        ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                        ? 'border-[#1054AE] text-white'
+                        : 'border-[#445E77] text-[#BDD0E2] hover:text-white'
                     }`}
                   >
                     {p.label}
-                  </button>
+                  </SatinButton>
                 );
               })}
             </div>
@@ -1357,19 +1354,19 @@ function ShiftModal({
           {/* Delete Shift (Edit mode only, with confirmation step) */}
           {isEditing && (
             <div className="pt-2 border-t border-[#445E77]">
-              <button
+              <SatinButton variant="danger"
                 type="button"
                 disabled={saving}
                 onClick={handleConfirmDelete}
                 className={`w-full h-10 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                   confirmDelete
-                    ? 'bg-[#EF4444] text-white'
-                    : 'bg-[#EF4444]/10 border border-[#EF4444]/40 text-[#FCA5A5] hover:bg-[#EF4444]/20'
+                    ? 'text-white'
+                    : 'border border-[#EF4444]/40 text-[#FCA5A5] hover:bg-[#EF4444]/20'
                 }`}
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{confirmDelete ? 'Tap Again To Confirm Delete Shift' : 'Delete Shift'}</span>
-              </button>
+              </SatinButton>
             </div>
           )}
 
@@ -1473,24 +1470,24 @@ function BroadcastModal({
             </div>
           ) : (
             <div className="space-y-2">
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => onSend('sms')}
                 disabled={broadcasting || totalShifts === 0}
-                className="w-full h-11 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-110 disabled:opacity-50"
+                className="w-full h-11 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-110 disabled:opacity-50"
               >
                 {broadcasting ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageSquare className="w-4 h-4" />}
                 <span>{broadcasting ? 'Sending...' : 'Send Via SMS'}</span>
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={() => onSend('email')}
                 disabled={broadcasting || totalShifts === 0}
-                className="w-full h-11 rounded-xl bg-[#132A42] border border-[#5A7590] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#1B3753] disabled:opacity-50"
+                className="w-full h-11 rounded-xl border border-[#5A7590] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#1B3753] disabled:opacity-50"
               >
                 <Mail className="w-4 h-4" />
                 <span>Send Via Email</span>
-              </button>
+              </SatinButton>
               <button
                 type="button"
                 onClick={() => onSend('both')}

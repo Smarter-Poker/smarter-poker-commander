@@ -26,6 +26,7 @@ import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { calculateChipInventory } from '../../../../src/lib/commander/tournamentMath';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const TournamentProMathDrawer = dynamic(
   () => import('../../../../src/components/commander/tournaments/TournamentProMathDrawer'),
@@ -776,10 +777,10 @@ ${raceOrder.map(r => `<tr>
       <CommanderLayout title="Commander - Color-Up" backHref={`/commander/td/${tournamentId}`}>
         <div className="bg-[#040D18] p-4">
           <LoadError message={error || 'Tournament Not Found'} onRetry={() => { setLoading(true); fetchFloor(); }}>
-            <button onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
-              className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium">
+            <SatinButton variant="secondary" onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
+              className="min-h-[44px] px-6 py-3 text-[#F2F7FF] rounded-lg text-base font-medium">
               Back
-            </button>
+            </SatinButton>
           </LoadError>
         </div>
       </CommanderLayout>
@@ -804,14 +805,14 @@ ${raceOrder.map(r => `<tr>
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <div className="flex items-center gap-2 ml-auto">
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={() => setShowMathDrawer(true)}
-              className="min-h-[44px] px-3 rounded-xl bg-[#0C55C0]/25 border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#0C55C0]/40"
+              className="min-h-[44px] px-3 rounded-xl border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#0C55C0]/40"
             >
               <Vault className="w-4 h-4 text-[#F2F7FF]" />
               Vault Chip Planner
-            </button>
+            </SatinButton>
             <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" title="Refresh" aria-label="Refresh">
               <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
             </button>
@@ -835,14 +836,14 @@ ${raceOrder.map(r => `<tr>
                 </p>
               </div>
             </div>
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={() => setShowMathDrawer(true)}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[#0C55C0] border border-[#1054AE] text-white text-xs font-bold flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
+              className="min-h-[44px] px-3.5 rounded-xl border border-[#1054AE] text-white text-xs font-bold flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
             >
               <Vault className="w-4 h-4" />
               Vault Chip Planner
-            </button>
+            </SatinButton>
           </div>
           {/* ===== TDA RULE 27 ODD-CHIP RACE CALCULATOR ===== */}
           <div className="bg-[#0A1829] rounded-xl border border-[#1E3A5F] p-4 space-y-3">
@@ -862,16 +863,16 @@ ${raceOrder.map(r => `<tr>
               <p className="text-xs text-[#9FB3C8] font-semibold mb-1.5">Denomination Removed</p>
               <div className="grid grid-cols-5 gap-1.5">
                 {TDA_REMOVE_DENOMS.map(d => (
-                  <button
+                  <SatinButton variant={calcRemoveDenom === d ? 'primary' : 'secondary'}
                     key={d}
                     type="button"
                     onClick={() => handleSelectRemoveDenom(d)}
                     className={`min-h-[44px] rounded-lg text-xs font-bold border transition-colors ${calcRemoveDenom === d
-                      ? 'bg-[#1054AE] border-[#1054AE] text-white'
-                      : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
+                      ? 'border-[#1054AE] text-white'
+                      : 'border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
                   >
                     {d.toLocaleString()}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
             </div>
@@ -882,17 +883,17 @@ ${raceOrder.map(r => `<tr>
                 {TDA_REPLACE_DENOMS.map(d => {
                   const invalid = d <= calcRemoveDenom;
                   return (
-                    <button
+                    <SatinButton variant={calcReplaceDenom === d ? 'primary' : 'secondary'}
                       key={d}
                       type="button"
                       disabled={invalid}
                       onClick={() => setCalcReplaceDenom(d)}
                       className={`min-h-[44px] rounded-lg text-xs font-bold border transition-colors disabled:opacity-30 ${calcReplaceDenom === d
-                        ? 'bg-[#0C55C0] border-[#1054AE] text-[#040D18]'
-                        : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
+                        ? 'border-[#1054AE] text-[#040D18]'
+                        : 'border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
                     >
                       {d.toLocaleString()}
-                    </button>
+                    </SatinButton>
                   );
                 })}
               </div>
@@ -904,20 +905,20 @@ ${raceOrder.map(r => `<tr>
                   {calcInputMode === 'count' ? 'Table Odd-Chip Count' : 'Table Total Odd-Chip Value'}
                 </span>
                 <div className="flex rounded-lg overflow-hidden border border-[#445E77]">
-                  <button
+                  <SatinButton variant={calcInputMode === 'count' ? 'primary' : 'secondary'}
                     type="button"
                     onClick={() => setCalcInputMode('count')}
-                    className={`px-2.5 py-1 text-xs font-semibold ${calcInputMode === 'count' ? 'bg-[#1054AE] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
+                    className={`px-2.5 py-1 text-xs font-semibold ${calcInputMode === 'count' ? 'text-white' : 'text-[#9FB3C8]'}`}
                   >
                     By Count
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant={calcInputMode === 'value' ? 'primary' : 'secondary'}
                     type="button"
                     onClick={() => setCalcInputMode('value')}
-                    className={`px-2.5 py-1 text-xs font-semibold ${calcInputMode === 'value' ? 'bg-[#1054AE] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
+                    className={`px-2.5 py-1 text-xs font-semibold ${calcInputMode === 'value' ? 'text-white' : 'text-[#9FB3C8]'}`}
                   >
                     By Value
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
               <input
@@ -959,14 +960,14 @@ ${raceOrder.map(r => `<tr>
               TDA Rule 27: Round Up To The Next Whole Higher-Denomination Chip; One Card Per Odd Chip, Highest Card Wins, Max One Chip Won Per Player.
             </p>
 
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={handleCopyRaceInstructions}
-              className="w-full min-h-[44px] rounded-xl bg-[#132240] border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
+              className="w-full min-h-[44px] rounded-xl border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
             >
               {calcCopied ? <Check className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4" />}
               {calcCopied ? 'Race Instructions Copied' : 'Copy Race Instructions'}
-            </button>
+            </SatinButton>
           </div>
 
           {/* P1-20: Auto-Suggest Next Color-Up from Blind Structure */}
@@ -982,12 +983,12 @@ ${raceOrder.map(r => `<tr>
                 </div>
               </div>
               {raceDenom !== suggestedColorUp.raceDenom && (
-                <button
+                <SatinButton variant="primary"
                   onClick={() => setRaceDenomRaw(String(suggestedColorUp.raceDenom))}
-                  className="min-h-[36px] px-3 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex-shrink-0 active:opacity-90"
+                  className="min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex-shrink-0 active:opacity-90"
                 >
                   Use {suggestedColorUp.raceDenom.toLocaleString()}
-                </button>
+                </SatinButton>
               )}
             </div>
           )}
@@ -1046,18 +1047,18 @@ ${raceOrder.map(r => `<tr>
                     aria-label={`Denomination ${i + 1}`}
                     className="flex-1 h-12 rounded-xl bg-[#132A42] border border-[#5A7590] px-4 text-base font-semibold text-white focus:outline-none focus:border-[#1054AE]"
                   />
-                  <button onClick={() => handleRemoveDenom(i)}
-                    className="w-12 h-12 rounded-xl bg-[#132A42] flex items-center justify-center active:bg-[#1B3753] flex-shrink-0"
+                  <SatinButton variant="secondary" onClick={() => handleRemoveDenom(i)}
+                    className="w-12 h-12 rounded-xl flex items-center justify-center active:bg-[#1B3753] flex-shrink-0"
                     title="Remove Denomination" aria-label={`Remove Denomination ${i + 1}`}>
                     <X className="w-4 h-4 text-[#EF4444]" />
-                  </button>
+                  </SatinButton>
                 </div>
               ))}
             </div>
-            <button onClick={handleAddDenom}
-              className="mt-3 w-full h-12 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753]">
+            <SatinButton variant="secondary" onClick={handleAddDenom}
+              className="mt-3 w-full h-12 rounded-xl text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753]">
               <Plus className="w-4 h-4" /> Add Denomination
-            </button>
+            </SatinButton>
           </div>
 
           {/* ===== RACE TOTALS ===== */}
@@ -1178,12 +1179,12 @@ ${raceOrder.map(r => `<tr>
                         {tr.selectedWinners.length} / {tr.chipsToAward}
                       </span>
                       {tr.isCustomized && (
-                        <button
+                        <SatinButton variant="secondary"
                           onClick={() => resetTableWinners(tr.table_number)}
-                          className="text-xs text-[#F2F7FF] font-semibold px-2 py-1 rounded-lg bg-[#132A42] active:bg-[#1B3753]"
+                          className="text-xs text-[#F2F7FF] font-semibold px-2 py-1 rounded-lg active:bg-[#1B3753]"
                         >
                           Reset
-                        </button>
+                        </SatinButton>
                       )}
                     </div>
                   </div>
@@ -1191,12 +1192,12 @@ ${raceOrder.map(r => `<tr>
                     {tr.oddPlayers.map(r => {
                       const isWinner = tr.selectedWinners.includes(r.entry_id);
                       return (
-                        <button
+                        <SatinButton variant={isWinner ? 'primary' : 'secondary'}
                           key={r.entry_id}
                           type="button"
                           onClick={() => toggleTableWinner(tr, r.entry_id)}
                           disabled={tr.chipsToAward === 0}
-                          className={`w-full min-h-[52px] py-2.5 px-2 flex items-center gap-3 text-left rounded-lg transition-colors ${isWinner ? 'bg-[#1054AE]/15' : 'active:bg-[#132A42]'} disabled:opacity-50`}
+                          className={`w-full min-h-[52px] py-2.5 px-2 flex items-center gap-3 text-left rounded-lg transition-colors ${isWinner ? '' : 'active:bg-[#132A42]'} disabled:opacity-50`}
                         >
                           <span className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${isWinner
                             ? 'bg-[#0C55C0] text-white'
@@ -1215,7 +1216,7 @@ ${raceOrder.map(r => `<tr>
                             : 'bg-[#132A42] text-[#BDD0E2]'}`}>
                             {isWinner ? 'Race Winner' : 'Select'}
                           </span>
-                        </button>
+                        </SatinButton>
                       );
                     })}
                   </div>
@@ -1259,16 +1260,16 @@ ${raceOrder.map(r => `<tr>
               </div>
             )}
 
-            <button
+            <SatinButton variant="primary"
               onClick={() => setShowApplyConfirm(true)}
               disabled={!canApply || applying}
-              className="w-full h-14 rounded-xl bg-[#0C55C0] text-white text-base font-bold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-40 disabled:active:bg-[#0C55C0]"
+              className="w-full h-14 rounded-xl text-white text-base font-bold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-40 disabled:active:bg-[#0C55C0]"
             >
               {applying
                 ? <><Loader2 className="w-5 h-5 animate-spin" /> Applying Chip Race...</>
                 : <><Zap className="w-5 h-5" /> Apply Chip Race ({applyRows.length} Player{applyRows.length === 1 ? '' : 's'})</>
               }
-            </button>
+            </SatinButton>
           </div>
         </div>
 
@@ -1279,18 +1280,18 @@ ${raceOrder.map(r => `<tr>
               Print / Display Summary
             </h2>
             <div className="flex items-center gap-2">
-              <button
+              <SatinButton variant="primary"
                 onClick={handleSendToPrintStation}
                 disabled={summaryRows.length === 0 || queueingPrint}
-                className="px-3 min-h-[40px] rounded-lg bg-[#132A42] border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40"
+                className="px-3 min-h-[40px] rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40"
               >
                 {queueingPrint ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
                 Send To Print Station
-              </button>
-              <button onClick={handlePrint} disabled={summaryRows.length === 0}
-                className="px-3 min-h-[40px] rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40">
+              </SatinButton>
+              <SatinButton variant="primary" onClick={handlePrint} disabled={summaryRows.length === 0}
+                className="px-3 min-h-[40px] rounded-lg text-white text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40">
                 <Printer className="w-3.5 h-3.5" /> Print
-              </button>
+              </SatinButton>
             </div>
           </div>
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
@@ -1339,15 +1340,15 @@ ${raceOrder.map(r => `<tr>
                 </p>
               </div>
               <div className="flex gap-3">
-                <button onClick={() => setShowApplyConfirm(false)}
-                  className="flex-1 h-12 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">
+                <SatinButton variant="secondary" onClick={() => setShowApplyConfirm(false)}
+                  className="flex-1 h-12 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">
                   Cancel
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   onClick={async () => { setShowApplyConfirm(false); await handleApplyRace(); }}
-                  className="flex-1 h-12 rounded-xl bg-[#0C55C0] text-white font-bold active:opacity-80">
+                  className="flex-1 h-12 rounded-xl text-white font-bold active:opacity-80">
                   Apply
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>

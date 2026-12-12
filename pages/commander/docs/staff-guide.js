@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../../src/engine/EventBus';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const ROLE_FILTERS = ['All', 'Brush', 'Floor', 'Dealer', 'Cashier'];
 
@@ -258,18 +259,18 @@ export default function StaffGuidePage() {
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6 print:hidden">
             <div className="flex flex-wrap gap-1.5">
               {ROLE_FILTERS.map((role) => (
-                <button
+                <SatinButton variant={roleFilter === role ? 'primary' : 'secondary'}
                   type="button"
                   key={role}
                   onClick={() => setRoleFilter(role)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                     roleFilter === role
-                      ? 'bg-[#0C55C0] text-white'
-                      : 'bg-[#132A42] text-[#BDD0E2] hover:text-white'
+                      ? 'text-white'
+                      : 'text-[#BDD0E2] hover:text-white'
                   }`}
                 >
                   {role}
-                </button>
+                </SatinButton>
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
@@ -283,14 +284,14 @@ export default function StaffGuidePage() {
                   className="cmd-input w-full pl-10 h-9 text-sm"
                 />
               </div>
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={() => window.print()}
-                className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-lg hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
               >
                 <Printer className="w-4 h-4 text-[#F2F7FF]" />
                 Print Shift Cheat Sheet
-              </button>
+              </SatinButton>
             </div>
           </div>
 
@@ -308,18 +309,18 @@ export default function StaffGuidePage() {
                       const isActive = displayedSection?.id === section.id;
                       return (
                         <li key={section.id}>
-                          <button
+                          <SatinButton variant={isActive ? 'primary' : 'secondary'}
                             type="button"
                             onClick={() => setActiveSection(section.id)}
                             className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${
                               isActive
-                                ? 'bg-[#0C55C0]/20 text-[#F2F7FF] font-medium'
+                                ? 'text-[#F2F7FF] font-medium'
                                 : 'text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
                             }`}
                           >
                             <Icon className="w-4 h-4 shrink-0" />
                             <span className="text-sm">{section.title}</span>
-                          </button>
+                          </SatinButton>
                         </li>
                       );
                     })}

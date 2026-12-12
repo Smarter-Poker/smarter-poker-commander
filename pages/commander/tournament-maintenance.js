@@ -26,6 +26,7 @@ import {
 import { downloadCsv, openPrintReport } from '../../src/lib/commander/reportExport';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { nextVenueLocalStart, parseVenueLocalStart, venueLocalStart } from '../../src/lib/commander/tournamentSchedule';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const MAINT_STEPS = [
     {
@@ -457,26 +458,26 @@ export default function TournamentMaintenance() {
                         steps={MAINT_STEPS}
                     >
                         <div className="flex items-center gap-2 flex-wrap">
-                            <button
+                            <SatinButton variant="secondary"
                                 onClick={() => setViewMode(viewMode === 'calendar' ? 'agenda' : 'calendar')}
-                                className="h-10 px-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
+                                className="h-10 px-3 rounded-lg hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
                             >
                                 {viewMode === 'calendar' ? <><List className="w-4 h-4" /> Agenda</> : <><Calendar className="w-4 h-4" /> Calendar</>}
-                            </button>
-                            <button
+                            </SatinButton>
+                            <SatinButton variant="secondary"
                                 onClick={printSchedule}
-                                className="h-10 px-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                                className="h-10 px-3 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
                                 title="Print Monthly Schedule"
                             >
                                 <Printer className="w-4 h-4" /> Print
-                            </button>
-                            <button
+                            </SatinButton>
+                            <SatinButton variant="secondary"
                                 onClick={exportScheduleCsv}
-                                className="h-10 px-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                                className="h-10 px-3 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
                                 title="Export Schedule CSV"
                             >
                                 <Download className="w-4 h-4" /> CSV
-                            </button>
+                            </SatinButton>
                         </div>
                     </PageBar>
 
@@ -491,12 +492,12 @@ export default function TournamentMaintenance() {
                             </button>
                             <div className="flex items-center gap-3">
                                 <h2 className="text-lg font-bold text-white">{monthName}</h2>
-                                <button
+                                <SatinButton variant="secondary"
                                     onClick={jumpToToday}
-                                    className="px-2.5 py-1 rounded-md bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold"
+                                    className="px-2.5 py-1 rounded-md hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold"
                                 >
                                     Today
-                                </button>
+                                </SatinButton>
                             </div>
                             <button onClick={nextMonth} aria-label="Next Month" className="p-2 rounded-lg hover:bg-[#132240] text-[#9FB3C8] hover:text-white transition-colors">
                                 <ChevronRight className="w-5 h-5" />
@@ -525,16 +526,16 @@ export default function TournamentMaintenance() {
                                         const isSelected = selectedDateKey === dayKey;
 
                                         return (
-                                            <button
+                                            <SatinButton variant="primary"
                                                 key={dayKey}
                                                 aria-label={dayKey + ', ' + dayTournaments.length + ' Tournaments'}
                                                 aria-pressed={isSelected}
                                                 onClick={() => setSelectedDateKey(isSelected ? null : dayKey)}
                                                 className={`min-h-[48px] sm:min-h-[76px] rounded-lg flex flex-col items-start p-1.5 transition-all relative text-left ${isSelected
-                                                    ? 'bg-[#0C55C0] text-white ring-2 ring-[#1054AE]/60'
+                                                    ? 'text-white ring-2 ring-[#1054AE]/60'
                                                     : isTodayCell
-                                                        ? 'bg-[#0C55C0]/15 text-white border border-[#1054AE]/40'
-                                                        : 'text-[#D2E4F4] border border-[#324960] bg-[#0C1D30] hover:bg-[#163550]'
+                                                        ? 'text-white border border-[#1054AE]/40'
+                                                        : 'text-[#D2E4F4] border border-[#324960] hover:bg-[#163550]'
                                                     }`}
                                             >
                                                 <span className="text-xs font-semibold">{day}</span>
@@ -557,7 +558,7 @@ export default function TournamentMaintenance() {
                                                         )}
                                                     </div>
                                                 )}
-                                            </button>
+                                            </SatinButton>
                                         );
                                     })}
                                 </div>
@@ -587,10 +588,10 @@ export default function TournamentMaintenance() {
                                                 </p>
                                             </div>
                                             <div className="flex items-center gap-1">
-                                                <button onClick={() => router.push(`/commander/td/${t.id}`)} className="p-2 rounded-lg bg-[#132A42] text-[#F2F7FF]" title="TD Controls"><Play className="w-4 h-4" /></button>
-                                                <button onClick={() => openReschedule(t)} className="p-2 rounded-lg bg-[#132A42] text-[#F2F7FF]" title="Reschedule"><CalendarClock className="w-4 h-4" /></button>
-                                                <button onClick={() => openClone(t)} className="p-2 rounded-lg bg-[#132A42] text-[#BDD0E2]" title="Clone"><Copy className="w-4 h-4" /></button>
-                                                <button onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)} className="p-2 rounded-lg bg-[#132A42] text-[#BDD0E2]" title="Edit Settings"><Edit2 className="w-4 h-4" /></button>
+                                                <SatinButton variant="secondary" onClick={() => router.push(`/commander/td/${t.id}`)} className="p-2 rounded-lg text-[#F2F7FF]" title="TD Controls"><Play className="w-4 h-4" /></SatinButton>
+                                                <SatinButton variant="secondary" onClick={() => openReschedule(t)} className="p-2 rounded-lg text-[#F2F7FF]" title="Reschedule"><CalendarClock className="w-4 h-4" /></SatinButton>
+                                                <SatinButton variant="secondary" onClick={() => openClone(t)} className="p-2 rounded-lg text-[#BDD0E2]" title="Clone"><Copy className="w-4 h-4" /></SatinButton>
+                                                <SatinButton variant="secondary" onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)} className="p-2 rounded-lg text-[#BDD0E2]" title="Edit Settings"><Edit2 className="w-4 h-4" /></SatinButton>
                                             </div>
                                         </div>
                                     );
@@ -606,12 +607,12 @@ export default function TournamentMaintenance() {
                                 <p className="text-xs text-[#9FB3C8] font-semibold uppercase tracking-wider">
                                     {formatDateKey(selectedDateKey, { weekday: 'long', month: 'long', day: 'numeric' })}
                                 </p>
-                                <button
+                                <SatinButton variant="primary"
                                     onClick={() => setShowCreateModal(true)}
-                                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1.5"
+                                    className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5"
                                 >
                                     <Plus className="w-3.5 h-3.5" /> New Tournament On This Date
-                                </button>
+                                </SatinButton>
                             </div>
 
                             {selectedTournaments.length > 0 ? (
@@ -640,37 +641,37 @@ export default function TournamentMaintenance() {
                                             </div>
 
                                             <div className="flex items-center gap-2 flex-wrap pt-2 border-t border-[#1E3A5F]">
-                                                <button
+                                                <SatinButton variant="primary"
                                                     onClick={() => router.push(`/commander/td/${t.id}`)}
-                                                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1.5"
+                                                    className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5"
                                                 >
                                                     <Play className="w-3.5 h-3.5" /> TD Controls
-                                                </button>
-                                                <button
+                                                </SatinButton>
+                                                <SatinButton variant="secondary"
                                                     onClick={() => openReschedule(t)}
-                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
+                                                    className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
                                                 >
                                                     <CalendarClock className="w-3.5 h-3.5" /> Reschedule
-                                                </button>
-                                                <button
+                                                </SatinButton>
+                                                <SatinButton variant="secondary"
                                                     onClick={() => openClone(t)}
-                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                                                    className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
                                                 >
                                                     <Copy className="w-3.5 h-3.5" /> Clone
-                                                </button>
-                                                <button
+                                                </SatinButton>
+                                                <SatinButton variant="secondary"
                                                     onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)}
-                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                                                    className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
                                                 >
                                                     <Edit2 className="w-3.5 h-3.5" /> Settings
-                                                </button>
+                                                </SatinButton>
                                                 {t.status !== 'cancelled' && t.status !== 'completed' && (
-                                                    <button
+                                                    <SatinButton variant="danger"
                                                         onClick={() => handleCancelEvent(t)}
-                                                        className="px-3 py-1.5 rounded-lg bg-[#EF4444]/10 hover:bg-[#EF4444]/20 text-[#EF4444] text-xs font-semibold flex items-center gap-1.5 ml-auto"
+                                                        className="px-3 py-1.5 rounded-lg hover:bg-[#EF4444]/20 text-[#EF4444] text-xs font-semibold flex items-center gap-1.5 ml-auto"
                                                     >
                                                         <XCircle className="w-3.5 h-3.5" /> Cancel
-                                                    </button>
+                                                    </SatinButton>
                                                 )}
                                             </div>
                                         </div>
@@ -698,9 +699,9 @@ export default function TournamentMaintenance() {
                     <div className="cmd-panel w-full max-w-md p-5 space-y-4" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-white">Reschedule Tournament</h3>
-                            <button onClick={() => !rescheduling && setRescheduleTarget(null)} aria-label="Close" className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+                            <SatinButton variant="secondary" onClick={() => !rescheduling && setRescheduleTarget(null)} aria-label="Close" className="p-1.5 rounded-lg text-[#BDD0E2]">
                                 <X className="w-4 h-4" />
-                            </button>
+                            </SatinButton>
                         </div>
                         <p className="text-xs text-[#9FB3C8] truncate">{rescheduleTarget.name || 'Tournament'}</p>
                         <div>
@@ -714,13 +715,13 @@ export default function TournamentMaintenance() {
                             />
                         </div>
                         <div className="flex gap-2">
-                            <button onClick={() => setRescheduleTarget(null)} disabled={rescheduling} className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-sm font-semibold">
+                            <SatinButton variant="secondary" onClick={() => setRescheduleTarget(null)} disabled={rescheduling} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold">
                                 Cancel
-                            </button>
-                            <button onClick={submitReschedule} disabled={rescheduling} className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
+                            </SatinButton>
+                            <SatinButton variant="primary" onClick={submitReschedule} disabled={rescheduling} className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
                                 {rescheduling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />}
                                 Save Date
-                            </button>
+                            </SatinButton>
                         </div>
                     </div>
                 </div>
@@ -732,9 +733,9 @@ export default function TournamentMaintenance() {
                     <div className="cmd-panel w-full max-w-md p-5 space-y-4" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-between">
                             <h3 className="text-base font-bold text-white">Clone To Another Day</h3>
-                            <button onClick={() => !cloning && setCloneTarget(null)} aria-label="Close" className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+                            <SatinButton variant="secondary" onClick={() => !cloning && setCloneTarget(null)} aria-label="Close" className="p-1.5 rounded-lg text-[#BDD0E2]">
                                 <X className="w-4 h-4" />
-                            </button>
+                            </SatinButton>
                         </div>
                         <p className="text-xs text-[#9FB3C8] truncate">{cloneTarget.name || 'Tournament'}</p>
                         <div>
@@ -760,13 +761,13 @@ export default function TournamentMaintenance() {
                             </select>
                         </div>
                         <div className="flex gap-2">
-                            <button onClick={() => setCloneTarget(null)} disabled={cloning} className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-sm font-semibold">
+                            <SatinButton variant="secondary" onClick={() => setCloneTarget(null)} disabled={cloning} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold">
                                 Cancel
-                            </button>
-                            <button onClick={submitClone} disabled={cloning} className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
+                            </SatinButton>
+                            <SatinButton variant="primary" onClick={submitClone} disabled={cloning} className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
                                 {cloning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4" />}
                                 Clone
-                            </button>
+                            </SatinButton>
                         </div>
                     </div>
                 </div>
