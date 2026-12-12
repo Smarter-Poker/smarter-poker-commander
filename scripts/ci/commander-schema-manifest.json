@@ -2584,7 +2584,10 @@
       ]
     },
     "commander_member_play_rewards": {
-      "params": ["p_member", "p_venue"],
+      "params": [
+        "p_member",
+        "p_venue"
+      ],
       "sourceMigration": "20261211190000_commander_rewards_session_cap_and_expired_play.sql"
     },
     "commander_purge_expired_exports": {
@@ -2592,7 +2595,9 @@
       "sourceMigration": "20261211203049_commander_purge_expired_exports.sql"
     },
     "commander_verify_audit_chain": {
-      "params": ["p_venue_id"],
+      "params": [
+        "p_venue_id"
+      ],
       "sourceMigration": "20261211203040_commander_audit_hash_chain.sql"
     },
     "commander_end_table_session": {
@@ -2610,15 +2615,27 @@
       "sourceMigration": "20261211000100_commander_floor_operations.sql"
     },
     "commander_floor_break": {
-      "params": ["p_key", "p_plan", "p_venue"],
+      "params": [
+        "p_key",
+        "p_plan",
+        "p_venue"
+      ],
       "sourceMigration": "20261211033000_commander_atomic_table_break.sql"
     },
     "commander_floor_close_cash": {
-      "params": ["p_game", "p_settings", "p_venue"],
+      "params": [
+        "p_game",
+        "p_settings",
+        "p_venue"
+      ],
       "sourceMigration": "20261211022100_commander_safe_cash_close.sql"
     },
     "commander_floor_dealer": {
-      "params": ["p_change", "p_key", "p_venue"],
+      "params": [
+        "p_change",
+        "p_key",
+        "p_venue"
+      ],
       "sourceMigration": "20261211022000_commander_floor_staff_transitions.sql"
     },
     "commander_floor_move": {
@@ -2638,7 +2655,11 @@
       "sourceMigration": "20261211000100_commander_floor_operations.sql"
     },
     "commander_floor_promote": {
-      "params": ["p_change", "p_key", "p_venue"],
+      "params": [
+        "p_change",
+        "p_key",
+        "p_venue"
+      ],
       "sourceMigration": "20261211022000_commander_floor_staff_transitions.sql"
     },
     "commander_floor_push": {
@@ -2875,15 +2896,29 @@
       ]
     },
     "commander_reschedule_tournaments": {
-      "params": ["p_venue_id", "p_id", "p_scope", "p_local_start", "p_zone", "p_expected"],
+      "params": [
+        "p_venue_id",
+        "p_id",
+        "p_scope",
+        "p_local_start",
+        "p_zone",
+        "p_expected"
+      ],
       "sourceMigration": "20261210234000_commander_tournament_schedule.sql"
     },
     "commander_test_batch_review": {
-      "params": ["p_venue", "p_batch", "p_operator", "p_confirm"],
+      "params": [
+        "p_venue",
+        "p_batch",
+        "p_operator",
+        "p_confirm"
+      ],
       "sourceMigration": "20261211002000_commander_test_batch_retirement.sql"
     },
     "commander_floor_sandbox_audit": {
-      "params": ["p_venue"],
+      "params": [
+        "p_venue"
+      ],
       "sourceMigration": "20261211203500_commander_floor_sandbox_flag.sql"
     },
     "fn_commander_comp_totals": {
@@ -2993,6 +3028,20 @@
         "p_caller_user_id"
       ]
     },
+    "log_audit_event": {
+      "params": [
+        "p_venue_id",
+        "p_user_id",
+        "p_staff_id",
+        "p_actor_type",
+        "p_action",
+        "p_action_category",
+        "p_target_type",
+        "p_target_id",
+        "p_changes",
+        "p_metadata"
+      ]
+    },
     "manage_home_group_member": {
       "params": [
         "p_group_id",
@@ -3045,5 +3094,5 @@
       ]
     }
   },
-  "rpcCount": 73
+  "rpcCount": 74
 }

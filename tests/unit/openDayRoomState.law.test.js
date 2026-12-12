@@ -362,7 +362,8 @@ describe('actual open, close and owner-reopen handlers agree', () => {
     const closed = mockRes();
     await closeDay({
       method: 'POST', headers: {},
-      body: { action, totals: { net_drop: 71.23 }, report_snapshot: { fixture: 'preserve-me' } },
+      // R5 Close Day requires counted_cash when opening_bank (1234.56) produces expected cash > 0.
+      body: { action, counted_cash: 1234.56, totals: { net_drop: 71.23 }, report_snapshot: { fixture: 'preserve-me' } },
     }, closed);
     expect(closed.statusCode).toBe(200);
     expect(closed.body).toMatchObject({ success: true, data: { room_open: false } });

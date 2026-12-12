@@ -3,13 +3,17 @@
  *
  * Central policy matrix mapping every Commander export/report type to the
  * staff roles authorized to generate or download it, plus a chained audit
- * writer that logs every export into `commander_audit_logs` (which the DB
- * trigger `commander_audit_logs_zchain` links into the venue's SHA-256 hash chain).
+ * writer that logs every export into `commander_audit_logs` via the safe
+ * `log_audit_event` RPC (with strictly sanitized INET IP fallback so non-INET
+ * strings can never cause silent audit drops).
+ *
+ * Kept free of top-level server/Node imports so client pages (e.g. /commander/exports)
+ * can import the exact same single-source-of-truth role matrix without bundling
+ * server credentials or Supabase clients.
  */
-import { logAudit } from './audit';
 import { normalizeAuditCategory } from './auditCategory';
 
-const OPERATIONAL_EXPORT_ROLES = Object.freeze([
+export const OPERATIONAL_EXPORT_ROLES = Object.freeze([
   'floor',
   'supervisor',
   'dualrate',
@@ -19,7 +23,7 @@ const OPERATIONAL_EXPORT_ROLES = Object.freeze([
   'admin',
 ]);
 
-const FINANCIAL_EXPORT_ROLES = Object.freeze([
+export const FINANCIAL_EXPORT_ROLES = Object.freeze([
   'manager',
   'cage',
   'gm',
@@ -27,14 +31,14 @@ const FINANCIAL_EXPORT_ROLES = Object.freeze([
   'admin',
 ]);
 
-const COMPLIANCE_EXPORT_ROLES = Object.freeze([
+export const COMPLIANCE_EXPORT_ROLES = Object.freeze([
   'manager',
   'gm',
   'owner',
   'admin',
 ]);
 
-const RESTRICTED_DEFAULT_ROLES = Object.freeze([
+export const RESTRICTED_DEFAULT_ROLES = Object.freeze([
   'owner',
   'gm',
   'admin',
@@ -53,7 +57,6 @@ export const EXPORT_ROLE_POLICY = Object.freeze({
   table_utilization: OPERATIONAL_EXPORT_ROLES,
   hendon_mob: OPERATIONAL_EXPORT_ROLES,
   tournaments: OPERATIONAL_EXPORT_ROLES,
-  analytics: OPERATIONAL_EXPORT_ROLES,
   promotions: OPERATIONAL_EXPORT_ROLES,
 
   // Financial / Cage / Managerial tier
@@ -61,8 +64,6 @@ export const EXPORT_ROLE_POLICY = Object.freeze({
   revenue: FINANCIAL_EXPORT_ROLES,
   cash_transactions: FINANCIAL_EXPORT_ROLES,
   cashier_ledger: FINANCIAL_EXPORT_ROLES,
-  title31: FINANCIAL_EXPORT_ROLES,
-  ctr_filings: FINANCIAL_EXPORT_ROLES,
   staff_activity: FINANCIAL_EXPORT_ROLES,
   players: FINANCIAL_EXPORT_ROLES,
   members: FINANCIAL_EXPORT_ROLES,
@@ -72,15 +73,20 @@ export const EXPORT_ROLE_POLICY = Object.freeze({
   accounting_journal: FINANCIAL_EXPORT_ROLES,
   full_backup: FINANCIAL_EXPORT_ROLES,
 
-  // Sensitive Tax & Regulatory Audit tier (blocks floor, supervisor, cashier, cage, dealer, brush, staff)
+  // Sensitive Analytics, Title 31, Tax & Regulatory Audit tier (blocks floor, supervisor, dualrate, cashier, cage, dealer, brush, staff)
+  analytics: COMPLIANCE_EXPORT_ROLES,
+  title31: COMPLIANCE_EXPORT_ROLES,
+  ctr_filings: COMPLIANCE_EXPORT_ROLES,
   tax_compliance: COMPLIANCE_EXPORT_ROLES,
   w2g: COMPLIANCE_EXPORT_ROLES,
   tax_w2g: COMPLIANCE_EXPORT_ROLES,
+  tax_events: COMPLIANCE_EXPORT_ROLES,
   tax_packet: COMPLIANCE_EXPORT_ROLES,
   regulatory_audit_pack: COMPLIANCE_EXPORT_ROLES,
   regulatory_packet: COMPLIANCE_EXPORT_ROLES,
   audit_logs: COMPLIANCE_EXPORT_ROLES,
   audit_witness: COMPLIANCE_EXPORT_ROLES,
+  system_health_ops: COMPLIANCE_EXPORT_ROLES,
 });
 
 /** Normalize an export type identifier to a policy lookup key. */
@@ -136,24 +142,83 @@ export function denyExportPermission(res, staff, exportType, label = 'This Expor
   return true;
 }
 
+const IPV4_RE = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const IPV6_HEX_RE = /^[0-9a-f]{1,4}$/i;
+
+function isValidIpv6(ip) {
+  if (!ip || ip.length > 45 || !ip.includes(':')) return false;
+  // Handle IPv4-mapped IPv6 like ::ffff:192.0.2.1
+  let normalized = ip;
+  const lastColon = normalized.lastIndexOf(':');
+  const tail = normalized.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    if (!IPV4_RE.test(tail)) return false;
+    normalized = `${normalized.slice(0, lastColon)}:0:0`;
+  }
+  const doubleColonParts = normalized.split('::');
+  if (doubleColonParts.length > 2) return false;
+  if (doubleColonParts.length === 2) {
+    const left = doubleColonParts[0] ? doubleColonParts[0].split(':') : [];
+    const right = doubleColonParts[1] ? doubleColonParts[1].split(':') : [];
+    if (left.length + right.length >= 8) return false;
+    return [...left, ...right].every((g) => IPV6_HEX_RE.test(g));
+  }
+  const groups = normalized.split(':');
+  return groups.length === 8 && groups.every((g) => IPV6_HEX_RE.test(g));
+}
+
+/**
+ * Strictly sanitize a raw IP header / socket address for Postgres `inet` columns.
+ * Extracts the first entry from comma-separated x-forwarded-for, strips IPv4/IPv6
+ * `:port` suffixes and zone IDs, and returns a valid IPv4/IPv6 string or `null`.
+ */
+export function sanitizeIpAddress(raw) {
+  if (raw === null || raw === undefined) return null;
+  let candidate = String(raw).split(',')[0].trim();
+  if (!candidate) return null;
+
+  // Strip surrounding quotes if present (e.g. Forwarded header values)
+  candidate = candidate.replace(/^["']+|["']+$/g, '').trim();
+
+  // Strip bracketed IPv6 with optional :port -> [2001:db8::1]:443
+  const bracketMatch = candidate.match(/^\[([^\]]+)\](?::\d+)?$/);
+  if (bracketMatch) {
+    candidate = bracketMatch[1].trim();
+  } else {
+    // Strip IPv4 with :port -> 203.0.113.5:54321
+    const ipv4PortMatch = candidate.match(/^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/);
+    if (ipv4PortMatch) {
+      candidate = ipv4PortMatch[1];
+    }
+  }
+
+  // Strip IPv6 scope/zone identifier (e.g. fe80::1%en0)
+  const pctIdx = candidate.indexOf('%');
+  if (pctIdx !== -1) candidate = candidate.slice(0, pctIdx);
+
+  if (IPV4_RE.test(candidate)) return candidate;
+  if (isValidIpv6(candidate)) return candidate;
+  return null;
+}
+
 function extractRequestMeta(req) {
-  const ip = req?.headers?.['x-forwarded-for']?.split(',')[0]?.trim()
+  const rawIp = req?.headers?.['x-forwarded-for']
     || req?.socket?.remoteAddress
+    || req?.connection?.remoteAddress
     || null;
-  const userAgent = req?.headers?.['user-agent'] || null;
-  const requestId = req?.headers?.['x-request-id'] || null;
+  const ip = sanitizeIpAddress(rawIp);
+  const userAgent = req?.headers?.['user-agent'] ? String(req.headers['user-agent']).slice(0, 500) : null;
+  const requestId = req?.headers?.['x-request-id'] ? String(req.headers['x-request-id']).slice(0, 120) : null;
   return { ip, userAgent, requestId };
 }
 
 /**
  * Record an export download/generation event in `commander_audit_logs`.
- * The table's `before insert` trigger (`commander_audit_logs_zchain`) links
- * every row into the venue's tamper-evident SHA-256 hash chain.
- *
- * Writes directly via the passed Supabase service-role client when `.insert` is
- * available, falling back to `logAudit` if the passed mock client does not
- * implement `.insert`. Never throws to break an authorized download, while
- * always logging structured warnings on write errors.
+ * Routes through `supabase.rpc('log_audit_event', ...)` first (which safely
+ * resolves staff/user FK constraints, handles INET casting, and triggers the
+ * venue's SHA-256 hash chain), falling back to a schema-safe direct insert with
+ * strictly validated `ip_address` (IPv4/IPv6 or null) if the RPC is unavailable.
+ * Logs a structured `console.error` if both paths fail.
  */
 export async function logExportAudit(
   supabase,
@@ -212,6 +277,38 @@ export async function logExportAudit(
     metadata: meta,
   };
 
+  let rpcError = null;
+  if (supabase && typeof supabase.rpc === 'function' && safeVenueId !== null) {
+    try {
+      const rpcRes = await supabase.rpc('log_audit_event', {
+        p_venue_id: safeVenueId,
+        p_user_id: userId,
+        p_staff_id: staffId,
+        p_actor_type: 'staff',
+        p_action: row.action,
+        p_action_category: row.action_category,
+        p_target_type: row.target_type,
+        p_target_id: row.target_id,
+        p_changes: {},
+        p_metadata: {
+          ...meta,
+          actor_name: actorName,
+          target_name: row.target_name,
+          ...(ip ? { ip_address: ip } : {}),
+          ...(userAgent ? { user_agent: userAgent } : {}),
+          ...(requestId ? { request_id: requestId } : {}),
+        },
+      });
+      if (!rpcRes?.error) {
+        return { ok: true, via: 'rpc', id: rpcRes?.data ?? null, row };
+      }
+      rpcError = rpcRes.error?.message || String(rpcRes.error);
+    } catch (err) {
+      rpcError = err?.message || String(err);
+    }
+  }
+
+  let insertError = null;
   try {
     const query = supabase && typeof supabase.from === 'function'
       ? supabase.from('commander_audit_logs')
@@ -219,39 +316,55 @@ export async function logExportAudit(
 
     if (query && typeof query.insert === 'function') {
       const { error } = await query.insert(row);
-      if (error) {
-        console.warn('[exportPermissions] Audit insert warning:', error.message || error);
-        return { ok: false, error: error.message || 'Audit Insert Failed', row };
+      if (!error) {
+        return { ok: true, via: 'insert', row };
       }
-      return { ok: true, row };
+      insertError = error.message || String(error);
+    } else {
+      const { logAudit } = await import('./audit');
+      const fallbackId = await logAudit({
+        venueId: safeVenueId,
+        userId,
+        staffId,
+        actorType: 'staff',
+        action: row.action,
+        actionCategory: 'export',
+        targetType: row.target_type,
+        targetId: row.target_id,
+        targetName: row.target_name,
+        metadata: meta,
+        req,
+      });
+      if (fallbackId !== null) {
+        return { ok: true, via: 'logAudit', id: fallbackId, row };
+      }
+      insertError = 'logAudit returned null';
     }
-
-    // Fallback when caller provides a read-only mock client without .insert().
-    await logAudit({
-      venueId: safeVenueId,
-      userId,
-      staffId,
-      actorType: 'staff',
-      action: row.action,
-      actionCategory: 'export',
-      targetType: row.target_type,
-      targetId: row.target_id,
-      targetName: row.target_name,
-      metadata: meta,
-      req,
-    });
-    return { ok: true, via: 'logAudit', row };
   } catch (err) {
-    console.warn('[exportPermissions] Audit log warning:', err?.message || err);
-    return { ok: false, error: err?.message || 'Audit Log Error', row };
+    insertError = err?.message || String(err);
   }
+
+  console.error('[exportPermissions] Export audit write failed across RPC and fallback insert:', {
+    venue_id: safeVenueId,
+    action: row.action,
+    export_type: normalizedType,
+    format: safeFormat,
+    rpc_error: rpcError,
+    insert_error: insertError,
+  });
+  return { ok: false, error: insertError || rpcError || 'Audit Log Failed', row };
 }
 
 export default {
+  OPERATIONAL_EXPORT_ROLES,
+  FINANCIAL_EXPORT_ROLES,
+  COMPLIANCE_EXPORT_ROLES,
+  RESTRICTED_DEFAULT_ROLES,
   EXPORT_ROLE_POLICY,
   normalizeExportType,
   requiredRolesForExport,
   assertExportPermission,
   denyExportPermission,
+  sanitizeIpAddress,
   logExportAudit,
 };
