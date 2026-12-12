@@ -8,6 +8,7 @@
  * - Fullscreen popup when a table is clicked
  * Tapping a table opens a fullscreen overlay with real-time seat data.
  */
+import tableHeading from '../../src/components/commander/tables/TableSessionHeading.module.css';
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
@@ -1892,12 +1893,8 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                         background: '#1a1a2e', border: '2px solid rgba(34, 211, 238,0.5)', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
 
-                                                    {/* Table header - tournament amber gradient */}
-                                                    <div style={{
-                                                        padding: '6px 12px',
-                                                        background: 'linear-gradient(135deg, #22D3EE 0%, #3A8FC0 100%)',
-                                                        color: '#fff',
-                                                        display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                    {/* Tournament table heading */}
+                                                    <div className={`${tableHeading.heading} ${tableHeading.tablet}`} style={{ padding: '6px 12px' }}>
                                                         <div>
                                                             <div style={{ fontSize: 18, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
                                                                 <Trophy size={22} />
@@ -1950,11 +1947,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
 
                                                     {/* Table header - game info bar */}
-                                                    <div style={{
-                                                        padding: '12px 16px',
-                                                        background: 'linear-gradient(135deg, #1981EC 0%, #1565c0 100%)',
-                                                        color: '#fff',
-                                                        display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                    <div className={`${tableHeading.heading} ${tableHeading.tablet}`} style={{ padding: '12px 16px' }}>
                                                         <div>
                                                             <div style={{ fontSize: 16, fontWeight: 800 }}>
                                                                 {formatStakes(game?.stakes || table.stakes)} {getFullGameName(game?.game_type || table.game_type)}

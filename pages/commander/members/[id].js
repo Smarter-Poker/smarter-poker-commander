@@ -503,23 +503,13 @@ export default function MemberProfile() {
   };
 
   // Safe card print handler (pop-up check + HTML escaping + real qr_code || member_number, never UUID)
-  const handlePrintCard = () => {
-    if (!member) return;
-    const qrToken = (typeof member.qr_code === 'string' && member.qr_code.trim())
-      ? member.qr_code.trim()
-      : ((typeof member.member_number === 'string' && member.member_number.trim())
-        ? member.member_number.trim()
-        : '');
-    if (!qrToken) {
-      setToast({ type: 'error', text: 'Member Has No QR Code Or Member Number Assigned' });
-      return;
-    }
+  const handlePrintCard = async (qrUrl) => {
+    if (!member || !qrUrl) return;
     const printWindow = window.open('', '_blank', 'width=420,height=300');
     if (!printWindow) {
       setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Card.' });
       return;
     }
-    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrToken)}&bgcolor=ffffff&color=000000`;
     const safeName = escapeHtml(`${member.first_name || ''} ${member.last_name || ''}`.trim());
     const safeNumber = escapeHtml(member.member_number || '');
     const safeTier = escapeHtml(formatTier(member.membership_tier).toUpperCase());
@@ -568,10 +558,15 @@ export default function MemberProfile() {
   </body>
 </html>`);
     printWindow.document.close();
-    setTimeout(() => {
+    try {
+      await printWindow.document.querySelector('.qr img').decode();
+      printWindow.focus();
       printWindow.print();
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Prepare Member Card For Printing' });
+    } finally {
       printWindow.close();
-    }, 400);
+    }
   };
 
   const m = member;
@@ -580,15 +575,6 @@ export default function MemberProfile() {
   const statusColor = m ? (STATUS_COLORS[m.membership_status] || '#BDD0E2') : '#BDD0E2';
   const timeHours = m ? Math.floor((m.time_balance_minutes || 0) / 60) : 0;
   const timeMin = m ? (m.time_balance_minutes || 0) % 60 : 0;
-  const qrToken = m
-    ? ((typeof m.qr_code === 'string' && m.qr_code.trim())
-      ? m.qr_code.trim()
-      : ((typeof m.member_number === 'string' && m.member_number.trim()) ? m.member_number.trim() : ''))
-    : '';
-  const qrCodeUrl = qrToken
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrToken)}&bgcolor=ffffff&color=000000`
-    : '';
-
   const isBanned = m?.membership_status === 'banned';
   const isSuspended = m?.membership_status === 'suspended';
   const isExcluded = Boolean(rgStatus?.is_excluded);
@@ -1204,9 +1190,8 @@ export default function MemberProfile() {
               </div>
               <div className="flex justify-center">
                 <MemberCard
-                  member={m}
+                  member={{ ...m, membership_tier: m.membership_tier || formatTier(m.membership_tier) }}
                   venueName={venueName}
-                  qrCodeUrl={qrCodeUrl}
                   onPrint={handlePrintCard}
                 />
               </div>

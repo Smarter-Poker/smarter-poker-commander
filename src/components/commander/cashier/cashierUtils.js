@@ -1,3 +1,4 @@
+import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { isEarnedRewardPlan } from '../../../lib/commander/venueRewards';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
 import { normalizeSdColor } from '../../../lib/commander/sdPalette';
@@ -386,7 +387,7 @@ export function buildMemberCardHtml(member, venueName = 'SMARTER.POKER') {
   const safeName = escapeHtml(rawName);
   const safeTier = escapeHtml(tierRaw);
   const safeDisplayId = escapeHtml(displayId);
-  const encodedQr = encodeURIComponent(qrPayload);
+  const image = qrImageUrl(qrPayload);
 
   return `<!DOCTYPE html><html><head><title>Member Card</title>
 <style>
@@ -409,7 +410,7 @@ export function buildMemberCardHtml(member, venueName = 'SMARTER.POKER') {
     <div class="tier">${safeTier} Member</div>
     <div class="id">ID: ${safeDisplayId}</div>
   </div>
-  <div class="qr"><img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodedQr}" alt="QR Code" /></div>
+  <div class="qr"><img src="${image}" alt="QR Code" /></div>
 </div>
 </body></html>`;
 }

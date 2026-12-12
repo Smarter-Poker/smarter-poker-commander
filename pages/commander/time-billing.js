@@ -1428,7 +1428,7 @@ export default function TimeBilling() {
                         </div>
                         <div>
                           <label className="text-[9px] text-[#9FB3C8] block mb-0.5">Eff. Rate</label>
-                          <div className={`px-2 py-1.5 rounded text-sm text-center font-mono ${isDiscount ? 'bg-[#5AA9FF]/10 text-[#5AA9FF] font-bold' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                          <div className={`cmd-status-chip px-2 py-1.5 rounded text-sm text-center font-mono ${isDiscount ? 'bg-[#5AA9FF]/10 text-[#5AA9FF] font-bold' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
                             ${perHr.toFixed(2)}/hr
                           </div>
                         </div>

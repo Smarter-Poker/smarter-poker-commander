@@ -1,0 +1,16 @@
+.heading {
+  position: relative;
+  z-index: 1;
+  color: var(--sd-text);
+  background: var(--sd-navy);
+  border-bottom: 1px solid var(--sd-line);
+  box-shadow: var(--sd-panel-depth);
+}
+
+.tablet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}

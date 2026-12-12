@@ -1087,7 +1087,7 @@ export default function DealersPage() {
                 ) : (
                   <section>
                     <h2 className="font-semibold text-white mb-3">Archived Dealers ({enrichedDealers.length})</h2>
-                    <div className="grid md:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {enrichedDealers.map(dealer => (
                         <DealerCard
                           key={dealer.id}
@@ -1116,7 +1116,7 @@ export default function DealersPage() {
                         <Clock className="w-5 h-5 text-[#5AA9FF]" />
                         On Tables ({activeDealers.length})
                       </h2>
-                      <div className="grid md:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {activeDealers.map(dealer => (
                           <DealerCard
                             key={dealer.id}
@@ -1144,7 +1144,7 @@ export default function DealersPage() {
                         <Coffee className="w-5 h-5 text-[#22D3EE]" />
                         On Break ({breakDealers.length})
                       </h2>
-                      <div className="grid md:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {breakDealers.map(dealer => (
                           <DealerCard
                             key={dealer.id}
@@ -1171,7 +1171,7 @@ export default function DealersPage() {
                       <h2 className="font-semibold text-white mb-3">
                         Available ({availableDealers.length})
                       </h2>
-                      <div className="grid md:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {availableDealers.map(dealer => (
                           <DealerCard
                             key={dealer.id}
@@ -1199,7 +1199,7 @@ export default function DealersPage() {
                         <Power className="w-5 h-5 text-[#9FB3C8]" />
                         Off Duty ({offDutyDealers.length})
                       </h2>
-                      <div className="grid md:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {offDutyDealers.map(dealer => (
                           <DealerCard
                             key={dealer.id}

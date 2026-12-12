@@ -1279,3 +1279,57 @@ for (const width of [390, 1440]) {
     await expect(page.locator('[data-standalone-material]')).toHaveCount(0);
   });
 }
+
+for (const width of [390, 1440]) {
+  test('venue and membership QR images decode offline at ' + width, async ({ page, context, baseURL }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    const state = await room(page, context, baseURL);
+    const decode = async (image: Locator) => {
+      await image.evaluate((el: HTMLImageElement) => el.decode());
+      const codes = await readBarcodes(await image.screenshot(), { formats: ['QRCode'] });
+      return codes.map(code => code.text);
+    };
+    await page.goto('/commander/qr-code');
+    for (const [label, path] of [['Venue Check-In', 'check-in'], ['Join Waitlist', 'waitlist'], ['Live Lobby', 'lobby']]) {
+      const tab = page.getByRole('button', { name: label, exact: true });
+      await tab.click();
+      expect(await tab.locator('span').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      const qr = page.getByRole('img', { name: label + ' QR Code', exact: true });
+      expect(await decode(qr)).toEqual(['https://smarter.poker/hub/commander/' + path + '/' + venueId]);
+      if (path === 'check-in') await page.screenshot({ path: info.outputPath('venue-qr-' + width + '.jpg') });
+    }
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: /Download PNG/i }).click();
+    const png = await download;
+    expect(png.suggestedFilename()).toMatch(/\.png$/);
+    const codes = await readBarcodes(readFileSync((await png.path())!), { formats: ['QRCode'] });
+    expect(codes.map(code => code.text)).toEqual(['https://smarter.poker/hub/commander/lobby/' + venueId]);
+    let token: string | null = 'local-test-member-token';
+    let memberNumber: string | null = 'FIXTURE-17';
+    await page.route('**/api/commander/members/fixture-member?*', route => route.fulfill({
+      json: {
+        success: true,
+        data: {
+          member: {
+            id: 'fixture-member', venue_id: venueId, first_name: 'Test', last_name: 'Member',
+            member_number: memberNumber, qr_code: token,
+          },
+        },
+      },
+    }));
+    for (const expected of ['local-test-member-token', 'FIXTURE-17']) {
+      await page.goto('/commander/members/fixture-member');
+      await page.getByRole('button', { name: 'Print Member Card', exact: true }).click();
+      expect(await decode(page.getByRole('img', { name: 'QR Code', exact: true }))).toEqual([expected]);
+      await expect(page.locator('div.fixed').filter({ has: page.getByLabel('Close Card Preview') }).getByText('No Plan', { exact: true })).toBeVisible();
+      if (token) await page.screenshot({ path: info.outputPath('membership-card-qr-' + width + '.jpg') });
+      token = null;
+    }
+    memberNumber = null;
+    await page.goto('/commander/members/fixture-member');
+    await page.getByRole('button', { name: 'Print Member Card', exact: true }).click();
+    await expect(page.getByText('Member Card Requires A Valid QR Code Or Member Number.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Print Card', exact: true })).toHaveCount(0);
+    expect(state.qrRequests).toEqual([]);
+  });
+}

@@ -12,6 +12,7 @@ import FloorStatusStrip from '../../../../src/components/commander/displays/Floo
  * - Shared soundEngine singleton (zero leaks) honoring sound_pack & edge-detected break/final-table alerts
  * - Supports ?muted=1&preview=1 (for embedded TD Clock preview) and ?preset=<id>
  */
+import { useQrImage } from '../../../../src/lib/commander/useQrImage';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -938,6 +939,11 @@ export default function ClockDisplay() {
     if (!previewParam) document.documentElement.requestFullscreen?.();
   };
 
+  const publicPageUrl = publicOrigin && id
+    ? `${publicOrigin}/commander/tournaments/${id}/public`
+    : '';
+  const qrImageUrl = useQrImage(publicPageUrl);
+
   if (loadError && (!data || data.tournament?.id !== id)) {
     return (
       <>
@@ -1111,12 +1117,7 @@ export default function ClockDisplay() {
   const top20Leaders = chipLeaders.slice(0, 20);
   const chipDenoms = asArray(displayOpts.chip_denominations);
 
-  const publicPageUrl = publicOrigin && id
-    ? `${publicOrigin}/commander/tournaments/${id}/public`
-    : '';
-  const qrImageUrl = publicPageUrl
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(publicPageUrl)}&bgcolor=ffffff&color=040D18`
-    : '';
+
 
   const nextColorUpLabel = resolveNextColorUp(clock, clockState, blindStructure, currentLevelIdx, data.next_color_up);
 

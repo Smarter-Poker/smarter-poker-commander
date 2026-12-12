@@ -5,6 +5,7 @@
  * Supports: clock, waitlist, high_hand, promotions, tables
  * Flagship Table Captain layout: ?layout=waitlist+high_hand+clock
  */
+import { qrImageUrl } from '../../../src/lib/commander/qrSymbol';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { pickDisplayTournament, isTournamentOver } from '../../../src/lib/commander/displayTournament';
 import dynamic from 'next/dynamic';
@@ -535,9 +536,7 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
   }, [totalPages]);
 
   const visibleGames = gameList.slice(page * GAMES_PER_SLICE, (page + 1) * GAMES_PER_SLICE);
-  const qrSrc = venueId
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=${encodeURIComponent(`https://smarter.poker/hub/commander/check-in/${venueId}`)}&bgcolor=ffffff&color=040D18`
-    : '';
+  const qrSrc = useMemo(() => qrImageUrl(venueId ? `https://smarter.poker/hub/commander/check-in/${venueId}` : ''), [venueId]);
 
   return (
     <div className="cmd-tv-panel p-5 overflow-hidden flex flex-col relative">
