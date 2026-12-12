@@ -15,7 +15,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useDebounce from '../../src/hooks/useDebounce';
 import useClientNow from '../../src/hooks/useClientNow';
@@ -246,12 +246,6 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
   const [showRulebook, setShowRulebook] = useState(false);
 
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape' && !showRulebook) onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, showRulebook]);
-
-  useEffect(() => {
     const q = debouncedMemberSearch.trim();
     if (!venueId || q.length < 2) {
       setMemberResults([]);
@@ -293,44 +287,47 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
     e.preventDefault();
     if (!formData.description.trim() || submitting) return;
     setSubmitting(true);
-    const cleanedPlayers = formData.players_involved
-      .split(',')
-      .map((p) => p.trim())
-      .filter(Boolean);
+    try {
+      const cleanedPlayers = formData.players_involved
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
 
-    await onSubmit({
-      incident_type: formData.incident_type,
-      severity: formData.severity,
-      table_id: formData.table_id || null,
-      table_number: formData.table_number.trim() || null,
-      player_id: formData.player_id || null,
-      players_involved: cleanedPlayers,
-      action_taken: formData.action_taken || null,
-      witnesses: formData.witnesses.trim() || null,
-      follow_up_required: formData.follow_up_required,
-      description: formData.description.trim(),
-    });
-    setSubmitting(false);
+      await onSubmit({
+        incident_type: formData.incident_type,
+        severity: formData.severity,
+        table_id: formData.table_id || null,
+        table_number: formData.table_number.trim() || null,
+        player_id: formData.player_id || null,
+        players_involved: cleanedPlayers,
+        action_taken: formData.action_taken || null,
+        witnesses: formData.witnesses.trim() || null,
+        follow_up_required: formData.follow_up_required,
+        description: formData.description.trim(),
+      });
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
-    <div
-      onClick={onClose}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 16 }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        onClick={(e) => e.stopPropagation()}
-        style={{ width: '100%', maxWidth: 520, background: '#0A1829', borderRadius: 16, border: '2px solid #445E77', padding: 24, maxHeight: '90vh', overflowY: 'auto' }}
+    <>
+      <SatinDialog
+        id="incident-form"
+        open
+        onDismiss={() => { if (!submitting && !showRulebook) onClose(); }}
+        disableEscape={submitting || showRulebook}
+        labelledBy="incident-form-title"
+        sheetClassName="w-full max-w-[520px] max-h-[90vh] overflow-y-auto p-6"
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
-          <h2 style={{ color: '#FFFFFF', fontSize: 18, fontWeight: 800 }}>
+          <h2 id="incident-form-title" style={{ color: '#FFFFFF', fontSize: 18, fontWeight: 800 }}>
             {isEdit ? 'Edit Incident Report' : 'Report Incident'}
           </h2>
           <SatinButton
             variant="secondary"
             size="sm"
+            disabled={submitting}
             onClick={onClose}
             aria-label="Close Modal"
             className="p-2"
@@ -553,7 +550,7 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
             </SatinButton>
           </div>
         </form>
-      </div>
+      </SatinDialog>
       {showRulebook && (
         <RulebookLookupModal
           isOpen={showRulebook}
@@ -570,7 +567,7 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
           selectLabel="Cite TDA Rule"
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -584,28 +581,28 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
   const sev = SEVERITY_LEVELS.find((s) => s.value === incident.severity) || SEVERITY_LEVELS[1];
   const typeInfo = INCIDENT_TYPES.find((t) => t.value === incident.incident_type) || INCIDENT_TYPES[5];
 
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape' && !showRulebook) onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, showRulebook]);
-
   async function handleResolve() {
     if (!resolution.trim() || loading) return;
     setLoading(true);
-    await onResolve(incident.id, {
-      resolution: resolution.trim(),
-      action_taken: actionTaken || undefined,
-      follow_up_required: followUpRequired,
-    });
-    setLoading(false);
+    try {
+      await onResolve(incident.id, {
+        resolution: resolution.trim(),
+        action_taken: actionTaken || undefined,
+        follow_up_required: followUpRequired,
+      });
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function handleReopenClick() {
     if (loading) return;
     setLoading(true);
-    await onReopen(incident.id);
-    setLoading(false);
+    try {
+      await onReopen(incident.id);
+    } finally {
+      setLoading(false);
+    }
   }
 
   function handlePrintComplianceReport() {
@@ -667,18 +664,18 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
   }
 
   return (
-    <div
-      onClick={onClose}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 16 }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        onClick={(e) => e.stopPropagation()}
-        style={{ width: '100%', maxWidth: 520, background: '#0A1829', borderRadius: 16, border: `2px solid ${sev.color}40`, padding: 24, maxHeight: '90vh', overflowY: 'auto' }}
+    <>
+      <SatinDialog
+        id="incident-detail"
+        open
+        tone={incident.severity === 'critical' ? 'danger' : 'info'}
+        onDismiss={() => { if (!loading && !showRulebook) onClose(); }}
+        disableEscape={loading || showRulebook}
+        labelledBy="incident-detail-title"
+        sheetClassName="w-full max-w-[520px] max-h-[90vh] overflow-y-auto p-6"
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18, gap: 8 }}>
-          <h2 style={{ color: '#FFFFFF', fontSize: 18, fontWeight: 800 }}>Incident Details</h2>
+          <h2 id="incident-detail-title" style={{ color: '#FFFFFF', fontSize: 18, fontWeight: 800 }}>Incident Details</h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <SatinButton
               variant="secondary"
@@ -886,7 +883,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
             Close
           </SatinButton>
         </div>
-      </div>
+      </SatinDialog>
       {showRulebook && (
         <RulebookLookupModal
           isOpen={showRulebook}
@@ -900,7 +897,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
           selectLabel="Cite TDA Rule"
         />
       )}
-    </div>
+    </>
   );
 }
 

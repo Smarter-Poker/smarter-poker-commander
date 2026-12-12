@@ -27,7 +27,7 @@ import MultiVenueDashboard from '../../../src/components/commander/admin/MultiVe
 import AuditLogViewer from '../../../src/components/commander/admin/AuditLogViewer';
 import ExportManager from '../../../src/components/commander/admin/ExportManager';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import { getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { busEmit } from '../../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
@@ -35,7 +35,6 @@ import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/c
 import { mintStaffSession, currentAccessToken } from '../../../src/lib/commander/staffSession';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { apiData, asArray, asObject } from '../../../src/lib/commander/apiShape';
-import { escapeCsvCell as csvCell } from '../../../src/lib/commander/reportExport';
 
 const OwnerStaffPinForm = dynamic(
   () => import('../../../src/components/commander/admin/OwnerStaffPinForm'),
@@ -76,6 +75,9 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
   const [copiedKey, setCopiedKey] = useState(null);
   const [error, setError] = useState(null);
   const [newFullKey, setNewFullKey] = useState(null);
+  const loadSeqRef = useRef(0);
+  const creatingRef = useRef(false);
+  const deletingKeyRef = useRef(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -85,26 +87,35 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
     }
   }, [isOpen, initialVenueId, venues]);
 
-  const loadApiKeys = useCallback(async (vid) => {
+  const loadApiKeys = useCallback(async (vid, signal) => {
     if (!vid) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const data = await commanderFetchJSON(`/api/commander/admin/api-keys?venue_id=${vid}`);
+      const data = await commanderFetchJSON(
+        `/api/commander/admin/api-keys?venue_id=${vid}`,
+        signal ? { signal } : {}
+      );
+      if (signal?.aborted || seq !== loadSeqRef.current) return;
       if (data?.success) {
         setApiKeys(asArray(apiData(data).keys));
       } else {
         setError(typeof data?.error === 'string' ? data.error : (data?.error?.message || 'Failed To Load API Keys'));
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted || seq !== loadSeqRef.current) return;
       setError('Failed To Load API Keys');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted && seq === loadSeqRef.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (isOpen && targetVenueId) loadApiKeys(targetVenueId);
+    if (!isOpen || !targetVenueId) return undefined;
+    const controller = new AbortController();
+    loadApiKeys(targetVenueId, controller.signal);
+    return () => controller.abort();
   }, [isOpen, targetVenueId, loadApiKeys]);
 
   function togglePerm(permId) {
@@ -114,7 +125,8 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
   }
 
   async function handleCreateKey() {
-    if (!newKeyName.trim() || !targetVenueId) return;
+    if (!newKeyName.trim() || !targetVenueId || creating || creatingRef.current) return;
+    creatingRef.current = true;
     setCreating(true);
     setError(null);
     try {
@@ -148,19 +160,22 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
     } catch {
       setError('Failed To Create API Key');
     } finally {
+      creatingRef.current = false;
       setCreating(false);
     }
   }
 
   async function handleDeleteKey(keyObj) {
+    if (deletingKeyRef.current) return;
     const confirmed = await requestConfirm({
       title: 'Revoke API Key',
       message: `Revoke "${keyObj.name || 'This API Key'}"? Any Integration Using It Will Immediately Lose Access.`,
       confirmLabel: 'Revoke Key',
       variant: 'danger',
     });
-    if (!confirmed) return;
+    if (!confirmed || deletingKeyRef.current) return;
 
+    deletingKeyRef.current = true;
     setError(null);
     try {
       const data = await commanderFetchJSON(
@@ -175,6 +190,8 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
       }
     } catch {
       setError('Failed To Revoke API Key');
+    } finally {
+      deletingKeyRef.current = false;
     }
   }
 
@@ -205,179 +222,189 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
   const targetVenueObj = venues.find((v) => String(v.id) === String(targetVenueId));
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="cmd-panel cmd-corner-lights w-full max-w-xl max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <div>
-            <h3 className="text-lg font-semibold text-white">API Keys</h3>
-            {targetVenueObj && (
-              <p className="text-xs text-[#F2F7FF]">Scoped To: {targetVenueObj.name}</p>
-            )}
+    <SatinDialog
+      id="admin-api-keys"
+      open
+      onDismiss={() => { if (!creating) onClose(); }}
+      disableEscape={creating}
+      labelledBy="admin-api-keys-title"
+      sheetClassName="cmd-corner-lights w-full max-w-xl max-h-[90vh] overflow-y-auto p-0"
+    >
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <div>
+          <h3 id="admin-api-keys-title" className="text-lg font-semibold text-white">API Keys</h3>
+          {targetVenueObj && (
+            <p className="text-xs text-[#F2F7FF]">Scoped To: {targetVenueObj.name}</p>
+          )}
+        </div>
+        <SatinButton variant="ghost" size="sm" disabled={creating} onClick={onClose} aria-label="Close API Keys" className="min-h-[40px] min-w-[40px] p-2">
+          <X className="w-5 h-5 text-[#BDD0E2]" />
+        </SatinButton>
+      </div>
+
+      <div className="p-4 space-y-4">
+        {error && (
+          <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/20 rounded-lg text-[#FCA5A5] text-sm">
+            {error}
           </div>
-          <button type="button" onClick={onClose} aria-label="Close API Keys" className="p-2 hover:bg-[#132A42] rounded-lg">
-            <X className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+        )}
+
+        {venues.length > 1 && (
+          <div>
+            <label htmlFor="admin-api-keys-venue" className="block text-xs text-[#BDD0E2] mb-1">Target Venue</label>
+            <select
+              id="admin-api-keys-venue"
+              value={targetVenueId}
+              onChange={(e) => setTargetVenueId(e.target.value)}
+              className="cmd-input w-full text-sm"
+            >
+              {venues.map((v) => (
+                <option key={v.id} value={v.id}>{v.name}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <p className="text-sm text-[#BDD0E2]">
+          API Keys Allow External Systems To Access Scoped Commander Data. Keep Your Keys Secure.
+        </p>
+
+        {newFullKey && (
+          <div className="p-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-lg">
+            <p className="text-sm text-[#F2F7FF] font-medium mb-1">
+              Copy Your New API Key Now. It Will Not Be Shown Again.
+            </p>
+            <code className="text-xs text-white font-mono break-all">{newFullKey.key}</code>
+          </div>
+        )}
+
+        {/* Create New Key */}
+        <div className="p-3 rounded-xl bg-[#040D18] border border-[#445E77] space-y-3">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              aria-label="API Key Name"
+              value={newKeyName}
+              onChange={(e) => setNewKeyName(e.target.value)}
+              placeholder="Key Name (POS System, Display Sync)"
+              className="cmd-input flex-1 text-sm"
+            />
+            <SatinButton
+              variant="primary"
+              size="sm"
+              onClick={handleCreateKey}
+              disabled={!newKeyName.trim() || !targetVenueId || creating}
+              className="px-4 py-2 flex items-center gap-2 text-sm"
+            >
+              {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              Create
+            </SatinButton>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="admin-api-keys-rate-limit" className="block text-xs text-[#BDD0E2] mb-1">Rate Limit (Req/Min)</label>
+              <input
+                id="admin-api-keys-rate-limit"
+                type="number"
+                min={10}
+                max={10000}
+                value={rateLimit}
+                onChange={(e) => setRateLimit(e.target.value)}
+                className="cmd-input w-full text-xs py-1.5"
+              />
+            </div>
+            <div>
+              <label htmlFor="admin-api-keys-expiry" className="block text-xs text-[#BDD0E2] mb-1">Expiration Date (Optional)</label>
+              <input
+                id="admin-api-keys-expiry"
+                type="date"
+                value={expiresAt}
+                onChange={(e) => setExpiresAt(e.target.value)}
+                className="cmd-input w-full text-xs py-1.5"
+              />
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-xs text-[#BDD0E2] mb-1.5">Scoped Permissions</span>
+            <div className="flex flex-wrap gap-1.5">
+              {API_KEY_PERMISSIONS.map((perm) => {
+                const active = selectedPerms.includes(perm.id);
+                return (
+                  <SatinChip
+                    key={perm.id}
+                    selected={active}
+                    onClick={() => togglePerm(perm.id)}
+                    className="px-2.5 py-1 text-xs font-medium"
+                  >
+                    {perm.label}
+                  </SatinChip>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        <div className="p-4 space-y-4">
-          {error && (
-            <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/20 rounded-lg text-[#FCA5A5] text-sm">
-              {error}
-            </div>
-          )}
-
-          {venues.length > 1 && (
-            <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1">Target Venue</label>
-              <select
-                value={targetVenueId}
-                onChange={(e) => setTargetVenueId(e.target.value)}
-                className="cmd-input w-full text-sm"
-              >
-                {venues.map((v) => (
-                  <option key={v.id} value={v.id}>{v.name}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <p className="text-sm text-[#BDD0E2]">
-            API Keys Allow External Systems To Access Scoped Commander Data. Keep Your Keys Secure.
-          </p>
-
-          {newFullKey && (
-            <div className="p-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-lg">
-              <p className="text-sm text-[#F2F7FF] font-medium mb-1">
-                Copy Your New API Key Now. It Will Not Be Shown Again.
-              </p>
-              <code className="text-xs text-white font-mono break-all">{newFullKey.key}</code>
-            </div>
-          )}
-
-          {/* Create New Key */}
-          <div className="p-3 rounded-xl bg-[#040D18] border border-[#445E77] space-y-3">
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newKeyName}
-                onChange={(e) => setNewKeyName(e.target.value)}
-                placeholder="Key Name (POS System, Display Sync)"
-                className="cmd-input flex-1 text-sm"
-              />
-              <button
-                type="button"
-                onClick={handleCreateKey}
-                disabled={!newKeyName.trim() || !targetVenueId || creating}
-                className="cmd-btn cmd-btn-primary px-4 py-2 flex items-center gap-2 text-sm disabled:opacity-50"
-              >
-                {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                Create
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1">Rate Limit (Req/Min)</label>
-                <input
-                  type="number"
-                  min={10}
-                  max={10000}
-                  value={rateLimit}
-                  onChange={(e) => setRateLimit(e.target.value)}
-                  className="cmd-input w-full text-xs py-1.5"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-[#BDD0E2] mb-1">Expiration Date (Optional)</label>
-                <input
-                  type="date"
-                  value={expiresAt}
-                  onChange={(e) => setExpiresAt(e.target.value)}
-                  className="cmd-input w-full text-xs py-1.5"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1.5">Scoped Permissions</label>
-              <div className="flex flex-wrap gap-1.5">
-                {API_KEY_PERMISSIONS.map((perm) => {
-                  const active = selectedPerms.includes(perm.id);
-                  return (
-                    <SatinChip
-                      key={perm.id}
-                      selected={active}
-                      onClick={() => togglePerm(perm.id)}
-                      className="px-2.5 py-1 text-xs font-medium"
-                    >
-                      {perm.label}
-                    </SatinChip>
-                  );
-                })}
-              </div>
-            </div>
+        {/* Keys List */}
+        {loading ? (
+          <div className="flex justify-center py-8">
+            <Loader2 className="w-6 h-6 animate-spin text-[#BDD0E2]" />
           </div>
-
-          {/* Keys List */}
-          {loading ? (
-            <div className="flex justify-center py-8">
-              <Loader2 className="w-6 h-6 animate-spin text-[#BDD0E2]" />
-            </div>
-          ) : apiKeys.length === 0 ? (
-            <div className="text-center py-8 text-[#BDD0E2]">
-              <Key className="w-12 h-12 mx-auto mb-3 opacity-50" />
-              <p>No API Keys Yet</p>
-            </div>
-          ) : (
-            <div className="space-y-2 max-h-60 overflow-y-auto">
-              {apiKeys.map((key) => (
-                <div key={key.id} className="flex items-center justify-between p-3 bg-[#132A42] rounded-lg">
-                  <div className="flex-1 min-w-0">
-                    <p className="font-medium text-white truncate">{key.name}</p>
-                    <div className="flex items-center gap-2 mt-1 flex-wrap">
-                      <code className="text-xs text-[#BDD0E2] font-mono">{keyDisplay(key)}</code>
-                      {key.rate_limit && (
-                        <span className="text-xs text-[#9FB3C8]">{key.rate_limit}/min</span>
-                      )}
-                      {getFullKey(key) && (
-                        <button
-                          type="button"
-                          onClick={() => setShowKey((prev) => ({ ...prev, [key.id]: !prev[key.id] }))}
-                          aria-label="Toggle Key Visibility"
-                          className="text-[#BDD0E2] hover:text-white"
-                        >
-                          {showKey[key.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 ml-2">
+        ) : apiKeys.length === 0 ? (
+          <div className="text-center py-8 text-[#BDD0E2]">
+            <Key className="w-12 h-12 mx-auto mb-3 opacity-50" />
+            <p>No API Keys Yet</p>
+          </div>
+        ) : (
+          <div className="space-y-2 max-h-60 overflow-y-auto">
+            {apiKeys.map((key) => (
+              <div key={key.id} className="flex items-center justify-between p-3 bg-[#132A42] rounded-lg">
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-white truncate">{key.name}</p>
+                  <div className="flex items-center gap-2 mt-1 flex-wrap">
+                    <code className="text-xs text-[#BDD0E2] font-mono">{keyDisplay(key)}</code>
+                    {key.rate_limit && (
+                      <span className="text-xs text-[#9FB3C8]">{key.rate_limit}/min</span>
+                    )}
                     {getFullKey(key) && (
                       <button
                         type="button"
-                        onClick={() => handleCopyKey(key)}
-                        aria-label="Copy API Key"
-                        className="p-2 text-[#BDD0E2] hover:text-white rounded"
+                        onClick={() => setShowKey((prev) => ({ ...prev, [key.id]: !prev[key.id] }))}
+                        aria-label="Toggle Key Visibility"
+                        className="text-[#BDD0E2] hover:text-white"
                       >
-                        {copiedKey === key.id ? <Check className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4" />}
+                        {showKey[key.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteKey(key)}
-                      aria-label="Revoke API Key"
-                      className="p-2 text-[#BDD0E2] hover:text-[#EF4444] rounded"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+                <div className="flex items-center gap-2 ml-2">
+                  {getFullKey(key) && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopyKey(key)}
+                      aria-label="Copy API Key"
+                      className="p-2 text-[#BDD0E2] hover:text-white rounded"
+                    >
+                      {copiedKey === key.id ? <Check className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4" />}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteKey(key)}
+                    aria-label="Revoke API Key"
+                    className="p-2 text-[#BDD0E2] hover:text-[#EF4444] rounded"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
-    </div>
+    </SatinDialog>
   );
 }
 
@@ -396,6 +423,7 @@ function VenueSettingsModal({ isOpen, onClose, venue, onSave, onSuccess }) {
   const [loadedOk, setLoadedOk] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen || !venue) return undefined;
@@ -434,7 +462,8 @@ function VenueSettingsModal({ isOpen, onClose, venue, onSave, onSuccess }) {
   }, [isOpen, venue]);
 
   async function handleSave() {
-    if (!loadedOk) return;
+    if (!loadedOk || saving || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -454,6 +483,7 @@ function VenueSettingsModal({ isOpen, onClose, venue, onSave, onSuccess }) {
     } catch {
       setError('Failed To Save Venue Settings. Please Try Again.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -461,145 +491,157 @@ function VenueSettingsModal({ isOpen, onClose, venue, onSave, onSuccess }) {
   if (!isOpen || !venue) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="cmd-panel cmd-corner-lights w-full max-w-lg">
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h3 className="text-lg font-semibold text-white">{venue.name} Settings</h3>
-          <button type="button" onClick={onClose} aria-label="Close Settings" className="p-2 hover:bg-[#132A42] rounded-lg">
-            <X className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
-        </div>
-
-        <div className="p-4 space-y-4 max-h-[60vh] overflow-y-auto">
-          {error && (
-            <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/20 rounded-lg text-[#FCA5A5] text-sm">
-              {error}
-            </div>
-          )}
-
-          {loadingSettings ? (
-            <div className="py-10 flex justify-center">
-              <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
-            </div>
-          ) : !loadedOk ? (
-            <p className="text-sm text-[#BDD0E2] text-center py-6">
-              Settings Could Not Be Loaded. Close And Try Again Before Saving.
-            </p>
-          ) : (
-            <>
-              <div>
-                <label className="block text-sm font-medium text-[#A9BDD1] mb-2">Comp Rate ($/Hr)</label>
-                <input
-                  type="number"
-                  step="0.25"
-                  min={0}
-                  max={100}
-                  value={settings.auto_comp_rate}
-                  onChange={(e) => setSettings((prev) => ({ ...prev, auto_comp_rate: parseFloat(e.target.value) || 0 }))}
-                  className="cmd-input w-full"
-                />
-              </div>
-
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-medium text-white">Auto Text Notifications</p>
-                  <p className="text-sm text-[#BDD0E2]">Send Automatic SMS To Players When Called</p>
-                </div>
-                <label className="relative inline-flex cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.sms_notifications_enabled}
-                    onChange={(e) => setSettings((prev) => ({ ...prev, sms_notifications_enabled: e.target.checked }))}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-[#132A42] peer-focus:ring-2 peer-focus:ring-[#1054AE] rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#0C55C0]" />
-                </label>
-              </div>
-
-              <div className="pt-3 border-t border-[#445E77]">
-                <p className="font-medium text-white mb-3">Waitlist Settings</p>
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-[#BDD0E2]">Max Waitlist Size</span>
-                    <input
-                      type="number"
-                      min={5}
-                      max={500}
-                      value={settings.max_waitlist_size}
-                      onChange={(e) => setSettings((prev) => ({ ...prev, max_waitlist_size: parseInt(e.target.value, 10) || 5 }))}
-                      className="cmd-input w-20 h-8 px-3 text-sm"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-[#BDD0E2]">Call Timeout (Minutes)</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={60}
-                      value={settings.call_timeout_minutes}
-                      onChange={(e) => setSettings((prev) => ({ ...prev, call_timeout_minutes: parseInt(e.target.value, 10) || 1 }))}
-                      className="cmd-input w-20 h-8 px-3 text-sm"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-[#BDD0E2]">Default Wait Per Player (Minutes)</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={120}
-                      value={settings.default_wait_time_per_player}
-                      onChange={(e) => setSettings((prev) => ({ ...prev, default_wait_time_per_player: parseInt(e.target.value, 10) || 1 }))}
-                      className="cmd-input w-20 h-8 px-3 text-sm"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-[#445E77]">
-                <p className="font-medium text-white mb-3">Display Settings</p>
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-[#BDD0E2]">Show Player Names On Display</span>
-                    <label className="relative inline-flex cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={settings.show_player_names_on_display ?? true}
-                        onChange={(e) => setSettings((prev) => ({ ...prev, show_player_names_on_display: e.target.checked }))}
-                        className="sr-only peer"
-                      />
-                      <div className="w-9 h-5 bg-[#132A42] peer-focus:ring-2 peer-focus:ring-[#1054AE] rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#0C55C0]" />
-                    </label>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-[#BDD0E2]">Auto Refresh Interval (Seconds)</span>
-                    <input
-                      type="number"
-                      min={5}
-                      max={300}
-                      value={settings.auto_refresh_interval}
-                      onChange={(e) => setSettings((prev) => ({ ...prev, auto_refresh_interval: parseInt(e.target.value, 10) || 5 }))}
-                      className="cmd-input w-20 h-8 px-3 text-sm"
-                    />
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="p-4 border-t border-[#445E77]">
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving || !loadedOk}
-            className="cmd-btn cmd-btn-primary w-full h-11 flex items-center justify-center gap-2 disabled:opacity-50"
-          >
-            {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Check className="w-5 h-5" />}
-            Save Settings
-          </button>
-        </div>
+    <SatinDialog
+      id="admin-venue-settings"
+      open
+      onDismiss={() => { if (!saving) onClose(); }}
+      disableEscape={saving}
+      labelledBy="admin-venue-settings-title"
+      sheetClassName="cmd-corner-lights w-full max-w-lg p-0"
+    >
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h3 id="admin-venue-settings-title" className="text-lg font-semibold text-white">{venue.name} Settings</h3>
+        <SatinButton variant="ghost" size="sm" disabled={saving} onClick={onClose} aria-label="Close Settings" className="min-h-[40px] min-w-[40px] p-2">
+          <X className="w-5 h-5 text-[#BDD0E2]" />
+        </SatinButton>
       </div>
-    </div>
+
+      <div className="p-4 space-y-4 max-h-[60vh] overflow-y-auto">
+        {error && (
+          <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/20 rounded-lg text-[#FCA5A5] text-sm">
+            {error}
+          </div>
+        )}
+
+        {loadingSettings ? (
+          <div className="py-10 flex justify-center">
+            <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
+          </div>
+        ) : !loadedOk ? (
+          <p className="text-sm text-[#BDD0E2] text-center py-6">
+            Settings Could Not Be Loaded. Close And Try Again Before Saving.
+          </p>
+        ) : (
+          <>
+            <div>
+              <label htmlFor="admin-venue-comp-rate" className="block text-sm font-medium text-[#A9BDD1] mb-2">Comp Rate ($/Hr)</label>
+              <input
+                id="admin-venue-comp-rate"
+                type="number"
+                step="0.25"
+                min={0}
+                max={100}
+                value={settings.auto_comp_rate}
+                onChange={(e) => setSettings((prev) => ({ ...prev, auto_comp_rate: parseFloat(e.target.value) || 0 }))}
+                className="cmd-input w-full"
+              />
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="font-medium text-white">Auto Text Notifications</p>
+                <p className="text-sm text-[#BDD0E2]">Send Automatic SMS To Players When Called</p>
+              </div>
+              <label className="relative inline-flex cursor-pointer">
+                <input
+                  type="checkbox"
+                  aria-label="Auto Text Notifications"
+                  checked={settings.sms_notifications_enabled}
+                  onChange={(e) => setSettings((prev) => ({ ...prev, sms_notifications_enabled: e.target.checked }))}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-[#132A42] peer-focus:ring-2 peer-focus:ring-[#1054AE] rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#0C55C0]" />
+              </label>
+            </div>
+
+            <div className="pt-3 border-t border-[#445E77]">
+              <p className="font-medium text-white mb-3">Waitlist Settings</p>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="admin-venue-max-waitlist" className="text-sm text-[#BDD0E2]">Max Waitlist Size</label>
+                  <input
+                    id="admin-venue-max-waitlist"
+                    type="number"
+                    min={5}
+                    max={500}
+                    value={settings.max_waitlist_size}
+                    onChange={(e) => setSettings((prev) => ({ ...prev, max_waitlist_size: parseInt(e.target.value, 10) || 5 }))}
+                    className="cmd-input w-20 h-8 px-3 text-sm"
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <label htmlFor="admin-venue-call-timeout" className="text-sm text-[#BDD0E2]">Call Timeout (Minutes)</label>
+                  <input
+                    id="admin-venue-call-timeout"
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={settings.call_timeout_minutes}
+                    onChange={(e) => setSettings((prev) => ({ ...prev, call_timeout_minutes: parseInt(e.target.value, 10) || 1 }))}
+                    className="cmd-input w-20 h-8 px-3 text-sm"
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <label htmlFor="admin-venue-wait-per-player" className="text-sm text-[#BDD0E2]">Default Wait Per Player (Minutes)</label>
+                  <input
+                    id="admin-venue-wait-per-player"
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={settings.default_wait_time_per_player}
+                    onChange={(e) => setSettings((prev) => ({ ...prev, default_wait_time_per_player: parseInt(e.target.value, 10) || 1 }))}
+                    className="cmd-input w-20 h-8 px-3 text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-[#445E77]">
+              <p className="font-medium text-white mb-3">Display Settings</p>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-[#BDD0E2]">Show Player Names On Display</span>
+                  <label className="relative inline-flex cursor-pointer">
+                    <input
+                      type="checkbox"
+                      aria-label="Show Player Names On Display"
+                      checked={settings.show_player_names_on_display ?? true}
+                      onChange={(e) => setSettings((prev) => ({ ...prev, show_player_names_on_display: e.target.checked }))}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-[#132A42] peer-focus:ring-2 peer-focus:ring-[#1054AE] rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#0C55C0]" />
+                  </label>
+                </div>
+                <div className="flex items-center justify-between">
+                  <label htmlFor="admin-venue-auto-refresh" className="text-sm text-[#BDD0E2]">Auto Refresh Interval (Seconds)</label>
+                  <input
+                    id="admin-venue-auto-refresh"
+                    type="number"
+                    min={5}
+                    max={300}
+                    value={settings.auto_refresh_interval}
+                    onChange={(e) => setSettings((prev) => ({ ...prev, auto_refresh_interval: parseInt(e.target.value, 10) || 5 }))}
+                    className="cmd-input w-20 h-8 px-3 text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="p-4 border-t border-[#445E77]">
+        <SatinButton
+          variant="primary"
+          onClick={handleSave}
+          disabled={saving || !loadedOk}
+          className="w-full h-11 flex items-center justify-center gap-2"
+        >
+          {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Check className="w-5 h-5" />}
+          Save Settings
+        </SatinButton>
+      </div>
+    </SatinDialog>
   );
 }
 
@@ -817,6 +859,7 @@ export default function AdminDashboard() {
       if (format === 'json') {
         content = JSON.stringify(promoRows, null, 2);
       } else {
+        const { escapeCsvCell: csvCell } = await import('../../../src/lib/commander/reportExport');
         const headers = ['ID', 'Name', 'Type', 'Status', 'Prize', 'Start Date', 'End Date'];
         const lines = [headers.join(',')];
         for (const p of promoRows) {
@@ -911,7 +954,8 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleExportAuditCsv = () => {
+  const handleExportAuditCsv = async () => {
+    const { escapeCsvCell: csvCell } = await import('../../../src/lib/commander/reportExport');
     const headers = ['Timestamp', 'Venue ID', 'Action', 'Category', 'Actor', 'Target Type', 'Target ID', 'Status'];
     const lines = [headers.join(',')];
     for (const log of auditLogs) {
@@ -939,6 +983,7 @@ export default function AdminDashboard() {
 
   // Lock Admin button wired to POST /api/commander/admin/pin-logout
   const handleLockAdmin = async () => {
+    if (lockingAdmin) return;
     setLockingAdmin(true);
     try {
       await fetch('/api/commander/admin/pin-logout', {
@@ -951,7 +996,7 @@ export default function AdminDashboard() {
 
   // Switch active venue cleanly through signed session mint
   const handleSwitchActiveVenue = async (venue) => {
-    if (!venue?.id) return;
+    if (!venue?.id || switchingVenue) return;
     setSwitchingVenue(true);
     setError(null);
     try {
@@ -1337,77 +1382,82 @@ export default function AdminDashboard() {
 
       {/* Venue Detail Quick Actions Modal (wired from MultiVenueDashboard "View Details >") */}
       {detailVenue && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={() => setDetailVenue(null)}>
-          <div className="cmd-panel w-full max-w-md p-6 space-y-5" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-start justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-white">{detailVenue.name}</h3>
-                <p className="text-xs text-[#BDD0E2]">
-                  {[detailVenue.city, detailVenue.state].filter(Boolean).join(', ') || `Venue #${detailVenue.id}`}
-                </p>
-              </div>
-              <button type="button" onClick={() => setDetailVenue(null)} aria-label="Close Venue Details" className="p-1 text-[#BDD0E2] hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
+        <SatinDialog
+          id="admin-venue-detail"
+          open
+          onDismiss={() => { if (!switchingVenue) setDetailVenue(null); }}
+          disableEscape={switchingVenue}
+          labelledBy="admin-venue-detail-title"
+          sheetClassName="w-full max-w-md p-6 space-y-5"
+        >
+          <div className="flex items-start justify-between">
+            <div>
+              <h3 id="admin-venue-detail-title" className="text-lg font-bold text-white">{detailVenue.name}</h3>
+              <p className="text-xs text-[#BDD0E2]">
+                {[detailVenue.city, detailVenue.state].filter(Boolean).join(', ') || `Venue #${detailVenue.id}`}
+              </p>
             </div>
+            <SatinButton variant="ghost" size="sm" disabled={switchingVenue} onClick={() => setDetailVenue(null)} aria-label="Close Venue Details" className="min-h-[36px] min-w-[36px] p-1">
+              <X className="w-5 h-5" />
+            </SatinButton>
+          </div>
 
-            <div className="grid grid-cols-2 gap-3 text-center">
-              <div className="p-3 rounded-lg bg-[#132A42]">
-                <p className="text-xl font-bold text-white">{detailVenue.stats?.active_games ?? 0}</p>
-                <p className="text-xs text-[#BDD0E2]">Active Games</p>
-              </div>
-              <div className="p-3 rounded-lg bg-[#132A42]">
-                <p className="text-xl font-bold text-white">{detailVenue.stats?.waitlist_count ?? 0}</p>
-                <p className="text-xs text-[#BDD0E2]">Waitlist</p>
-              </div>
-              <div className="p-3 rounded-lg bg-[#132A42]">
-                <p className="text-xl font-bold text-[#F2F7FF]">
-                  ${(detailVenue.stats?.today?.buyin ?? 0).toLocaleString()}
-                </p>
-                <p className="text-xs text-[#BDD0E2]">Today Buy-Ins</p>
-              </div>
-              <div className="p-3 rounded-lg bg-[#132A42]">
-                <p className="text-xl font-bold text-[#F2F7FF]">
-                  {detailVenue.stats?.week?.sessions ?? 0}
-                </p>
-                <p className="text-xs text-[#BDD0E2]">7-Day Sessions</p>
-              </div>
+          <div className="grid grid-cols-2 gap-3 text-center">
+            <div className="p-3 rounded-lg bg-[#132A42]">
+              <p className="text-xl font-bold text-white">{detailVenue.stats?.active_games ?? 0}</p>
+              <p className="text-xs text-[#BDD0E2]">Active Games</p>
             </div>
-
-            <div className="space-y-2">
-              <SatinButton
-                variant="primary"
-                size="md"
-                disabled={switchingVenue}
-                onClick={() => handleSwitchActiveVenue(detailVenue)}
-                className="w-full py-2.5 text-sm font-semibold flex items-center justify-center gap-2"
-              >
-                <ArrowRightLeft className="w-4 h-4" />
-                {switchingVenue ? 'Switching...' : 'Switch Active Venue'}
-              </SatinButton>
-              <SatinButton
-                variant="secondary"
-                size="md"
-                onClick={() => handleConfigureVenue(detailVenue)}
-                className="w-full py-2.5 text-sm font-medium"
-              >
-                Configure Venue Settings
-              </SatinButton>
-              <SatinButton
-                variant="ghost"
-                size="md"
-                onClick={() => {
-                  setSelectedVenue(detailVenue);
-                  setDetailVenue(null);
-                  setActiveTab('audit');
-                }}
-                className="w-full py-2.5 text-sm font-medium"
-              >
-                View Venue Audit Logs
-              </SatinButton>
+            <div className="p-3 rounded-lg bg-[#132A42]">
+              <p className="text-xl font-bold text-white">{detailVenue.stats?.waitlist_count ?? 0}</p>
+              <p className="text-xs text-[#BDD0E2]">Waitlist</p>
+            </div>
+            <div className="p-3 rounded-lg bg-[#132A42]">
+              <p className="text-xl font-bold text-[#F2F7FF]">
+                ${(detailVenue.stats?.today?.buyin ?? 0).toLocaleString()}
+              </p>
+              <p className="text-xs text-[#BDD0E2]">Today Buy-Ins</p>
+            </div>
+            <div className="p-3 rounded-lg bg-[#132A42]">
+              <p className="text-xl font-bold text-[#F2F7FF]">
+                {detailVenue.stats?.week?.sessions ?? 0}
+              </p>
+              <p className="text-xs text-[#BDD0E2]">7-Day Sessions</p>
             </div>
           </div>
-        </div>
+
+          <div className="space-y-2">
+            <SatinButton
+              variant="primary"
+              size="md"
+              disabled={switchingVenue}
+              onClick={() => handleSwitchActiveVenue(detailVenue)}
+              className="w-full py-2.5 text-sm font-semibold flex items-center justify-center gap-2"
+            >
+              <ArrowRightLeft className="w-4 h-4" />
+              {switchingVenue ? 'Switching...' : 'Switch Active Venue'}
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="md"
+              onClick={() => handleConfigureVenue(detailVenue)}
+              className="w-full py-2.5 text-sm font-medium"
+            >
+              Configure Venue Settings
+            </SatinButton>
+            <SatinButton
+              variant="ghost"
+              size="md"
+              onClick={() => {
+                setSelectedVenue(detailVenue);
+                setDetailVenue(null);
+                setActiveTab('audit');
+              }}
+              className="w-full py-2.5 text-sm font-medium"
+            >
+              View Venue Audit Logs
+            </SatinButton>
+          </div>
+        </SatinDialog>
       )}
 
       {/* Modals */}

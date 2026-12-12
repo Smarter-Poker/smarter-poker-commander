@@ -13770,5 +13770,6 @@
   "TIME BILLING PAYMENT RECEIPT": "RECIBO DE PAGO DE TIEMPO EN MESA",
   "TIME BILLING SESSION SUMMARY": "RESUMEN DE SESIÓN DE TIEMPO EN MESA",
   "Scanning Flatbed": "Escaneando Cama Plana",
-  "Scan Flatbed": "Escanear Cama Plana"
+  "Scan Flatbed": "Escanear Cama Plana",
+  "API Key Name": "Nombre De Clave API"
 }
