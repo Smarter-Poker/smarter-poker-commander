@@ -21,6 +21,7 @@ export const TV_REALTIME_EVENTS = Object.freeze([
   'high_hand',
   'dealer_rotation',
   'force_reload',
+  'identify',
 ]);
 
 export const TV_REALTIME_DEBOUNCE_MS = 500;
@@ -187,10 +188,10 @@ export function broadcastTvSignal(venueId, event, payload = {}) {
       const tempChannel = supabase.channel(tvVenueChannelName(key), {
         config: { broadcast: { self: false } },
       });
-      tempChannel.subscribe((status) => {
+      tempChannel.subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
           try {
-            tempChannel.send({ type: 'broadcast', event: evt, payload: envelope });
+            await tempChannel.send({ type: 'broadcast', event: evt, payload: envelope });
           } catch { /* ignore */ }
           if (typeof supabase.removeChannel === 'function') {
             try { supabase.removeChannel(tempChannel); } catch { /* ignore */ }

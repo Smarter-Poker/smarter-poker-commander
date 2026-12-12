@@ -18,8 +18,11 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
+import DisplayPreviewBackButton from '../../src/components/commander/displays/DisplayPreviewBackButton';
+import TvDisplayShell from '../../src/components/commander/displays/TvDisplayShell';
 import { Trophy, Users, QrCode, AlertTriangle, Loader2, Sparkles } from 'lucide-react';
 import useWakeLock from '../../src/hooks/useWakeLock';
+import useDisplayHeartbeat from '../../src/hooks/useDisplayHeartbeat';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getVenueId } from '../../src/lib/commander/clientAuth';
@@ -29,6 +32,8 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
+import { useTvScreen } from '../../src/lib/commander/tvScreen';
+import { requestFullscreenForTv } from '../../src/lib/commander/tvViewportFit';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const GAMES_PER_PAGE = 6;
@@ -92,9 +97,10 @@ export default function LobbyDisplay() {
   const [origin, setOrigin] = useState('');
   const [lang, setLang] = useState('en');
   const [now, setNow] = useClientNow();
-  useWakeLock();
-
   const [venueId] = useState(() => getVenueId());
+  useWakeLock();
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'lobby', disabled: isPreview });
+  const { staleLabel } = useTvScreen();
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
@@ -204,10 +210,7 @@ export default function LobbyDisplay() {
   });
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* unsupported on iOS Safari */ }
+    requestFullscreenForTv(document.documentElement);
   };
 
   const activeTables = useMemo(() => tables.filter(t =>
@@ -281,6 +284,16 @@ export default function LobbyDisplay() {
         .ticker { animation: scroll-left 35s linear infinite; }
       `} />
 
+      <TvDisplayShell
+        screenName="Lobby"
+        venueId={venueId}
+        venueName={clubName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={isPreview}
+      >
       <div
         role={isPreview ? undefined : 'button'}
         tabIndex={isPreview ? undefined : 0}
@@ -297,6 +310,7 @@ export default function LobbyDisplay() {
         {/* Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-4">
+            {isPreview && <DisplayPreviewBackButton />}
             {logoUrl && (
               <img src={logoUrl} alt={clubName || 'Club Logo'} className="w-12 h-12 rounded-xl object-contain bg-white/10 p-1" />
             )}
@@ -566,6 +580,7 @@ export default function LobbyDisplay() {
           </div>
         </div>
       </div>
+      </TvDisplayShell>
     </>
   );
 }

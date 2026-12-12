@@ -86,10 +86,10 @@ export function claimTvReload(storage, version) {
   }
 }
 
-/** A takeover on screen or a finite animation in progress means "not now". */
+/** A takeover, emergency notice, identify banner, or finite animation means "not now". */
 export function isTvQuiet(doc) {
   try {
-    if (doc.querySelector('.tv-takeover-card, [data-tv-busy]')) return false;
+    if (doc.querySelector('.tv-takeover-card, [data-tv-busy], [data-tv-emergency], [data-tv-identify-overlay]')) return false;
     const animations = typeof doc.getAnimations === 'function' ? doc.getAnimations() : [];
     return !animations.some(animation => {
       if (animation.playState !== 'running') return false;

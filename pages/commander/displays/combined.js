@@ -31,24 +31,12 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
 
 function formatClockTime(seconds) {
   if (seconds == null || seconds <= 0) return '0:00';
@@ -131,9 +119,8 @@ export default function CombinedDisplay() {
   const wakeLockRef = useRef(null);
 
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
@@ -367,19 +354,16 @@ export default function CombinedDisplay() {
   }, []);
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestFullscreenForTv(document.documentElement);
   };
 
   const gridClass = panels.length <= 1
     ? 'grid-cols-1 grid-rows-1'
     : panels.length === 2
-      ? 'grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1'
+      ? 'grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1 cmd-tv-desktop-cols-2 cmd-tv-desktop-rows-1'
       : panels.length === 3
-        ? 'grid-cols-1 grid-rows-3 lg:grid-cols-3 lg:grid-rows-1'
-        : 'grid-cols-1 auto-rows-[minmax(16rem,1fr)] md:grid-cols-2';
+        ? 'grid-cols-1 grid-rows-3 lg:grid-cols-3 lg:grid-rows-1 cmd-tv-desktop-cols-3 cmd-tv-desktop-rows-1'
+        : 'grid-cols-1 auto-rows-[minmax(16rem,1fr)] md:grid-cols-2 cmd-tv-desktop-cols-2';
 
   const content = (
     <>
@@ -393,7 +377,16 @@ export default function CombinedDisplay() {
         .called { animation: pulse-called 1.5s ease-in-out infinite; }
       `} />
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Combined"
+        venueId={venueId}
+        venueName={clubName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={isPreview}
+      >
       <div
         onClick={goFullscreen}
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
@@ -422,7 +415,7 @@ export default function CombinedDisplay() {
         {venueId && <RoomBoardTickerStrip venueId={venueId} />}
 
         {/* Panel Grid */}
-        <div className={`flex-1 grid ${gridClass} cmd-tv-grid gap-px bg-[#445E77] overflow-auto min-h-0`}>
+        <div className={`flex-1 grid ${gridClass} cmd-tv-grid gap-px bg-[#445E77] overflow-hidden min-h-0`}>
           {loading ? (
             <div className="col-span-full bg-black flex items-center justify-center">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
@@ -463,11 +456,7 @@ export default function CombinedDisplay() {
           />
         </div>
       </div>
-      </TvOrientationFrame>
-      <TvStaleNote label={staleLabel} />
-      <TvDimOverlay config={deviceConfig} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} />
+      </TvDisplayShell>
     </>
   );
 
@@ -507,7 +496,7 @@ function ClockPanel({ data, seconds }) {
         </p>
       )}
 
-      <p className="font-mono font-black tabular-nums leading-none my-2" style={{ fontSize: 'clamp(56px, 7vw, 96px)', color: timeColor }}>
+      <p className="font-mono font-black tabular-nums leading-none my-2" style={{ fontSize: 'clamp(56px, calc(var(--tv-stage-w, 100vw) * 0.07), 96px)', color: timeColor }}>
         {formatClockTime(displaySeconds)}
       </p>
 

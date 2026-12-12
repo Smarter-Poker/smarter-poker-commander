@@ -7,7 +7,6 @@
  * and an "Up Next" Dealer Push Order Queue.
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Loader2, AlertTriangle, ArrowRight, Coffee, Users, Clock } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
@@ -21,23 +20,11 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
 
 const DOWN_DURATION_MIN = 30;
 const WARN_DOWN_MIN = 25;
@@ -108,9 +95,8 @@ export default function DealerRotationDisplay() {
   const [fetchError, setFetchError] = useState('');
   const [now, setNow] = useClientNow();
   const wakeLockRef = useRef(null);
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'dealers' });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'dealers' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const lastPushDueRef = useRef(null);
 
   useEffect(() => {
@@ -206,10 +192,7 @@ export default function DealerRotationDisplay() {
   }, []);
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestFullscreenForTv(document.documentElement);
   };
 
   const { dealing, onBreak, standby, onDutyCount } = useMemo(
@@ -259,13 +242,21 @@ export default function DealerRotationDisplay() {
         .push-due { animation: push-due 1.5s ease-in-out infinite; }
       `} />
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Dealer Rotation"
+        venueId={venueId}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={isPreview}
+      >
       <div
         onClick={goFullscreen}
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
         {/* Header */}
-        <div className="cmd-tv-header-stack bg-[#132A42] px-4 sm:px-8 py-4 flex flex-wrap gap-3 items-center justify-between flex-shrink-0">
+        <div className="cmd-tv-header-stack bg-[#132A42] px-4 sm:px-8 cmd-tv-desktop-px-8 py-4 flex flex-wrap gap-3 items-center justify-between flex-shrink-0">
           <div className="flex flex-wrap items-center gap-2 sm:gap-6">
             {isPreview && <DisplayPreviewBackButton />}
             <h1 className="text-3xl font-black tracking-wide text-[#F2F7FF]">DEALER ROTATION</h1>
@@ -274,7 +265,7 @@ export default function DealerRotationDisplay() {
             </span>
           </div>
           <div className="text-right text-[#F2F7FF]">
-            <p className="text-2xl sm:text-4xl font-mono font-black tabular-nums">
+            <p className="text-2xl sm:text-4xl cmd-tv-desktop-text-4xl font-mono font-black tabular-nums">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
             </p>
             {minutesUntilNextPush !== null && (
@@ -310,7 +301,7 @@ export default function DealerRotationDisplay() {
         )}
 
         {/* Main Layout */}
-        <div className="cmd-tv-split-row flex-1 flex flex-col md:flex-row overflow-y-auto min-h-0">
+        <div className="cmd-tv-split-row cmd-tv-desktop-row flex-1 flex flex-col md:flex-row overflow-y-auto min-h-0">
           {loading ? (
             <div className="flex-1 flex items-center justify-center">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
@@ -318,11 +309,11 @@ export default function DealerRotationDisplay() {
           ) : (
             <>
               {/* LEFT: Currently Dealing */}
-              <div className="md:flex-1 cmd-tv-panel m-3 p-4 sm:p-6 md:overflow-y-auto">
+              <div className="md:flex-1 cmd-tv-desktop-flex-1 cmd-tv-panel m-3 p-4 sm:p-6 cmd-tv-desktop-p-6 md:overflow-y-auto">
                 <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
                   <Clock className="w-5 h-5 text-[#F2F7FF]" /> At Tables ({dealing.length})
                 </h2>
-                <div className="cmd-tv-dealer-grid grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="cmd-tv-dealer-grid grid grid-cols-1 lg:grid-cols-2 cmd-tv-desktop-cols-2 gap-4">
                   {dealing.map(d => {
                     const elapsedMin = d.started_at && nowMs > 0
                       ? Math.max(0, Math.floor((nowMs - new Date(d.started_at).getTime()) / 60000))
@@ -375,7 +366,7 @@ export default function DealerRotationDisplay() {
               </div>
 
               {/* RIGHT: Break & Standby */}
-              <div className="cmd-tv-side-rail w-96 cmd-tv-panel m-3 md:ml-0 p-6 overflow-y-auto flex-shrink-0">
+              <div className="cmd-tv-side-rail w-96 cmd-tv-panel m-3 md:ml-0 cmd-tv-desktop-ml-0 p-6 overflow-y-auto flex-shrink-0">
                 {/* On Break */}
                 <div className="mb-8">
                   <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
@@ -455,11 +446,7 @@ export default function DealerRotationDisplay() {
           <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
-      </TvOrientationFrame>
-      <TvStaleNote label={staleLabel} />
-      <TvDimOverlay config={deviceConfig} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} />
+      </TvDisplayShell>
     </>
   );
 

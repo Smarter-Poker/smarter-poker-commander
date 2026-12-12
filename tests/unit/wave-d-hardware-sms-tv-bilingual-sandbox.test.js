@@ -372,8 +372,10 @@ describe('Wave D — UI Integration Contracts Across Hardware, TV, Bilingual & S
     expect(hub).toContain('Remote Reload All Displays');
 
     const waitlistTv = read('pages/commander/displays/waitlist.js');
-    expect(waitlistTv).toContain('TvTakeoverOverlay');
-    expect(waitlistTv).toContain('<TvTakeoverOverlay');
+    const tvShell = read('src/components/commander/displays/TvDisplayShell.jsx');
+    expect(waitlistTv).toContain('<TvDisplayShell');
+    expect(tvShell).toContain('TvTakeoverOverlay');
+    expect(tvShell).toContain('<TvTakeoverOverlay');
   });
 
   it('kiosk.js & lobby.js wire bilingual EN/ES i18n controls', () => {

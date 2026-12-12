@@ -755,3 +755,154 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
 @media (min-width: 768px) {
   .commander-global-header-loading { font-size: 24px; }
 }
+
+/* Always-desktop real-time TV viewport stage (Roku TV, Hisense, Fire TV Silk,
+   Tizen, webOS, Android TV, 720p HDMI, 1080p, 4K, and vertical portrait TVs). */
+html[data-tv-display-active="1"],
+html[data-tv-display-active="1"] body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  -webkit-touch-callout: none !important;
+  background: #040D18;
+}
+
+html[data-tv-cursor-idle="1"],
+html[data-tv-cursor-idle="1"] * {
+  cursor: none !important;
+}
+
+[data-tv-stage-viewport="active"] {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: #040D18;
+}
+
+[data-tv-stage-viewport="below-header"] {
+  position: relative;
+  width: 100%;
+  height: var(--commander-public-viewport, 100vh);
+  overflow: hidden;
+  background: #040D18;
+}
+
+[data-tv-stage-canvas="native"] {
+  width: 100%;
+  height: 100%;
+}
+
+[data-tv-stage-canvas="scaled"] {
+  position: relative;
+  will-change: transform;
+}
+
+[data-tv-stage-canvas] > .h-screen,
+[data-tv-stage-canvas] > [data-tv-orientation] > .h-screen,
+[data-tv-stage-canvas] > [data-tv-orientation] > [data-tv-prefs-frame] > .h-screen {
+  height: var(--commander-public-viewport, 100%);
+  max-height: var(--commander-public-viewport, 100%);
+}
+
+[data-tv-stage-canvas] > .min-h-screen,
+[data-tv-stage-canvas] > [data-tv-orientation] > .min-h-screen,
+[data-tv-stage-canvas] > [data-tv-orientation] > [data-tv-prefs-frame] > .min-h-screen {
+  min-height: var(--commander-public-viewport, 100%);
+}
+
+[data-tv-stage-canvas="scaled"] .h-screen,
+[data-tv-stage-canvas="scaled"] .min-h-screen {
+  height: var(--tv-stage-h, 1080px) !important;
+  min-height: var(--tv-stage-h, 1080px) !important;
+  max-height: var(--tv-stage-h, 1080px) !important;
+}
+
+[data-tv-stage-canvas="scaled"] .w-screen {
+  width: var(--tv-stage-w, 1920px) !important;
+}
+
+/* Enforce full 1920x1080 desktop multi-column & horizontal layouts inside the
+   scaled TV stage even when the physical TV browser reports 960x540 (DPR=2)
+   or 640x360 (DPR=3) CSS pixels below Tailwind sm/md/lg/xl breakpoints. */
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-row {
+  flex-direction: row !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-flex-1 {
+  flex: 1 1 0% !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-ml-0 {
+  margin-left: 0 !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-2,
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-3,
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-rows-1 {
+  grid-template-rows: minmax(0, 1fr) !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-cols-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-split-2-1,
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-split-2-1 {
+  grid-template-columns: 2fr 1fr !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-wallboard,
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-wallboard {
+  grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-col-12,
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-col-12 {
+  grid-column: span 12 / span 12 !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-col-8,
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-col-8 {
+  grid-column: span 8 / span 8 !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-col-4,
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-landscape-col-4 {
+  grid-column: span 4 / span 4 !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-show-flex {
+  display: flex !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-show-block {
+  display: block !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-structure-row {
+  grid-template-columns: 72px 1fr 1fr 1fr 100px !important;
+  gap: 1rem !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-break-row {
+  grid-template-columns: 72px 1fr 100px !important;
+  gap: 1rem !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-px-8 {
+  padding-left: 2rem !important;
+  padding-right: 2rem !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-p-6 {
+  padding: 1.5rem !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-text-4xl {
+  font-size: 2.25rem !important;
+  line-height: 2.5rem !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-text-5xl {
+  font-size: 3rem !important;
+  line-height: 1 !important;
+}
+[data-tv-stage-canvas="scaled"][data-tv-stage-orientation="landscape"] .cmd-tv-desktop-text-3xl {
+  font-size: 1.875rem !important;
+  line-height: 2.25rem !important;
+}

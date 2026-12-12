@@ -189,7 +189,7 @@
    from across the room. 28 px text at 1920 px wide, never below 18 px, and
    the icons follow the type size. */
 .cmd-tv-floor-strip {
-  font-size: max(18px, min(28px, 1.4584vw));
+  font-size: max(18px, min(28px, calc(var(--tv-stage-w, 100vw) * 0.014584)));
   line-height: 1.2;
   padding: .35em .75em;
   column-gap: 1.25em;

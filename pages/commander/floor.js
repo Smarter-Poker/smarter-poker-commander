@@ -1152,7 +1152,7 @@ export default function FloorMap() {
             </SatinButton>
 
             <SatinButton
-              onClick={() => router.push('/commander/displays/floor-wallboard').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e))}
+              onClick={() => router.push('/commander/displays/floor-wallboard?preview=1').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e))}
               aria-label="Open Pit Boss Wallboard"
               style={{
                 ...btnStyle,

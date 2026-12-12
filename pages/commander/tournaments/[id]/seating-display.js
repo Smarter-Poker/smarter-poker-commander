@@ -11,14 +11,20 @@ import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { Search, Maximize2, RefreshCw, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import SEOHead from '../../../../src/components/seo/SEOHead';
+import DisplayPreviewBackButton from '../../../../src/components/commander/displays/DisplayPreviewBackButton';
+import TvDisplayShell from '../../../../src/components/commander/displays/TvDisplayShell';
 import DealerTicker from '../../../../src/components/commander/shared/DealerTicker';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import useWakeLock from '../../../../src/hooks/useWakeLock';
+import useDisplayHeartbeat from '../../../../src/hooks/useDisplayHeartbeat';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
+import { useTvScreen } from '../../../../src/lib/commander/tvScreen';
+import { requestFullscreenForTv } from '../../../../src/lib/commander/tvViewportFit';
+import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const SEATED_LIVE_STATUSES = ['active', 'seated', 'playing', 'registered'];
@@ -33,6 +39,7 @@ export default function SeatingDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-tournaments-id-seating-display'); }, []);
   const router = useRouter();
   const { id } = router.query;
+  const isPreview = router.query.preview === '1' || router.query.preview === 'true';
   const [tournament, setTournament] = useState(null);
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -42,7 +49,10 @@ export default function SeatingDisplay() {
   const [autoPage, setAutoPage] = useState(true);
   const [currentPage, setCurrentPage] = useState(0);
   const [now, setNow] = useClientNow();
+  const venueId = tournament?.venue_id || router.query.venue_id || router.query.venue || getVenueId() || null;
   useWakeLock();
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'seating', tournamentId: id || null, disabled: isPreview });
+  const { staleLabel } = useTvScreen();
 
   const fetchData = useCallback(async (signal) => {
     if (!router.isReady || !id) return;
@@ -198,7 +208,7 @@ export default function SeatingDisplay() {
     (currentPage + 1) * PLAYERS_PER_ALPHA_PAGE
   );
 
-  const goFullscreen = () => document.documentElement.requestFullscreen?.();
+  const goFullscreen = () => requestFullscreenForTv(document.documentElement);
 
   return (
     <>
@@ -211,16 +221,28 @@ export default function SeatingDisplay() {
         body { overflow: hidden; }
       `} />
 
+      <TvDisplayShell
+        screenName="Seating Chart"
+        venueId={venueId}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={isPreview}
+      >
       <div className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col">
 
         {/* Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-6 py-3 flex items-center justify-between gap-4 flex-shrink-0">
-          <div className="min-w-0">
-            <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament'} - Seating Chart</h1>
-            <p className="text-sm text-[#F2F7FF]">
-              {active.length} {active.length === 1 ? 'Player' : 'Players'} · {tableNumbers.filter(t => t !== 'Unassigned').length} {tableNumbers.filter(t => t !== 'Unassigned').length === 1 ? 'Table' : 'Tables'}
-              {totalPages > 1 ? ` · Page ${currentPage + 1} Of ${totalPages}` : ''}
-            </p>
+          <div className="flex items-center gap-3 min-w-0">
+            {isPreview && <DisplayPreviewBackButton fallbackHref={id ? `/commander/tournaments/${id}/clock` : '/commander/displays'} />}
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament'} - Seating Chart</h1>
+              <p className="text-sm text-[#F2F7FF]">
+                {active.length} {active.length === 1 ? 'Player' : 'Players'} · {tableNumbers.filter(t => t !== 'Unassigned').length} {tableNumbers.filter(t => t !== 'Unassigned').length === 1 ? 'Table' : 'Tables'}
+                {totalPages > 1 ? ` · Page ${currentPage + 1} Of ${totalPages}` : ''}
+              </p>
+            </div>
           </div>
 
           {/* Search + View Switcher + Display Links */}
@@ -287,7 +309,7 @@ export default function SeatingDisplay() {
             )}
 
             {id && (
-              <div className="hidden xl:flex items-center gap-1.5">
+              <div className="hidden xl:flex cmd-tv-desktop-show-flex items-center gap-1.5">
                 <Link
                   href={`/commander/tournaments/${id}/clock-display`}
                   className="px-2.5 py-1.5 rounded-lg bg-[#040D18]/50 border border-white/20 text-xs font-semibold text-white hover:bg-[#040D18]/80"
@@ -347,7 +369,7 @@ export default function SeatingDisplay() {
             </div>
           ) : viewMode === 'alpha' ? (
             /* ALPHABETICAL PLAYER DIRECTORY (10ft TV LEGIBLE) */
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-3 cmd-tv-desktop-cols-3 gap-3">
               {visibleAlphaPlayers.map((p, idx) => (
                 <div
                   key={p.id || p.entry_id || idx}
@@ -362,7 +384,7 @@ export default function SeatingDisplay() {
             </div>
           ) : viewMode === 'split' ? (
             /* SPLIT VIEW: TABLES + ALPHABETICAL DIRECTORY */
-            <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-5 h-full">
+            <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] cmd-tv-desktop-split-2-1 gap-5 h-full">
               <div className="grid grid-cols-2 gap-4 content-start">
                 {visibleTables.map((tableNum) => {
                   const players = byTable[tableNum];
@@ -391,8 +413,8 @@ export default function SeatingDisplay() {
           ) : (
             /* TABLES GRID VIEW (10ft TV LEGIBLE, AUTO-PAGED) */
             <div className={`grid gap-4 ${
-              visibleTables.length <= 2 ? 'grid-cols-1 md:grid-cols-2' :
-              visibleTables.length <= 4 ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-3'
+              visibleTables.length <= 2 ? 'grid-cols-1 md:grid-cols-2 cmd-tv-desktop-cols-2' :
+              visibleTables.length <= 4 ? 'grid-cols-2 cmd-tv-desktop-cols-2' : 'grid-cols-2 lg:grid-cols-3 cmd-tv-desktop-cols-3'
             }`}>
               {visibleTables.map((tableNum) => {
                 const players = byTable[tableNum];
@@ -421,6 +443,7 @@ export default function SeatingDisplay() {
           <p className="text-[#9FB3C8] text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
+      </TvDisplayShell>
     </>
   );
 }

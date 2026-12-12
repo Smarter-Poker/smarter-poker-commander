@@ -7,7 +7,6 @@
  * Time-Period Selector, and crisp 10ft TV typography.
  */
 import { useState, useEffect, useCallback } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Trophy, Crown, Award, Loader2, DollarSign } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
@@ -23,23 +22,11 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { SatinChip, SatinButton } from '../../../src/components/commander/shared/Satin';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
 
 // Medal inks are the light end of the room palette so they hold 4.5:1 on the TV rows.
 const MEDAL = ['#F2F7FF', '#DCE8F5', '#BDD0E2'];
@@ -135,9 +122,8 @@ export default function LeaderboardDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [totalMembers, setTotalMembers] = useState(0);
   useWakeLock();
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
   const { staleLabel, markGood } = useTvScreen();
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
 
   useEffect(() => {
     try {
@@ -512,10 +498,7 @@ export default function LeaderboardDisplay() {
   });
 
   const goFS = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestFullscreenForTv(document.documentElement);
   };
 
   const board = boards[activeIdx] || boards[0];
@@ -535,14 +518,23 @@ export default function LeaderboardDisplay() {
         .bar-fill { animation: barGrow 0.6s ease-out forwards; }
       `} />
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Leaderboard"
+        venueId={venueId}
+        venueName={venueName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={isPreview}
+      >
       <div
         onClick={goFS}
         className="bg-black text-white font-sans select-none flex flex-col"
         style={{ height: 'var(--commander-public-viewport, 100vh)' }}
       >
         {/* HEADER */}
-        <div className="cmd-device-band bg-[#0C55C0] px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4">
+        <div className="cmd-device-band bg-[#0C55C0] px-4 sm:px-8 cmd-tv-desktop-px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4">
           <div className="min-w-[min(100%,12rem)] flex-1">
             <div className="flex items-center gap-3">
               {isPreview && <DisplayPreviewBackButton />}
@@ -558,22 +550,24 @@ export default function LeaderboardDisplay() {
           </div>
 
           <div className="flex flex-wrap items-center gap-4 min-w-0">
-            <div className="flex items-center gap-1.5 bg-[#040D18]/35 p-1 rounded-full border border-white/15" onClick={e => e.stopPropagation()}>
-              <SatinChip
-                selected={displayMode === 'standard'}
-                onClick={() => setDisplayMode('standard')}
-                className="px-3 py-1 text-lg font-bold"
-              >
-                Room Boards
-              </SatinChip>
-              <SatinChip
-                selected={displayMode === 'poy'}
-                onClick={() => setDisplayMode('poy')}
-                className="px-3 py-1 text-lg font-bold"
-              >
-                POY Standings
-              </SatinChip>
-            </div>
+            {isPreview && (
+              <div className="flex items-center gap-1.5 bg-[#040D18]/35 p-1 rounded-full border border-white/15" onClick={e => e.stopPropagation()}>
+                <SatinChip
+                  selected={displayMode === 'standard'}
+                  onClick={() => setDisplayMode('standard')}
+                  className="px-3 py-1 text-lg font-bold"
+                >
+                  Room Boards
+                </SatinChip>
+                <SatinChip
+                  selected={displayMode === 'poy'}
+                  onClick={() => setDisplayMode('poy')}
+                  className="px-3 py-1 text-lg font-bold"
+                >
+                  POY Standings
+                </SatinChip>
+              </div>
+            )}
             {isPreview && displayMode === 'standard' && (
               <div className="flex items-center gap-1.5 bg-black/25 p-1 rounded-full" onClick={e => e.stopPropagation()}>
                 {PERIOD_OPTIONS.map(opt => (
@@ -589,7 +583,7 @@ export default function LeaderboardDisplay() {
               </div>
             )}
             <div className="text-right">
-              <p className="text-xl sm:text-3xl font-mono font-bold tabular-nums whitespace-nowrap">
+              <p className="text-xl sm:text-3xl cmd-tv-desktop-text-3xl font-mono font-bold tabular-nums whitespace-nowrap">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
               </p>
               {boards.length > 1 && (
@@ -761,10 +755,6 @@ export default function LeaderboardDisplay() {
             </>
           )}
         </div>
-        <TvStaleNote label={staleLabel} />
-        <TvDimOverlay config={deviceConfig} />
-        <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-        <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
 
         {/* TICKER */}
         <div className="flex-shrink-0">
@@ -781,7 +771,7 @@ export default function LeaderboardDisplay() {
           <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
-      </TvOrientationFrame>
+      </TvDisplayShell>
     </>
   );
 

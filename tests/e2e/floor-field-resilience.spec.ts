@@ -483,7 +483,7 @@ test.describe('Tables & Floor 44px touch-target guardrail across Phone & Tablet'
         { path: '/commander/must-move', control: /Table-Change Requests/i, label: 'Table-Change Requests' },
         { path: '/commander/floor', control: /Pit Boss Wallboard/i, label: 'Pit Boss Wallboard' },
         { path: '/commander/tables', control: /Filter Maintenance/i, label: 'Filter Maintenance' },
-        { path: '/commander/displays/floor-wallboard', control: /Back To Floor Map|Fullscreen/i, label: 'Pit Boss Wallboard Action' },
+        { path: '/commander/displays/floor-wallboard?preview=1', control: /Back To Floor Map|Fullscreen/i, label: 'Pit Boss Wallboard Action' },
       ];
 
       for (const rc of routeChecks) {

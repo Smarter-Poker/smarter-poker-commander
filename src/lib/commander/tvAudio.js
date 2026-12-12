@@ -45,6 +45,25 @@ export function getTvAudioPrefs(deviceConfig) {
   };
 }
 
+/** True when a room designated a Primary Audio TV and this TV is a secondary screen. */
+export function isTvSecondaryAudioMuted(deviceConfig) {
+  const cfg = deviceConfig?.config && typeof deviceConfig.config === 'object'
+    ? deviceConfig.config
+    : (deviceConfig && typeof deviceConfig === 'object' ? deviceConfig : {});
+  return cfg.primary_audio_only === true && cfg.primary_audio !== true;
+}
+
+function isUrlMuted() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const m = params.get('muted');
+    return m === '1' || m === 'true';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Play a synthesized Web Audio chime when enabled.
  * Safe under SSR, missing Web Audio API, or suspended autoplay policies.
@@ -116,6 +135,8 @@ export function buildTvCalloutText(eventType, details = {}) {
  * Trigger opt-in TV chime and/or voice callout according to paired TV config.
  */
 export function triggerTvAudioAlert(eventType, details, deviceConfig) {
+  if (isUrlMuted()) return { chimed: false, spoken: false };
+  if (isTvSecondaryAudioMuted(deviceConfig)) return { chimed: false, spoken: false };
   const { audioChimes, voiceCallouts } = getTvAudioPrefs(deviceConfig);
   const chimed = audioChimes ? playTvChime(eventType, { enabled: true }) : false;
   const spoken = voiceCallouts
@@ -126,6 +147,7 @@ export function triggerTvAudioAlert(eventType, details, deviceConfig) {
 
 export default {
   getTvAudioPrefs,
+  isTvSecondaryAudioMuted,
   playTvChime,
   speakTvCallout,
   buildTvCalloutText,

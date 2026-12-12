@@ -8,7 +8,6 @@
  * optional Table Vibe badges, and PIN-protected locked table kiosk mode.
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles } from 'lucide-react';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
@@ -21,22 +20,13 @@ import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth'
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import useWakeLock from '../../../src/hooks/useWakeLock';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
+import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
 
 const sp = seatScale(1100);
 const TABLES_PER_PAGE = 20;
@@ -188,7 +178,8 @@ export default function TablesDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [clubLogoUrl, setClubLogoUrl] = useState('');
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'tables', disabled: isOverlay });
+  useWakeLock();
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'tables', disabled: isOverlay });
   const { staleLabel, markGood } = useTvScreen();
 
   // Single Toast Auto-Dismiss
@@ -754,10 +745,7 @@ export default function TablesDisplay() {
   }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestFullscreenForTv(document.documentElement);
   };
 
   // Waitlist count per game+stakes key
@@ -1015,6 +1003,16 @@ export default function TablesDisplay() {
           description="Club Commander Poker Room Management Tool."
           noindex={true}
         />
+        <TvDisplayShell
+          screenName={`Table ${lockedTableNum}`}
+          venueId={venueId}
+          venueName={venueName || ''}
+          deviceId={deviceId}
+          deviceConfig={deviceConfig}
+          queryOrientation={router.query.orientation}
+          staleLabel={staleLabel}
+          isPreview={isPreview}
+        >
         <div style={{
           position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column',
           background: 'radial-gradient(ellipse at 50% 45%, #081321 0%, #081321 25%, #081321 50%, #050808 75%, #020303 100%)',
@@ -1414,9 +1412,7 @@ export default function TablesDisplay() {
             </div>
           )}
         </div>
-        <TvStaleNote label={staleLabel} />
-        <TvDimOverlay config={deviceConfig} />
-        <TvTakeoverOverlay venueId={venueId} />
+        </TvDisplayShell>
       </>
     );
   }
@@ -1430,6 +1426,16 @@ export default function TablesDisplay() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
+      <TvDisplayShell
+        screenName="Table Status"
+        venueId={venueId}
+        venueName={venueName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={isPreview}
+      >
       <div
         onClick={goFullscreen}
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
@@ -1630,10 +1636,7 @@ export default function TablesDisplay() {
           <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
-      <TvStaleNote label={staleLabel} />
-      <TvDimOverlay config={deviceConfig} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
+      </TvDisplayShell>
     </>
   );
 }

@@ -30,10 +30,12 @@ import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import {
+  requestFullscreenForTv,
+  resolveWaitlistColumnCount,
+} from '../../../src/lib/commander/tvViewportFit';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
@@ -44,16 +46,6 @@ import { groupWaitMinutes, normalizeWaitStakes } from '../../../src/lib/commande
 import { resolveWaitlistThemeColors, resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
 
 
 const ROTATE_INTERVAL = 10000;
@@ -143,7 +135,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [pixelShift, setPixelShift] = useState({ x: 0, y: 0 });
   const [now] = useClientNow({ intervalMs: 30000 });
   useWakeLock();
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const isPortrait = orientation === 'portrait';
@@ -408,9 +400,17 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     const board = boardRef.current;
     if (!board) return;
     function measure() {
-      const columns = isPortrait
-        ? (board.clientWidth < 720 ? 1 : 2)
-        : (board.clientWidth < 560 ? 1 : board.clientWidth < 1080 ? 2 : 4);
+      const stageEl = board.closest('[data-tv-stage-canvas]');
+      const isDesktopStage = stageEl?.dataset?.tvDesktop === '1'
+        || (stageEl?.dataset?.tvStageCanvas === 'scaled' && stageEl?.dataset?.tvStageOrientation !== 'portrait');
+      const stageWidth = stageEl?.offsetWidth || 0;
+      const columns = resolveWaitlistColumnCount({
+        clientWidth: board.clientWidth,
+        stageWidth,
+        isPortrait,
+        isPreview,
+        isDesktopStage,
+      });
       const rows = Math.max(1, Math.floor((board.clientHeight - 136) / rowHeight));
       setCapacity(previous => previous.columns === columns && previous.rows === rows ? previous : { columns, rows });
     }
@@ -418,7 +418,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     const observer = new ResizeObserver(measure);
     observer.observe(board);
     return () => observer.disconnect();
-  }, [loading, rowHeight, isPortrait]);
+  }, [loading, rowHeight, isPortrait, isPreview]);
 
   const pages = [];
   for (let i = 0; i < gameEntries.length; i += capacity.columns) {
@@ -439,10 +439,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   }, [totalPages, currentPage]);
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore unsupported browsers */ }
+    requestFullscreenForTv(document.documentElement);
   };
 
   const handleBack = (e) => {
@@ -486,7 +483,16 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   return (
     <>
       <SEOHead title="Poker Waiting List - TV Display" noindex={true} />
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Waitlist"
+        venueId={venueId}
+        venueName={publicProfile?.name || staffRoomName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={fetchError === ACCESS_LOST ? '' : staleLabel}
+        isPreview={isPreview}
+      >
       <main
         className={styles.board}
         onClick={goFullscreen}
@@ -591,11 +597,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           </a> : <span className={styles.join}>Join At The Desk</span>}
         </footer></div>
       </main>
-      </TvOrientationFrame>
-      <TvStaleNote label={fetchError === ACCESS_LOST ? '' : staleLabel} />
-      <TvDimOverlay config={deviceConfig} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={publicProfile?.name || staffRoomName || ''} />
+      </TvDisplayShell>
     </>
   );
 }

@@ -5,7 +5,6 @@
  * Bad Beat Jackpot Ticker, interactive slide dots, and verified high hands.
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
 import { Loader2, Trophy, Sparkles, AlertTriangle } from 'lucide-react';
@@ -25,27 +24,15 @@ import { parseDateKey } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
 
 const PROMO_TYPE_STYLES = {
   high_hand: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#F2F7FF', label: 'HIGH HAND' },
@@ -78,10 +65,9 @@ export default function PromotionsDisplay() {
   const [now, setNow] = useClientNow();
   const [venueId, setVenueId] = useState(null);
   useWakeLock();
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const [publicProfile, setPublicProfile] = useState(null);
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
@@ -319,10 +305,7 @@ export default function PromotionsDisplay() {
   }, [slides.length, currentIndex, currentSlideDurationMs]);
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestFullscreenForTv(document.documentElement);
   };
 
   const currentSlide = slides[currentIndex];
@@ -367,7 +350,16 @@ export default function PromotionsDisplay() {
         .pulse-glow { animation: pulse-glow 3s ease-in-out infinite; }
       `} />
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Promotions"
+        venueId={venueId}
+        venueName={clubName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={isPreview}
+      >
       <div
         onClick={goFullscreen}
         className="h-screen relative bg-black text-white font-sans select-none overflow-hidden flex flex-col"
@@ -453,7 +445,7 @@ export default function PromotionsDisplay() {
           ) : slides.length === 0 ? (
             <div className="text-center">
               <Sparkles className="w-16 h-16 text-white/20 mx-auto mb-4" />
-              <p className="text-3xl sm:text-5xl font-bold text-[#BDD0E2] mb-3">{highHandOnly ? 'No Qualifying High Hand' : 'No Active Promotions'}</p>
+              <p className="text-3xl sm:text-5xl cmd-tv-desktop-text-5xl font-bold text-[#BDD0E2] mb-3">{highHandOnly ? 'No Qualifying High Hand' : 'No Active Promotions'}</p>
               <p className="text-xl text-[#BDD0E2]">Check Back Soon!</p>
             </div>
           ) : currentSlide?.kind === 'high_hand' ? (
@@ -469,12 +461,12 @@ export default function PromotionsDisplay() {
                 </p>
               </div>
 
-              <h2 style={{ fontSize: 'clamp(40px, 5.5vw, 76px)', fontWeight: 900, color: '#FFFFFF', margin: '0 0 10px', lineHeight: 1.1 }}>
+              <h2 style={{ fontSize: 'clamp(40px, calc(var(--tv-stage-w, 100vw) * 0.055), 76px)', fontWeight: 900, color: '#FFFFFF', margin: '0 0 10px', lineHeight: 1.1 }}>
                 {stripPaidTag(currentSlide.highHand.hand_description || currentSlide.highHand.notes || '') || currentSlide.highHand.hand_rank || 'Qualifying High Hand'}
               </h2>
 
               {Number(currentSlide.highHand.prize_amount) > 0 && (
-                <p className="shimmer" style={{ fontSize: 'clamp(60px, 9vw, 112px)', fontWeight: 900, margin: '0 0 12px', lineHeight: 1, color: '#F2F7FF', textShadow: '0 0 40px rgba(16, 84, 174,0.4)' }}>
+                <p className="shimmer" style={{ fontSize: 'clamp(60px, calc(var(--tv-stage-w, 100vw) * 0.09), 112px)', fontWeight: 900, margin: '0 0 12px', lineHeight: 1, color: '#F2F7FF', textShadow: '0 0 40px rgba(16, 84, 174,0.4)' }}>
                   ${Number(currentSlide.highHand.prize_amount).toLocaleString()}
                 </p>
               )}
@@ -522,7 +514,7 @@ export default function PromotionsDisplay() {
                 </p>
               </div>
 
-              <h2 style={{ fontSize: 'clamp(36px, 5vw, 72px)', fontWeight: 900, color: '#fff', margin: '0 0 12px', lineHeight: 1.1, textShadow: '0 4px 16px rgba(0,0,0,0.4)' }}>
+              <h2 style={{ fontSize: 'clamp(36px, calc(var(--tv-stage-w, 100vw) * 0.05), 72px)', fontWeight: 900, color: '#fff', margin: '0 0 12px', lineHeight: 1.1, textShadow: '0 4px 16px rgba(0,0,0,0.4)' }}>
                 {currentSlide.promo.name}
               </h2>
 
@@ -530,7 +522,7 @@ export default function PromotionsDisplay() {
                 <p
                   className="shimmer"
                   style={{
-                    fontSize: 'clamp(64px, 10vw, 120px)',
+                    fontSize: 'clamp(64px, calc(var(--tv-stage-w, 100vw) * 0.1), 120px)',
                     fontWeight: 900,
                     margin: '0 0 12px',
                     lineHeight: 1,
@@ -543,7 +535,7 @@ export default function PromotionsDisplay() {
               )}
 
               {currentSlide.promo.description && (
-                <p style={{ fontSize: 'clamp(18px, 2.5vw, 28px)', color: 'rgba(255,255,255,0.78)', maxWidth: 900, margin: '0 auto 20px', lineHeight: 1.4 }}>
+                <p style={{ fontSize: 'clamp(18px, calc(var(--tv-stage-w, 100vw) * 0.025), 28px)', color: 'rgba(255,255,255,0.78)', maxWidth: 900, margin: '0 auto 20px', lineHeight: 1.4 }}>
                   {currentSlide.promo.description}
                 </p>
               )}
@@ -604,11 +596,7 @@ export default function PromotionsDisplay() {
           )}
         </footer>
       </div>
-      </TvOrientationFrame>
-      <TvStaleNote label={staleLabel} />
-      <TvDimOverlay config={deviceConfig} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} />
+      </TvDisplayShell>
     </>
   );
 

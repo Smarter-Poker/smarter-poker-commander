@@ -6,7 +6,6 @@
  * expiry countdown badge, and non-blocking ConfirmModal.
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
 import {
@@ -26,22 +25,12 @@ import useClientNow, { formatClientTime, formatClientDate } from '../../../src/h
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
 import { announcementScheduleError, blankAnnouncementForm, rerunAnnouncementForm, announcementPhase, announcementCountLabel } from '../../../src/lib/commander/announcementForm';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 
@@ -152,7 +141,7 @@ export default function AnnouncementsDisplay() {
   });
   const [venueId, setVenueId] = useState(null);
   const [toast, setToast] = useState(null);
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
 
   useEffect(() => {
@@ -445,15 +434,13 @@ export default function AnnouncementsDisplay() {
 
   const goFullscreen = () => {
     if (isPreview || isManageQuery || showPanel || showForm) return;
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestFullscreenForTv(document.documentElement);
   };
 
   const activePage = Math.min(currentPage, totalPages - 1);
   const pageAnnouncements = announcements.slice(activePage * perPage, (activePage + 1) * perPage);
   const showPreviewControls = isPreview || isManageQuery;
+  const showManageControls = (isPreview || isManageQuery) && !isTvOnly;
 
   return (
     <>
@@ -471,18 +458,28 @@ export default function AnnouncementsDisplay() {
         .mgmt-panel { animation: slideIn 0.3s ease-out; }
         .announcement-card { min-width: 0; overflow-wrap: anywhere; }
         @media (max-width: 760px) {
-          .announcements-bar { padding: 12px 16px !important; flex-wrap: wrap; gap: 12px; }
-          .announcements-title { flex-wrap: wrap; }
-          .announcements-area { padding: 12px !important; }
-          .announcement-card { padding: 14px !important; flex-wrap: wrap; }
-          .announcements-body[data-managing="true"] .announcements-area { display: none !important; }
-          .announcements-body[data-managing="true"] .mgmt-panel { width: 100% !important; }
+          [data-tv-stage-canvas="native"] .announcements-bar { padding: 12px 16px !important; flex-wrap: wrap; gap: 12px; }
+          [data-tv-stage-canvas="native"] .announcements-title { flex-wrap: wrap; }
+          [data-tv-stage-canvas="native"] .announcements-area { padding: 12px !important; }
+          [data-tv-stage-canvas="native"] .announcement-card { padding: 14px !important; flex-wrap: wrap; }
+          [data-tv-stage-canvas="native"] .announcements-body[data-managing="true"] .announcements-area { display: none !important; }
+          [data-tv-stage-canvas="native"] .announcements-body[data-managing="true"] .mgmt-panel { width: 100% !important; }
         }
         @media (prefers-reduced-motion: reduce) {
           .announcement-card, .urgent-pulse, .mgmt-panel { animation: none; }
         }
       `} />
 
+      <TvDisplayShell
+        screenName="Announcements"
+        venueId={venueId}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={showPreviewControls}
+        disabled={isManageQuery}
+      >
       <div
         onClick={goFullscreen}
         style={{
@@ -498,7 +495,7 @@ export default function AnnouncementsDisplay() {
       >
         {/* HEADER BAR */}
         <div className="cmd-device-band cmd-announcement-heading announcements-bar" style={{
-          padding: '12px clamp(12px, 3vw, 32px)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+          padding: '12px clamp(12px, calc(var(--tv-stage-w, 100vw) * 0.03), 32px)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
           backgroundColor: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
         }}>
           <div className="announcements-title" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
@@ -532,7 +529,7 @@ export default function AnnouncementsDisplay() {
               </p>
             </div>
 
-            {!isTvOnly && (
+            {showManageControls && (
               <>
                 <SatinButton variant={chimeEnabled ? 'primary' : 'secondary'}
                   onClick={(e) => { e.stopPropagation(); setChimeEnabled(v => !v); }}
@@ -555,7 +552,7 @@ export default function AnnouncementsDisplay() {
         </div>
 
         {/* MAIN CONTENT */}
-        <div className="announcements-body" data-managing={showPanel && !isTvOnly} style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
+        <div className="announcements-body" data-managing={showPanel && showManageControls} style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
           {/* DISPLAY AREA */}
           <div className="announcements-area" style={{ flex: 1, minWidth: 0, padding: 24, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
             {/* After the first good feed a failed refresh keeps the cards and shows the freshness note instead. */}
@@ -567,7 +564,7 @@ export default function AnnouncementsDisplay() {
                   <p style={{ fontSize: 30, fontWeight: 800, color: '#BDD0E2', margin: '0 0 8px' }}>
                     {feedState === 'ready' ? 'No Active Announcements' : feedState === 'loading' ? 'Loading Announcements' : 'Waiting For The Live Feed'}
                   </p>
-                  {!isTvOnly && (
+                  {showManageControls && (
                     <>
                       <p style={{ fontSize: 18, color: '#7F97B0', margin: '0 0 24px' }}>
                         Click Manage To Create Your First Announcement
@@ -668,7 +665,7 @@ export default function AnnouncementsDisplay() {
           </div>
 
           {/* MANAGEMENT PANEL (closed by default on TV launch) */}
-          {showPanel && !isTvOnly && (
+          {showPanel && showManageControls && (
             <div
               className="mgmt-panel cmd-device-sheet"
               onClick={(e) => e.stopPropagation()}
@@ -819,11 +816,6 @@ export default function AnnouncementsDisplay() {
           )}
         </div>
 
-        <TvStaleNote label={staleLabel} />
-
-        <TvDimOverlay config={deviceConfig} />
-        <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-        <TvEmergencyOverlay venueId={venueId} />
         {/* Dealer Ticker */}
         <DealerTicker accentColor="#1054AE" bgColor="#0A1829" fontSize={22} borderColor="#2A4560" speed={60} showBorder={true} />
 
@@ -833,6 +825,7 @@ export default function AnnouncementsDisplay() {
           <p style={{ fontSize: 18, color: '#9FB3C8', letterSpacing: 1.5, margin: 0 }}>Powered By Smarter.Poker</p>
         </div>
       </div>
+      </TvDisplayShell>
 
       {/* CREATE / EDIT MODAL */}
       {showForm && (

@@ -20,8 +20,7 @@ import {
 import SEOHead from '../../../src/components/seo/SEOHead';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
@@ -30,6 +29,7 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 
 const DOWN_DURATION_MIN = 30;
 const WARN_DOWN_MIN = 25;
@@ -229,7 +229,8 @@ export default function FloorWallboardDisplay() {
   const [now, setNow] = useClientNow();
   const wakeLockRef = useRef(null);
 
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'floor-wallboard' });
+  const isPreview = router.query.preview === '1';
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'floor-wallboard' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
 
   useEffect(() => {
@@ -345,8 +346,7 @@ export default function FloorWallboardDisplay() {
         const p = document.exitFullscreen?.();
         if (p && typeof p.catch === 'function') p.catch(() => {});
       } else {
-        const p = document.documentElement?.requestFullscreen?.();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
+        requestFullscreenForTv(document.documentElement);
       }
     } catch { /* ignore */ }
   };
@@ -374,17 +374,29 @@ export default function FloorWallboardDisplay() {
         .wb-push-due { animation: wb-push-due 1.5s ease-in-out infinite; }
       `} />
 
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col">
+      <TvDisplayShell
+        screenName="Floor Wallboard"
+        venueId={venueId}
+        venueName={venueName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={isPreview}
+      >
+      <div className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-hidden flex flex-col">
         {/* Top Command Header */}
-        <header className="bg-[#0A1829] border-b border-[#445E77] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+        <header className="bg-[#0A1829] border-b border-[#445E77] px-4 sm:px-6 cmd-tv-desktop-px-8 py-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
           <div className="flex flex-wrap items-center gap-3">
-            <SatinButton
-              variant="secondary"
-              onClick={() => router.push('/commander/floor').catch(() => {})}
-              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}
-            >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back To Floor Map
-            </SatinButton>
+            {isPreview && (
+              <SatinButton
+                variant="secondary"
+                onClick={() => router.push('/commander/floor').catch(() => {})}
+                style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back To Floor Map
+              </SatinButton>
+            )}
             <div>
               <h1 className="text-xl sm:text-2xl font-black tracking-wide text-white">
                 PIT BOSS COMMAND WALLBOARD
@@ -394,26 +406,30 @@ export default function FloorWallboardDisplay() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <SatinButton
-              variant="secondary"
-              pressed={autoCycle}
-              onClick={() => { setAutoCycle((v) => !v); setCycleIndex(0); }}
-              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: autoCycle ? '#FFFFFF' : '#F2F7FF' }}
-            >
-              {autoCycle ? <Pause className="w-4 h-4" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />}
-              {autoCycle ? `Auto-Cycle: ${titleWords(activeView)}` : 'Auto-Cycle Off'}
-            </SatinButton>
-            <SatinButton
-              variant="secondary"
-              onClick={toggleFullscreen}
-              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}
-            >
-              {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
-              {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-            </SatinButton>
+            {isPreview && (
+              <>
+                <SatinButton
+                  variant="secondary"
+                  pressed={autoCycle}
+                  onClick={() => { setAutoCycle((v) => !v); setCycleIndex(0); }}
+                  style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: autoCycle ? '#FFFFFF' : '#F2F7FF' }}
+                >
+                  {autoCycle ? <Pause className="w-4 h-4" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />}
+                  {autoCycle ? `Auto-Cycle: ${titleWords(activeView)}` : 'Auto-Cycle Off'}
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  onClick={toggleFullscreen}
+                  aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                  style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}
+                >
+                  {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
+                  {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                </SatinButton>
+              </>
+            )}
             <div className="pl-2 text-right">
-              <p className="text-2xl sm:text-3xl font-mono font-black tabular-nums text-white leading-none">
+              <p className="text-2xl sm:text-3xl cmd-tv-desktop-text-3xl font-mono font-black tabular-nums text-white leading-none">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
               </p>
             </div>
@@ -421,7 +437,7 @@ export default function FloorWallboardDisplay() {
         </header>
 
         {/* Room Summary KPIs Strip */}
-        <section aria-label="Room Summary KPIs" className="bg-[#0A1829]/80 border-b border-[#2A4560] px-4 sm:px-6 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3 flex-shrink-0">
+        <section aria-label="Room Summary KPIs" className="bg-[#0A1829]/80 border-b border-[#2A4560] px-4 sm:px-6 cmd-tv-desktop-px-8 py-3 grid grid-cols-2 sm:grid-cols-5 cmd-tv-desktop-cols-5 gap-3 flex-shrink-0">
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Active Tables</p>
             <p className="text-2xl sm:text-3xl font-black text-[#F2F7FF] tabular-nums">
@@ -461,9 +477,9 @@ export default function FloorWallboardDisplay() {
         )}
 
         {/* Main 10-Foot Podium Grid */}
-        <main className="flex-1 p-4 sm:p-6 grid grid-cols-1 xl:grid-cols-12 gap-4 min-h-0">
+        <main className="flex-1 p-4 sm:p-6 cmd-tv-desktop-p-6 grid grid-cols-1 xl:grid-cols-12 cmd-tv-desktop-wallboard gap-4 min-h-0 overflow-hidden">
           {loading ? (
-            <div className="xl:col-span-12 flex items-center justify-center py-20">
+            <div className="xl:col-span-12 cmd-tv-desktop-col-12 flex items-center justify-center py-20">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" aria-hidden="true" />
             </div>
           ) : (
@@ -472,22 +488,24 @@ export default function FloorWallboardDisplay() {
               {showTables && (
                 <section
                   aria-label="Active Tables And Dealer Push Countdowns"
-                  className={`${activeView === 'tables' ? 'xl:col-span-12' : 'xl:col-span-8'} rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex flex-col`}
+                  className={`${activeView === 'tables' ? 'xl:col-span-12 cmd-tv-desktop-col-12' : 'xl:col-span-8 cmd-tv-desktop-col-8'} rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex flex-col min-h-0 overflow-hidden`}
                 >
                   <div className="mb-3 flex items-center justify-between gap-2">
                     <h2 className="text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-2">
                       <Layers className="w-5 h-5" aria-hidden="true" />
                       Active Tables &amp; Dealer Countdowns ({model.activeTables.length})
                     </h2>
-                    <SatinChip selected={false} onClick={() => fetchData()} style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}>
-                      Refresh Now
-                    </SatinChip>
+                    {isPreview && (
+                      <SatinChip selected={false} onClick={() => fetchData()} style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}>
+                        Refresh Now
+                      </SatinChip>
+                    )}
                   </div>
 
                   {model.activeTables.length === 0 ? (
                     <p className="text-xl font-bold text-[#9FB3C8] text-center py-12">No Active Tables Running</p>
                   ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 cmd-tv-desktop-cols-2 gap-3">
                       {model.activeTables.map((t) => (
                         <div
                           key={t.id}
@@ -572,7 +590,7 @@ export default function FloorWallboardDisplay() {
 
               {/* Right Column: Active Floor Calls + Waitlist Depth By Stakes */}
               {(showCalls || showWaitlist) && (
-                <div className={`${activeView === 'all' ? 'xl:col-span-4' : 'xl:col-span-12'} flex flex-col gap-4`}>
+                <div className={`${activeView === 'all' ? 'xl:col-span-4 cmd-tv-desktop-col-4' : 'xl:col-span-12 cmd-tv-desktop-col-12'} flex flex-col gap-4 min-h-0 overflow-hidden`}>
                   {showCalls && (
                     <section
                       aria-label="Active Floor Calls"
@@ -679,9 +697,7 @@ export default function FloorWallboardDisplay() {
           )}
         </main>
       </div>
-
-      <TvStaleNote label={staleLabel} />
-      <TvDimOverlay config={deviceConfig} />
+      </TvDisplayShell>
     </>
   );
 
