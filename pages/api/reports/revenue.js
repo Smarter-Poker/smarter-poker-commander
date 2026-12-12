@@ -138,13 +138,16 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .gte('started_at', start)
         .lt('started_at', end)),
-      getSupabase()
+      // Tournaments and their entries are paged too (r3 sweep 2026-12-11):
+      // one .limit(5000) request each was cut to 1,000 rows by PostgREST, so
+      // a month or quarter of entries undercounted tournament fees.
+      readSnapshotRows(() => getSupabase()
         .from('commander_tournaments')
         .select('id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount, status, scheduled_start, actual_start')
         .eq('venue_id', venueId)
         .gte('scheduled_start', start)
-        .lt('scheduled_start', end)
-        .limit(5000),
+        .lt('scheduled_start', end))
+        .then((rows) => ({ data: rows, error: null }), (error) => ({ data: null, error })),
       readSnapshotRows(() => getSupabase()
         .from('commander_member_comp_log')
         .select('id, type, amount, comp_category, created_at, notes')
@@ -197,13 +200,13 @@ export default async function handler(req, res) {
     const tournamentIds = tournaments.map((t) => t.id).filter(Boolean);
     let allEntries = [];
     if (tournamentIds.length > 0) {
-      const { data: entryRows, error: entriesErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
-        .in('tournament_id', tournamentIds)
-        .limit(5000);
-      if (entriesErr) throw entriesErr;
-      allEntries = entryRows || [];
+      for (let i = 0; i < tournamentIds.length; i += 100) {
+        const chunk = tournamentIds.slice(i, i + 100);
+        allEntries.push(...await readSnapshotRows(() => getSupabase()
+          .from('commander_tournament_entries')
+          .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
+          .in('tournament_id', chunk)));
+      }
     }
 
     // One shared rule for tournament money (src/lib/commander/tournamentMoney.js)

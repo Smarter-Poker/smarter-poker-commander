@@ -820,6 +820,11 @@ export default function TaxCompliance() {
               ))}
             </div>
           )}
+          {summary?.year_truncated === true && (
+            <p role="alert" data-year-truncated className="text-xs font-semibold text-[#EF4444]">
+              This Tax Year Has More Events Than One Read Can Hold. The Totals Above Are Incomplete; Export By Tournament Or Member.
+            </p>
+          )}
 
           {/* 1-Click IRS W-2G & Annual Win/Loss Tax Packet Export Bar */}
           <div className="bg-[#0A1829] border border-[#1981EC]/50 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">

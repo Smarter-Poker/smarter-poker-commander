@@ -5,6 +5,13 @@
  * Aggregates IRS Form W-2G reportable wins (IRC Section 3402(q), net win >= $5,000)
  * and Annual Win/Loss Statement totals across commander_tax_events and
  * commander_tournament_entries. Exports structured JSON or formula-safe CSV.
+ *
+ * 2026-12-11 (r3 sweep): every source is read 1,000 rows a page until done
+ * (pagedRead), and tournament and player ids go to `.in()` 100 at a time.
+ * Tournaments, tax events and entries were single requests with
+ * .limit(2000/5000), which PostgREST cuts to 1,000 rows without saying: a room
+ * with more than 1,000 entries in a year got Win/Loss statements and W-2G
+ * rows built from part of the year.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -15,6 +22,14 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, yearOfKey, zonedDayStart } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
+
+const ID_CHUNK = 100;
+function chunks(list) {
+  const out = [];
+  for (let i = 0; i < list.length; i += ID_CHUNK) out.push(list.slice(i, i + ID_CHUNK));
+  return out;
+}
 
 import { POKER_TOURNAMENT_NET_THRESHOLD, isReportable, minimumReportingAmount } from '../../../src/lib/commander/w2gRules';
 
@@ -489,46 +504,36 @@ export default async function handler(req, res) {
     const yearStartIso = yearStartDate.toISOString();
     const nextYearStartIso = nextYearStartDate.toISOString();
 
-    let tourneyQuery = supabase
-      .from('commander_tournaments')
-      .select('id, venue_id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount, scheduled_start, actual_start, ended_at, status')
-      .eq('venue_id', venueId)
-      .limit(2000);
-
-    if (tournamentId) {
-      tourneyQuery = tourneyQuery.eq('id', tournamentId);
-    } else {
-      tourneyQuery = tourneyQuery
-        .gte('scheduled_start', yearStartIso)
-        .lt('scheduled_start', nextYearStartIso);
-    }
+    const tourneyRead = readAllPages(() => {
+      let q = supabase
+        .from('commander_tournaments')
+        .select('id, venue_id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount, scheduled_start, actual_start, ended_at, status')
+        .eq('venue_id', venueId);
+      if (tournamentId) return q.eq('id', tournamentId);
+      return q.gte('scheduled_start', yearStartIso).lt('scheduled_start', nextYearStartIso);
+    });
 
     // 4. Load recorded commander_tax_events
-    let taxEventsQuery = supabase
-      .from('commander_tax_events')
-      .select(`
-        id, venue_id, player_id, tournament_id, entry_id, event_type, event_date,
-        gross_amount, buy_in, net_amount,
-        withholding_required, withholding_amount, withholding_rate,
-        w2g_generated, player_acknowledged, acknowledged_at, notes, created_at
-      `)
-      .eq('venue_id', venueId)
-      .order('event_date', { ascending: false })
-      .limit(5000);
+    const taxEventsRead = readAllPages(() => {
+      let q = supabase
+        .from('commander_tax_events')
+        .select(`
+          id, venue_id, player_id, tournament_id, entry_id, event_type, event_date,
+          gross_amount, buy_in, net_amount,
+          withholding_required, withholding_amount, withholding_rate,
+          w2g_generated, player_acknowledged, acknowledged_at, notes, created_at
+        `)
+        .eq('venue_id', venueId);
+      if (tournamentId) q = q.eq('tournament_id', tournamentId);
+      else q = q.gte('event_date', `${parsedYear}-01-01`).lte('event_date', `${parsedYear}-12-31`);
+      if (memberId && !resolvedMemberName) q = q.eq('player_id', memberId);
+      return q;
+    });
 
-    if (tournamentId) {
-      taxEventsQuery = taxEventsQuery.eq('tournament_id', tournamentId);
-    } else {
-      taxEventsQuery = taxEventsQuery
-        .gte('event_date', `${parsedYear}-01-01`)
-        .lte('event_date', `${parsedYear}-12-31`);
-    }
-
-    if (memberId && !resolvedMemberName) {
-      taxEventsQuery = taxEventsQuery.eq('player_id', memberId);
-    }
-
-    const [tournamentsRes, taxEventsRes] = await Promise.all([tourneyQuery, taxEventsQuery]);
+    const [tournamentsRes, taxEventsRes] = await Promise.all([
+      tourneyRead.then((r) => ({ data: sortRows(r.rows, [['scheduled_start', 'asc'], ['id', 'asc']]), error: null }), (error) => ({ data: null, error })),
+      taxEventsRead.then((r) => ({ data: sortRows(r.rows, [['event_date', 'desc'], ['created_at', 'desc']]), error: null }), (error) => ({ data: null, error })),
+    ]);
 
     if (tournamentsRes.error) {
       console.error('[reports/tax-packet] tournaments query error:', tournamentsRes.error);
@@ -555,29 +560,27 @@ export default async function handler(req, res) {
 
     // 5. Load commander_tournament_entries for scoped tournaments
     let entries = [];
-    if (tournamentIds.length > 0) {
-      let entriesQuery = supabase
-        .from('commander_tournament_entries')
-        .select(`
-          id, tournament_id, player_id, player_name, status,
-          total_invested, rebuy_count, addon_taken,
-          payout_amount, payout_position, finish_position,
-          paid_at, registered_at, created_at
-        `)
-        .in('tournament_id', tournamentIds)
-        .neq('status', 'cancelled')
-        .limit(5000);
-
-      if (memberId && !resolvedMemberName) {
-        entriesQuery = entriesQuery.eq('player_id', memberId);
-      }
-
-      const { data: entryRows, error: entriesErr } = await entriesQuery;
-      if (entriesErr) {
+    for (const chunk of chunks(tournamentIds)) {
+      try {
+        const { rows } = await readAllPages(() => {
+          let q = supabase
+            .from('commander_tournament_entries')
+            .select(`
+              id, tournament_id, player_id, player_name, status,
+              total_invested, rebuy_count, addon_taken,
+              payout_amount, payout_position, finish_position,
+              paid_at, registered_at, created_at
+            `)
+            .in('tournament_id', chunk)
+            .neq('status', 'cancelled');
+          if (memberId && !resolvedMemberName) q = q.eq('player_id', memberId);
+          return q;
+        });
+        entries.push(...rows);
+      } catch (entriesErr) {
         console.error('[reports/tax-packet] tournament entries query error:', entriesErr);
         throw entriesErr;
       }
-      entries = Array.isArray(entryRows) ? entryRows : [];
     }
 
     // 6. Enrich player names for tax events from profiles
@@ -591,20 +594,20 @@ export default async function handler(req, res) {
       ),
     ];
     const profileMap = {};
-    if (profileIds.length > 0) {
+    for (const chunk of chunks(profileIds)) {
+      // A name lookup that fails fails the packet: a W-2G worksheet with
+      // "Unknown Player" where a winner's name belongs is not a packet.
       const { data: profiles, error: profilesErr } = await supabase
         .from('profiles')
         .select('id, display_name, full_name')
-        .in('id', profileIds)
-        .limit(5000);
-
+        .in('id', chunk);
       if (profilesErr) {
         console.error('[reports/tax-packet] profiles lookup error:', profilesErr);
-      } else {
-        (profiles || []).forEach((p) => {
-          profileMap[p.id] = p.full_name || p.display_name || 'Unknown Player';
-        });
+        throw profilesErr;
       }
+      (profiles || []).forEach((p) => {
+        profileMap[p.id] = p.full_name || p.display_name || 'Unknown Player';
+      });
     }
 
     let enrichedTaxEvents = rawTaxEvents.map((evt) => ({

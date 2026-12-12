@@ -27,6 +27,7 @@ import { OWNER_EMAIL_SETTING, fetchOwnerEmails, lastFullWeek } from './weeklyOwn
 import { sendCommanderEmail, emailConfigured } from './emailSender';
 import { readWaitlistPages } from './readWaitlistPages';
 import { isCompAwardReversal } from './compVoids';
+import { readAllPages } from './pagedRead';
 import {
   SCHEDULED_REPORTS_SETTING, SCHEDULED_REPORT_ACTION, SCHEDULED_REPORTS, SCHEDULED_REPORT_IDS, SCHEDULED_CADENCES,
   normalizeScheduledReports,
@@ -74,21 +75,25 @@ function money(n) {
   return Number.isFinite(v) ? Math.round((v + Number.EPSILON) * 100) / 100 : 0;
 }
 
+// A paged read as a { data, error } result (r3 sweep 2026-12-11): the
+// emailed figures used one .limit(5000) request per source, which PostgREST
+// cuts to 1,000 rows, so a week or month of a busy room emailed part of it.
+const pagedResult = (buildQuery) => readAllPages(buildQuery)
+  .then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error }));
+
 /** Cashier buy-ins, cash-outs and net comps for a window. Voided rows never count. */
 async function readCageAndComps(sb, venueId, w) {
   const [cashRes, compRes] = await Promise.all([
-    sb.from('commander_cash_transactions')
-      .select('type, amount, voided_at')
+    pagedResult(() => sb.from('commander_cash_transactions')
+      .select('id, type, amount, voided_at')
       .eq('venue_id', venueId)
       .gte('created_at', w.start)
-      .lte('created_at', w.endInclusive)
-      .limit(5000),
-    sb.from('commander_member_comp_log')
-      .select('type, amount')
+      .lte('created_at', w.endInclusive)),
+    pagedResult(() => sb.from('commander_member_comp_log')
+      .select('id, type, amount')
       .eq('venue_id', venueId)
       .gte('created_at', w.start)
-      .lte('created_at', w.endInclusive)
-      .limit(5000),
+      .lte('created_at', w.endInclusive)),
   ]);
   if (cashRes.error) throw cashRes.error;
   if (compRes.error) throw compRes.error;
@@ -158,13 +163,12 @@ export function summarizeTaxEvents(rows) {
 }
 
 async function readTax(sb, venueId, startKey, endKey) {
-  const { data, error } = await sb
+  const { data, error } = await pagedResult(() => sb
     .from('commander_tax_events')
     .select('id, gross_amount, withholding_amount, w2g_generated')
     .eq('venue_id', venueId)
     .gte('event_date', startKey)
-    .lte('event_date', endKey)
-    .limit(5000);
+    .lte('event_date', endKey));
   if (error) throw error;
   return summarizeTaxEvents(data);
 }

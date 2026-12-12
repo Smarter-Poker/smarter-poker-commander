@@ -87,6 +87,7 @@ export function routeForPageFile(file) {
  */
 export const SATIN_DIALOG_IDS = {
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
+  'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
 };
 
 /**
@@ -134,7 +135,6 @@ export const LEGACY_POPUPS = [
   { id: 'dashboard-dashboard-tools-dialog', file: 'src/components/commander/dashboard/DashboardToolsDialog.jsx', count: 1 },
   { id: 'dashboard-dashboard-upgrade-modal', file: 'src/components/commander/dashboard/DashboardUpgradeModal.jsx', count: 1 },
   { id: 'dealers-toke-pool-modal', file: 'src/components/commander/dealers/TokePoolModal.jsx', count: 1 },
-  { id: 'exports-accounting-connections', file: 'src/components/commander/exports/AccountingConnections.jsx', count: 1 },
   { id: 'ops-open-room-wizard-modal', file: 'src/components/commander/ops/OpenRoomWizardModal.jsx', count: 1 },
   { id: 'ops-rulebook-lookup-modal', file: 'src/components/commander/ops/RulebookLookupModal.jsx', count: 1 },
   { id: 'promotions-drawing-record-modal', file: 'src/components/commander/promotions/DrawingRecordModal.jsx', count: 1 },
