@@ -58,10 +58,26 @@ describe('direct and World Hub proxied post-deploy smoke probe', () => {
     expect(res.failures.join('\n')).toMatch(/got 500/);
   });
 
-  it('is wired into login-bridge-probe.yml and reports-systems-sandbox-probe.spec.ts is wired into floor-sandbox-probe.yml', () => {
+  it('fails closed when version is omitted on either direct or proxied health response', () => {
+    const res = evaluateDirectAndProxyProbe({
+      directHealth: { status: 200, body: { status: 'ok', auth: { ready: true } } },
+      proxyHealth: { status: 200, body: { status: 'ok', version: 'bbbbbbbb', auth: { ready: true } } },
+    });
+    expect(res.ok).toBe(false);
+    expect(res.failures.join('\n')).toMatch(/missing version field/);
+  });
+
+  it('is wired into login-bridge-probe.yml without suppressing incident alerting, and sandbox spec passes assertSandbox safely', () => {
     const loginProbe = read('.github/workflows/login-bridge-probe.yml');
     expect(loginProbe).toContain('node scripts/probe-direct-and-proxy.mjs');
+    expect(loginProbe).toMatch(/id: direct_proxy_smoke\n\s+continue-on-error: true/);
+    expect(loginProbe).toContain("if: steps.probe.outcome == 'failure' || steps.direct_proxy_smoke.outcome == 'failure'");
+    expect(loginProbe).toContain("if: steps.probe.outcome == 'success' && steps.direct_proxy_smoke.outcome == 'success'");
     const floorProbe = read('.github/workflows/floor-sandbox-probe.yml');
     expect(floorProbe).toContain('tests/e2e/reports-systems-sandbox-probe.spec.ts');
+    expect(floorProbe).toContain('(floor-sandbox|reports-sandbox)');
+    const sandboxSpec = read('tests/e2e/reports-systems-sandbox-probe.spec.ts');
+    expect(sandboxSpec).toContain('assertSandbox(api, { configuredVenueId: CONFIGURED_VENUE, sessionVenueId })');
+    expect(sandboxSpec).toContain("x-staff-session");
   });
 });

@@ -126,14 +126,28 @@ jobs:
         run: node scripts/probe-login-bridge.mjs
       - name: Direct + World Hub proxied smoke check (signed out, read-only)
         id: direct_proxy_smoke
+        continue-on-error: true
         if: ${{ !cancelled() }}
-        run: node scripts/probe-direct-and-proxy.mjs
+        run: |
+          set +e
+          OUT=$(node scripts/probe-direct-and-proxy.mjs 2>&1)
+          CODE=$?
+          echo "$OUT"
+          {
+            echo 'report<<DIRECT_PROXY_EOF'
+            echo "$OUT" | head -c 20000
+            echo ''
+            echo 'DIRECT_PROXY_EOF'
+          } >> "$GITHUB_OUTPUT"
+          exit $CODE
 
       - name: File or refresh the incident issue
-        if: steps.probe.outcome == 'failure'
+        if: steps.probe.outcome == 'failure' || steps.direct_proxy_smoke.outcome == 'failure'
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           REPORT: ${{ steps.probe.outputs.report }}
+          DIRECT_PROXY_REPORT: ${{ steps.direct_proxy_smoke.outputs.report }}
+          DIRECT_PROXY_OUTCOME: ${{ steps.direct_proxy_smoke.outcome }}
           INCIDENT_KIND: ${{ steps.probe.outputs.incident_kind }}
           REGISTRAR_RECOVERY_VERIFIED: ${{ steps.probe.outputs.registrar_recovery_verified }}
         with:
@@ -160,6 +174,9 @@ jobs:
               ...(unresolvedDomain ? ['**Registrar recovery remains unverified; the prior domain incident is retained.**'] : []),
               '',
               process.env.REPORT || '(no report captured)',
+              ...(process.env.DIRECT_PROXY_OUTCOME === 'failure'
+                ? ['', '### Direct + World Hub proxied smoke check (FAILED)', '```', process.env.DIRECT_PROXY_REPORT || '(no output)', '```']
+                : []),
               '',
               'Auto-filed by `.github/workflows/login-bridge-probe.yml`. It re-checks every 30 minutes and closes this issue itself when the probe passes again.',
               'Runbook: `docs/runbooks/login-bridge.md`.',
@@ -178,7 +195,7 @@ jobs:
             }
 
       - name: Close the incident issue when green again
-        if: steps.probe.outcome == 'success'
+        if: steps.probe.outcome == 'success' && steps.direct_proxy_smoke.outcome == 'success'
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           REGISTRAR_RECOVERY_VERIFIED: ${{ steps.probe.outputs.registrar_recovery_verified }}
@@ -204,7 +221,7 @@ jobs:
             }
 
       - name: Fail the run if the probe failed
-        if: steps.probe.outcome == 'failure'
+        if: steps.probe.outcome == 'failure' || steps.direct_proxy_smoke.outcome == 'failure'
         run: exit 1
 
   e2e:

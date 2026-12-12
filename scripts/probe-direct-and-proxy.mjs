@@ -58,7 +58,9 @@ export function evaluateDirectAndProxyProbe({ directHealth, proxyHealth, apiChec
   }
   const dv = directHealth?.body?.version;
   const pv = proxyHealth?.body?.version;
-  if (dv && pv && dv !== pv) {
+  if (!dv || !pv) {
+    failures.push(`missing version field: direct=${dv || 'missing'} proxy=${pv || 'missing'}`);
+  } else if (dv !== pv) {
     failures.push(`version skew between direct (${dv}) and World Hub proxy (${pv})`);
   }
 
