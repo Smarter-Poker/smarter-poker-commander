@@ -95,7 +95,7 @@ jobs:
           fetch-depth: 25
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Wait for the production deploy to settle (push trigger only)
         if: github.event_name == 'push'
         # A blind sleep raced the deploy: on 2026-09-04 the probe ran 4 minutes
@@ -227,7 +227,7 @@ jobs:
           fetch-depth: 25
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Install
         run: npm install --legacy-peer-deps
       - name: Install Chromium
@@ -351,7 +351,7 @@ jobs:
           fetch-depth: 25
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Install
         run: npm install --legacy-peer-deps
       - name: Install Chromium

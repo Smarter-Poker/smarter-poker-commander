@@ -46,3 +46,13 @@ route with behavioral regression tests (`tests/unit/r3HardeningPart2.test.js`).
 - **Fix:** `readAllPages` throws on cash/comp query failure and table/tournament
   errors now throw, returning HTTP 500 instead of dispatching fake `$0.00` totals.
 - **Guard:** `tests/unit/r3HardeningPart2.test.js`.
+
+## 5. CI and production probes upgraded from EOL Node 20 to Node 22
+- **Root cause:** `.github/workflows/ci.yml` (4 jobs), `.github/workflows/login-bridge-probe.yml`
+  (3 jobs), and `.github/workflows/floor-sandbox-probe.yml` (1 job) still pinned
+  Node 20 (EOL April 2026), whose bundled undici client hung for 20s on
+  immediate first-request socket resets (observed on #378 / fixed for tests in #406).
+- **Fix:** Upgraded all 8 `node-version: '20'` entries to `'22'` (matching
+  `player-flow-smoke.yml`).
+- **Guard:** `tests/unit/workflowNodeVersion.law.test.js` fails if any workflow
+  sets `node-version` below 22.
