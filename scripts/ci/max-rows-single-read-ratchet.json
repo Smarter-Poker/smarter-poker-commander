@@ -16,7 +16,6 @@
     "pages/api/notifications/eod-digest.js": 2,
     "pages/api/promotions/[id]/drawing.js": 1,
     "pages/api/reports/export.js": 4,
-    "pages/api/reports/staff-sla.js": 5,
     "pages/api/responsible-gaming/check/[playerId].js": 1,
     "pages/api/sessions/[id]/checkout.js": 1,
     "pages/api/table-assignments.js": 1,
