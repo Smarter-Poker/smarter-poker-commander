@@ -9,6 +9,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
+import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -110,7 +111,7 @@ async function redeemComps(req, res) {
 
       const { data: member, error: memberErr } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, first_name, last_name, comp_balance, time_balance_minutes, membership_status')
+        .select('id, venue_id, user_id, first_name, last_name, comp_balance, time_balance_minutes, membership_status, notes')
         .eq('id', member_id)
         .maybeSingle();
 
@@ -125,12 +126,18 @@ async function redeemComps(req, res) {
         return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
       }
 
-      const mStatus = (member.membership_status || 'active').toLowerCase();
-      if (mStatus === 'banned') {
-        return res.status(403).json({ success: false, error: 'Member Is Banned - Cannot Redeem Comps' });
-      }
-      if (mStatus === 'suspended') {
-        return res.status(403).json({ success: false, error: 'Membership Is Suspended - Cannot Redeem Comps' });
+      const eligibility = await checkCompRedemptionEligibility(getSupabase(), {
+        venueId: member.venue_id,
+        member,
+      });
+      if (!eligibility.allowed) {
+        return res.status(eligibility.status).json({
+          success: false,
+          code: eligibility.code,
+          error: eligibility.error,
+          ...(eligibility.exclusion_type ? { exclusion_type: eligibility.exclusion_type } : {}),
+          ...(eligibility.expires_at ? { expires_at: eligibility.expires_at } : {}),
+        });
       }
 
       const currentBalance = parseFloat(member.comp_balance || 0);
@@ -266,6 +273,31 @@ async function redeemComps(req, res) {
       if (String(user.id) !== String(player_id)) {
         return res.status(403).json({ success: false, error: 'Staff Access Required To Redeem Comps For Another Player' });
       }
+    }
+
+    // Check club member ban/suspension status + self-exclusions before debiting
+    const { data: linkedMember, error: linkedMemberErr } = await getSupabase()
+      .from('commander_members')
+      .select('id, venue_id, user_id, membership_status, notes')
+      .eq('venue_id', venue_id)
+      .eq('user_id', player_id)
+      .limit(1)
+      .maybeSingle();
+    if (linkedMemberErr) throw linkedMemberErr;
+
+    const playerEligibility = await checkCompRedemptionEligibility(getSupabase(), {
+      venueId: venue_id,
+      member: linkedMember || null,
+      playerId: player_id,
+    });
+    if (!playerEligibility.allowed) {
+      return res.status(playerEligibility.status).json({
+        success: false,
+        code: playerEligibility.code,
+        error: playerEligibility.error,
+        ...(playerEligibility.exclusion_type ? { exclusion_type: playerEligibility.exclusion_type } : {}),
+        ...(playerEligibility.expires_at ? { expires_at: playerEligibility.expires_at } : {}),
+      });
     }
 
     const { data, error } = await getSupabase().rpc('redeem_comps', {

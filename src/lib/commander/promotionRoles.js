@@ -107,6 +107,7 @@ export const PROMOTION_ACTIONS = Object.freeze({
   'comp.issue': { roles: COMP_STAFF, reason: 'Comp Issuance Requires Owner, Manager, Or Dual Rate Role' },
   'comp.void': { roles: COMP_STAFF, reason: 'Void Or Revoke Requires Owner, Manager, Or Dual Rate Role' },
   'comp.rates': { roles: COMP_STAFF, reason: 'Owner, Manager, Or Dual Rate Role Required' },
+  'comp.expiry': { roles: OWNER_MANAGER, reason: 'An Owner Or Manager Manages Comp Expiry' },
 });
 
 /** Canonical read-only view of the role matrix for docs, diagnostics, and tests. */

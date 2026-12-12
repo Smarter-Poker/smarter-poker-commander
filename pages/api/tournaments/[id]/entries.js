@@ -25,6 +25,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
+import { awardTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 
 
 // 2026-12-10 route audit (CMD-B). Staff who cancel a registration before the
@@ -457,12 +458,31 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       }
     }
 
+    // --- Tournament Comp Rate Award (Idempotent Per Entry) ---
+    let compAwarded = 0;
+    if (entry?.id) {
+      try {
+        const compRes = await awardTournamentEntryComp(getSupabase(), {
+          tournament,
+          entry,
+          memberId: req.body?.member_id || null,
+          playerId: effectivePlayerId,
+          processedBy: auth.staff?.id || null,
+          authorizedBy: auth.staff?.display_name || 'Auto-Comp',
+        });
+        if (compRes && compRes.awarded > 0) compAwarded = compRes.awarded;
+      } catch (compErr) {
+        console.warn('[entries.js] Tournament comp award skipped:', compErr?.message || compErr);
+      }
+    }
+
     return res.status(201).json({
       success: true,
       data: {
         entry,
         is_alternate: registerAsAlternate || undefined,
         seat_assignment: seatAssignment || undefined,
+        comp_awarded: compAwarded > 0 ? compAwarded : undefined,
         message: registerAsAlternate
           ? 'Field Is Full. You Are On The Alternates List And Will Be Seated As Seats Open.'
           : seatAssignment

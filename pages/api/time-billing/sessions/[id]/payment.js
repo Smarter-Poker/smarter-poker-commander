@@ -14,6 +14,7 @@ import { CASH_TX_PAYMENT_METHODS } from '../../../../../src/lib/commander/paymen
 import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { hasRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
+import { recordFinancialRollbackFailure } from '../../../../../src/lib/commander/rollbackAudit';
 
 function escapeLikePattern(str) {
   return String(str || '').replace(/[\\%_]/g, '\\$&');
@@ -253,9 +254,10 @@ export default async function handler(req, res) {
       let paymentState = 'none';
 
       const returnDeduction = async () => {
+        let rollbackFailed = false;
         if (compDeducted && session.member_id) {
           try {
-            await getSupabase().rpc('commander_txn_award_comp', {
+            const { error: compRollbackError } = await getSupabase().rpc('commander_txn_award_comp', {
               p_member_id: session.member_id,
               p_venue_id: session.venue_id,
               p_log_amount: parsedAmount,
@@ -272,26 +274,81 @@ export default async function handler(req, res) {
               p_notes: `ROLLBACK:${idemKey || id}`,
               p_idempotency_key: `tb_comp_rb:${cashierTransactionId || claimKey}`,
             });
+            if (compRollbackError) {
+              rollbackFailed = true;
+              await recordFinancialRollbackFailure(getSupabase(), {
+                route: 'time-billing/sessions/[id]/payment',
+                action: 'time_payment_comp_rollback_failed',
+                venueId: session.venue_id,
+                staffId: actorId,
+                actorName,
+                memberId: session.member_id,
+                sessionId: id,
+                amount: parsedAmount,
+                idempotencyKey: idemKey,
+                error: compRollbackError,
+              });
+            }
           } catch (rbErr) {
-            console.warn('Comp rollback failed:', rbErr?.message || rbErr);
+            rollbackFailed = true;
+            await recordFinancialRollbackFailure(getSupabase(), {
+              route: 'time-billing/sessions/[id]/payment',
+              action: 'time_payment_comp_rollback_failed',
+              venueId: session.venue_id,
+              staffId: actorId,
+              actorName,
+              memberId: session.member_id,
+              sessionId: id,
+              amount: parsedAmount,
+              idempotencyKey: idemKey,
+              error: rbErr,
+            });
           }
         }
         if (timeMinutesDeducted > 0 && session.member_id) {
           try {
-            await getSupabase().rpc('commander_adjust_member_balances', {
+            const { error: timeRollbackError } = await getSupabase().rpc('commander_adjust_member_balances', {
               p_member_id: session.member_id,
               p_comp_delta: 0,
               p_time_delta: timeMinutesDeducted,
               p_earned_delta: 0,
               p_redeemed_delta: 0,
             });
+            if (timeRollbackError) {
+              rollbackFailed = true;
+              await recordFinancialRollbackFailure(getSupabase(), {
+                route: 'time-billing/sessions/[id]/payment',
+                action: 'time_payment_prepaid_rollback_failed',
+                venueId: session.venue_id,
+                staffId: actorId,
+                actorName,
+                memberId: session.member_id,
+                sessionId: id,
+                minutes: timeMinutesDeducted,
+                idempotencyKey: idemKey,
+                error: timeRollbackError,
+              });
+            }
           } catch (rbErr) {
-            console.warn('Prepaid time rollback failed:', rbErr?.message || rbErr);
+            rollbackFailed = true;
+            await recordFinancialRollbackFailure(getSupabase(), {
+              route: 'time-billing/sessions/[id]/payment',
+              action: 'time_payment_prepaid_rollback_failed',
+              venueId: session.venue_id,
+              staffId: actorId,
+              actorName,
+              memberId: session.member_id,
+              sessionId: id,
+              minutes: timeMinutesDeducted,
+              idempotencyKey: idemKey,
+              error: rbErr,
+            });
           }
         }
         // Returned once: a second call (the catch below) must not credit again.
         compDeducted = false;
         timeMinutesDeducted = 0;
+        return { rollbackFailed };
       };
 
       try {
@@ -389,8 +446,15 @@ export default async function handler(req, res) {
 
         if (error || !updated) {
           // Roll back any deducted member balance so failed RPC never leaks player funds
-          await returnDeduction();
+          const { rollbackFailed } = await returnDeduction();
           await releaseClaim();
+          if (rollbackFailed) {
+            return res.status(500).json({
+              success: false,
+              rollback_failed: true,
+              error: 'Payment Failed And Member Balance Rollback Could Not Be Confirmed. Supervisor Reconciliation Required.',
+            });
+          }
           if (error) {
             if (error.code === 'P0002') return res.status(404).json({ success: false, error: 'Session Not Found' });
             console.warn('Payment error:', error);
@@ -407,11 +471,21 @@ export default async function handler(req, res) {
           cashier_transaction_id: cashierTransactionId,
         });
       } catch (thrown) {
+        let rollbackFailed = false;
         if (paymentState === 'none' && deductionState !== 'pending') {
-          if (deductionState === 'committed') await returnDeduction();
+          if (deductionState === 'committed') {
+            ({ rollbackFailed } = await returnDeduction());
+          }
           await releaseClaim();
         } else if (paymentState !== 'committed') {
           console.warn('Payment outcome unknown after an exception; claim kept:', claimKey);
+        }
+        if (rollbackFailed) {
+          return res.status(500).json({
+            success: false,
+            rollback_failed: true,
+            error: 'Payment Failed And Member Balance Rollback Could Not Be Confirmed. Supervisor Reconciliation Required.',
+          });
         }
         throw thrown;
       }

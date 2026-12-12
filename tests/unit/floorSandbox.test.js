@@ -123,6 +123,11 @@ describe('floor sandbox workflow (in-memory room)', () => {
     expect(room.state.calls[0].resolved_at).toBeTruthy();
     expect(room.state.seats.every((x) => !x.buyin_amount)).toBe(true);
     expect(room.state.writes).toContain('POST /api/commander/games/must-move-status');
+    expect(room.state.writes).toContain('POST /api/commander/dealers/swap');
+    expect(room.state.writes).toContain('POST /api/commander/floor/table-changes');
+    expect(room.state.writes).toContain('DELETE /api/commander/dealer/device-token');
+    expect(room.state.writes).toContain('POST /api/commander/tables/maintenance');
+    expect(room.state.writes).toContain('PATCH /api/commander/tables/maintenance');
   });
 
   it('restoreBaseline recovers a floor call claimed by another staff member and a stuck reserved table', async () => {

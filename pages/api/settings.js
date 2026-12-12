@@ -30,6 +30,11 @@ import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
 import { hasPublicWaitlist } from '../../src/lib/commander/publicWaitlistAccess';
 import { restrictSettingsRoomOpening } from '../../src/lib/commander/roomOpening';
+import {
+  FLOOR_PERMISSION_KEYS as CANONICAL_FLOOR_PERMISSION_KEYS,
+  DEFAULT_FLOOR_PERMISSIONS,
+  sanitizeFloorRoleOverrides,
+} from '../../src/lib/commander/floorPermissions';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', is_active, is_suppressed, canonical_venue_id';
@@ -120,9 +125,140 @@ const EXTENDED_CONFIG_KEYS = [
   'floor_alert_clocks',
   // Urgent floor call phone alerts (src/lib/commander/floorCallAlerts.js); ON unless saved off.
   'urgent_call_phone_alerts',
+  // Floor role permissions matrix (brush, floor, dualrate, manager)
+  'floor_role_permissions',
 ];
 
 const FLOOR_ALERT_KEYS = new Set(['floor_alert_push_due', 'floor_alert_tablets', 'floor_alert_clocks', 'urgent_call_phone_alerts']);
+
+export const FLOOR_PERMISSION_ROLES = Object.freeze(['brush', 'floor', 'dualrate', 'manager']);
+export const FLOOR_PERMISSION_KEYS = CANONICAL_FLOOR_PERMISSION_KEYS;
+
+export const DEFAULT_FLOOR_ROLE_PERMISSIONS = Object.freeze({
+  brush: DEFAULT_FLOOR_PERMISSIONS.brush,
+  floor: DEFAULT_FLOOR_PERMISSIONS.floor,
+  dualrate: DEFAULT_FLOOR_PERMISSIONS.dualrate,
+  manager: DEFAULT_FLOOR_PERMISSIONS.manager,
+});
+
+const HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const STAFF_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function validateFloorRolePermissions(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return 'Floor Role Permissions Must Be An Object';
+  }
+  for (const [role, perms] of Object.entries(raw)) {
+    if (!FLOOR_PERMISSION_ROLES.includes(role)) {
+      return `Unknown Floor Role: ${role}`;
+    }
+    if (!perms || typeof perms !== 'object' || Array.isArray(perms)) {
+      return `Permissions For ${settingLabel(role)} Must Be An Object`;
+    }
+    for (const [permKey, val] of Object.entries(perms)) {
+      if (!FLOOR_PERMISSION_KEYS.includes(permKey)) {
+        return `Unknown Floor Permission Key: ${permKey}`;
+      }
+      if (typeof val !== 'boolean') {
+        return `${settingLabel(permKey)} Must Be True Or False`;
+      }
+      if (role === 'manager' && val === false) {
+        return 'Manager Permissions Cannot Be Disabled';
+      }
+    }
+  }
+  return null;
+}
+
+export function normalizeFloorRolePermissions(raw) {
+  const sanitized = sanitizeFloorRoleOverrides(raw);
+  const out = {};
+  for (const role of FLOOR_PERMISSION_ROLES) {
+    const incoming = role === 'manager' ? {} : (sanitized[role] || {});
+    out[role] = {};
+    for (const key of FLOOR_PERMISSION_KEYS) {
+      out[role][key] = role === 'manager'
+        ? true
+        : (typeof incoming[key] === 'boolean' ? incoming[key] : DEFAULT_FLOOR_ROLE_PERMISSIONS[role][key]);
+    }
+  }
+  return out;
+}
+
+export function validateQuietHoursRule(rule) {
+  if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
+    return 'Quiet Hours Rule Must Be An Object';
+  }
+  if (rule.enabled !== undefined && typeof rule.enabled !== 'boolean') {
+    return 'Quiet Hours Enabled Must Be True Or False';
+  }
+  if (rule.muted_venue !== undefined && typeof rule.muted_venue !== 'boolean') {
+    return 'Venue Mute Must Be True Or False';
+  }
+  if (rule.start !== undefined && rule.start !== '' && !HH_MM_RE.test(String(rule.start))) {
+    return 'Quiet Hours Start Must Be In HH:MM Format';
+  }
+  if (rule.end !== undefined && rule.end !== '' && !HH_MM_RE.test(String(rule.end))) {
+    return 'Quiet Hours End Must Be In HH:MM Format';
+  }
+  return null;
+}
+
+export function normalizeQuietHoursRule(rule) {
+  const r = rule && typeof rule === 'object' ? rule : {};
+  return {
+    enabled: r.enabled === true,
+    start: HH_MM_RE.test(String(r.start || '')) ? String(r.start) : '22:00',
+    end: HH_MM_RE.test(String(r.end || '')) ? String(r.end) : '08:00',
+    muted_venue: r.muted_venue === true,
+  };
+}
+
+export function validateStaffQuietHours(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return 'Staff Quiet Hours Must Be An Object';
+  }
+  const entries = Object.entries(raw);
+  if (entries.length > 200) {
+    return 'Staff Quiet Hours Exceeds Maximum Entries';
+  }
+  for (const [staffId, rule] of entries) {
+    if (!STAFF_KEY_RE.test(String(staffId))) {
+      return 'Invalid Staff ID For Quiet Hours';
+    }
+    if (rule === null) continue;
+    const err = validateQuietHoursRule(rule);
+    if (err) return err;
+  }
+  return null;
+}
+
+export function normalizeStaffQuietHours(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [staffId, rule] of Object.entries(raw).slice(0, 200)) {
+    if (!STAFF_KEY_RE.test(String(staffId)) || !rule || typeof rule !== 'object' || Array.isArray(rule)) continue;
+    out[String(staffId)] = normalizeQuietHoursRule(rule);
+  }
+  return out;
+}
+
+/**
+ * Any staff member of a venue may update their own quiet-hours / venue-mute
+ * entry without being a manager. Returns descriptors when the PUT body only
+ * asks to update quiet hours, or null otherwise.
+ */
+export function quietHoursSelfOnlyUpdate(updates) {
+  const keys = Object.keys(updates || {}).filter((k) => updates[k] !== undefined);
+  if (keys.length !== 1) return null;
+  if (keys[0] === 'my_quiet_hours') {
+    return { mode: 'self', rule: updates.my_quiet_hours };
+  }
+  if (keys[0] === 'staff_quiet_hours' && updates.staff_quiet_hours && typeof updates.staff_quiet_hours === 'object' && !Array.isArray(updates.staff_quiet_hours)) {
+    return { mode: 'map', keys: Object.keys(updates.staff_quiet_hours), map: updates.staff_quiet_hours };
+  }
+  return null;
+}
 
 function isTwilioConfigured() {
   return Boolean(
@@ -249,6 +385,29 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.urgent_call_sms_fallback !== undefined && typeof updates.urgent_call_sms_fallback !== 'boolean') {
+    return 'Urgent Call SMS Fallback Must Be True Or False';
+  }
+
+  if (updates.urgent_call_owner_delegation !== undefined && typeof updates.urgent_call_owner_delegation !== 'boolean') {
+    return 'Urgent Call Owner Delegation Must Be True Or False';
+  }
+
+  if (updates.floor_role_permissions !== undefined) {
+    const permErr = validateFloorRolePermissions(updates.floor_role_permissions);
+    if (permErr) return permErr;
+  }
+
+  if (updates.staff_quiet_hours !== undefined) {
+    const qhErr = validateStaffQuietHours(updates.staff_quiet_hours);
+    if (qhErr) return qhErr;
+  }
+
+  if (updates.my_quiet_hours !== undefined && updates.my_quiet_hours !== null) {
+    const myQhErr = validateQuietHoursRule(updates.my_quiet_hours);
+    if (myQhErr) return myQhErr;
+  }
+
   if (updates.venue_profile?.timezone) {
     if (!isValidTimeZone(updates.venue_profile.timezone)) {
       return 'Invalid IANA Timezone Identifier';
@@ -268,6 +427,9 @@ function hydrateExtendedSettings(row) {
       ? { ...base.desk_customization }
       : {};
   const ext = custom.tc_config && typeof custom.tc_config === 'object' ? { ...custom.tc_config } : {};
+  const floorAlerts = custom.floor_alerts && typeof custom.floor_alerts === 'object' && !Array.isArray(custom.floor_alerts)
+    ? { ...custom.floor_alerts }
+    : {};
   const hasKioskExitPin = Boolean(ext.kiosk_exit_pin);
 
   // Never expose plaintext kiosk_exit_pin on GET/PUT responses
@@ -275,7 +437,8 @@ function hydrateExtendedSettings(row) {
     delete ext.kiosk_exit_pin;
   }
   if (base.desk_customization && typeof base.desk_customization === 'object') {
-    base.desk_customization = { ...custom, tc_config: ext };
+    const { report_presets: _omitReportPresets, ...cleanCustom } = custom;
+    base.desk_customization = { ...cleanCustom, tc_config: ext };
   }
 
   return {
@@ -307,6 +470,10 @@ function hydrateExtendedSettings(row) {
     floor_alert_tablets: ext.floor_alert_tablets !== false,
     floor_alert_clocks: ext.floor_alert_clocks !== false,
     urgent_call_phone_alerts: ext.urgent_call_phone_alerts !== false,
+    urgent_call_sms_fallback: floorAlerts.sms_fallback_enabled === true,
+    urgent_call_owner_delegation: floorAlerts.owner_delegation_enabled !== false,
+    floor_role_permissions: normalizeFloorRolePermissions(ext.floor_role_permissions),
+    staff_quiet_hours: normalizeStaffQuietHours(floorAlerts.staff_quiet_hours),
     owner_report_emails: Array.isArray(ext.owner_report_emails) ? ext.owner_report_emails : [],
     scheduled_reports: normalizeScheduledReports(ext.scheduled_reports),
     email_configured: emailConfigured(),
@@ -335,13 +502,32 @@ export const MANAGER_ONLY_SETTINGS_KEYS = [
 
 /** The settings a role may read. Managers get everything. */
 export function settingsForRole(data, staff) {
-  if (hasRole(staff, MANAGER_ROLES)) return data;
-  const out = { ...data };
+  const myId = String(staff?.id || staff?.user_id || staff?.linked_user_id || '');
+  const allQuiet = data?.staff_quiet_hours && typeof data.staff_quiet_hours === 'object' ? data.staff_quiet_hours : {};
+  const myQuietHours = (myId && allQuiet[myId]) ? allQuiet[myId] : null;
+  if (hasRole(staff, MANAGER_ROLES)) {
+    const out = { ...data, my_quiet_hours: myQuietHours };
+    if (out.desk_customization && typeof out.desk_customization === 'object') {
+      const { report_presets: _rp, ...desk } = out.desk_customization;
+      out.desk_customization = desk;
+    }
+    return out;
+  }
+  const out = { ...data, my_quiet_hours: myQuietHours };
   for (const k of MANAGER_ONLY_SETTINGS_KEYS) delete out[k];
+  out.staff_quiet_hours = myQuietHours ? { [myId]: myQuietHours } : {};
   if (out.desk_customization && typeof out.desk_customization === 'object') {
     // tc_config holds the vault state, chip fills, drop reconciliations and
-    // player markers. Desk colours and the interest list stay.
-    const { tc_config: _tc, tax_payer: _tax, ...desk } = out.desk_customization;
+    // player markers. report_presets is owned exclusively by /api/reports/presets.
+    // Desk colours and the interest list stay.
+    const { tc_config: _tc, tax_payer: _tax, floor_alerts: rawFa, report_presets: _rp, ...desk } = out.desk_customization;
+    if (rawFa && typeof rawFa === 'object') {
+      desk.floor_alerts = {
+        sms_fallback_enabled: rawFa.sms_fallback_enabled === true,
+        owner_delegation_enabled: rawFa.owner_delegation_enabled !== false,
+        staff_quiet_hours: out.staff_quiet_hours,
+      };
+    }
     out.desk_customization = desk;
   }
   return out;
@@ -397,16 +583,31 @@ export default async function handler(req, res) {
 
     let staff;
     let interestListOnly = null;
+    let quietHoursOnly = null;
     if (req.method === 'GET') {
       staff = await guardStaff(req, res);
     } else if (req.method === 'PUT') {
-      interestListOnly = interestListOnlyUpdate(req.body && typeof req.body === 'object' ? req.body : {});
-      staff = interestListOnly ? await guardStaff(req, res) : await guardManager(req, res);
+      const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
+      interestListOnly = interestListOnlyUpdate(bodyObj);
+      quietHoursOnly = !interestListOnly ? quietHoursSelfOnlyUpdate(bodyObj) : null;
+      staff = (interestListOnly || quietHoursOnly) ? await guardStaff(req, res) : await guardManager(req, res);
       if (staff && interestListOnly && !hasRole(staff, WAITLIST_ROLES)) {
         return res.status(403).json({
           success: false,
           error: { code: 'FORBIDDEN', message: 'Changing The Interest List Is Not Available For Your Role' },
         });
+      }
+      if (staff && quietHoursOnly && !hasRole(staff, MANAGER_ROLES)) {
+        const myId = String(staff.id || staff.user_id || staff.linked_user_id || '');
+        if (!myId) {
+          return res.status(403).json({ success: false, error: 'Staff Identity Required' });
+        }
+        if (quietHoursOnly.mode === 'map' && (quietHoursOnly.keys.length !== 1 || quietHoursOnly.keys[0] !== myId)) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'FORBIDDEN', message: 'You May Only Update Your Own Quiet Hours' },
+          });
+        }
       }
     } else {
       staff = await guardManager(req, res);
@@ -551,8 +752,13 @@ export default async function handler(req, res) {
         if (roomRefusal) return res.status(roomRefusal.status).json(roomRefusal.body);
 
         const hasExtended = EXTENDED_CONFIG_KEYS.some((k) => updates[k] !== undefined) || updates.clear_kiosk_exit_pin === true;
+        const hasFloorAlertsUpdate =
+          updates.urgent_call_sms_fallback !== undefined
+          || updates.urgent_call_owner_delegation !== undefined
+          || updates.staff_quiet_hours !== undefined
+          || updates.my_quiet_hours !== undefined;
         let deskPatches = null;
-        if (hasExtended || filtered.desk_customization !== undefined) {
+        if (hasExtended || hasFloorAlertsUpdate || filtered.desk_customization !== undefined) {
           const currentDesk =
             existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
               ? { ...existingRow.desk_customization }
@@ -562,8 +768,14 @@ export default async function handler(req, res) {
             filtered.desk_customization && typeof filtered.desk_customization === 'object'
               ? normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS)
               : {};
-          // Preserve nested tc_config and tax_payer unless explicitly merged
-          const { tc_config: _omitTc, tax_payer: _omitTax, ...incomingDeskColors } = incomingDeskRaw;
+          // Preserve nested tc_config, tax_payer, floor_alerts, and report_presets unless explicitly merged
+          const {
+            tc_config: _omitTc,
+            tax_payer: _omitTax,
+            floor_alerts: _omitFa,
+            report_presets: _omitRp,
+            ...incomingDeskColors
+          } = incomingDeskRaw;
 
           const nextTcConfig = {
             ...(currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
@@ -598,6 +810,10 @@ export default async function handler(req, res) {
                 .slice(0, 30);
               continue;
             }
+            if (extKey === 'floor_role_permissions') {
+              nextTcConfig[extKey] = sanitizeFloorRoleOverrides(updates[extKey]);
+              continue;
+            }
             if (FLOOR_ALERT_KEYS.has(extKey)) {
               nextTcConfig[extKey] = updates[extKey] !== false;
               continue;
@@ -624,12 +840,44 @@ export default async function handler(req, res) {
             delete nextTcConfig.kiosk_exit_pin;
           }
 
+          let nextFloorAlerts = currentDesk.floor_alerts;
+          if (hasFloorAlertsUpdate) {
+            const curFa = currentDesk.floor_alerts && typeof currentDesk.floor_alerts === 'object' && !Array.isArray(currentDesk.floor_alerts)
+              ? { ...currentDesk.floor_alerts }
+              : {};
+            const mergedQuiet = normalizeStaffQuietHours(curFa.staff_quiet_hours);
+            if (updates.staff_quiet_hours !== undefined) {
+              for (const [sid, rule] of Object.entries(updates.staff_quiet_hours)) {
+                if (rule === null) delete mergedQuiet[String(sid)];
+                else mergedQuiet[String(sid)] = normalizeQuietHoursRule(rule);
+              }
+            }
+            if (updates.my_quiet_hours !== undefined) {
+              const myId = String(staff.id || staff.user_id || staff.linked_user_id || '');
+              if (myId) {
+                if (updates.my_quiet_hours === null) delete mergedQuiet[myId];
+                else mergedQuiet[myId] = normalizeQuietHoursRule(updates.my_quiet_hours);
+              }
+            }
+            nextFloorAlerts = {
+              ...curFa,
+              sms_fallback_enabled: updates.urgent_call_sms_fallback !== undefined
+                ? updates.urgent_call_sms_fallback === true
+                : curFa.sms_fallback_enabled === true,
+              owner_delegation_enabled: updates.urgent_call_owner_delegation !== undefined
+                ? updates.urgent_call_owner_delegation !== false
+                : curFa.owner_delegation_enabled !== false,
+              staff_quiet_hours: mergedQuiet,
+            };
+          }
+
           filtered.desk_customization = {
             ...currentDesk,
             ...incomingDeskColors,
             tc_config: nextTcConfig,
+            ...(hasFloorAlertsUpdate ? { floor_alerts: nextFloorAlerts } : {}),
           };
-          deskPatches = { currentDesk, incomingDeskColors, nextTcConfig };
+          deskPatches = { currentDesk, incomingDeskColors, nextTcConfig, hasFloorAlertsUpdate, nextFloorAlerts };
         }
 
         const venueProfileRequested = Boolean(
@@ -652,13 +900,28 @@ export default async function handler(req, res) {
         // there too); each display colour is set outright, one key each. The
         // remaining columns are upserted without desk_customization.
         if (deskPatches) {
-          const stableTc = (v) => stableJson(v && typeof v === 'object' ? v : {});
-          if (stableTc(deskPatches.currentDesk.tc_config) !== stableTc(deskPatches.nextTcConfig)) {
+          const stableObj = (v) => stableJson(v && typeof v === 'object' ? v : {});
+          let currentReadRow = existingRow || null;
+          if (stableObj(deskPatches.currentDesk.tc_config) !== stableObj(deskPatches.nextTcConfig)) {
             const saved = await patchDeskKeyIfUnchanged(supabase, {
               venueId: staff.venue_id,
-              readRow: existingRow || null,
+              readRow: currentReadRow,
               path: ['tc_config'],
               value: deskPatches.nextTcConfig,
+              updatedBy: staff.id,
+            });
+            if (saved.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
+            if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
+            if (saved.updated_at && currentReadRow) {
+              currentReadRow = { ...currentReadRow, updated_at: saved.updated_at };
+            }
+          }
+          if (deskPatches.hasFloorAlertsUpdate && stableObj(deskPatches.currentDesk.floor_alerts) !== stableObj(deskPatches.nextFloorAlerts)) {
+            const saved = await patchDeskKeyIfUnchanged(supabase, {
+              venueId: staff.venue_id,
+              readRow: currentReadRow,
+              path: ['floor_alerts'],
+              value: deskPatches.nextFloorAlerts,
               updatedBy: staff.id,
             });
             if (saved.conflict) return res.status(409).json(DESK_CONFLICT_BODY);

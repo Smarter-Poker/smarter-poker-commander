@@ -21,6 +21,7 @@ import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { membershipAfterCompVoid, membershipCompDays, membershipCompNotes } from '../../../src/lib/commander/compRules';
 import { canDo } from '../../../src/lib/commander/promotionRoles';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -96,6 +97,28 @@ async function resolveCompAuthorizer(req, terminalStaff) {
  */
 const COMP_LOG_PAGE_SIZE = 1000;
 const COMP_LOG_MAX_PAGES = 200;
+
+function isMissingCompTotalsRpcError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  if (code === '42883' || code === 'PGRST202') return true;
+  return /could not find the function|function .* does not exist/i.test(String(err.message || ''));
+}
+
+function parseCompTotalsRpc(data) {
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || typeof row !== 'object') return null;
+  const hasField = ['all_time_awarded', 'all_time_redeemed', 'all_time_expired', 'tx_count', 'active_balance_sum']
+    .some((k) => row[k] !== undefined && row[k] !== null);
+  if (!hasField) return null;
+  return {
+    all_time_awarded: Number(row.all_time_awarded) || 0,
+    all_time_redeemed: Number(row.all_time_redeemed) || 0,
+    all_time_expired: Number(row.all_time_expired) || 0,
+    tx_count: Number(row.tx_count) || 0,
+    active_balance_sum: Number(row.active_balance_sum) || 0,
+  };
+}
 
 async function readEveryCompLogRow(venueId) {
   const rows = [];
@@ -548,10 +571,20 @@ async function getBalances(req, res) {
         logQuery = logQuery.range(offset, offset + limit - 1);
       }
 
-      // 2. Server-side KPI aggregation across ALL venue comp rows (never truncated to 50)
-      const [pageResult, aggResult, topEarnersResult] = await Promise.all([
+      // 2. Server-side KPI aggregation: prefer SQL SUM RPC (fn_commander_comp_totals),
+      // falling back seamlessly to paged aggregation if the RPC is not yet installed (42883 / PGRST202).
+      const now = new Date();
+      const todayKey = businessDateKey(now, venueTz);
+      const todayStart = zonedDayStart(todayKey, venueTz) || new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const weekKey = addDaysToKey(todayKey, -7);
+      const weekStart = zonedDayStart(weekKey, venueTz) || new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const venueIdParam = Number.isFinite(Number(venue_id)) ? Number(venue_id) : venue_id;
+
+      const [pageResult, totalsRpcResult, topEarnersResult] = await Promise.all([
         logQuery,
-        readEveryCompLogRow(venue_id),
+        typeof getSupabase().rpc === 'function'
+          ? getSupabase().rpc('fn_commander_comp_totals', { p_venue_id: venueIdParam })
+          : Promise.resolve({ data: null, error: { code: '42883', message: 'rpc unavailable' } }),
         getSupabase()
           .from('commander_members')
           .select('id, first_name, last_name, member_number, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, time_balance_minutes, membership_tier')
@@ -565,53 +598,60 @@ async function getBalances(req, res) {
         console.warn('Comp history query error:', pageResult.error);
         return res.status(500).json({ success: false, error: 'Failed To Load Comp History' });
       }
-      if (aggResult.error) {
-        console.warn('Comp summary aggregation error:', aggResult.error);
-        return res.status(500).json({ success: false, error: 'Failed To Load Comp Summary' });
-      }
       if (topEarnersResult.error) {
         console.warn('Comp top earners query error:', topEarnersResult.error);
         return res.status(500).json({ success: false, error: 'Failed To Load Top Comp Earners' });
       }
 
       const logs = Array.isArray(pageResult.data) ? pageResult.data : [];
-      const aggRows = Array.isArray(aggResult.data) ? aggResult.data : logs;
+      const rpcTotals = !totalsRpcResult?.error ? parseCompTotalsRpc(totalsRpcResult?.data) : null;
 
-      // Build complete set of voided original comp IDs across venue
+      if (totalsRpcResult?.error && !isMissingCompTotalsRpcError(totalsRpcResult.error)) {
+        console.warn('[comps/balances] fn_commander_comp_totals fallback:', totalsRpcResult.error.message || totalsRpcResult.error);
+      }
+
       const voidedSet = new Set();
-      aggRows.forEach(r => {
-        if (r.type === 'void' && typeof r.notes === 'string') {
-          const match = r.notes.match(/^VOID-REF:([^\s|]+)/);
-          if (match && match[1]) voidedSet.add(match[1]);
-        }
-      });
+      let summary;
 
-      // Compute accurate KPI totals in venue timezone excluding void rows and voided awards
-      const now = new Date();
-      const todayKey = businessDateKey(now, venueTz);
-      const todayStart = zonedDayStart(todayKey, venueTz) || new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const weekKey = addDaysToKey(todayKey, -7);
-      const weekStart = zonedDayStart(weekKey, venueTz) || new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000);
+      if (rpcTotals) {
+        // Fast path: all-time totals came from SQL SUM RPC; read only the 7-day
+        // window for Today/This Week KPIs and void rows for voided_ids tagging.
+        const [recentRes, voidsRes] = await Promise.all([
+          readAllPages(
+            () => getSupabase()
+              .from('commander_member_comp_log')
+              .select('id, amount, type, notes, created_at')
+              .eq('venue_id', venue_id)
+              .gte('created_at', weekStart.toISOString()),
+            { maxRows: 50000 }
+          ),
+          readAllPages(
+            () => getSupabase()
+              .from('commander_member_comp_log')
+              .select('id, notes')
+              .eq('venue_id', venue_id)
+              .eq('type', 'void'),
+            { maxRows: 50000 }
+          ),
+        ]);
 
-      let today = 0;
-      let week = 0;
-      let allTime = 0;
-      let totalRedeemed = 0;
-      let totalCount = 0;
-      let todayCount = 0;
-      let weekCount = 0;
+        voidsRes.rows.forEach((r) => {
+          if (typeof r.notes === 'string') {
+            const match = r.notes.match(/^VOID-REF:([^\s|]+)/);
+            if (match && match[1]) voidedSet.add(match[1]);
+          }
+        });
 
-      aggRows.forEach(r => {
-        if (r.type === 'void') return;
-        if (r.id && voidedSet.has(String(r.id))) return;
-        const amt = Math.abs(parseFloat(r.amount) || 0);
-        const created = r.created_at ? new Date(r.created_at) : null;
+        let today = 0;
+        let week = 0;
+        let todayCount = 0;
+        let weekCount = 0;
 
-        if (r.type === 'redeem') {
-          totalRedeemed += amt;
-        } else {
-          allTime += amt;
-          totalCount += 1;
+        recentRes.rows.forEach((r) => {
+          if (r.type === 'void' || r.type === 'redeem' || r.type === 'expired') return;
+          if (r.id && voidedSet.has(String(r.id))) return;
+          const amt = Math.abs(parseFloat(r.amount) || 0);
+          const created = r.created_at ? new Date(r.created_at) : null;
           if (created && created >= todayStart) {
             today += amt;
             todayCount += 1;
@@ -620,20 +660,86 @@ async function getBalances(req, res) {
             week += amt;
             weekCount += 1;
           }
-        }
-      });
+        });
 
-      const summary = {
-        today: Math.round(today * 100) / 100,
-        week: Math.round(week * 100) / 100,
-        all_time: Math.round(allTime * 100) / 100,
-        total_redeemed: Math.round(totalRedeemed * 100) / 100,
-        total_count: totalCount,
-        today_count: todayCount,
-        week_count: weekCount,
-        // True only past COMP_LOG_MAX_PAGES x COMP_LOG_PAGE_SIZE rows.
-        truncated: Boolean(aggResult.truncated),
-      };
+        summary = {
+          today: Math.round(today * 100) / 100,
+          week: Math.round(week * 100) / 100,
+          all_time: Math.round(rpcTotals.all_time_awarded * 100) / 100,
+          total_redeemed: Math.round(rpcTotals.all_time_redeemed * 100) / 100,
+          total_expired: Math.round(rpcTotals.all_time_expired * 100) / 100,
+          active_balance_sum: Math.round(rpcTotals.active_balance_sum * 100) / 100,
+          total_count: rpcTotals.tx_count,
+          today_count: todayCount,
+          week_count: weekCount,
+          truncated: false,
+          totals_source: 'rpc',
+        };
+      } else {
+        // Safe paged fallback before fn_commander_comp_totals is installed
+        const aggResult = await readEveryCompLogRow(venue_id);
+        if (aggResult.error) {
+          console.warn('Comp summary aggregation error:', aggResult.error);
+          return res.status(500).json({ success: false, error: 'Failed To Load Comp Summary' });
+        }
+
+        const aggRows = Array.isArray(aggResult.data) ? aggResult.data : logs;
+
+        // Build complete set of voided original comp IDs across venue
+        aggRows.forEach(r => {
+          if (r.type === 'void' && typeof r.notes === 'string') {
+            const match = r.notes.match(/^VOID-REF:([^\s|]+)/);
+            if (match && match[1]) voidedSet.add(match[1]);
+          }
+        });
+
+        let today = 0;
+        let week = 0;
+        let allTime = 0;
+        let totalRedeemed = 0;
+        let totalExpired = 0;
+        let totalCount = 0;
+        let todayCount = 0;
+        let weekCount = 0;
+
+        aggRows.forEach(r => {
+          if (r.type === 'void') return;
+          if (r.id && voidedSet.has(String(r.id))) return;
+          const amt = Math.abs(parseFloat(r.amount) || 0);
+          const created = r.created_at ? new Date(r.created_at) : null;
+
+          if (r.type === 'redeem') {
+            totalRedeemed += amt;
+          } else if (r.type === 'expired') {
+            totalExpired += amt;
+          } else {
+            allTime += amt;
+            totalCount += 1;
+            if (created && created >= todayStart) {
+              today += amt;
+              todayCount += 1;
+            }
+            if (created && created >= weekStart) {
+              week += amt;
+              weekCount += 1;
+            }
+          }
+        });
+
+        summary = {
+          today: Math.round(today * 100) / 100,
+          week: Math.round(week * 100) / 100,
+          all_time: Math.round(allTime * 100) / 100,
+          total_redeemed: Math.round(totalRedeemed * 100) / 100,
+          total_expired: Math.round(totalExpired * 100) / 100,
+          total_count: totalCount,
+          today_count: todayCount,
+          week_count: weekCount,
+          // True only past COMP_LOG_MAX_PAGES x COMP_LOG_PAGE_SIZE rows.
+          truncated: Boolean(aggResult.truncated),
+          totals_source: 'paged',
+        };
+      }
 
       // Enrich rows with member names
       const memberIds = [...new Set(logs.map(l => l.member_id).filter(Boolean))];
@@ -895,6 +1001,7 @@ async function voidComp(req, res, terminalStaff) {
     const compCategory = logEntry.comp_category || 'cash_bonus';
     const originalAmount = Math.abs(parseFloat(logEntry.amount) || 0);
     const isRedeemReversal = logEntry.type === 'redeem';
+    const isExpiryReversal = logEntry.type === 'expired';
 
     let compDelta = 0;
     let timeDelta = 0;
@@ -915,6 +1022,9 @@ async function voidComp(req, res, terminalStaff) {
           }
         }
       }
+    } else if (isExpiryReversal) {
+      // Reversing an inactivity expiry restores the expired comp balance
+      compDelta = originalAmount;
     } else if (compCategory === 'free_membership') {
       // Only the comped days come off. This used to end the membership on the
       // spot, so voiding a one-day comp expired a member who had paid for a year.
@@ -944,7 +1054,7 @@ async function voidComp(req, res, terminalStaff) {
       .rpc('commander_txn_award_comp', {
         p_member_id: member.id,
         p_venue_id: logEntry.venue_id,
-        p_log_amount: isRedeemReversal ? originalAmount : -originalAmount,
+        p_log_amount: (isRedeemReversal || isExpiryReversal) ? originalAmount : -originalAmount,
         p_comp_delta: compDelta,
         p_time_delta: timeDelta,
         p_earned_delta: 0,
