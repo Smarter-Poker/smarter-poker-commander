@@ -25,7 +25,10 @@ vi.mock('@supabase/auth-helpers-nextjs', () => ({
 }));
 vi.mock('../../src/lib/commander/promotionTotals', () => ({ recomputePromotionTotals: vi.fn(async () => null) }));
 vi.mock('../../src/lib/commander/socialAutoPost', () => ({ publishVenueSocialEvent: vi.fn(async () => null) }));
-vi.mock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: vi.fn(async () => 'America/Chicago') }));
+vi.mock('../../src/lib/commander/venueTimeZone', () => ({
+  fetchVenueTimeZone: vi.fn(async () => 'America/Chicago'),
+  fetchVenueBusinessContext: vi.fn(async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 })),
+}));
 vi.mock('../../src/lib/commander/bigWinTakeover', () => ({
   announceBigWin: vi.fn(async () => ({ sent: false })),
   readBigWinsEnabled: vi.fn(async () => true),

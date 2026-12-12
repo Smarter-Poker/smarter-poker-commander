@@ -487,7 +487,7 @@ describe('Wave 1C owned pages static regression invariants', () => {
     expect(read('pages/commander/table-assignments.js')).toContain('createFloorRefresh(readAssignments)');
     expect(read('pages/commander/game-types.js')).toContain('signal instanceof AbortSignal');
     const taApi = read('pages/api/table-assignments.js');
-    expect(taApi).toContain('.limit(5000)');
+    expect(taApi).toContain('readAllPages');
     expect(taApi).toContain('LIVE_SEAT_STATUSES');
   });
 });

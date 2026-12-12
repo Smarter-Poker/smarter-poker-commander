@@ -19,6 +19,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey, businessDateKey } from '../../../src/lib/commander/businessDate';
 import { startingMembershipTier } from '../../../src/lib/commander/memberDefaults';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -133,13 +134,16 @@ export default async function handler(req, res) {
     const baseOffset = Math.max(0, parseInt(row_offset, 10) || 0);
 
     // Fetch existing members for this venue once (eliminates N+1 queries)
-    const { data: existingRows, error: existingErr } = await getSupabase()
-      .from('commander_members')
-      .select('id, first_name, last_name, email, member_number')
-      .eq('venue_id', venueId)
-      .limit(10000);
-
-    if (existingErr) {
+    let existingRows;
+    try {
+      ({ rows: existingRows } = await readAllPages(
+        () => getSupabase()
+          .from('commander_members')
+          .select('id, first_name, last_name, email, member_number')
+          .eq('venue_id', venueId),
+        { maxRows: 100000 }
+      ));
+    } catch (existingErr) {
       console.warn('[members/import] fetch existing error:', existingErr);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }

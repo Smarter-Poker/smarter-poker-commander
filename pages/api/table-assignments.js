@@ -16,6 +16,7 @@ import { LIVE_SEAT_STATUSES } from '../../src/lib/commander/tournamentSeating';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -95,14 +96,20 @@ async function handleGet(req, res, venueId) {
     .order('created_at', { ascending: false });
   if (tournErr) return res.status(503).json({ success: false, error: 'Could Not Verify Tournament Assignments.' });
 
-  // Count all live sessions (active, paused, meal_break) with 5000 limit
-  const { data: sessions, error: sessErr } = await getSupabase()
-    .from('commander_table_sessions')
-    .select('table_number')
-    .eq('venue_id', venueId)
-    .in('status', ['active', 'paused', 'meal_break'])
-    .limit(5000);
-  if (sessErr) return res.status(503).json({ success: false, error: 'Could Not Verify Active Sessions.' });
+  // Count all live sessions (active, paused, meal_break) across all pages
+  let sessions;
+  try {
+    ({ rows: sessions } = await readAllPages(
+      () => getSupabase()
+        .from('commander_table_sessions')
+        .select('id, table_number')
+        .eq('venue_id', venueId)
+        .in('status', ['active', 'paused', 'meal_break']),
+      { maxRows: 50000 }
+    ));
+  } catch {
+    return res.status(503).json({ success: false, error: 'Could Not Verify Active Sessions.' });
+  }
 
   const sessionCounts = {};
   (sessions || []).forEach(s => {

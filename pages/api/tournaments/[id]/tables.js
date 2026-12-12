@@ -30,6 +30,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -186,14 +187,17 @@ async function loadRoom(tournamentId, venueId) {
     return { error };
   }
 
-  const { data: entries, error: entriesErr } = await getSupabase()
-    .from('commander_tournament_entries')
-    .select('id, player_name, table_number, seat_number, status')
-    .eq('tournament_id', tournamentId)
-    .in('status', SEATED_STATUSES)
-    .limit(5000);
-
-  if (entriesErr) {
+  let entries;
+  try {
+    ({ rows: entries } = await readAllPages(
+      () => getSupabase()
+        .from('commander_tournament_entries')
+        .select('id, player_name, table_number, seat_number, status')
+        .eq('tournament_id', tournamentId)
+        .in('status', SEATED_STATUSES),
+      { maxRows: 50000 }
+    ));
+  } catch (entriesErr) {
     console.error('[tournaments/tables] entries read failed', {
       tournamentId, code: entriesErr.code, message: entriesErr.message, details: entriesErr.details
     });

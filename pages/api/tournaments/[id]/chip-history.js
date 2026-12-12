@@ -17,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { buildChipPlayback } from '../../../../src/lib/commander/chipPlayback';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -51,23 +52,26 @@ export default async function handler(req, res) {
     const isStaff = !staffResult.error && Boolean(staffResult.staff);
     if (isStaff && denyCrossVenue(res, staffResult.staff, tournament)) return;
 
-    const [histRes, entRes] = await Promise.all([
-      getSupabase()
-        .from('commander_tournament_chip_history')
-        .select('entry_id, chips, level_index, recorded_at')
-        .eq('tournament_id', tournamentId)
-        .order('recorded_at', { ascending: true })
-        .limit(20000),
-      getSupabase()
-        .from('commander_tournament_entries')
-        .select('id, player_name, status, current_chips, profiles (display_name)')
-        .eq('tournament_id', tournamentId)
-        .limit(5000),
+    const [histRead, entRead] = await Promise.all([
+      readAllPages(
+        () => getSupabase()
+          .from('commander_tournament_chip_history')
+          .select('id, entry_id, chips, level_index, recorded_at')
+          .eq('tournament_id', tournamentId),
+        { maxRows: 100000 }
+      ),
+      readAllPages(
+        () => getSupabase()
+          .from('commander_tournament_entries')
+          .select('id, player_name, status, current_chips, profiles (display_name)')
+          .eq('tournament_id', tournamentId),
+        { maxRows: 50000 }
+      ),
     ]);
-    if (histRes.error) throw histRes.error;
-    if (entRes.error) throw entRes.error;
+    const histRows = sortRows(histRead.rows, [['recorded_at', 'asc'], ['id', 'asc']]);
+    const entRows = entRead.rows;
 
-    const names = new Map((entRes.data || []).map((e) => [
+    const names = new Map(entRows.map((e) => [
       e.id,
       isStaff ? (e.player_name || 'Player') : ((e.profiles && e.profiles.display_name) || publicAlias(e.player_name)),
     ]));
@@ -75,7 +79,7 @@ export default async function handler(req, res) {
       ? Infinity
       : Math.min(50, Math.max(1, Number(req.query.top) || 10));
 
-    const playback = buildChipPlayback(histRes.data || [], entRes.data || [], names, { top });
+    const playback = buildChipPlayback(histRows, entRows, names, { top });
     return res.status(200).json({ success: true, data: playback });
   } catch (err) {
     console.warn('[chip-history] failed:', err?.message || err);

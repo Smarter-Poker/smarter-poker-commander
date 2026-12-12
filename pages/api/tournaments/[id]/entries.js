@@ -24,6 +24,7 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 
 
 // 2026-12-10 route audit (CMD-B). Staff who cancel a registration before the
@@ -144,26 +145,25 @@ async function listEntries(req, res, tournamentId) {
       if (denyCrossVenue(res, staffResult.staff, tournament)) return;
     }
 
-    let query = getSupabase()
-      .from('commander_tournament_entries')
-      .select(`
-        *,
-        profiles (id, display_name, avatar_url)
-      `)
-      .eq('tournament_id', tournamentId)
-      .order('registered_at', { ascending: true })
-      .limit(5000);
+    const { rows: rawEntries } = await readAllPages(
+      () => {
+        let query = getSupabase()
+          .from('commander_tournament_entries')
+          .select(`
+            *,
+            profiles (id, display_name, avatar_url)
+          `)
+          .eq('tournament_id', tournamentId);
+        // 2026-08-20 fix: callers pass ?status=all to mean "no status filter"
+        if (status && status !== 'all') {
+          query = query.eq('status', status);
+        }
+        return query;
+      },
+      { maxRows: 50000 }
+    );
 
-    // 2026-08-20 fix: callers pass ?status=all to mean "no status filter"
-    if (status && status !== 'all') {
-      query = query.eq('status', status);
-    }
-
-    const { data, error } = await query;
-
-    if (error) throw error;
-
-    let entries = data || [];
+    let entries = sortRows(rawEntries, [['registered_at', 'asc']]);
     if (!isStaff) {
       // Public/unauthenticated allowlist: strip player_phone, player_id,
       // cashier_staff_id, payment_method, total_invested, notes, metadata.

@@ -13,7 +13,10 @@ vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMIT
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => {}), logAudit: vi.fn(async () => {}), AuditActions: {} }));
 vi.mock('../../src/lib/commander/staffAudit', () => ({ recordStaffAction: vi.fn(async () => {}) }));
-vi.mock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+vi.mock('../../src/lib/commander/venueTimeZone', () => ({
+  fetchVenueTimeZone: async () => 'America/Chicago',
+  fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+}));
 
 const { default: vault } = await import(process.env.W2C_VAULT || '../../pages/api/cashier/vault-markers.js');
 

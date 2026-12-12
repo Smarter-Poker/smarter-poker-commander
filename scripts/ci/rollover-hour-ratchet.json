@@ -1,0 +1,15 @@
+{
+  "_comment": "r4 sweep 2026-12-12. Operational and financial routes must resolve venue business days with fetchVenueBusinessContext (timeZone + rolloverHour) so late-night activity before the venue's rollover hour stays on the right business day, and must never use raw fetchVenueTimeZone or UTC toISOString().slice(0, 10) / split('T')[0] cuts. The four remaining entries below are genuinely calendar-date (IRS W-2G tax year / Box 2 Date Won) or wall-clock-hour (weekday happy-hour / promo lift) consumers. The list may only shrink. tests/unit/businessDayRollover.law.test.js enforces it.",
+  "files": {
+    "pages/api/promotions/results.js": 1,
+    "pages/api/reports/tax-packet.js": 1,
+    "src/lib/commander/compRateEarning.js": 1,
+    "src/lib/commander/taxEvents.js": 1
+  },
+  "reasons": {
+    "pages/api/promotions/results.js": "Evaluates wall-clock weekday and hour-of-day promotion windows (e.g. Friday 18:00-23:00), not business-day rollover boundaries.",
+    "pages/api/reports/tax-packet.js": "IRS Form W-2G calendar tax year (Jan 1 - Dec 31 in venue local time); tax years never shift by venue rollover hour.",
+    "src/lib/commander/compRateEarning.js": "Evaluates wall-clock weekday and hour-of-day comp multiplier rules (e.g. Happy Hour 10:00-14:00), not business-day rollover boundaries.",
+    "src/lib/commander/taxEvents.js": "IRS Form W-2G Box 2 Date Won is the venue-local calendar date, never shifted by business-day rollover hour."
+  }
+}

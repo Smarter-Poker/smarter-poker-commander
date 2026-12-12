@@ -35,6 +35,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { hasPermission } from '../../../src/lib/commander/roleGuard';
+import { readAllPages, readAllOffsetPages } from '../../../src/lib/commander/pagedRead';
 
 // 2026-12-10 route audit (CMD-B). Creating tables (up to 50 a call) and saving
 // the floor layout answered any staff session. The staff page's own keys say
@@ -151,13 +152,14 @@ async function handleGet(req, res, staff) {
       // 12-table room fills. The truncated tail silently read as empty seats,
       // so the lobby board under-counted a busy room.
       try {
-        const { data: seats, error: seatsErr } = await getSupabase()
-          .from('commander_table_seats')
-          .select('table_number, seat_number, status, player_name, seated_at, away_status, away_since, missed_blinds')
-          .eq('venue_id', venue_id)
-          .eq('status', 'occupied')
-          .limit(5000);
-        if (seatsErr) console.error('[tables] seats lookup failed:', seatsErr.message || seatsErr);
+        const { rows: seats } = await readAllOffsetPages(
+          () => getSupabase()
+            .from('commander_table_seats')
+            .select('table_number, seat_number, status, player_name, seated_at, away_status, away_since, missed_blinds')
+            .eq('venue_id', venue_id)
+            .eq('status', 'occupied'),
+          { orderColumns: [['table_number', true], ['seat_number', true]], maxRows: 50000 }
+        );
         // Merge seats into table data
         if (seats && data) {
           const seatsByTable = {};
@@ -167,7 +169,9 @@ async function handleGet(req, res, staff) {
           });
           data = data.map(t => ({ ...t, seats: seatsByTable[t.table_number] || [] }));
         }
-      } catch { /* seats table may not exist yet - non-critical */ }
+      } catch (seatsErr) {
+        console.error('[tables] seats lookup failed:', seatsErr?.message || seatsErr);
+      }
 
       // 2026-08-20: commander_table_seats is sparse in practice (8 rows in
       // production against 92 live sessions), so a lobby board derived from it
@@ -177,13 +181,14 @@ async function handleGet(req, res, staff) {
       // array, which stays authoritative for WHICH seats are taken when it has
       // rows.
       try {
-        const { data: liveSessions, error: liveSessionsErr } = await getSupabase()
-          .from('commander_table_sessions')
-          .select('table_number')
-          .eq('venue_id', venue_id)
-          .in('status', ['active', 'paused', 'meal_break'])
-          .limit(5000);
-        if (liveSessionsErr) console.error('[tables] liveSessions lookup failed:', liveSessionsErr.message || liveSessionsErr);
+        const { rows: liveSessions } = await readAllPages(
+          () => getSupabase()
+            .from('commander_table_sessions')
+            .select('id, table_number')
+            .eq('venue_id', venue_id)
+            .in('status', ['active', 'paused', 'meal_break']),
+          { maxRows: 50000 }
+        );
         if (liveSessions && data) {
           const countByTable = {};
           liveSessions.forEach(s => {

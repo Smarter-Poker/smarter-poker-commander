@@ -30,6 +30,7 @@ import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { isWithinConfiguredRegistrationWindow } from '../../../../src/lib/parseBlindStructure';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 
 let _supabase = null;
@@ -657,18 +658,18 @@ async function getTotalEntries(tournamentId) {
 }
 
 async function getTotalRebuys(tournamentId) {
-  // No .limit() here meant PostgREST's server-side max-rows cap silently
-  // truncated the scan on a big field, undercounting rebuys -> undercounting
-  // the collected prize pool -> paying every finisher less than the figure the
-  // public payouts tab shows, which computes its own total with .limit(5000).
-  // The two screens disagreed and the busted player was short.
-  const { data, error } = await getSupabase()
-    .from('commander_tournament_entries')
-    .select('rebuy_count')
-    .eq('tournament_id', tournamentId)
-    .limit(5000);
-
-  if (error) {
+  // Paged across all entries (r4 sweep): PostgREST caps single reads at 1,000
+  // rows, so a single .limit(5000) silently undercounted rebuys on big fields.
+  let data;
+  try {
+    ({ rows: data } = await readAllPages(
+      () => getSupabase()
+        .from('commander_tournament_entries')
+        .select('id, rebuy_count')
+        .eq('tournament_id', tournamentId),
+      { maxRows: 50000 }
+    ));
+  } catch (error) {
     console.error('[eliminate] rebuy total read failed', {
       tournamentId, code: error.code, message: error.message
     });

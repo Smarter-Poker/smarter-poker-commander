@@ -23,7 +23,8 @@
  */
 import { entryIdentity } from './playerIdentity';
 import { businessDateKey } from './businessDate';
-import { fetchVenueTimeZone } from './venueTimeZone';
+import { fetchVenueBusinessContext } from './venueTimeZone';
+import { readAllPages } from './pagedRead';
 
 export const LEAGUE_PARTICIPATION_POINTS = 10;
 export const LEAGUE_FINISH_POINTS = Object.freeze({ 1: 100, 2: 70, 3: 50, 4: 40, 5: 30, 6: 25, 7: 20, 8: 15, 9: 10 });
@@ -110,12 +111,13 @@ function inSeason(league, dateKey) {
 }
 
 async function rebuildLeagueStandings(supabase, leagueId) {
-  const { data: rows, error } = await supabase
-    .from('commander_league_event_results')
-    .select('player_key, player_id, member_id, player_name, points, cashed, won, earnings')
-    .eq('league_id', leagueId)
-    .limit(20000);
-  if (error) throw error;
+  const { rows } = await readAllPages(
+    () => supabase
+      .from('commander_league_event_results')
+      .select('id, player_key, player_id, member_id, player_name, points, cashed, won, earnings')
+      .eq('league_id', leagueId),
+    { maxRows: 100000 }
+  );
   const standings = standingsFromResults(rows);
   const now = new Date().toISOString();
   if (standings.length) {
@@ -128,19 +130,21 @@ async function rebuildLeagueStandings(supabase, leagueId) {
   // goes back to zero rather than keeping points nothing supports. Rows from
   // the app join that never played (events_played 0) are left as they are.
   const keep = new Set(standings.map(s => s.player_key));
-  const { data: existing, error: exErr } = await supabase
-    .from('commander_league_standings')
-    .select('id, player_key, events_played')
-    .eq('league_id', leagueId)
-    .gt('events_played', 0)
-    .limit(20000);
-  if (exErr) throw exErr;
-  const stale = (existing || []).filter(r => !keep.has(r.player_key)).map(r => r.id);
-  if (stale.length) {
+  const { rows: existing } = await readAllPages(
+    () => supabase
+      .from('commander_league_standings')
+      .select('id, player_key, events_played')
+      .eq('league_id', leagueId)
+      .gt('events_played', 0),
+    { maxRows: 100000 }
+  );
+  const stale = existing.filter(r => !keep.has(r.player_key)).map(r => r.id);
+  for (let i = 0; i < stale.length; i += 200) {
+    const chunk = stale.slice(i, i + 200);
     const { error: zErr } = await supabase
       .from('commander_league_standings')
       .update({ points: 0, events_played: 0, cashes: 0, wins: 0, earnings: 0, updated_at: now })
-      .in('id', stale);
+      .in('id', chunk);
     if (zErr) throw zErr;
   }
   return standings.length;
@@ -151,7 +155,7 @@ async function rebuildLeagueStandings(supabase, leagueId) {
  * any number of times. Returns { leagues: [ids], players }.
  * `onlyLeague` limits it to one league (used by the standings read).
  */
-export async function applyTournamentToLeagues(supabase, tournamentId, { onlyLeague = null, timeZone = null, rebuild = true } = {}) {
+export async function applyTournamentToLeagues(supabase, tournamentId, { onlyLeague = null, timeZone = null, rolloverHour = null, rebuild = true } = {}) {
   const { data: t, error: tErr } = await supabase
     .from('commander_tournaments')
     .select('id, venue_id, status, scheduled_start, actual_start, ended_at')
@@ -176,15 +180,22 @@ export async function applyTournamentToLeagues(supabase, tournamentId, { onlyLea
   }
   if (!leagues.length) return { leagues: [], players: 0 };
 
-  const tz = timeZone || await fetchVenueTimeZone(supabase, t.venue_id);
-  const dateKey = businessDateKey(new Date(t.scheduled_start || t.actual_start || t.ended_at || Date.now()), tz);
+  let tz = timeZone;
+  let rh = rolloverHour;
+  if (!tz || rh === null || rh === undefined) {
+    const ctx = await fetchVenueBusinessContext(supabase, t.venue_id);
+    tz = tz || ctx.timeZone;
+    rh = rh ?? ctx.rolloverHour;
+  }
+  const dateKey = businessDateKey(new Date(t.scheduled_start || t.actual_start || t.ended_at || Date.now()), tz, rh);
 
-  const { data: entries, error: eErr } = await supabase
-    .from('commander_tournament_entries')
-    .select('id, player_id, player_name, metadata, status, finish_position, payout_amount, bounties_collected')
-    .eq('tournament_id', t.id)
-    .limit(5000);
-  if (eErr) throw eErr;
+  const { rows: entries } = await readAllPages(
+    () => supabase
+      .from('commander_tournament_entries')
+      .select('id, player_id, player_name, metadata, status, finish_position, payout_amount, bounties_collected')
+      .eq('tournament_id', t.id),
+    { maxRows: 50000 }
+  );
   const results = eventResultsByPlayer(entries);
 
   const applied = [];
@@ -235,13 +246,14 @@ export async function syncLeagueWithFinishedEvents(supabase, league) {
   if (!league || league.status !== 'active') return { events: 0 };
   const venues = new Set([league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])]
     .filter(v => v !== null && v !== undefined).map(Number).filter(Number.isFinite));
-  const { data: done, error: doneErr } = await supabase
-    .from('commander_league_event_results')
-    .select('tournament_id')
-    .eq('league_id', league.id)
-    .limit(20000);
-  if (doneErr) throw doneErr;
-  const applied = new Set((done || []).map(r => r.tournament_id));
+  const { rows: done } = await readAllPages(
+    () => supabase
+      .from('commander_league_event_results')
+      .select('id, tournament_id')
+      .eq('league_id', league.id),
+    { maxRows: 100000 }
+  );
+  const applied = new Set(done.map(r => r.tournament_id));
   const start = league.season_start || league.start_date;
   let events = 0;
   for (const venue of venues) {
@@ -258,9 +270,9 @@ export async function syncLeagueWithFinishedEvents(supabase, league) {
     if (error) throw error;
     const missing = (ts || []).filter(t => !applied.has(t.id));
     if (!missing.length) continue;
-    const tz = await fetchVenueTimeZone(supabase, venue);
+    const { timeZone: tz, rolloverHour: rh } = await fetchVenueBusinessContext(supabase, venue);
     for (const t of missing) {
-      const r = await applyTournamentToLeagues(supabase, t.id, { onlyLeague: league, timeZone: tz, rebuild: false });
+      const r = await applyTournamentToLeagues(supabase, t.id, { onlyLeague: league, timeZone: tz, rolloverHour: rh, rebuild: false });
       if (r.leagues.length) events += 1;
     }
   }

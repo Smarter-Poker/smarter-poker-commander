@@ -33,6 +33,7 @@ import { enqueuePrintJob } from '../../../../src/lib/commander/printQueue';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { frozenDayClockState } from '../../../../src/lib/commander/dayClock';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -161,22 +162,27 @@ export default async function handler(req, res) {
       });
     }
 
-    let entryQuery = getSupabase()
-      .from('commander_tournament_entries')
-      .select('id, player_id, player_name, status, table_number, seat_number, current_chips, metadata')
-      .eq('tournament_id', tournamentId)
-      // Everyone still ALIVE in the event gets bagged, and 'registered' is
-      // alive: rooms run the day with players still in that status (52 such
-      // rows in production hold a table and seat). Leaving them out meant a
-      // player physically at a table at the end of Day 1 was never bagged -
-      // no bagged_chips, missing from day_end_chip_counts, and still holding
-      // their chair overnight so the room could not release the table.
-      .in('status', LIVE_SEAT_STATUSES)
-      .limit(5000);
-    if (requestedIds) entryQuery = entryQuery.in('id', requestedIds);
-
-    const { data: entries, error: eErr } = await entryQuery;
-    if (eErr) {
+    let entries;
+    try {
+      ({ rows: entries } = await readAllPages(
+        () => {
+          let entryQuery = getSupabase()
+            .from('commander_tournament_entries')
+            .select('id, player_id, player_name, status, table_number, seat_number, current_chips, metadata')
+            .eq('tournament_id', tournamentId)
+            // Everyone still ALIVE in the event gets bagged, and 'registered' is
+            // alive: rooms run the day with players still in that status (52 such
+            // rows in production hold a table and seat). Leaving them out meant a
+            // player physically at a table at the end of Day 1 was never bagged -
+            // no bagged_chips, missing from day_end_chip_counts, and still holding
+            // their chair overnight so the room could not release the table.
+            .in('status', LIVE_SEAT_STATUSES);
+          if (requestedIds) entryQuery = entryQuery.in('id', requestedIds);
+          return entryQuery;
+        },
+        { maxRows: 50000 }
+      ));
+    } catch (eErr) {
       console.error('[bag-and-tag] entries read failed', {
         tournamentId, code: eErr.code, message: eErr.message, details: eErr.details
       });

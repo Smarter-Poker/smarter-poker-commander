@@ -10,6 +10,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { isSameVenue } from '../../src/lib/commander/venueScope';
 import { fieldsError } from '../../src/lib/commander/inputBounds';
+import { readAllPages, sortRows } from '../../src/lib/commander/pagedRead';
 
 // 2026-12-10 (security leftovers): scores were compared as `val < 1 || val > 5`
 // (a string such as "abc" passed and parseInt stored NaN), text was stored at
@@ -146,15 +147,15 @@ async function getVibes(req, res) {
   try {
     const since = new Date(Date.now() - days * 86400000).toISOString();
 
-    const { data: ratings, error } = await getSupabase()
-      .from('commander_table_ratings')
-      .select('table_number, action_level, friendliness, pace, game_type, stakes, comment, created_at')
-      .eq('venue_id', venue_id)
-      .gte('created_at', since)
-      .order('created_at', { ascending: false })
-      .limit(5000);
-
-    if (error) throw error;
+    const { rows: rawRatings } = await readAllPages(
+      () => getSupabase()
+        .from('commander_table_ratings')
+        .select('id, table_number, action_level, friendliness, pace, game_type, stakes, comment, created_at')
+        .eq('venue_id', venue_id)
+        .gte('created_at', since),
+      { maxRows: 50000 }
+    );
+    const ratings = sortRows(rawRatings, [['created_at', 'desc']]);
 
     // Aggregate by table
     const tableMap = {};

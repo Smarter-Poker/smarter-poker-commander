@@ -18,7 +18,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { businessDateKey, businessDayStartISO } from '../../../src/lib/commander/businessDate';
 import { resolveHighHandIntervalStart, isPaidHighHand } from '../../../src/lib/commander/highHandInterval';
 import { annotateRunningNow } from '../../../src/lib/commander/promotionSchedule';
@@ -57,9 +57,9 @@ export default async function handler(req, res) {
 
     const sb = getSupabase();
     const now = new Date();
-    const timeZone = await fetchVenueTimeZone(sb, venueId);
-    const dayStart = businessDayStartISO(now, timeZone);
-    const today = businessDateKey(now, timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+    const dayStart = businessDayStartISO(now, timeZone, rolloverHour);
+    const today = businessDateKey(now, timeZone, rolloverHour);
 
     const [promosRead, jackpotsRead, handsRead, awardsRead] = await Promise.all([
       sb.from('commander_promotions')
@@ -90,7 +90,7 @@ export default async function handler(req, res) {
 
     const promotions = annotateRunningNow(promosRead.data || [], now, timeZone);
     const hhPromo = promotions.find((p) => p.promotion_type === 'high_hand' && p.status === 'active') || null;
-    const intervalStart = await resolveHighHandIntervalStart(sb, { venueId, promotionId: hhPromo?.id || null, timeZone });
+    const intervalStart = await resolveHighHandIntervalStart(sb, { venueId, promotionId: hhPromo?.id || null, timeZone, rolloverHour });
     const hands = handsRead.data || [];
     const periodHands = hands.filter((h) => h.verified_at && new Date(h.created_at) >= new Date(intervalStart));
     const period = hhPromo

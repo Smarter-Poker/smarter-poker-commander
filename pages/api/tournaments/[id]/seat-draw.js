@@ -24,6 +24,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -93,16 +94,19 @@ export default async function handler(req, res) {
     // event and is brought back by resume-day.js, which restores each player's
     // bagged chip count as it seats them. This route would seat them with
     // whatever stack happened to be on the row and would not advance the day.
-    const { data: allEntries, error: entriesErr } = await getSupabase()
-      .from('commander_tournament_entries')
-      .select('id, player_name, status, table_number, seat_number, current_chips')
-      .eq('tournament_id', tournamentId)
-      .in('status', ['registered', 'seated', 'active'])
-      .limit(5000);
-
-    // A discarded read error here looked exactly like an empty field and the TD
-    // was told "Every Entry Already Has A Seat" when nothing had been read.
-    if (entriesErr) {
+    let allEntries;
+    try {
+      ({ rows: allEntries } = await readAllPages(
+        () => getSupabase()
+          .from('commander_tournament_entries')
+          .select('id, player_name, status, table_number, seat_number, current_chips')
+          .eq('tournament_id', tournamentId)
+          .in('status', ['registered', 'seated', 'active']),
+        { maxRows: 50000 }
+      ));
+    } catch (entriesErr) {
+      // A discarded read error here looked exactly like an empty field and the TD
+      // was told "Every Entry Already Has A Seat" when nothing had been read.
       console.error('[seat-draw.js] entries read failed', {
         tournamentId, code: entriesErr.code, message: entriesErr.message, details: entriesErr.details,
       });

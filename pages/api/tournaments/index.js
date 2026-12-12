@@ -23,6 +23,7 @@ import { isDateKey, businessDayRange } from '../../../src/lib/commander/business
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -229,14 +230,20 @@ async function withPrizePools(list) {
   if (!Array.isArray(list) || list.length === 0) return list;
   try {
     const ids = list.map((t) => t.id);
-    const { data: rows, error } = await getSupabase()
-      .from('commander_tournament_entries')
-      .select('tournament_id, status, rebuy_count, addon_taken')
-      .in('tournament_id', ids)
-      .limit(20000);
-    if (error) throw error;
+    const rows = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const { rows: chunkRows } = await readAllPages(
+        () => getSupabase()
+          .from('commander_tournament_entries')
+          .select('id, tournament_id, status, rebuy_count, addon_taken')
+          .in('tournament_id', chunk),
+        { maxRows: 50000 }
+      );
+      rows.push(...chunkRows);
+    }
     const byId = new Map();
-    for (const r of rows || []) {
+    for (const r of rows) {
       if (!byId.has(r.tournament_id)) byId.set(r.tournament_id, []);
       byId.get(r.tournament_id).push(r);
     }

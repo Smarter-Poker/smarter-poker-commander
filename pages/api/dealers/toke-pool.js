@@ -15,8 +15,9 @@ import {
   businessDayRange,
   isDateKey,
 } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 const TOKE_POOL_ACTION = 'toke_pool_finalize';
 const TOKE_POOL_CATEGORY = 'dealer';
@@ -392,37 +393,34 @@ function computeEntryHours(entry) {
 
 async function fetchTimeClockEntries(sb, venueId, rangeStartIso, rangeEndIso) {
   try {
-    const primary = await sb
-      .from('commander_time_clock')
-      .select('id, staff_id, clock_in, clock_out, hours_worked')
-      .eq('venue_id', venueId)
-      .gte('clock_in', rangeStartIso)
-      .lt('clock_in', rangeEndIso)
-      .limit(2000);
-
-    if (!primary.error) {
-      return Array.isArray(primary.data) ? primary.data : [];
-    }
-    if (!isMissingRelationOrColumnError(primary.error)) {
-      console.warn('[TokePool] Time clock query warning:', primary.error.message || primary.error);
+    const { rows } = await readAllPages(
+      () => sb
+        .from('commander_time_clock')
+        .select('id, staff_id, clock_in, clock_out, hours_worked')
+        .eq('venue_id', venueId)
+        .gte('clock_in', rangeStartIso)
+        .lt('clock_in', rangeEndIso),
+      { maxRows: 50000 }
+    );
+    return rows;
+  } catch (err) {
+    if (!isMissingRelationOrColumnError(err)) {
+      console.warn('[TokePool] Time clock query warning:', err?.message || err);
       return [];
     }
-  } catch (err) {
-    console.warn('[TokePool] Time clock exception:', err?.message || err);
   }
 
   try {
-    const fallback = await sb
-      .from('commander_staff_time_entries')
-      .select('id, staff_id, clock_in, clock_out, hours_worked')
-      .eq('venue_id', venueId)
-      .gte('clock_in', rangeStartIso)
-      .lt('clock_in', rangeEndIso)
-      .limit(2000);
-
-    if (!fallback.error) {
-      return Array.isArray(fallback.data) ? fallback.data : [];
-    }
+    const { rows } = await readAllPages(
+      () => sb
+        .from('commander_staff_time_entries')
+        .select('id, staff_id, clock_in, clock_out, hours_worked')
+        .eq('venue_id', venueId)
+        .gte('clock_in', rangeStartIso)
+        .lt('clock_in', rangeEndIso),
+      { maxRows: 50000 }
+    );
+    return rows;
   } catch {
     // Non-critical fallback
   }
@@ -489,8 +487,8 @@ async function resolveAuditActor(sb, session) {
   return { staffId: null, userId: session.linked_user_id || session.user_id || session.id };
 }
 
-function resolveDateWindow(params, timeZone) {
-  const todayKey = businessDateKey(new Date(), timeZone);
+function resolveDateWindow(params, timeZone, rolloverHour = 0) {
+  const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
   const rawBusinessDate = params?.business_date || params?.date || '';
   const rawStart = params?.start_date || '';
   const rawEnd = params?.end_date || '';
@@ -520,8 +518,8 @@ function resolveDateWindow(params, timeZone) {
     return { error: 'Start Date Cannot Be After End Date' };
   }
 
-  const startBounds = businessDayRange(startKey, timeZone);
-  const endBounds = businessDayRange(endKey, timeZone);
+  const startBounds = businessDayRange(startKey, timeZone, rolloverHour);
+  const endBounds = businessDayRange(endKey, timeZone, rolloverHour);
   if (!startBounds || !endBounds) {
     return { error: 'Invalid Business Date Range' };
   }
@@ -548,14 +546,15 @@ async function loadVenueTokeData(sb, venueId, rangeStartIso, rangeEndIso) {
       .select('id, table_number, game_type, stakes, status, tournament_id')
       .eq('venue_id', venueId)
       .limit(500),
-    sb
-      .from('commander_dealer_rotations')
-      .select('id, dealer_id, dealer_name, table_id, table_number, started_at, ended_at')
-      .eq('venue_id', venueId)
-      .gte('started_at', rangeStartIso)
-      .lt('started_at', rangeEndIso)
-      .order('started_at', { ascending: false })
-      .limit(5000),
+    readAllPages(
+      () => sb
+        .from('commander_dealer_rotations')
+        .select('id, dealer_id, dealer_name, table_id, table_number, started_at, ended_at')
+        .eq('venue_id', venueId)
+        .gte('started_at', rangeStartIso)
+        .lt('started_at', rangeEndIso),
+      { maxRows: 50000 }
+    ).then((r) => ({ data: sortRows(r.rows, [['started_at', 'desc']]), error: null }), (error) => ({ data: null, error })),
     sb
       .from('commander_staff')
       .select('id, display_name, role')
@@ -763,8 +762,8 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Dealer Toke Pool')) return;
 
       const sb = getSupabase();
-      const timeZone = await fetchVenueTimeZone(sb, venueId);
-      const window = resolveDateWindow(req.query, timeZone);
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+      const window = resolveDateWindow(req.query, timeZone, rolloverHour);
       if (window.error) {
         return res.status(400).json({
           success: false,
@@ -849,8 +848,8 @@ export default async function handler(req, res) {
     }
 
     const sb = getSupabase();
-    const timeZone = await fetchVenueTimeZone(sb, venueId);
-    const window = resolveDateWindow(body, timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+    const window = resolveDateWindow(body, timeZone, rolloverHour);
     if (window.error) {
       return res.status(400).json({
         success: false,

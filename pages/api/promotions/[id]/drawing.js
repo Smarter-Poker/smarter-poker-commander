@@ -20,8 +20,9 @@ import {
   emptyDrawing, entryKey, ticketsOf, eligibleEntries, pickWinner, newSeed, qualifyingTicketsFromMinutes,
 } from '../../../../src/lib/commander/drawing';
 import { businessDayRange, businessDateKey } from '../../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { drawingRecordFor, trimDrawRecords, verifyDrawingRecord } from '../../../../src/lib/commander/drawingRecord';
 import { canDo } from '../../../../src/lib/commander/promotionRoles';
 
@@ -199,22 +200,23 @@ async function applyAction(promo, action, body, staff, res) {
   if (action === 'add_qualifying') {
     // Seat time from time billing sessions of members, in the promotion's
     // date window (or today's business day when it has none).
-    const tz = await fetchVenueTimeZone(getSupabase(), promo.venue_id);
+    const { timeZone: tz, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), promo.venue_id);
     const fromKey = String(body.from || promo.start_date || '').slice(0, 10);
     const toKey = String(body.to || promo.end_date || '').slice(0, 10);
-    const today = businessDayRange(businessDateKey(new Date(), tz), tz);
-    const startIso = fromKey ? businessDayRange(fromKey, tz)?.start : today?.start;
-    const endIso = toKey ? businessDayRange(toKey, tz)?.end : today?.end;
+    const today = businessDayRange(businessDateKey(new Date(), tz, rolloverHour), tz, rolloverHour);
+    const startIso = fromKey ? businessDayRange(fromKey, tz, rolloverHour)?.start : today?.start;
+    const endIso = toKey ? businessDayRange(toKey, tz, rolloverHour)?.end : today?.end;
     if (!startIso || !endIso) return refuse(res, 400, 'Invalid Date Window');
-    const { data: sessions, error } = await getSupabase()
-      .from('commander_table_sessions')
-      .select('member_id, player_name, started_at, ended_at, total_paused_minutes')
-      .eq('venue_id', promo.venue_id)
-      .not('member_id', 'is', null)
-      .gte('started_at', startIso)
-      .lt('started_at', endIso)
-      .limit(5000);
-    if (error) throw error;
+    const { rows: sessions } = await readAllPages(
+      () => getSupabase()
+        .from('commander_table_sessions')
+        .select('id, member_id, player_name, started_at, ended_at, total_paused_minutes')
+        .eq('venue_id', promo.venue_id)
+        .not('member_id', 'is', null)
+        .gte('started_at', startIso)
+        .lt('started_at', endIso),
+      { maxRows: 50000 }
+    );
     const minutesByMember = new Map();
     const nameByMember = new Map();
     const nowMs = Date.now();

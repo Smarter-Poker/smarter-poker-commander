@@ -19,6 +19,7 @@ import {
   formatLeaderboardCsv,
 } from '../../../src/lib/commander/seriesPointsEngine';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -104,43 +105,51 @@ export default async function handler(req, res) {
       throw venueErr;
     }
 
-    let tourneyQuery = supabase
-      .from('commander_tournaments')
-      .select('id, venue_id, name, buyin_amount, buyin_fee, current_entries, scheduled_start, actual_start, ended_at, status, series_id')
-      .eq('venue_id', venueId)
-      .gte('scheduled_start', yearStartIso)
-      .lt('scheduled_start', nextYearStartIso)
-      .neq('status', 'cancelled')
-      .order('scheduled_start', { ascending: false })
-      .limit(2000);
-
-    if (seriesId) {
-      tourneyQuery = tourneyQuery.eq('series_id', seriesId);
-    }
-
-    const { data: tourneyRows, error: tourneyErr } = await tourneyQuery;
-    if (tourneyErr) {
+    let rawTournaments;
+    try {
+      ({ rows: rawTournaments } = await readAllPages(
+        () => {
+          let tourneyQuery = supabase
+            .from('commander_tournaments')
+            .select('id, venue_id, name, buyin_amount, buyin_fee, current_entries, scheduled_start, actual_start, ended_at, status, series_id')
+            .eq('venue_id', venueId)
+            .gte('scheduled_start', yearStartIso)
+            .lt('scheduled_start', nextYearStartIso)
+            .neq('status', 'cancelled');
+          if (seriesId) {
+            tourneyQuery = tourneyQuery.eq('series_id', seriesId);
+          }
+          return tourneyQuery;
+        },
+        { maxRows: 50000 }
+      ));
+    } catch (tourneyErr) {
       console.error('[tournaments/series-poy] tournaments query error:', tourneyErr);
       throw tourneyErr;
     }
 
-    const tournaments = Array.isArray(tourneyRows) ? tourneyRows : [];
+    const tournaments = sortRows(rawTournaments, [['scheduled_start', 'desc']]);
     const tournamentIds = tournaments.map((t) => t.id);
 
-    let entries = [];
+    const entries = [];
     if (tournamentIds.length > 0) {
-      const { data: entryRows, error: entriesErr } = await supabase
-        .from('commander_tournament_entries')
-        .select('id, tournament_id, player_id, player_name, status, payout_amount, payout_position, finish_position')
-        .in('tournament_id', tournamentIds)
-        .neq('status', 'cancelled')
-        .limit(5000);
-
-      if (entriesErr) {
+      try {
+        for (let i = 0; i < tournamentIds.length; i += 100) {
+          const chunk = tournamentIds.slice(i, i + 100);
+          const { rows: entryRows } = await readAllPages(
+            () => supabase
+              .from('commander_tournament_entries')
+              .select('id, tournament_id, player_id, player_name, status, payout_amount, payout_position, finish_position')
+              .in('tournament_id', chunk)
+              .neq('status', 'cancelled'),
+            { maxRows: 100000 }
+          );
+          entries.push(...entryRows);
+        }
+      } catch (entriesErr) {
         console.error('[tournaments/series-poy] entries query error:', entriesErr);
         throw entriesErr;
       }
-      entries = Array.isArray(entryRows) ? entryRows : [];
     }
 
     // Enrich missing player names from profiles when player_id is present
@@ -154,18 +163,22 @@ export default async function handler(req, res) {
 
     const profileMap = {};
     if (missingNameIds.length > 0) {
-      const { data: profileRows, error: profilesErr } = await supabase
-        .from('profiles')
-        .select('id, display_name, full_name')
-        .in('id', missingNameIds)
-        .limit(5000);
-
-      if (profilesErr) {
+      try {
+        for (let i = 0; i < missingNameIds.length; i += 100) {
+          const chunk = missingNameIds.slice(i, i + 100);
+          const { rows: profileRows } = await readAllPages(
+            () => supabase
+              .from('profiles')
+              .select('id, display_name, full_name')
+              .in('id', chunk),
+            { maxRows: 50000 }
+          );
+          profileRows.forEach((p) => {
+            profileMap[p.id] = p.full_name || p.display_name || 'Unknown Player';
+          });
+        }
+      } catch (profilesErr) {
         console.error('[tournaments/series-poy] profiles lookup error:', profilesErr);
-      } else {
-        (profileRows || []).forEach((p) => {
-          profileMap[p.id] = p.full_name || p.display_name || 'Unknown Player';
-        });
       }
     }
 

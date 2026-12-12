@@ -26,6 +26,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -135,13 +136,20 @@ async function listLeaderboards(req, res, staff) {
             return res.status(200).json({ success: true, data: { leaderboards: [] } });
         }
 
-        // One query for every board's points instead of one per board.
-        const { data: allPoints, error: pointsErr } = await getSupabase()
-            .from('commander_tournament_points')
-            .select('leaderboard_id, player_id, player_name, points, entry_points, finish_position')
-            .in('leaderboard_id', boards.map(b => b.id))
-            .limit(5000);
-        if (pointsErr) throw pointsErr;
+        // Paged query for every board's points (chunked by 100 leaderboard ids).
+        const boardIds = boards.map(b => b.id);
+        const allPoints = [];
+        for (let i = 0; i < boardIds.length; i += 100) {
+            const chunk = boardIds.slice(i, i + 100);
+            const { rows: chunkPoints } = await readAllPages(
+                () => getSupabase()
+                    .from('commander_tournament_points')
+                    .select('id, leaderboard_id, player_id, player_name, points, entry_points, finish_position')
+                    .in('leaderboard_id', chunk),
+                { maxRows: 100000 }
+            );
+            allPoints.push(...chunkPoints);
+        }
 
         const byBoard = {};
         (allPoints || []).forEach(p => {

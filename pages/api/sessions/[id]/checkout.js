@@ -12,6 +12,7 @@ import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { releaseTableSeatsForGameSeats } from '../../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -114,36 +115,49 @@ export default async function handler(req, res) {
       // are read and emptied. A room whose games cannot be read frees
       // nothing here (the checkout itself has already been recorded).
       if (session.player_id) {
-        const { data: roomGames, error: roomGamesErr } = await getSupabase()
-          .from('commander_games')
-          .select('id')
-          .eq('venue_id', session.venue_id)
-          .limit(2000);
-        if (roomGamesErr) console.warn('Commander session checkout game lookup warning:', roomGamesErr?.message || roomGamesErr);
+        let roomGames = [];
+        let roomGamesErr = null;
+        try {
+          ({ rows: roomGames } = await readAllPages(
+            () => getSupabase()
+              .from('commander_games')
+              .select('id')
+              .eq('venue_id', session.venue_id),
+            { maxRows: 50000 }
+          ));
+        } catch (err) {
+          roomGamesErr = err;
+          console.warn('Commander session checkout game lookup warning:', err?.message || err);
+        }
         const roomGameIds = (roomGames || []).map((g) => g.id).filter((gid) => gid !== null && gid !== undefined);
         if (!roomGamesErr && roomGameIds.length > 0) {
           // Read which seats before emptying them, so the table-side record of
           // the same seats can be emptied too (seating checks both).
-          const { data: heldSeats, error: heldSeatsErr } = await getSupabase()
-            .from('commander_seats')
-            .select('game_id, seat_number')
-            .eq('player_id', session.player_id)
-            .eq('status', 'occupied')
-            .in('game_id', roomGameIds)
-            .limit(20);
-          if (heldSeatsErr) console.warn('Commander session checkout seat lookup warning:', heldSeatsErr?.message || heldSeatsErr);
-          noteWrite(await getSupabase()
-            .from('commander_seats')
-            .update({
-              status: 'empty',
-              player_id: null,
-              player_name: null,
-              seated_at: null
-            })
-            .eq('player_id', session.player_id)
-            .eq('status', 'occupied')
-            .in('game_id', roomGameIds), 'sessions/[id]/checkout:commander_seats.update');
-          noteWrite(await releaseTableSeatsForGameSeats(getSupabase(), heldSeats || []),
+          const heldSeats = [];
+          for (let i = 0; i < roomGameIds.length; i += 200) {
+            const chunk = roomGameIds.slice(i, i + 200);
+            const { data: chunkSeats, error: heldSeatsErr } = await getSupabase()
+              .from('commander_seats')
+              .select('game_id, seat_number')
+              .eq('player_id', session.player_id)
+              .eq('status', 'occupied')
+              .in('game_id', chunk)
+              .limit(20);
+            if (heldSeatsErr) console.warn('Commander session checkout seat lookup warning:', heldSeatsErr?.message || heldSeatsErr);
+            if (Array.isArray(chunkSeats)) heldSeats.push(...chunkSeats);
+            noteWrite(await getSupabase()
+              .from('commander_seats')
+              .update({
+                status: 'empty',
+                player_id: null,
+                player_name: null,
+                seated_at: null
+              })
+              .eq('player_id', session.player_id)
+              .eq('status', 'occupied')
+              .in('game_id', chunk), 'sessions/[id]/checkout:commander_seats.update');
+          }
+          noteWrite(await releaseTableSeatsForGameSeats(getSupabase(), heldSeats),
             'sessions/[id]/checkout:commander_table_seats.update', { venueId: session.venue_id });
         }
       }

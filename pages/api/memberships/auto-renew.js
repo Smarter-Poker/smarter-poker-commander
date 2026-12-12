@@ -16,6 +16,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isEarnedRewardPlan } from '../../../src/lib/commander/venueRewards';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 const VALID_CYCLES = ['daily', 'weekly', 'monthly', 'yearly'];
 const CYCLE_META = {
@@ -183,12 +184,14 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .order('sort_order', { ascending: true })
           .limit(100),
-        supabase
-          .from('commander_members')
-          .select('id, membership_tier, membership_status')
-          .eq('venue_id', venueId)
-          .eq('membership_status', 'active')
-          .limit(10000),
+        readAllPages(
+          () => supabase
+            .from('commander_members')
+            .select('id, membership_tier, membership_status')
+            .eq('venue_id', venueId)
+            .eq('membership_status', 'active'),
+          { maxRows: 100000 }
+        ).then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error })),
       ]);
 
       if (settingsRes.error) {

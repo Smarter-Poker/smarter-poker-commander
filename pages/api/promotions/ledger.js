@@ -14,15 +14,16 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { businessDateKey, businessDayRange, isDateKey, diffDaysKeys } from '../../../src/lib/commander/businessDate';
 import { readDedicatedRows, fromCents, toVenueIdInt } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { PROGRESSIVE_POOL_PREFIX } from '../../../src/lib/commander/progressiveJackpotLedger';
 import { canDo, reasonFor } from '../../../src/lib/commander/promotionRoles';
 import { buildPromotionsLedger } from '../../../src/lib/commander/promotionsLedger';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 const MAX_DAYS = 93;
-const ROW_CAP = 2000;
+const ROW_CAP = 50000;
 const POOL_LABELS = {
   primary_bbj: 'Primary Bad Beat',
   backup_bbj: 'Backup Seed Pool',
@@ -63,38 +64,42 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotions Ledger')) return undefined;
 
     const sb = getSupabase();
-    const timeZone = await fetchVenueTimeZone(sb, venueId);
-    const today = businessDateKey(new Date(), timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+    const today = businessDateKey(new Date(), timeZone, rolloverHour);
     const from = isDateKey(String(req.query.from || '')) ? String(req.query.from) : today;
     const to = isDateKey(String(req.query.to || '')) ? String(req.query.to) : from;
     if (to < from) return res.status(400).json({ success: false, error: 'The End Date Is Before The Start Date' });
     if (diffDaysKeys(from, to) >= MAX_DAYS) {
       return res.status(400).json({ success: false, error: `Choose ${MAX_DAYS} Days Or Fewer` });
     }
-    const startIso = businessDayRange(from, timeZone).start;
-    const endIso = businessDayRange(to, timeZone).end;
+    const startIso = businessDayRange(from, timeZone, rolloverHour).start;
+    const endIso = businessDayRange(to, timeZone, rolloverHour).end;
 
+    const paged = (buildQuery, sortKeys = null) => readAllPages(buildQuery, { maxRows: ROW_CAP })
+      .then(
+        (r) => ({ data: sortKeys ? sortRows(r.rows, sortKeys) : r.rows, truncated: r.truncated, error: null }),
+        (error) => ({ data: null, truncated: false, error })
+      );
     const awardCols = 'id, promotion_id, player_id, player_name, award_type, prize_value, prize_description, status, approved_by, approved_at, paid_at, created_at, metadata, notes';
     const progressiveCols = 'id, pool_key, entry_type, amount_cents, balance_after_cents, notes, created_by, created_at';
     const [awardsCreated, awardsPaid, awardsTouched, payoutsMade, payoutsVoided, hands, jackpots, promos, settings, progressiveRead, firstProgressive] = await Promise.all([
-      sb.from('commander_promotion_awards').select(awardCols).eq('venue_id', venueId).gte('created_at', startIso).lt('created_at', endIso).limit(ROW_CAP),
-      sb.from('commander_promotion_awards').select(awardCols).eq('venue_id', venueId).gte('paid_at', startIso).lt('paid_at', endIso).limit(ROW_CAP),
+      paged(() => sb.from('commander_promotion_awards').select(awardCols).eq('venue_id', venueId).gte('created_at', startIso).lt('created_at', endIso)),
+      paged(() => sb.from('commander_promotion_awards').select(awardCols).eq('venue_id', venueId).gte('paid_at', startIso).lt('paid_at', endIso)),
       // A void stamps metadata.updated_at; void rows recorded before the range are found here.
-      sb.from('commander_promotion_awards').select(awardCols).eq('venue_id', venueId).eq('status', 'void').lt('created_at', endIso).order('created_at', { ascending: false }).limit(ROW_CAP),
-      sb.from('commander_cash_transactions').select('id, amount, player_name, notes, idempotency_key, processed_by, created_at, voided_at, voided_by, void_reason, table_number')
-        .eq('venue_id', venueId).like('idempotency_key', 'promo-payout:%').gte('created_at', startIso).lt('created_at', endIso).limit(ROW_CAP),
-      sb.from('commander_cash_transactions').select('id, amount, player_name, notes, idempotency_key, processed_by, created_at, voided_at, voided_by, void_reason, table_number')
-        .eq('venue_id', venueId).like('idempotency_key', 'promo-payout:%').gte('voided_at', startIso).lt('voided_at', endIso).limit(ROW_CAP),
-      sb.from('commander_high_hands').select('id, player_name, prize_amount, status, verified_by, updated_at, created_at')
-        .eq('venue_id', venueId).eq('status', 'paid').gte('updated_at', startIso).lt('updated_at', endIso).limit(ROW_CAP),
+      paged(() => sb.from('commander_promotion_awards').select(awardCols).eq('venue_id', venueId).eq('status', 'void').lt('created_at', endIso), [['created_at', 'desc']]),
+      paged(() => sb.from('commander_cash_transactions').select('id, amount, player_name, notes, idempotency_key, processed_by, created_at, voided_at, voided_by, void_reason, table_number')
+        .eq('venue_id', venueId).like('idempotency_key', 'promo-payout:%').gte('created_at', startIso).lt('created_at', endIso)),
+      paged(() => sb.from('commander_cash_transactions').select('id, amount, player_name, notes, idempotency_key, processed_by, created_at, voided_at, voided_by, void_reason, table_number')
+        .eq('venue_id', venueId).like('idempotency_key', 'promo-payout:%').gte('voided_at', startIso).lt('voided_at', endIso)),
+      paged(() => sb.from('commander_high_hands').select('id, player_name, prize_amount, status, verified_by, updated_at, created_at')
+        .eq('venue_id', venueId).eq('status', 'paid').gte('updated_at', startIso).lt('updated_at', endIso)),
       sb.from('commander_progressive_jackpots').select('id, name, current_amount, status').eq('venue_id', venueId).limit(500),
       sb.from('commander_promotions').select('id, name').eq('venue_id', venueId).limit(1000),
       sb.from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle(),
       // The progressive jackpot cards' money rows in the range, and the
       // first one ever (drops before it were never itemized).
-      sb.from('commander_jackpot_ledger').select(progressiveCols).eq('venue_id', toVenueIdInt(venueId))
-        .like('pool_key', `${PROGRESSIVE_POOL_PREFIX}%`).gte('created_at', startIso).lt('created_at', endIso)
-        .order('created_at', { ascending: false }).limit(ROW_CAP),
+      paged(() => sb.from('commander_jackpot_ledger').select(progressiveCols).eq('venue_id', toVenueIdInt(venueId))
+        .like('pool_key', `${PROGRESSIVE_POOL_PREFIX}%`).gte('created_at', startIso).lt('created_at', endIso), [['created_at', 'desc']]),
       sb.from('commander_jackpot_ledger').select('created_at').eq('venue_id', toVenueIdInt(venueId))
         .like('pool_key', `${PROGRESSIVE_POOL_PREFIX}%`).order('created_at', { ascending: true }).limit(1),
     ]);
@@ -165,7 +170,7 @@ export default async function handler(req, res) {
       progressiveEntries: okOrMissing(progressiveRead),
       itemizedSince: (() => {
         const first = okOrMissing(firstProgressive)[0];
-        return first?.created_at ? businessDateKey(new Date(first.created_at), timeZone) : today;
+        return first?.created_at ? businessDateKey(new Date(first.created_at), timeZone, rolloverHour) : today;
       })(),
     });
 
@@ -177,7 +182,7 @@ export default async function handler(req, res) {
         time_zone: timeZone,
         range: { start: startIso, end: endIso },
         ...built,
-        capped: [awardsCreated, awardsPaid, payoutsMade, progressiveRead].some((r) => (r.data || []).length >= ROW_CAP),
+        capped: [awardsCreated, awardsPaid, awardsTouched, payoutsMade, payoutsVoided, hands, progressiveRead].some((r) => r.truncated),
       },
     });
   } catch (err) {

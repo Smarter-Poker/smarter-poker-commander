@@ -27,8 +27,8 @@ export function intervalStartFrom(promoSettings, todayStartIso) {
   return todayStartIso;
 }
 
-export async function resolveHighHandIntervalStart(supabase, { venueId, promotionId = null, timeZone }) {
-  const todayStart = businessDayStartISO(new Date(), timeZone);
+export async function resolveHighHandIntervalStart(supabase, { venueId, promotionId = null, timeZone, rolloverHour = 0 }) {
+  const todayStart = businessDayStartISO(new Date(), timeZone, rolloverHour);
   let q = supabase.from('commander_promotions').select('id, settings').eq('venue_id', venueId).limit(1);
   q = promotionId ? q.eq('id', promotionId) : q.eq('promotion_type', 'high_hand').eq('status', 'active');
   const { data, error } = await q;

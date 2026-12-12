@@ -9,7 +9,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -93,7 +93,8 @@ async function handleList(req, res) {
     }
 
     if (date) {
-      const day = businessDayRange(String(date), await fetchVenueTimeZone(getSupabase(), venue_id));
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const day = businessDayRange(String(date), timeZone, rolloverHour);
       if (day) query = query.gte('started_at', day.start).lt('started_at', day.end);
     }
 
