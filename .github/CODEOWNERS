@@ -13,10 +13,20 @@
 # every entry pointing at something that exists.
 
 # Database: migrations change the shared production database.
+# INDEPENDENT REVIEW (2026-12-11). A line "# independent-review: <mode>" sets
+# what the entries below it need beyond the body "Security review:" section,
+# until the next such line: "required" (the default from the top of this file:
+# a review comment by a different agent session on the exact head SHA),
+# "content" (migrations: only when the change touches money, sign-in or roles)
+# or "body-only". Rules and the emergency path:
+# scripts/ci/independent-security-review.mjs.
+
+# independent-review: content
 /supabase/migrations/
 
 # Auth: the one auth authority, the one staff-session mint (CLAUDE.md 3.3, 3.6),
 # the edge gate, the login probe and the SSO exchange.
+# independent-review: required
 /middleware.ts
 /src/lib/commander/auth.js
 /src/lib/commander/staffSession.js
@@ -55,12 +65,17 @@
 /src/lib/commander/billingState.js
 
 # Response headers and deployment.
+# independent-review: body-only
 /next.config.js
 /vercel.json
 
 # Supply chain and these guardrails: workflows, the lockfile, this register.
+# independent-review: required
 /.github/
+# independent-review: body-only
 /package-lock.json
+# independent-review: required
 /scripts/ci/check-actions-pinned.mjs
 /scripts/ci/check-lockfile-integrity.mjs
 /scripts/ci/check-sensitive-paths-reviewed.mjs
+/scripts/ci/independent-security-review.mjs

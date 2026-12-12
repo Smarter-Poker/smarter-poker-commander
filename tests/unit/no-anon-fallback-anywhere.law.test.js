@@ -10,12 +10,10 @@
  * several. A missing key must fail closed through requireServiceRoleKey
  * (src/lib/commander/serviceRoleKey.js), never downgrade to the anon role.
  *
- * PENDING_UPSTREAM is the vendored copy of five commander-shared modules.
- * They are fixed upstream in Smarter-Poker/commander-shared#135 and come back
- * here through scripts/sync-vendor-from-upstream.sh once it merges (CLAUDE.md
- * 3.5); until then the shims in src/lib refuse before the vendored code can
- * build an anon client (w5c-vendor-anon-fallback-closed.test.js). The list may
- * only shrink: an entry that no longer has the fallback fails this law.
+ * PENDING_UPSTREAM held the vendored copy of five commander-shared modules
+ * until Smarter-Poker/commander-shared#135 (37e6fde) was synced back
+ * (2026-12-11; supabaseServerClient.js, a baselined divergence, took the same
+ * hunk by hand). It is empty now and may only stay empty.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -26,13 +24,9 @@ const ROOT = join(__dirname, '..', '..');
 export const FALLBACK = /SERVICE_ROLE_KEY['"]?\s*\)?\s*\|\|[^;,{}]{0,160}?ANON_KEY|ANON_KEY['"]?\s*\)?\s*\|\|[^;,{}]{0,160}?SERVICE_ROLE_KEY/;
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
 
-const PENDING_UPSTREAM = {
-  'vendor/commander-shared/src/lib/commander/audit.js': 'commander-shared#135',
-  'vendor/commander-shared/src/lib/commander/auth.js': 'commander-shared#135',
-  'vendor/commander-shared/src/lib/commander/tournamentAutoBreak.js': 'commander-shared#135',
-  'vendor/commander-shared/src/lib/home-games/rpcBridge.js': 'commander-shared#135',
-  'vendor/commander-shared/src/lib/supabaseServerClient.js': 'commander-shared#135',
-};
+// Empty since 2026-12-11: commander-shared#135 (37e6fde) is synced; the
+// vendored modules are covered like every other file. Keep it empty.
+const PENDING_UPSTREAM = {};
 
 function serverFiles() {
   const listed = execFileSync('git', ['ls-files', '--', 'pages', 'src', 'lib', 'app', 'components', 'hooks',

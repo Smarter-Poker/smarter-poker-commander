@@ -76,7 +76,10 @@ regexes = [
   '''(?i)(?:session|entity|leg|hand|turn|event|audit|operation|idempotency|cache|row|bundle|stable|scale|natural|dedupe?|lock)[_-]?key''',
   '''(?i)ownership[_-]?token''',
   # Hash manifests: "some/file.sql": "<hex digest>", 'fn_name', '<hex>'.
-  '''["'][\w./@-]+\.(?:py|pyi|pyx|sql|json|ts|tsx|mjs|cjs|js|sh|md|txt|c|h|yml|yaml)["']\s*[:,]\s*["'][0-9a-fA-F]{32,}''',
+  # Leading quote is optional because generic-api-key's match window starts at
+  # the secret keyword inside a path (e.g. `auth.js": "<40-hex>"` in a
+  # `"lib/commander/auth.js": "<sha>"` entry).
+  '''["']?[\w./@-]+\.(?:py|pyi|pyx|sql|json|ts|tsx|mjs|cjs|js|sh|md|txt|c|h|yml|yaml)["']\s*[:,]\s*["'][0-9a-fA-F]{32,}''',
   '''["'](?:fn_|grant_)[a-z0-9_]+["']\s*[:,]\s*["'][0-9a-fA-F]{32,}''',
   # RFC 6455 handshake nonce.
   '''(?i)sec-websocket-key''',
@@ -99,14 +102,6 @@ paths = [
   # Club Arena generated engine tables (base64 equity data, *.data.ts).
   '''(?:^|/)server/src/engine/[^/]+\.data\.ts$''',
 ]
-
-[[allowlists]]
-description = "generic-api-key: 40-hex git commit SHAs in vendor/commander-shared/UPSTREAM_SYNC.json (e.g. roleAccess.js -> commit SHA)"
-condition = "AND"
-targetRules = ["generic-api-key"]
-paths = ['''(?:^|/)vendor/commander-shared/UPSTREAM_SYNC\.json$''']
-regexTarget = "secret"
-regexes = ['''^[0-9a-f]{40}$''']
 
 # 4. sourcegraph-access-token also matches any bare 40-hex string near the
 #    word, which is a git commit SHA. Modern Sourcegraph tokens carry the sgp_

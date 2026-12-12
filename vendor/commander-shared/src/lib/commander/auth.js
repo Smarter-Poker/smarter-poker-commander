@@ -8,12 +8,28 @@ import crypto from 'crypto';
 
 // Lazy getter - prevents SSR crashes if client components import constants from this file.
 // Server-only env vars like SUPABASE_SERVICE_ROLE_KEY are undefined in the browser.
+// 2026-12-09: the service-role key, or a loud error. This module used to fall
+// back to NEXT_PUBLIC_SUPABASE_ANON_KEY, so with the service key missing every
+// query silently ran as the public anon role. Read at call time, never at
+// import, so a build with no secrets still imports this file.
+function requireServiceRoleKey(label) {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key) {
+    const err = new Error(`[${label}] SUPABASE_SERVICE_ROLE_KEY is not configured. Refusing to fall back to the anon key.`);
+    err.name = 'ServiceRoleKeyMissingError';
+    err.code = 'SERVICE_ROLE_KEY_MISSING';
+    console.error(err.message);
+    throw err;
+  }
+  return key;
+}
+
 let _supabase;
 function getSupabase() {
   if (!_supabase) {
     _supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co',
-      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key'
+      requireServiceRoleKey('commander/auth')
     );
   }
   return _supabase;

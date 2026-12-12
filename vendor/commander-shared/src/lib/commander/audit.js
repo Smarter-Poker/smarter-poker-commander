@@ -5,13 +5,29 @@
  */
 import { createClient } from '@supabase/supabase-js';
 
+// 2026-12-09: the service-role key, or a loud error. This module used to fall
+// back to NEXT_PUBLIC_SUPABASE_ANON_KEY, so with the service key missing every
+// query silently ran as the public anon role. Read at call time, never at
+// import, so a build with no secrets still imports this file.
+function requireServiceRoleKey(label) {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key) {
+    const err = new Error(`[${label}] SUPABASE_SERVICE_ROLE_KEY is not configured. Refusing to fall back to the anon key.`);
+    err.name = 'ServiceRoleKeyMissingError';
+    err.code = 'SERVICE_ROLE_KEY_MISSING';
+    console.error(err.message);
+    throw err;
+  }
+  return key;
+}
+
 // Lazy getter - prevents SSG/SSR crashes when env vars aren't available at module load time.
 let _supabase;
 function getSupabase() {
   if (!_supabase) {
     _supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co',
-      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key'
+      requireServiceRoleKey('audit')
     );
   }
   return _supabase;
