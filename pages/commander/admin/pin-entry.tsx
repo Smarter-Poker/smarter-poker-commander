@@ -233,10 +233,11 @@ export default function PinEntry() {
                   type="button"
                   onClick={() => handleKeypadPress(key)}
                   disabled={loading}
+                  aria-label={key === 'back' ? 'Delete Last Digit' : undefined}
                   className="h-12 rounded-xl bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] font-semibold text-lg flex items-center justify-center transition-colors disabled:opacity-50"
                 >
                   {key === 'back' ? (
-                    <Delete className="w-5 h-5" />
+                    <Delete className="w-5 h-5" aria-hidden="true" />
                   ) : key === 'clear' ? (
                     <span className="text-xs font-medium text-[#BDD0E2]">Clear</span>
                   ) : (

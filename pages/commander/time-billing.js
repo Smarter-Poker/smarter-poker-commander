@@ -1282,8 +1282,9 @@ export default function TimeBilling() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-[10px] text-[#BDD0E2] block mb-1">Time Rate ($/Hour)</label>
+                <label htmlFor="time-billing-rate" className="text-[10px] text-[#BDD0E2] block mb-1">Time Rate ($/Hour)</label>
                 <input
+                  id="time-billing-rate"
                   type="number"
                   value={rateInput}
                   min={0}
@@ -1302,8 +1303,9 @@ export default function TimeBilling() {
                 />
               </div>
               <div>
-                <label className="text-[10px] text-[#BDD0E2] block mb-1">Auto-Comp ($/Hour Played)</label>
+                <label htmlFor="time-billing-auto-comp" className="text-[10px] text-[#BDD0E2] block mb-1">Auto-Comp ($/Hour Played)</label>
                 <input
+                  id="time-billing-auto-comp"
                   type="number"
                   value={autoCompInput}
                   min={0}

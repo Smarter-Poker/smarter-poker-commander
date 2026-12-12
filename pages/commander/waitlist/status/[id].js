@@ -17,7 +17,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
-import { getMemberCardQrPayload } from '../../../../src/components/commander/cashier/cashierUtils';
+import { getMemberCardQrPayload } from '../../../../src/lib/commander/memberCardQr';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import { supabase } from '../../../../src/lib/supabase';
 import {

@@ -788,7 +788,7 @@ export default function TimeClock() {
                 </div>
 
                 {/* 4 PIN Indicator Dots */}
-                <div className="flex items-center justify-center gap-4 py-2" aria-label="PIN Entry Progress">
+                <div className="flex items-center justify-center gap-4 py-2" role="group" aria-label="PIN Entry Progress">
                   {[0, 1, 2, 3].map((idx) => (
                     <div
                       key={idx}

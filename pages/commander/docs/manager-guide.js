@@ -104,6 +104,40 @@ const GUIDE_SECTIONS = [
     ],
   },
   {
+    id: 'floor-alerts',
+    title: 'Floor Alerts, Rewards & Floor Reports',
+    roles: ['Owner', 'Manager'],
+    action: { label: 'Open Settings', href: '/commander/settings' },
+    icon: AlertTriangle,
+    content: [
+      {
+        title: 'Needs Attention And Phone Alert Switches',
+        steps: [
+          'Settings, Waitlist & Floor, Needs Attention Alerts: Turn Push Due, Table Tablets, Clocks Running And Urgent Call Phone Alerts On Or Off For This Room',
+          'Floor Calls, Dealer Coverage And Must-Move Are Always Shown',
+          'Urgent Call Phone Alerts Page On-Shift Floor Staff After 1 Minute And Managers And Owners Once After 3 Minutes. They Stay Quiet While The Room Is Closed',
+        ],
+        tip: 'Staff Only Receive Phone Alerts After Tapping Get Phone Alerts On Floor Calls On Their Own Phone.',
+      },
+      {
+        title: 'Earned Rewards Tiers',
+        steps: [
+          'Paid Membership Plans Are Daily, Weekly, Monthly And Yearly Access',
+          'Standard, Gold, Platinum And VIP Are Earned From Recorded Play, Not Sold: Set Points Per Hour And Each Tier Threshold In Settings',
+          'Longest Sitting Counted (Hours) Caps Any Single Sitting, So A Clock Left Running Cannot Earn A Tier By Itself',
+        ],
+      },
+      {
+        title: 'Floor Shift Report, Table History And Closing',
+        steps: [
+          'Staff Activity, Floor Shift Report: Calls, Time To Claim And Resolve, Dealer Pushes On Time, Must-Move Fill Times And Occupancy By Hour, With CSV Export',
+          'Table History Shows Everything That Happened At One Table In Time Order: Games, Dealers, Calls, Holds, Moves And Sessions',
+          'Close Day Lists Everything Still Open Before The Room Closes, With A Link To Clear Each Item',
+        ],
+      },
+    ],
+  },
+  {
     id: 'analytics-reports',
     title: 'Analytics & Reports',
     icon: BarChart3,
