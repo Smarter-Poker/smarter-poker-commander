@@ -13826,5 +13826,10 @@
   "Star TSP100III": "Impresora Star TSP100III",
   "{{1}} Connected ({{2}}:{{3}}, {{4}}": "{{1}} Conectada ({{2}}:{{3}}, {{4}}",
   "{{1}} Connected (LAN {{2}}:{{3}}, {{4}}": "{{1}} Conectada (LAN {{2}}:{{3}}, {{4}}",
-  "{{1}} Connected Over Router LAN ({{2}}:{{3}}": "{{1}} Conectada Por LAN Del Router ({{2}}:{{3}}"
+  "{{1}} Connected Over Router LAN ({{2}}:{{3}}": "{{1}} Conectada Por LAN Del Router ({{2}}:{{3}}",
+  "Comp Liability Report Unavailable ({{1}}": "Informe De Pasivo De Comps No Disponible ({{1}}",
+  "All Games (Or E.g. NLH, PLO": "Todos Los Juegos (O Ej. NLH, PLO",
+  "Additional Schedule Window": "Ventana De Horario Adicional",
+  "Preserved On Save": "Conservado Al Guardar",
+  "Loading Comp Liability Aging Report": "Cargando Informe De Antigüedad De Comps"
 }
