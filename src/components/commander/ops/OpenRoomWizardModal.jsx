@@ -35,6 +35,7 @@ import {
   asObject,
   readJson,
 } from '../../../lib/commander/apiShape';
+import { SatinButton, SatinPanel } from '../shared/Satin';
 
 const WIZARD_STEPS = [
   { id: 1, title: '1. Opening Cage Bank', shortTitle: '1. Cage Bank', Icon: DollarSign },
@@ -93,6 +94,278 @@ export function evaluateOpenReadiness(checks = {}) {
   };
 }
 
+const DEALER_GAME_LABELS = {
+  nlh: 'NLH',
+  plo: 'PLO',
+  plo8: 'PLO8',
+  limit: 'Limit',
+  big_o: 'Big O',
+  mixed: 'Mixed',
+  stud: 'Stud',
+};
+
+const INACTIVE_DEALER_STATUSES = new Set(['off_duty', 'clocked_out', 'off', 'inactive']);
+
+export function normalizeDealerGameType(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return 'nlh';
+  if (
+    s === 'nlh'
+    || s === 'nlhe'
+    || s === 'holdem'
+    || s === "hold'em"
+    || s === "no limit hold'em"
+    || s === "no-limit hold'em"
+    || s === 'no limit holdem'
+  ) {
+    return 'nlh';
+  }
+  if (s === 'plo' || s === 'omaha' || s === 'pot limit omaha' || s === 'pot-limit omaha') return 'plo';
+  if (s === 'plo8' || s === 'o8' || s === 'plo hi-lo' || s === 'omaha hi-lo') return 'plo8';
+  if (s === 'limit' || s === 'lhe' || s === "limit hold'em" || s === 'limit holdem') return 'limit';
+  if (s === 'big_o' || s === 'big o' || s === 'bigo') return 'big_o';
+  if (s === 'mixed' || s === 'mixed game') return 'mixed';
+  if (s === 'stud' || s === '7 card stud') return 'stud';
+  return s.replace(/[\s-]+/g, '_');
+}
+
+export function formatDealerGameLabel(code) {
+  const norm = normalizeDealerGameType(code);
+  if (DEALER_GAME_LABELS[norm]) return DEALER_GAME_LABELS[norm];
+  return norm
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ');
+}
+
+/**
+ * Pure helper comparing available/clocked-in certified dealers against the
+ * tables selected to open in the wizard. Exported for unit testing.
+ */
+export function evaluateDealerReadiness({
+  dealers = [],
+  rotationData = null,
+  clockedInStaff = [],
+  selectedPreset = null,
+} = {}) {
+  const safeClocked = asArray(clockedInStaff);
+  const clockedDealerIds = new Set();
+  const clockedDealerNames = new Set();
+  for (const member of safeClocked) {
+    if (!member || typeof member !== 'object') continue;
+    const role = String(member.staff_role || member.role || '').trim().toLowerCase();
+    if (role && role !== 'dealer' && role !== 'dualrate') continue;
+    if (member.staff_id) clockedDealerIds.add(String(member.staff_id));
+    if (member.id) clockedDealerIds.add(String(member.id));
+    if (member.staff_name) clockedDealerNames.add(String(member.staff_name).trim().toLowerCase());
+  }
+
+  const rawDealers = asArray(dealers);
+  const normalizedDealers = [];
+  const seenIds = new Set();
+
+  for (const d of rawDealers) {
+    if (!d || typeof d !== 'object') continue;
+    if (d.is_active === false) continue;
+    const status = String(d.current_status || 'available').trim().toLowerCase();
+    if (INACTIVE_DEALER_STATUSES.has(status)) continue;
+    const id = String(d.id || d.dealer_id || '').trim();
+    const name = String(d.name || d.dealer_name || '').trim() || 'Dealer';
+    const key = id || name.toLowerCase();
+    if (seenIds.has(key)) continue;
+    seenIds.add(key);
+    const rawCerts = Array.isArray(d.certified_games) && d.certified_games.length > 0
+      ? d.certified_games
+      : ['nlh'];
+    const certs = [...new Set(rawCerts.map(normalizeDealerGameType))];
+    const clockedIn = Boolean(
+      (id && clockedDealerIds.has(id))
+      || (d.user_id && clockedDealerIds.has(String(d.user_id)))
+      || clockedDealerNames.has(name.toLowerCase())
+    );
+    normalizedDealers.push({
+      id: id || null,
+      name,
+      current_status: status,
+      certified_games: certs,
+      clocked_in: clockedIn,
+    });
+  }
+
+  // Fallback to current_string slots if the dealer roster endpoint returned empty
+  // while rotation data already has active dealers in the string.
+  const rotationSlots = asArray(asObject(rotationData?.current_string).slots);
+  if (normalizedDealers.length === 0 && rotationSlots.length > 0) {
+    for (const slot of rotationSlots) {
+      if (!slot?.dealer_id) continue;
+      const id = String(slot.dealer_id);
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+      const name = String(slot.dealer_name || 'Dealer').trim() || 'Dealer';
+      const gameCert = slot.game_type ? [normalizeDealerGameType(slot.game_type)] : ['nlh'];
+      normalizedDealers.push({
+        id,
+        name,
+        current_status: 'available',
+        certified_games: gameCert,
+        clocked_in: clockedDealerIds.has(id) || clockedDealerNames.has(name.toLowerCase()),
+      });
+    }
+  }
+
+  // Count selected preset tables & required game types
+  const requestedByGame = new Map();
+  let selectedTablesCount = 0;
+  const presetTables = asArray(selectedPreset?.tables);
+  if (presetTables.length > 0) {
+    for (const cfg of presetTables) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      const pinned = Array.isArray(cfg.table_numbers)
+        ? cfg.table_numbers.filter((n) => Number.isFinite(Number(n)) && Number(n) > 0).length
+        : 0;
+      const count = pinned > 0 ? pinned : Math.max(1, parseInt(cfg.count, 10) || 1);
+      const gameType = normalizeDealerGameType(cfg.short_code || cfg.game_type || cfg.game_type_name || 'nlh');
+      selectedTablesCount += count;
+      requestedByGame.set(gameType, (requestedByGame.get(gameType) || 0) + count);
+    }
+  } else if (selectedPreset) {
+    selectedTablesCount = Math.max(0, asNumber(selectedPreset.table_count, 0));
+    if (selectedTablesCount > 0) requestedByGame.set('nlh', selectedTablesCount);
+  }
+
+  const allGameTypes = new Set(requestedByGame.keys());
+  for (const d of normalizedDealers) {
+    for (const g of d.certified_games) allGameTypes.add(g);
+  }
+
+  const certifiedByGame = [...allGameTypes]
+    .sort((a, b) => {
+      const aNeed = requestedByGame.get(a) || 0;
+      const bNeed = requestedByGame.get(b) || 0;
+      if (aNeed !== bNeed) return bNeed - aNeed;
+      return a.localeCompare(b);
+    })
+    .map((gameType) => {
+      const matching = normalizedDealers.filter((d) => d.certified_games.includes(gameType));
+      const tablesNeeded = requestedByGame.get(gameType) || 0;
+      return {
+        gameType,
+        label: formatDealerGameLabel(gameType),
+        tablesNeeded,
+        dealers: matching,
+        count: matching.length,
+        shortfall: Math.max(0, tablesNeeded - matching.length),
+      };
+    });
+
+  const availableCount = normalizedDealers.length;
+  const clockedInDealerCount = normalizedDealers.filter((d) => d.clocked_in).length;
+  const isShort = selectedTablesCount > 0 && availableCount < selectedTablesCount;
+  const certGaps = certifiedByGame.filter((g) => g.shortfall > 0);
+
+  let status = 'ready';
+  let summaryMessage = '';
+  const dealerNoun = availableCount === 1 ? 'Dealer' : 'Dealers';
+  const tableNoun = selectedTablesCount === 1 ? 'Table' : 'Tables';
+
+  if (selectedTablesCount === 0) {
+    status = availableCount > 0 ? 'ready' : 'none';
+    summaryMessage = availableCount > 0
+      ? `${availableCount} Available ${dealerNoun} Ready — No Preset Tables Selected`
+      : 'No Available Dealers Ready On Roster';
+  } else if (isShort) {
+    status = 'short';
+    summaryMessage = `Only ${availableCount} Available ${dealerNoun} For ${selectedTablesCount} Selected ${tableNoun} — Add Relief Before Opening`;
+  } else if (certGaps.length > 0) {
+    status = 'cert_gap';
+    summaryMessage = `${availableCount} Available ${dealerNoun} For ${selectedTablesCount} Selected ${tableNoun} — Add ${certGaps.map((g) => g.label).join(', ')} Relief`;
+  } else {
+    status = 'ready';
+    summaryMessage = `${availableCount} Available ${dealerNoun} For ${selectedTablesCount} Selected ${tableNoun}`;
+  }
+
+  return {
+    status,
+    isReady: status === 'ready',
+    isShort,
+    availableCount,
+    clockedInDealerCount,
+    selectedTablesCount,
+    availableDealers: normalizedDealers,
+    certifiedByGame,
+    certGaps,
+    summaryMessage,
+  };
+}
+
+/**
+ * Pure deterministic matcher pairing newly opened tables with available
+ * certified dealers. Reports every unassigned table with its reason.
+ */
+export function matchDealersToOpenedTables({
+  tables = [],
+  dealers = [],
+  activeTableNumbers = [],
+} = {}) {
+  const occupiedNumbers = new Set(
+    asArray(activeTableNumbers).map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0)
+  );
+  const openTables = asArray(tables)
+    .filter((t) => t && t.status === 'in_use' && Number.isFinite(Number(t.table_number)) && Number(t.table_number) > 0)
+    .filter((t) => !occupiedNumbers.has(Number(t.table_number)))
+    .slice()
+    .sort((a, b) => Number(a.table_number) - Number(b.table_number));
+
+  const pool = asArray(dealers)
+    .filter((d) => d && d.id && !INACTIVE_DEALER_STATUSES.has(String(d.current_status || 'available').toLowerCase()))
+    .slice()
+    .sort((a, b) => {
+      // Prefer clocked-in & available dealers before on-break dealers
+      const rankOf = (d) => (d.current_status === 'on_break' ? 2 : d.clocked_in ? 0 : 1);
+      return rankOf(a) - rankOf(b) || String(a.name || '').localeCompare(String(b.name || ''));
+    });
+
+  const usedDealerIds = new Set();
+  const assignments = [];
+  const unassigned = [];
+
+  for (const table of openTables) {
+    const tableNum = Number(table.table_number);
+    const gameType = normalizeDealerGameType(table.game_type);
+    const gameLabel = formatDealerGameLabel(gameType);
+    const matched = pool.find((d) => {
+      if (usedDealerIds.has(String(d.id))) return false;
+      const certs = Array.isArray(d.certified_games) && d.certified_games.length > 0
+        ? d.certified_games.map(normalizeDealerGameType)
+        : ['nlh'];
+      return certs.includes(gameType);
+    });
+
+    if (matched) {
+      usedDealerIds.add(String(matched.id));
+      assignments.push({
+        table_id: table.id || null,
+        table_number: tableNum,
+        game_type: gameType,
+        game_label: gameLabel,
+        dealer_id: matched.id,
+        dealer_name: matched.name || 'Dealer',
+      });
+    } else {
+      unassigned.push({
+        table_id: table.id || null,
+        table_number: tableNum,
+        game_type: gameType,
+        game_label: gameLabel,
+        reason: `No Certified ${gameLabel} Dealer Available`,
+      });
+    }
+  }
+
+  return { assignments, unassigned };
+}
+
 function formatMoney(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return '$0';
@@ -131,6 +404,58 @@ export default function OpenRoomWizardModal({
   const [verifiedStaff, setVerifiedStaff] = useState(false);
   const [notes, setNotes] = useState('');
   const [launchResult, setLaunchResult] = useState(null);
+
+  // Dealer readiness & optional auto-assignment state
+  const [dealersLoading, setDealersLoading] = useState(true);
+  const [dealersError, setDealersError] = useState('');
+  const [rosterDealers, setRosterDealers] = useState([]);
+  const [rotationData, setRotationData] = useState(null);
+  const [autoAssignDealers, setAutoAssignDealers] = useState(false);
+  const [assigningDealers, setAssigningDealers] = useState(false);
+  const [dealerAssignReport, setDealerAssignReport] = useState(null);
+
+  const fetchDealerReadiness = useCallback(async (signal) => {
+    setDealersLoading(true);
+    setDealersError('');
+    try {
+      const qsVenue = venueId ? `venue_id=${encodeURIComponent(venueId)}` : '';
+      const dealersUrl = `/api/commander/dealers?active=true${qsVenue ? `&${qsVenue}` : ''}`;
+      const rotationUrl = `/api/commander/dealers/rotation${qsVenue ? `?${qsVenue}` : ''}`;
+      const opt = signal ? { signal } : {};
+
+      const [dealersRes, rotationRes] = await Promise.allSettled([
+        commanderFetch(dealersUrl, opt),
+        commanderFetch(rotationUrl, opt),
+      ]);
+      if (signal?.aborted) return;
+
+      let loadedAny = false;
+      if (dealersRes.status === 'fulfilled' && dealersRes.value) {
+        const json = await readJson(dealersRes.value);
+        if (!apiFailed(dealersRes.value, json)) {
+          const payload = apiData(json);
+          setRosterDealers(asArray(payload.dealers));
+          loadedAny = true;
+        }
+      }
+      if (rotationRes.status === 'fulfilled' && rotationRes.value) {
+        const json = await readJson(rotationRes.value);
+        if (!apiFailed(rotationRes.value, json)) {
+          setRotationData(apiData(json));
+          loadedAny = true;
+        }
+      }
+      if (!loadedAny) {
+        setDealersError('Could Not Load Dealer Readiness');
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setDealersError('Could Not Load Dealer Readiness');
+      }
+    } finally {
+      if (!signal?.aborted) setDealersLoading(false);
+    }
+  }, [venueId]);
 
   const fetchChecklist = useCallback(async (signal) => {
     setLoading(true);
@@ -175,8 +500,9 @@ export default function OpenRoomWizardModal({
   useEffect(() => {
     const ctrl = new AbortController();
     fetchChecklist(ctrl.signal);
+    fetchDealerReadiness(ctrl.signal);
     return () => ctrl.abort();
-  }, [fetchChecklist]);
+  }, [fetchChecklist, fetchDealerReadiness]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -218,10 +544,139 @@ export default function OpenRoomWizardModal({
   const lastOpenDay = asObject(checklist?.last_open_day);
   const selectedPreset = presets.find((p) => String(p.id) === String(presetId)) || null;
 
+  const dealerReadiness = useMemo(
+    () => evaluateDealerReadiness({
+      dealers: rosterDealers,
+      rotationData,
+      clockedInStaff,
+      selectedPreset,
+    }),
+    [rosterDealers, rotationData, clockedInStaff, selectedPreset]
+  );
+
+  async function runAutoAssignDealers(resultData) {
+    const summaryObj = asObject(resultData?.summary);
+    if (summaryObj.preset_application_unconfirmed) {
+      return {
+        assigned: [],
+        unassigned: [],
+        failed: [],
+        note: 'Preset Launch Unconfirmed — Assign Dealers From Dealer Rotation Once Tables Are Verified',
+      };
+    }
+
+    const qsVenue = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : '';
+    let liveTables = [];
+    let activeTableNumbers = [];
+    try {
+      const [tablesRes, rotRes] = await Promise.allSettled([
+        commanderFetch(`/api/commander/tables${qsVenue}`),
+        commanderFetch(`/api/commander/dealers/rotation${qsVenue}`),
+      ]);
+      if (tablesRes.status !== 'fulfilled' || !tablesRes.value) {
+        return {
+          assigned: [],
+          unassigned: [],
+          failed: [{ table_number: null, reason: 'Could Not Load Opened Tables For Dealer Assignment' }],
+          note: 'Could Not Load Opened Tables — Assign Dealers Manually In Dealer Rotation',
+        };
+      }
+      const tablesJson = await readJson(tablesRes.value);
+      if (apiFailed(tablesRes.value, tablesJson)) {
+        return {
+          assigned: [],
+          unassigned: [],
+          failed: [{ table_number: null, reason: apiError(tablesJson, 'Could Not Load Opened Tables') }],
+          note: 'Could Not Load Opened Tables — Assign Dealers Manually In Dealer Rotation',
+        };
+      }
+      const tablesPayload = apiData(tablesJson);
+      liveTables = Array.isArray(tablesJson?.data) ? tablesJson.data : asArray(tablesPayload.tables);
+
+      if (rotRes.status === 'fulfilled' && rotRes.value) {
+        const rotJson = await readJson(rotRes.value);
+        if (!apiFailed(rotRes.value, rotJson)) {
+          const rotPayload = apiData(rotJson);
+          const activeSlots = asArray(asObject(rotPayload.current_string).slots);
+          activeTableNumbers = activeSlots
+            .filter((s) => s?.slot_type === 'table' && s?.dealer_id && s?.table_number != null)
+            .map((s) => Number(s.table_number));
+        }
+      }
+    } catch {
+      return {
+        assigned: [],
+        unassigned: [],
+        failed: [{ table_number: null, reason: 'Network Error Loading Opened Tables' }],
+        note: 'Could Not Load Opened Tables — Assign Dealers Manually In Dealer Rotation',
+      };
+    }
+
+    const { assignments, unassigned } = matchDealersToOpenedTables({
+      tables: liveTables,
+      dealers: dealerReadiness.availableDealers,
+      activeTableNumbers,
+    });
+
+    if (assignments.length === 0 && unassigned.length === 0) {
+      return {
+        assigned: [],
+        unassigned: [],
+        failed: [],
+        note: 'No Unassigned Open Tables Needed Automatic Dealer Assignment',
+      };
+    }
+
+    const assigned = [];
+    const failed = [];
+    for (const pair of assignments) {
+      try {
+        const body = {
+          dealer_id: pair.dealer_id,
+          dealer_name: pair.dealer_name,
+          table_number: pair.table_number,
+          duration_minutes: 30,
+        };
+        if (venueId) body.venue_id = venueId;
+        const res = await commanderFetch('/api/commander/dealers/rotation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const json = await readJson(res);
+        if (apiFailed(res, json)) {
+          failed.push({
+            ...pair,
+            reason: apiError(json, 'Failed To Assign Dealer'),
+          });
+        } else {
+          assigned.push(pair);
+        }
+      } catch {
+        failed.push({
+          ...pair,
+          reason: 'Connection Error While Assigning Dealer',
+        });
+      }
+    }
+
+    if (assigned.length > 0) {
+      broadcastChange('dealers');
+    }
+
+    return {
+      assigned,
+      unassigned,
+      failed,
+      note: '',
+    };
+  }
+
   async function handleFlipRoomOpen() {
     if (!readiness.ready || submitting || openingUnconfirmed) return;
     setSubmitting(true);
     setSubmitError('');
+    setDealerAssignReport(null);
     try {
       const payload = {
         opening_bank: Math.round((Number(openingBank) + Number.EPSILON) * 100) / 100,
@@ -261,6 +716,17 @@ export default function OpenRoomWizardModal({
       }
       broadcastChange('settings');
       broadcastChange('tables');
+
+      if (autoAssignDealers) {
+        setAssigningDealers(true);
+        try {
+          const report = await runAutoAssignDealers(resultData);
+          setDealerAssignReport(report);
+        } finally {
+          setAssigningDealers(false);
+        }
+      }
+
       setLaunchResult(resultData);
       onOpened?.(resultData);
     } catch {
@@ -306,7 +772,10 @@ export default function OpenRoomWizardModal({
             {!launchResult && (
               <button
                 type="button"
-                onClick={() => fetchChecklist()}
+                onClick={() => {
+                  fetchChecklist();
+                  fetchDealerReadiness();
+                }}
                 disabled={loading || submitting}
                 aria-label="Refresh Pre-Flight Checklist"
                 title="Refresh Pre-Flight Checklist"
@@ -418,6 +887,54 @@ export default function OpenRoomWizardModal({
                     ))}
                   </ul>
                 </div>
+              )}
+
+              {dealerAssignReport && (
+                <SatinPanel depth="inset" className="p-4 rounded-xl border border-[#1E3A5F] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#86DAFF]">Dealer Auto-Assignment Summary</p>
+                    <span className="text-xs font-semibold text-[#5AA9FF]">
+                      {dealerAssignReport.assigned.length} Assigned
+                    </span>
+                  </div>
+                  {dealerAssignReport.note && (
+                    <p className="text-xs text-[#A9BDD1]">{dealerAssignReport.note}</p>
+                  )}
+                  {dealerAssignReport.assigned.length > 0 && (
+                    <ul className="space-y-1 text-xs text-[#F2F7FF]">
+                      {dealerAssignReport.assigned.map((item) => (
+                        <li key={`${item.table_number}-${item.dealer_id}`} className="flex items-center justify-between gap-2">
+                          <span>Table {item.table_number} ({item.game_label})</span>
+                          <span className="font-semibold text-[#5AA9FF]">{item.dealer_name}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {dealerAssignReport.unassigned.length > 0 && (
+                    <div className="p-2.5 rounded-lg border border-[#22D3EE]/50 bg-[#132240] space-y-1">
+                      <p className="text-xs font-bold text-[#22D3EE]">Unassigned Tables</p>
+                      <ul className="list-disc pl-4 text-xs text-[#A9BDD1] space-y-0.5">
+                        {dealerAssignReport.unassigned.map((item) => (
+                          <li key={`unassigned-${item.table_number}`}>
+                            Table {item.table_number} ({item.game_label}): {item.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {dealerAssignReport.failed.length > 0 && (
+                    <div className="p-2.5 rounded-lg border border-[#EF4444]/50 bg-[#EF4444]/10 space-y-1">
+                      <p className="text-xs font-bold text-[#EF4444]">Dealer Assignment Errors</p>
+                      <ul className="list-disc pl-4 text-xs text-[#FCA5A5] space-y-0.5">
+                        {dealerAssignReport.failed.map((item, idx) => (
+                          <li key={`failed-${item.table_number ?? idx}`}>
+                            {item.table_number ? `Table ${item.table_number}: ` : ''}{item.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </SatinPanel>
               )}
             </div>
           ) : (
@@ -824,6 +1341,126 @@ export default function OpenRoomWizardModal({
                     </div>
                   )}
 
+                  {/* Dealer Readiness Panel */}
+                  <SatinPanel depth="inset" className="p-4 rounded-xl border border-[#1E3A5F] space-y-3" aria-label="Dealer Readiness">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-[#86DAFF]">Dealer Readiness</p>
+                        <p className="text-xs text-[#9FB3C8] mt-0.5">
+                          Active Certified Dealers Compared Against Selected Opening Tables
+                        </p>
+                      </div>
+                      <span
+                        data-dealer-readiness-status={dealerReadiness.status}
+                        className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
+                          dealerReadiness.status === 'ready'
+                            ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/50 text-[#5AA9FF]'
+                            : dealerReadiness.status === 'short' || dealerReadiness.status === 'none'
+                              ? 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#FCA5A5]'
+                              : 'bg-[#22D3EE]/15 border-[#22D3EE]/50 text-[#86DAFF]'
+                        }`}
+                      >
+                        {dealersLoading
+                          ? 'Checking Dealers...'
+                          : dealerReadiness.status === 'ready'
+                            ? 'Ready'
+                            : dealerReadiness.status === 'short'
+                              ? 'Short Staffed'
+                              : dealerReadiness.status === 'cert_gap'
+                                ? 'Check Certifications'
+                                : 'No Dealers'}
+                      </span>
+                    </div>
+
+                    {dealersError ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/40 text-xs text-[#FCA5A5]">
+                        <span>{dealersError}</span>
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
+                          className="min-h-[44px] px-3 text-xs font-semibold"
+                          onClick={() => fetchDealerReadiness()}
+                        >
+                          Retry
+                        </SatinButton>
+                      </div>
+                    ) : (
+                      <>
+                        <div
+                          role="status"
+                          className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs font-semibold ${
+                            dealerReadiness.status === 'ready'
+                              ? 'bg-[#0C55C0]/10 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                              : dealerReadiness.status === 'short' || dealerReadiness.status === 'none'
+                                ? 'bg-[#22D3EE]/10 border-[#22D3EE]/50 text-[#86DAFF]'
+                                : 'bg-[#22D3EE]/10 border-[#22D3EE]/40 text-[#86DAFF]'
+                          }`}
+                        >
+                          {dealerReadiness.status === 'ready' ? (
+                            <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" aria-hidden="true" />
+                          ) : (
+                            <AlertCircle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" aria-hidden="true" />
+                          )}
+                          <span>{dealerReadiness.summaryMessage}</span>
+                        </div>
+
+                        {dealerReadiness.certifiedByGame.length > 0 && (
+                          <div className="space-y-1.5">
+                            <p className="text-xs font-semibold text-[#A9BDD1]">Certified Dealers By Game Type</p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {dealerReadiness.certifiedByGame.map((group) => (
+                                <div
+                                  key={group.gameType}
+                                  className={`px-3 py-2 rounded-lg border bg-[#0D192E] ${
+                                    group.shortfall > 0 ? 'border-[#22D3EE]/60' : 'border-[#1E3A5F]'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="font-bold text-[#F2F7FF]">{group.label}</span>
+                                    <span className={group.shortfall > 0 ? 'font-bold text-[#22D3EE]' : 'font-semibold text-[#5AA9FF]'}>
+                                      {group.count} Certified{group.tablesNeeded > 0 ? ` / ${group.tablesNeeded} ${group.tablesNeeded === 1 ? 'Table' : 'Tables'}` : ''}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-[#9FB3C8] mt-1 truncate">
+                                    {group.dealers.length > 0
+                                      ? group.dealers.map((d) => d.name).join(', ')
+                                      : 'No Certified Dealers Available'}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        <SatinButton
+                          variant="card"
+                          role="checkbox"
+                          aria-checked={autoAssignDealers}
+                          onClick={() => setAutoAssignDealers((v) => !v)}
+                          className="w-full min-h-[44px] p-3 rounded-xl text-left flex items-center gap-3"
+                        >
+                          <span
+                            className={`w-5 h-5 rounded-md border flex items-center justify-center flex-shrink-0 ${
+                              autoAssignDealers
+                                ? 'bg-[#0C55C0] border-[#5AA9FF] text-[#F2F7FF]'
+                                : 'border-[#445E77] bg-[#0A1829]'
+                            }`}
+                          >
+                            {autoAssignDealers && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-sm font-semibold text-[#F2F7FF]">
+                              Auto-Assign Available Dealers After Opening
+                            </span>
+                            <span className="block text-xs text-[#9FB3C8]">
+                              Matches Certified Dealers To Newly Opened Tables Via Rotation
+                            </span>
+                          </span>
+                        </SatinButton>
+                      </>
+                    )}
+                  </SatinPanel>
+
                   <button
                     type="button"
                     role="checkbox"
@@ -934,6 +1571,36 @@ export default function OpenRoomWizardModal({
                     ))}
                   </div>
 
+                  {/* Step 6 Dealer Readiness Summary & Auto-Assign Toggle */}
+                  <SatinPanel depth="inset" className="p-3.5 rounded-xl border border-[#1E3A5F] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#86DAFF]">Dealer Readiness</span>
+                      <span className={`text-xs font-semibold ${dealerReadiness.status === 'ready' ? 'text-[#5AA9FF]' : 'text-[#22D3EE]'}`}>
+                        {dealerReadiness.summaryMessage}
+                      </span>
+                    </div>
+                    <SatinButton
+                      variant="card"
+                      role="checkbox"
+                      aria-checked={autoAssignDealers}
+                      onClick={() => setAutoAssignDealers((v) => !v)}
+                      className="w-full min-h-[44px] p-2.5 rounded-xl text-left flex items-center gap-3"
+                    >
+                      <span
+                        className={`w-5 h-5 rounded-md border flex items-center justify-center flex-shrink-0 ${
+                          autoAssignDealers
+                            ? 'bg-[#0C55C0] border-[#5AA9FF] text-[#F2F7FF]'
+                            : 'border-[#445E77] bg-[#0A1829]'
+                        }`}
+                      >
+                        {autoAssignDealers && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
+                      </span>
+                      <span className="text-xs font-semibold text-[#F2F7FF]">
+                        Auto-Assign Available Dealers After Opening
+                      </span>
+                    </SatinButton>
+                  </SatinPanel>
+
                   {!readiness.ready && (
                     <div className="p-3 rounded-xl bg-[#132240] border border-[#22D3EE]/40 text-xs text-[#86DAFF]">
                       Complete All Required Checks Before Opening: {readiness.missing.join(', ')}.
@@ -1001,7 +1668,13 @@ export default function OpenRoomWizardModal({
                   ) : (
                     <Play className="w-4 h-4" aria-hidden="true" />
                   )}
-                  <span>{submitting ? 'Opening Room...' : 'Flip Room Open'}</span>
+                  <span>
+                    {assigningDealers
+                      ? 'Assigning Dealers...'
+                      : submitting
+                        ? 'Opening Room...'
+                        : 'Flip Room Open'}
+                  </span>
                 </button>
               )}
             </>
