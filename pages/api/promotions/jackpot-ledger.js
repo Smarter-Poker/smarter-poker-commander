@@ -90,7 +90,8 @@ function mergeDedicatedJackpotLedger(dedicatedRows, jsonbPools, jsonbEntries) {
   const entries = [];
 
   for (const row of dedicatedRows) {
-    if (VALID_POOLS.includes(row.pool_key) && !seenPools.has(row.pool_key)) {
+    if (!VALID_POOLS.includes(row.pool_key)) continue;
+    if (!seenPools.has(row.pool_key)) {
       const bal = roundMoney(fromCents(row.balance_after_cents));
       pools[row.pool_key] = bal >= 0 ? bal : 0;
       seenPools.add(row.pool_key);
@@ -177,8 +178,12 @@ export default async function handler(req, res) {
       currentTcConfig.jackpot_pools
     );
 
+    // The table also holds the progressive jackpot cards' rows
+    // (pool_key progressive:<id>, progressiveJackpotLedger.js). They are not
+    // reserve pools: read only this panel's four keys.
     const dedicatedRead = await readDedicatedRows(supabase, 'jackpot_ledger', venue_id, {
       limit: MAX_LEDGER_ENTRIES,
+      in: { pool_key: VALID_POOLS },
     });
     const { pools: currentPools, entries: currentEntries } =
       dedicatedRead.available && dedicatedRead.rows.length > 0

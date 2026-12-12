@@ -657,7 +657,14 @@ export default function AdminDashboard() {
     } catch { /* ignore */ }
   }, []);
 
+  // The mount effect re-runs (and aborts the previous run) whenever `router`
+  // or the selected venue changes identity, which happens right after
+  // hydration. An aborted run must never write state: its body read rejects
+  // with AbortError, and before 2026-12-11 that fell through `.json().catch`
+  // as `{}` and painted "Failed To Load Venues (200)" over the run that
+  // replaced it, hiding the whole Overview tab.
   const loadAdminData = useCallback(async (signal) => {
+    const stale = () => Boolean(signal?.aborted);
     setIsLoading(true);
     setLoadError('');
     try {
@@ -670,9 +677,7 @@ export default function AdminDashboard() {
       const fetchOpts = signal ? { signal } : {};
       const venuesRes = await commanderFetch('/api/commander/admin/venues?summary=true', fetchOpts);
       const venuesData = await venuesRes.json().catch(() => ({}));
-      // A superseded load is aborted while its body is read; the empty body
-      // must not be reported as a failure over the load that replaced it.
-      if (signal?.aborted) return;
+      if (stale()) return;
       if (!venuesRes.ok || !venuesData.success) {
         const msg = typeof venuesData?.error === 'string'
           ? venuesData.error
@@ -692,39 +697,43 @@ export default function AdminDashboard() {
         ? `/api/commander/exports?venue_id=${exportVenueId}`
         : '/api/commander/exports';
       const exportsRes = await commanderFetch(exportUrl, fetchOpts);
+      if (stale()) return;
       if (exportsRes.ok) {
         const exportsData = await exportsRes.json().catch(() => ({}));
-        if (signal?.aborted) return;
+        if (stale()) return;
         setExports(asArray(exportsData.exports || apiData(exportsData).exports));
       }
     } catch (err) {
-      if (err?.name === 'AbortError') return;
+      if (err?.name === 'AbortError' || stale()) return;
       console.warn('Load error:', err);
       setLoadError('Failed To Load Admin Dashboard. Please Retry.');
     } finally {
-      setIsLoading(false);
+      if (!stale()) setIsLoading(false);
     }
   }, [router, selectedVenue?.id]);
 
   const loadTelemetry = useCallback(async (signal) => {
+    const stale = () => signal instanceof AbortSignal && signal.aborted;
     setTelemetryLoading(true);
     try {
       const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
       const res = await commanderFetch('/api/commander/admin/telemetry', fetchOpts);
+      if (stale()) return;
       if (!res.ok) {
         if (res.status === 403) setTelemetry(null);
         return;
       }
       const json = await res.json().catch(() => ({}));
+      if (stale()) return;
       if (json?.success) {
         setTelemetry(asObject(apiData(json)));
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (err?.name !== 'AbortError' && !stale()) {
         console.warn('Telemetry load warning:', err?.message || err);
       }
     } finally {
-      setTelemetryLoading(false);
+      if (!stale()) setTelemetryLoading(false);
     }
   }, []);
 

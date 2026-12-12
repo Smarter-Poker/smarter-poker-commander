@@ -1,0 +1,132 @@
+/**
+ * Table writes for the Commander Tables page (moved out of
+ * pages/commander/tables.js on 2026-12-11 so they load on the first tap, not
+ * in the page's first-load bundle). Same requests, toasts and refreshes as
+ * before; the page passes its state setters in `ctx`.
+ */
+
+export function extractApiError(json, fallback = 'Action Failed. Please Try Again.') {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
+export async function setTableStatus(ctx, status) {
+  const { selectedTable, commanderFetch, setToast, setActionLoading, fetchTables, broadcastChange } = ctx;
+  if (!selectedTable) return;
+  setActionLoading(true);
+  try {
+    const updates = { status };
+    if (status === 'available') {
+      updates.game_type = null;
+      updates.stakes = null;
+    }
+    const res = await commanderFetch(`/api/commander/tables/${selectedTable.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.success === false) {
+      setToast({ type: 'error', text: extractApiError(json, 'Failed To Update Table Status') });
+      return;
+    }
+    setToast({ type: 'success', text: `Table ${selectedTable.table_number} Updated` });
+    await fetchTables();
+    broadcastChange('tables');
+  } catch (err) {
+    console.warn('Set status error:', err);
+    setToast({ type: 'error', text: 'Action Failed: Set Status. Please Try Again.' });
+  } finally {
+    setActionLoading(false);
+  }
+}
+
+export async function deleteTable(ctx) {
+  const { selectedTable, commanderFetch, requestConfirm, setToast, setActionLoading, setSelectedTableId, fetchTables, broadcastChange } = ctx;
+  if (!selectedTable) return;
+  requestConfirm(`Delete Table ${selectedTable.table_number}? This Cannot Be Undone.`, async () => {
+    setActionLoading(true);
+    try {
+      const res = await commanderFetch(`/api/commander/tables/${selectedTable.id}`, { method: 'DELETE' });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        setToast({ type: 'error', text: extractApiError(json, 'Failed To Delete Table') });
+        return;
+      }
+      setSelectedTableId(null);
+      setToast({ type: 'success', text: `Deleted Table ${selectedTable.table_number}` });
+      await fetchTables();
+      broadcastChange('tables');
+    } catch (err) {
+      console.warn('Delete table error:', err);
+      setToast({ type: 'error', text: 'Action Failed: Delete Table. Please Try Again.' });
+    } finally {
+      setActionLoading(false);
+    }
+  }, { confirmLabel: 'Delete Table', variant: 'danger' });
+}
+
+// Single or bulk table creation in one request
+export async function addTables(ctx, payload) {
+  const { venueId, commanderFetch, setToast, setActionLoading, setShowAddModal, fetchTables, broadcastChange } = ctx;
+  setActionLoading(true);
+  try {
+    const body = Array.isArray(payload)
+      ? { venue_id: venueId, tables: payload }
+      : { ...payload, venue_id: venueId };
+    const res = await commanderFetch('/api/commander/tables', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) {
+      setToast({ type: 'error', text: extractApiError(data, 'Failed To Add Table') });
+      return false;
+    }
+    setShowAddModal(false);
+    const count = Array.isArray(payload) ? (data.data?.created ?? payload.length) : 1;
+    setToast({ type: 'success', text: count > 1 ? `Added ${count} Tables` : `Added Table ${payload.table_number}` });
+    await fetchTables();
+    broadcastChange('tables');
+    return true;
+  } catch (err) {
+    console.warn('Add table error:', err);
+    setToast({ type: 'error', text: 'Action Failed: Add Table. Please Try Again.' });
+    return false;
+  } finally {
+    setActionLoading(false);
+  }
+}
+
+export async function setTablePurpose(ctx, purpose) {
+  const { selectedTable, commanderFetch, setToast, setActionLoading, fetchTables, broadcastChange } = ctx;
+  if (!selectedTable) return;
+  setActionLoading(true);
+  try {
+    const mode = purpose === 'tournament' ? 'tournament' : 'cash';
+    const res = await commanderFetch(`/api/commander/tables/${selectedTable.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ table_purpose: purpose, mode }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.success === false) {
+      setToast({ type: 'error', text: extractApiError(json, 'Failed To Switch Table Mode') });
+      return;
+    }
+    setToast({ type: 'success', text: `Table ${selectedTable.table_number} Set To ${purpose === 'tournament' ? 'Tournament' : 'Cash Game'}` });
+    await fetchTables();
+    broadcastChange('tables');
+  } catch (err) {
+    console.warn('Set purpose error:', err);
+    setToast({ type: 'error', text: 'Action Failed: Set Purpose. Please Try Again.' });
+  } finally {
+    setActionLoading(false);
+  }
+}

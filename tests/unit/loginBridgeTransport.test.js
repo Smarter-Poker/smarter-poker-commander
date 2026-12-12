@@ -129,7 +129,19 @@ describe('login bridge transport failures retain the failing origin and phase', 
   });
 
   it('classifies an actual socket closed before HTTP responds, without relying on a fabricated fetch error', async () => {
-    const server = createServer((socket) => socket.destroy());
+    // Close only after the request bytes have arrived. A socket destroyed on accept races
+    // undici's connect: on Node 20 (CI), a reset that lands before the request is written
+    // can leave fetch pending forever, so the probe correctly reports its own deadline
+    // instead of the closed connection (2026-12-11, ~1 in 3000 connections on Node 20.20).
+    // Waiting for the request removes that window and still proves the probe classifies
+    // a real server that accepted the request and hung up without an HTTP response.
+    const received = [];
+    const server = createServer((socket) => {
+      socket.once('data', (chunk) => {
+        received.push(chunk.toString('latin1').split('\r\n', 1)[0]);
+        socket.destroy();
+      });
+    });
     await new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', resolve);
@@ -139,10 +151,8 @@ describe('login bridge transport failures retain the failing origin and phase', 
       url.startsWith(origin) ? realFetch(url, init) : Promise.resolve(publicResponse(url))
     )));
     try {
-      // A destroyed socket fails as soon as it is seen, so a long deadline costs nothing
-      // when the code is right. At 1000ms a busy CI runner reached the deadline first and
-      // the run reported a timeout instead of the closed connection (2026-12-11).
       const report = await runLoginBridgeProbe({ ...options, commander: origin, timeoutMs: 20000 });
+      expect(received).toEqual(['GET /commander/login HTTP/1.1']);
       expect(report.failures).toContainEqual(expect.objectContaining({
         leg: 'commander', code: 'commander_transport_connection', detail: expect.stringContaining(origin),
       }));
