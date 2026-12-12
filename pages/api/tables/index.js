@@ -29,6 +29,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead, shortDisplayName } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -74,7 +75,10 @@ export default async function handler(req, res) {
     // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
     // without verifying anything - the table list embeds occupied seats with
     // player_name, so any venue's floor and seated players were public.
-    const _authResult = await guardStaff(req, res);
+    // Paired room TVs may read GET with redacted player names.
+    const _authResult = req.method === 'GET'
+      ? await guardStaffOrTvRead(req, res, getSupabase())
+      : await guardStaff(req, res);
     if (!_authResult) return;
 
     switch (req.method) {
@@ -155,7 +159,11 @@ async function handleGet(req, res, staff) {
           const seatsByTable = {};
           seats.forEach(s => {
             if (!seatsByTable[s.table_number]) seatsByTable[s.table_number] = [];
-            seatsByTable[s.table_number].push(s);
+            seatsByTable[s.table_number].push(
+              staff?.isTvDevice
+                ? { ...s, player_name: shortDisplayName(s.player_name) }
+                : s
+            );
           });
           data = data.map(t => ({ ...t, seats: seatsByTable[t.table_number] || [] }));
         }

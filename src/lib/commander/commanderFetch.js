@@ -13,10 +13,17 @@
 import {
   commanderFetch as sharedCommanderFetch,
 } from '@smarter-poker/commander-shared/lib/commander/commanderFetch';
+import { getStaffSession } from './clientAuth';
 
 export * from '@smarter-poker/commander-shared/lib/commander/commanderFetch';
 
+const TV_DISPLAY_ROUTE_RE = /^\/commander\/(?:displays\/.+|tournaments\/[^/]+\/(?:clock|seating|structure)-display)(?:\/|$)/;
+
 export async function commanderFetch(url, opts = {}) {
+  if (typeof window !== 'undefined' && TV_DISPLAY_ROUTE_RE.test(window.location?.pathname || '') && !getStaffSession()) {
+    // Loaded only on TV display routes without a staff session: zero staff First-Load cost.
+    return (await import('./deviceCredentialClient')).fetchWithTvCredential(url, opts, sharedCommanderFetch);
+  }
   const response = await sharedCommanderFetch(url, opts);
   if (response.status !== 403 || typeof window === 'undefined') return response;
   // Loaded only on a 403: the retry is not part of any screen's first load.

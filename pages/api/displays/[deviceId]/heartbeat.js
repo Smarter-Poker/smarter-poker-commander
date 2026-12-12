@@ -83,6 +83,13 @@ export default async function handler(req, res) {
         error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
       });
     }
+    if (caller.kind === 'device' && caller.device.kind === 'tv'
+        && deviceId !== caller.device.device_id) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
+      });
+    }
 
     try {
       // Update heartbeat. UPDATE only - never creates rows - and scoped to the

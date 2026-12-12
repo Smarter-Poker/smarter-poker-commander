@@ -1,0 +1,325 @@
+import { test, expect, type BrowserContext } from '@playwright/test';
+
+test.use({ video: 'off' });
+
+const VENUE = { id: 101, name: 'Test Poker Club', city: 'Austin', state: 'TX' };
+
+/**
+ * Shared stateful in-memory pairing & display backend across BOTH browser
+ * contexts (unauthenticated TV browser + authenticated Staff Console) so the
+ * test exercises the exact live wire protocol without external dependencies.
+ */
+function createPairBackend() {
+  const pending = new Map<string, {
+    code: string;
+    formatted_code: string;
+    poll_secret: string;
+    tv_brand: string;
+    screen_resolution: string;
+    orientation: string;
+    claimed: boolean;
+    handoff: Record<string, unknown> | null;
+  }>();
+  const invites = new Map<string, { device_id: string; venue_id: number; device_name: string }>();
+  const devices: Array<Record<string, unknown>> = [];
+  const heartbeats: Array<{ headers: Record<string, string>; body: Record<string, unknown> }> = [];
+
+  async function installOn(context: BrowserContext, origin: string) {
+    await context.route('**/*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      if (!url.pathname.startsWith('/api/')) return route.continue();
+
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      const method = req.method();
+      const body = method === 'GET' ? {} : (req.postDataJSON() || {});
+      const headers = req.headers();
+
+      if (path === '/health') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ status: 'ok', service: 'smarter-poker-commander', version: 'testsha1' }),
+        });
+      }
+
+      if (path === '/displays/pair') {
+        if (method === 'GET') {
+          const discovered = Array.from(pending.values())
+            .filter((p) => !p.claimed)
+            .map((p) => ({
+              code: p.code,
+              formatted_code: p.formatted_code,
+              tv_brand: p.tv_brand,
+              screen_resolution: p.screen_resolution,
+              orientation: p.orientation,
+              match_reason: 'same_network',
+              last_seen_seconds_ago: 0,
+              expires_at: new Date(Date.now() + 900_000).toISOString(),
+            }));
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ success: true, data: { discovered, scanned_at: new Date().toISOString() } }),
+          });
+        }
+        if (method === 'POST') {
+          if (body.action === 'announce') {
+            const code = 'K7M4P2';
+            const pollSecret = 'e2e-poll-secret-0123456789abcdef';
+            const entry = {
+              code,
+              formatted_code: 'K7M-4P2',
+              poll_secret: pollSecret,
+              tv_brand: body.tv_label || 'Smart TV Browser',
+              screen_resolution: body.screen_resolution || '1920x1080',
+              orientation: body.orientation || 'landscape',
+              claimed: false,
+              handoff: null,
+            };
+            pending.set(code, entry);
+            return route.fulfill({
+              status: 201,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                success: true,
+                data: {
+                  code: entry.code,
+                  formatted_code: entry.formatted_code,
+                  poll_secret: entry.poll_secret,
+                  tv_brand: entry.tv_brand,
+                  expires_at: new Date(Date.now() + 900_000).toISOString(),
+                },
+              }),
+            });
+          }
+          if (body.action === 'poll') {
+            const entry = pending.get(String(body.code || '').toUpperCase());
+            if (!entry || entry.poll_secret !== body.poll_secret) {
+              return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Expired' }) });
+            }
+            if (entry.claimed && entry.handoff) {
+              const out = entry.handoff;
+              pending.delete(entry.code);
+              return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: out }) });
+            }
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ success: true, data: { status: 'waiting', code: entry.code, formatted_code: entry.formatted_code } }),
+            });
+          }
+          if (body.action === 'claim') {
+            const code = String(body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+            const entry = pending.get(code);
+            if (!entry) {
+              return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Not Found' }) });
+            }
+            const deviceId = 'tv-101-e2e1';
+            const display = {
+              device_id: deviceId,
+              device_name: body.device_name || 'Main Wall TV',
+              device_type: body.device_type || 'tv',
+              display_mode: body.display_mode || 'waitlist',
+              rotation_screens: body.rotation_screens || ['waitlist'],
+              rotation_interval: 30,
+              is_online: true,
+              last_heartbeat: new Date().toISOString(),
+              venue_id: VENUE.id,
+              config: { telemetry: { viewport: entry.screen_resolution } },
+            };
+            devices.push(display);
+            const redirectUrl = `/commander/displays/waitlist?device_id=${deviceId}&venue_id=${VENUE.id}`;
+            entry.claimed = true;
+            entry.handoff = {
+              status: 'paired',
+              device_credential: 'e2e-signed-tv-credential-token',
+              device_id: deviceId,
+              venue_id: VENUE.id,
+              venue_name: VENUE.name,
+              device_name: display.device_name,
+              display_mode: display.display_mode,
+              expires_at: new Date(Date.now() + 86400_000).toISOString(),
+              redirect_url: redirectUrl,
+            };
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ success: true, data: { paired: true, code, formatted_code: entry.formatted_code, display, redirect_url: redirectUrl } }),
+            });
+          }
+          if (body.action === 'create_invite') {
+            const token = 'inv-e2e-token-123456';
+            const deviceId = body.device_id || 'tv-101-cast1';
+            const display = {
+              device_id: deviceId,
+              device_name: body.device_name || 'Cast TV',
+              device_type: 'tv',
+              display_mode: body.display_mode || 'rotation',
+              rotation_screens: ['waitlist', 'promotions'],
+              rotation_interval: 30,
+              is_online: false,
+              last_heartbeat: null,
+              venue_id: VENUE.id,
+              config: {},
+            };
+            if (!devices.some((d) => d.device_id === deviceId)) devices.push(display);
+            invites.set(token, { device_id: deviceId, venue_id: VENUE.id, device_name: display.device_name });
+            return route.fulfill({
+              status: 201,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                success: true,
+                data: {
+                  display,
+                  invite_token: token,
+                  invite_path: `/commander/displays/pair?invite=${token}`,
+                  expires_at: new Date(Date.now() + 900_000).toISOString(),
+                },
+              }),
+            });
+          }
+        }
+      }
+
+      if (path === '/displays/heartbeat' && method === 'POST') {
+        heartbeats.push({ headers, body });
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, timestamp: new Date().toISOString() }) });
+      }
+      if (path === '/displays') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { displays: devices } }) });
+      }
+      if (path === '/displays/status') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: devices }) });
+      }
+      if (path === '/displays/takeover') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { active_takeover: null, active_emergency: null, display_slides: [] } }) });
+      }
+      const cfgMatch = path.match(/^\/displays\/([^/]+)\/config$/);
+      if (cfgMatch) {
+        const dev = devices.find((d) => d.device_id === decodeURIComponent(cfgMatch[1]));
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { display: dev || null } }) });
+      }
+
+      // Default clean empty responses for waitlist/tables/settings/tournaments/promotions/announcements
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { tables: [], tournaments: [], promotions: [], high_hands: [], displays: devices } }),
+      });
+    });
+  }
+
+  return { installOn, heartbeats };
+}
+
+test('Pair TV Device discovers a live waiting TV, pairs it, and auto-launches with x-device-credential (zero staff login on TV)', async ({ browser, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const backend = createPairBackend();
+
+  // Context 1: Unauthenticated Wall TV browser (NO staff session in localStorage!)
+  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await backend.installOn(tvContext, origin);
+  const tvPage = await tvContext.newPage();
+
+  // Context 2: Authenticated Staff Console
+  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await staffContext.addInitScript((venue) => {
+    localStorage.setItem('commander_staff', JSON.stringify({
+      id: 'owner-e2e',
+      role: 'owner',
+      venue_id: venue.id,
+      venue_name: venue.name,
+      auth_type: 'pin',
+      pin_verified: true,
+      sig: 'synthetic',
+      session_ts: Date.now(),
+      expires_at: new Date(Date.now() + 864e5).toISOString(),
+    }));
+    localStorage.setItem('commander_venue', JSON.stringify(venue));
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: venue.id, status: 'active', tier: 'enterprise' }));
+  }, VENUE);
+  await backend.installOn(staffContext, origin);
+  const staffPage = await staffContext.newPage();
+
+  // Step 1: Open TV Pairing Receiver on the unauthenticated TV
+  await tvPage.goto(`${origin}/commander/displays/pair?venue=${VENUE.id}`);
+  await expect(tvPage.getByTestId('tv-pair-code')).toHaveText('K7M-4P2', { timeout: 60000 });
+  await expect(tvPage.getByTestId('tv-pair-status-badge')).toContainText('Discoverable');
+  // TV receiver must never render the World Hub global header
+  await expect(tvPage.locator('.sp-global-header, [data-testid="global-header"]')).toHaveCount(0);
+
+  // Step 2: Staff opens /commander/displays, clicks "Pair TV Device", sees live discovered TV!
+  await staffPage.goto(`${origin}/commander/displays`);
+  await staffPage.getByRole('button', { name: /Pair TV Device/i }).click();
+  await expect(staffPage.getByTestId('tv-pair-panel')).toBeVisible({ timeout: 30000 });
+  await expect(staffPage.getByTestId('discovered-tv-card')).toContainText('K7M-4P2', { timeout: 15000 });
+
+  await staffPage.getByLabel('TV / Display Name').fill('Main Wall TV');
+  await staffPage.getByLabel('Assigned Display Mode').selectOption('waitlist');
+  await staffPage.getByTestId('connect-discovered-tv-btn').click();
+
+  await expect(staffPage.getByTestId('tv-pair-success-banner')).toContainText('Main Wall TV Connected', { timeout: 15000 });
+
+  // Step 3: TV automatically receives credential and navigates to live waitlist screen!
+  await expect(tvPage).toHaveURL(/\/commander\/displays\/waitlist\?device_id=tv-101-e2e1&venue_id=101/, { timeout: 15000 });
+
+  // Step 4: Verify TV stored its signed credential and sends x-device-credential on heartbeat (no staff session!)
+  const storedCred = await tvPage.evaluate(() => JSON.parse(localStorage.getItem('commander_tv_credential_v1') || '{}'));
+  expect(storedCred?.byId?.['tv-101-e2e1']?.token).toBe('e2e-signed-tv-credential-token');
+
+  await expect.poll(() => backend.heartbeats.length, { timeout: 15000 }).toBeGreaterThan(0);
+  expect(backend.heartbeats[0].headers['x-device-credential']).toBe('e2e-signed-tv-credential-token');
+  expect(backend.heartbeats[0].headers['x-staff-session']).toBeUndefined();
+
+  await tvContext.close();
+  await staffContext.close();
+});
+
+test('Wireless Cast & One-Time QR flow invokes native PresentationRequest with authenticated invite URL', async ({ browser, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const backend = createPairBackend();
+
+  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await staffContext.addInitScript((venue) => {
+    localStorage.setItem('commander_staff', JSON.stringify({
+      id: 'owner-e2e',
+      role: 'owner',
+      venue_id: venue.id,
+      venue_name: venue.name,
+      auth_type: 'pin',
+      pin_verified: true,
+      sig: 'synthetic',
+      session_ts: Date.now(),
+      expires_at: new Date(Date.now() + 864e5).toISOString(),
+    }));
+    localStorage.setItem('commander_venue', JSON.stringify(venue));
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: venue.id, status: 'active', tier: 'enterprise' }));
+    (window as unknown as Record<string, unknown>).__castUrls = [];
+    (window as unknown as Record<string, unknown>).PresentationRequest = class {
+      urls: string[];
+      constructor(urls: string[]) { this.urls = urls; }
+      async start() {
+        ((window as unknown as Record<string, unknown>).__castUrls as string[]).push(...this.urls);
+        return { id: 'e2e-cast-session' };
+      }
+    };
+  }, VENUE);
+  await backend.installOn(staffContext, origin);
+
+  const page = await staffContext.newPage();
+  await page.goto(`${origin}/commander/displays`);
+  await page.getByRole('button', { name: /Pair TV Device/i }).click();
+  await page.getByRole('tab', { name: /Wireless Cast & QR/i }).click();
+
+  await page.getByTestId('tv-wireless-cast-btn').click();
+  await expect(page.getByText(/Casting .* To Selected TV!/i)).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('tv-invite-qr-card')).toBeVisible();
+
+  const castUrls = await page.evaluate(() => (window as unknown as Record<string, string[]>).__castUrls);
+  expect(castUrls).toHaveLength(1);
+  expect(castUrls[0]).toContain('/commander/displays/pair?invite=inv-e2e-token-123456');
+
+  await staffContext.close();
+});

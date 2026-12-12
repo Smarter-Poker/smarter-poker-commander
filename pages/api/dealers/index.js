@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -28,7 +29,9 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const staff = await guardStaff(req, res);
+    const staff = req.method === 'GET'
+      ? await guardStaffOrTvRead(req, res, getSupabase())
+      : await guardStaff(req, res);
     if (!staff) return;
     // The dealer roster is managed from /commander/dealers, an owner/manager
     // screen. Any staff session (a dealer's tablet included) could add one.
@@ -50,13 +53,30 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
       }
 
+      const selectColumns = staff.isTvDevice
+        ? 'id, venue_id, name, employee_id, current_status, is_active, skill_level, certified_games, break_started_at'
+        : '*';
       const { data, error } = await getSupabase()
         .from('commander_dealers')
-        .select('*')
+        .select(selectColumns)
         .eq('venue_id', effectiveVenueId)
         .order('name');
       if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-      return res.json({ success: true, data: { dealers: Array.isArray(data) ? data : [] } });
+      const rows = Array.isArray(data) ? data : [];
+      const dealers = staff.isTvDevice
+        ? rows.map((d) => ({
+            id: d.id,
+            venue_id: d.venue_id,
+            name: d.name,
+            employee_id: d.employee_id,
+            current_status: d.current_status,
+            is_active: d.is_active,
+            skill_level: d.skill_level,
+            certified_games: d.certified_games,
+            break_started_at: d.break_started_at,
+          }))
+        : rows;
+      return res.json({ success: true, data: { dealers } });
     }
 
     if (req.method === 'POST') {

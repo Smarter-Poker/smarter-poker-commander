@@ -58,6 +58,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/embed': 'Embeddable Broadcast Display On Chroma',
   '/commander/displays/floor-wallboard': 'Room Pit Boss Command Wallboard, Not A Staff Page',
   '/commander/displays/leaderboard': 'Room TV Wall Display, Not A Staff Page',
+  '/commander/displays/pair': 'Room TV Pairing Receiver Display, Not A Staff Page',
   '/commander/displays/promotions': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/stream-overlay': 'Broadcast Stream Overlay On Chroma',
   '/commander/displays/tables': 'Room TV Wall Display, Not A Staff Page',

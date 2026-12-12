@@ -92,6 +92,14 @@ export default async function handler(req, res) {
               error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
           });
       }
+      // A paired TV credential is bound to one display device_id: it reports itself only.
+      if (caller.kind === 'device' && caller.device.kind === 'tv'
+          && deviceId !== caller.device.device_id) {
+          return res.status(403).json({
+              success: false,
+              error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
+          });
+      }
 
       try {
           const now = new Date().toISOString();

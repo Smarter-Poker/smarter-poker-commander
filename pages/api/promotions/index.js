@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -56,7 +57,10 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const _g = await guardStaff(req, res); if (!_g) return;
+    const _g = req.method === 'GET'
+      ? await guardStaffOrTvRead(req, res, getSupabase())
+      : await guardStaff(req, res);
+    if (!_g) return;
 
     if (req.method === 'GET') {
       if (req.query.resource === 'settings') {

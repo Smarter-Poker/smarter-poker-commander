@@ -6,6 +6,7 @@ import { floorTransaction } from '../../../src/lib/commander/floorOperationServe
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -127,7 +128,9 @@ export default async function handler(req, res) {
       });
     }
 
-    const staff = await guardStaff(req, res);
+    const staff = req.method === 'GET'
+      ? await guardStaffOrTvRead(req, res, getSupabase())
+      : await guardStaff(req, res);
     if (!staff) return;
 
     if (req.method === 'GET') {

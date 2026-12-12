@@ -11,7 +11,8 @@
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
+import { guardManager } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -214,7 +215,9 @@ export default async function handler(req, res) {
     }
 
     const staff =
-      req.method === 'GET' ? await guardStaff(req, res) : await guardManager(req, res);
+      req.method === 'GET'
+        ? await guardStaffOrTvRead(req, res, getSupabase(), { allowKinds: ['tv', 'kiosk', 'tablet'] })
+        : await guardManager(req, res);
     if (!staff) return;
 
     const venue_id =

@@ -12,7 +12,7 @@ import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
   Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
   LayoutGrid, Sparkles, Sliders, Radio, XCircle, RotateCw, ShieldAlert,
-  Volume2, VolumeX, Smartphone
+  Volume2, VolumeX, Smartphone, Cast
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -27,7 +27,7 @@ import { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { takeoverMsLeft } from '../../../src/lib/commander/takeoverExpiry';
-import { DISPLAY_MODE_OPTIONS as DISPLAY_MODES, ROTATION_SCREEN_OPTIONS, displayModeOptions } from '../../../src/lib/commander/displayHubOptions';
+import { ROTATION_SCREEN_OPTIONS, displayModeOptions } from '../../../src/lib/commander/displayHubOptions';
 import { SendToTvControl, TvScheduleEditor, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
 import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
@@ -45,6 +45,11 @@ const TvSlidesManager = dynamic(
   { ssr: false }
 );
 
+const TvPairingPanel = dynamic(
+  () => import('../../../src/components/commander/displays/TvPairingPanel'),
+  { ssr: false }
+);
+
 const DISPLAY_STEPS = [
   {
     title: 'Pick A Display',
@@ -53,7 +58,7 @@ const DISPLAY_STEPS = [
   },
   {
     title: 'Pair Room TVs',
-    body: 'Register Each HDMI Stick Or Tablet Under Connected TVs & Devices To Monitor Live Heartbeats And Assign Rotation Playlists Remotely.',
+    body: 'Use Pair TV Device To Search For Waiting Smart TVs On Your Room Network, Connect By 6-Character TV Code, Cast Wirelessly To Chromecast Or Google TV, Or Scan A One-Time QR Code.',
   },
   {
     title: 'Send A Screen To A TV',
@@ -100,7 +105,9 @@ export function buildPreviewPath(path) {
 }
 
 export default function DisplayManagement() {
-  const clockOnly = useRouter().query.filter === 'clock';
+  const router = useRouter();
+  const clockOnly = router.query.filter === 'clock';
+  const queryPairCode = typeof router.query.pair_code === 'string' ? router.query.pair_code.trim() : '';
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
   useEffect(() => { busEmit.sessionStart('commander-displays-index'); }, []);
 
@@ -132,7 +139,7 @@ export default function DisplayManagement() {
 
   // Pair new TV device state
   const [showPairForm, setShowPairForm] = useState(false);
-  const [pairSubmitting, setPairSubmitting] = useState(false);
+  const [pairTargetDevice, setPairTargetDevice] = useState(null);
   const [updatingDeviceId, setUpdatingDeviceId] = useState(null);
   // Lane 2 (2026-12-11): Send To TV, Reset All TVs, Save As Standard.
   const timeZone = useVenueTimeZone();
@@ -142,14 +149,14 @@ export default function DisplayManagement() {
   const [resetState, setResetState] = useState(null);
   const resetInFlight = useRef(false);
   const deviceInFlight = useRef(false);
-  const [pairDraft, setPairDraft] = useState({
-    device_name: '',
-    device_id: '',
-    device_type: 'tv',
-    display_mode: 'rotation',
-    rotation_screens: ['waitlist', 'high_hand', 'promotions'],
-    rotation_interval: 30,
-  });
+
+  // Auto-open Pair TV panel when a staff phone scans a TV's pairing QR code.
+  useEffect(() => {
+    if (queryPairCode) {
+      setPairTargetDevice(null);
+      setShowPairForm(true);
+    }
+  }, [queryPairCode]);
 
   useEffect(() => {
     try {
@@ -506,49 +513,6 @@ export default function DisplayManagement() {
     }
   };
 
-  const handlePairDevice = async (e) => {
-    e.preventDefault();
-    if (!venueId || pairSubmitting) return;
-    const cleanId = pairDraft.device_id.trim() || `tv-${venueId}-${Date.now().toString(36).slice(-4)}`;
-    const cleanName = pairDraft.device_name.trim() || `Room TV ${devices.length + 1}`;
-    setPairSubmitting(true);
-    try {
-      const res = await commanderFetch('/api/commander/displays', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          device_id: cleanId,
-          device_name: cleanName,
-          device_type: pairDraft.device_type,
-          display_mode: pairDraft.display_mode,
-          rotation_screens: pairDraft.rotation_screens.length > 0 ? pairDraft.rotation_screens : ['waitlist', 'high_hand', 'promotions'],
-          rotation_interval: Number(pairDraft.rotation_interval) || 30,
-        }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: extractError(json, 'Failed To Pair TV Device') });
-      } else {
-        setToast({ type: 'success', text: `${cleanName} Registered. Copy Its Device Link And Open It On The TV.` });
-        setShowPairForm(false);
-        setPairDraft({
-          device_name: '',
-          device_id: '',
-          device_type: 'tv',
-          display_mode: 'rotation',
-          rotation_screens: ['waitlist', 'high_hand', 'promotions'],
-          rotation_interval: 30,
-        });
-        await fetchData();
-      }
-    } catch {
-      setToast({ type: 'error', text: 'Network Error Pairing TV Device' });
-    } finally {
-      setPairSubmitting(false);
-    }
-  };
-
   const handleUpdateDeviceConfig = async (deviceId, updates, successText = 'TV Display Configuration Updated') => {
     if (deviceInFlight.current) return;
     deviceInFlight.current = true;
@@ -706,16 +670,6 @@ export default function DisplayManagement() {
     } finally {
       setUpdatingDeviceId(null);
     }
-  };
-
-  const togglePairScreen = (screenVal) => {
-    setPairDraft(prev => {
-      const exists = prev.rotation_screens.includes(screenVal);
-      const next = exists
-        ? prev.rotation_screens.filter(s => s !== screenVal)
-        : [...prev.rotation_screens, screenVal];
-      return { ...prev, rotation_screens: next };
-    });
   };
 
   const toggleDeviceScreen = (dev, screenVal) => {
@@ -1159,7 +1113,14 @@ export default function DisplayManagement() {
                 <RefreshCw className="w-3.5 h-3.5" /> Refresh
               </SatinButton>
               <SatinButton variant="primary"
-                onClick={() => setShowPairForm(v => !v)}
+                onClick={() => {
+                  if (showPairForm && !pairTargetDevice) {
+                    setShowPairForm(false);
+                  } else {
+                    setPairTargetDevice(null);
+                    setShowPairForm(true);
+                  }
+                }}
                 className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
               >
                 <Plus className="w-3.5 h-3.5" /> Pair TV Device
@@ -1168,96 +1129,23 @@ export default function DisplayManagement() {
           </div>
 
           {showPairForm && (
-            <form onSubmit={handlePairDevice} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 mb-3 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Device Name</label>
-                  <input
-                    type="text"
-                    value={pairDraft.device_name}
-                    onChange={e => setPairDraft(p => ({ ...p, device_name: e.target.value }))}
-                    placeholder="Lobby Main TV"
-                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Device ID (Optional)</label>
-                  <input
-                    type="text"
-                    value={pairDraft.device_id}
-                    onChange={e => setPairDraft(p => ({ ...p, device_id: e.target.value }))}
-                    placeholder="Auto-Generated If Blank"
-                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Assigned Display Mode</label>
-                  <select
-                    value={pairDraft.display_mode}
-                    onChange={e => setPairDraft(p => ({ ...p, display_mode: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
-                  >
-                    {DISPLAY_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Rotation Interval (Seconds)</label>
-                  <select
-                    value={pairDraft.rotation_interval}
-                    onChange={e => setPairDraft(p => ({ ...p, rotation_interval: Number(e.target.value) }))}
-                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
-                  >
-                    <option value={15}>15 Seconds</option>
-                    <option value={30}>30 Seconds</option>
-                    <option value={45}>45 Seconds</option>
-                    <option value={60}>60 Seconds</option>
-                  </select>
-                </div>
-              </div>
-
-              {pairDraft.display_mode === 'rotation' && (
-                <div>
-                  <p className="text-xs font-semibold text-[#BDD0E2] mb-1.5">Auto-Rotate Playlist Screens</p>
-                  <div className="flex flex-wrap gap-2">
-                    {ROTATION_SCREEN_OPTIONS.map(opt => {
-                      const active = pairDraft.rotation_screens.includes(opt.value);
-                      return (
-                        <SatinButton variant={active ? 'primary' : 'secondary'}
-                          key={opt.value}
-                          type="button"
-                          onClick={() => togglePairScreen(opt.value)}
-                          aria-pressed={active}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
-                            active
-                              ? 'border-[#1054AE] text-white'
-                              : 'border-[#445E77] text-[#BDD0E2]'
-                          }`}
-                        >
-                          {opt.label}
-                        </SatinButton>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-1">
-                <SatinButton variant="secondary"
-                  type="button"
-                  onClick={() => setShowPairForm(false)}
-                  className="px-4 py-2 rounded-lg text-[#BDD0E2] text-xs font-semibold"
-                >
-                  Cancel
-                </SatinButton>
-                <SatinButton variant="primary"
-                  type="submit"
-                  disabled={pairSubmitting}
-                  className="px-4 py-2 rounded-lg text-white text-xs font-semibold disabled:opacity-50"
-                >
-                  {pairSubmitting ? 'Pairing...' : 'Save And Pair TV'}
-                </SatinButton>
-              </div>
-            </form>
+            <TvPairingPanel
+              venueId={venueId}
+              baseUrl={getBaseUrl()}
+              existingDeviceCount={devices.length}
+              activeTournaments={activeTournaments}
+              initialCode={queryPairCode}
+              targetDevice={pairTargetDevice}
+              onClose={() => {
+                setShowPairForm(false);
+                setPairTargetDevice(null);
+              }}
+              onPaired={async () => {
+                await fetchData();
+              }}
+              onCopyUrl={copyUrl}
+              onToast={setToast}
+            />
           )}
 
           {loading && devices.length === 0 ? (
@@ -1332,6 +1220,22 @@ export default function DisplayManagement() {
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        {isTv && (
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setPairTargetDevice(dev);
+                              setShowPairForm(true);
+                            }}
+                            aria-label={`Connect Or Cast ${dev.device_name || dev.device_id}`}
+                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <Cast className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                            Connect / Cast
+                          </SatinButton>
+                        )}
                         {isTv && (
                           <SatinButton
                             variant="secondary"

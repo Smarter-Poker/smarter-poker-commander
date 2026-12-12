@@ -6,6 +6,8 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { guardStaffOrTvRead, revokeSingleDeviceCredential } from '../../../../src/lib/commander/deviceCredential';
+import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../../src/lib/commander/displayRegistration';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -36,18 +38,21 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // Auth guard: require staff auth
-    const _staff = await guardStaff(req, res);
-    if (!_staff) return;
-
     const { deviceId } = req.query;
 
     if (req.method === 'GET') {
+      const _staff = await guardStaffOrTvRead(req, res, getSupabase());
+      if (!_staff) return;
       return handleGet(req, res, deviceId, _staff);
     }
+
+    // Auth guard: require staff auth for mutations
+    const _staff = await guardStaff(req, res);
+    if (!_staff) return;
+
     // Route audit 2026-12-10 (CMD-G): changing or removing a paired TV is a
     // Displays page action; any staff session could do both. Reading stays
-    // open, a TV reads its own settings on whatever session opened it.
+    // open to staff and the paired TV itself.
     if ((req.method === 'PATCH' || req.method === 'DELETE')
       && denyUnlessRole(res, _staff, DISPLAY_ROLES, 'Changing A Display')) return;
     if (req.method === 'PATCH') {
@@ -92,7 +97,7 @@ async function handleGet(req, res, deviceId, staff) {
       });
     }
 
-    if (!display) {
+    if (!display || isInternalPairingRow(display)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
@@ -100,6 +105,14 @@ async function handleGet(req, res, deviceId, staff) {
     }
 
     if (denyCrossVenue(res, staff, display, 'Display')) return;
+
+    // A paired TV credential is bound to its own device_id.
+    if (staff?.isTvDevice && staff.device?.device_id !== display.device_id) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_DEVICE', message: 'This TV Can Only Read Its Own Configuration' }
+      });
+    }
 
     // 2026-12-11 (lane 2): the TV's time-of-day schedule is evaluated here,
     // when the TV reads its settings. display_mode / rotation_screens are
@@ -138,7 +151,7 @@ async function handlePatch(req, res, deviceId, staff) {
     // venue - a valid session at any venue could previously edit any display.
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id, config, display_mode, rotation_screens, rotation_interval')
+      .select('id, venue_id, device_id, device_type, config, display_mode, rotation_screens, rotation_interval')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -150,7 +163,7 @@ async function handlePatch(req, res, deviceId, staff) {
       });
     }
 
-    if (!existing) {
+    if (!existing || isInternalPairingRow(existing)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
@@ -353,7 +366,7 @@ async function handleDelete(req, res, deviceId, staff) {
     // 2026-07-25 audit fix: the display must belong to the staff member's venue
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id')
+      .select('id, venue_id, device_id, device_type, config')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -365,7 +378,7 @@ async function handleDelete(req, res, deviceId, staff) {
       });
     }
 
-    if (!existing) {
+    if (!existing || isInternalPairingRow(existing)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
@@ -380,6 +393,18 @@ async function handleDelete(req, res, deviceId, staff) {
       .eq('venue_id', existing.venue_id);
 
     if (error) throw error;
+
+    // Immediately revoke this TV's pairing credential so an unpaired screen loses API access.
+    const pairingId = existing.config && typeof existing.config === 'object' ? existing.config.pairing_id : null;
+    if (pairingId) {
+      try {
+        await revokeSingleDeviceCredential(getSupabase(), existing.venue_id, pairingId, {
+          updatedBy: staff?.id || null,
+        });
+      } catch (revErr) {
+        console.warn('[displays/config] TV credential revoke warning:', revErr?.message || revErr);
+      }
+    }
 
     return res.status(200).json({
       success: true,
