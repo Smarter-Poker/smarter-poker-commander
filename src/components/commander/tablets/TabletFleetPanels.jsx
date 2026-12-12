@@ -33,9 +33,11 @@ import {
   ExternalLink,
   Loader2,
   Lock,
+  MessageSquare,
   QrCode,
   Radio,
   RefreshCw,
+  Send,
   ShieldOff,
   Sparkles,
   Timer,
@@ -978,6 +980,7 @@ export default function TabletFleetPanels({
   canManageFleet,
   pingTimestamps,
   pingingTable,
+  activeDirectives = [],
   onCopyUrl,
   onRefreshStatus,
   onRevokeDevice,
@@ -985,6 +988,7 @@ export default function TabletFleetPanels({
   onUnpairAll,
   onPingTablet,
   onReassignTablet,
+  onOpenDirective,
   setToast,
 }) {
   const [qrWizardTable, setQrWizardTable] = useState(null);
@@ -1094,6 +1098,14 @@ export default function TabletFleetPanels({
           const isFocused = Boolean(focusTableId && String(table.id) === focusTableId);
           const lastPingAt = pingTimestamps?.[tNum] || null;
           const primaryDevice = devices[0] || null;
+          const pendingDirectives = asArray(activeDirectives).filter((dir) => {
+            if (!dir || dir.status === 'dismissed') return false;
+            const targeted = dir.target_tables === 'all'
+              || (Array.isArray(dir.target_tables) && dir.target_tables.map(Number).includes(Number(tNum)));
+            if (!targeted) return false;
+            return !(dir.acks && dir.acks[String(tNum)]);
+          });
+          const hasUrgentDirective = pendingDirectives.some((d) => d.priority === 'urgent');
 
           return (
             <SatinPanel
@@ -1131,6 +1143,26 @@ export default function TabletFleetPanels({
                       >
                         {isOnline ? <Wifi size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}
                         {isOnline ? 'Online' : 'Offline'}
+                      </span>
+                    )}
+                    {pendingDirectives.length > 0 && (
+                      <span
+                        data-testid={`pending-directive-badge-${tNum}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '2px 8px',
+                          borderRadius: 999,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: hasUrgentDirective ? 'rgba(239,68,68,0.2)' : 'rgba(34,211,238,0.16)',
+                          border: `1px solid ${hasUrgentDirective ? 'rgba(248,113,113,0.65)' : 'rgba(34,211,238,0.55)'}`,
+                          color: hasUrgentDirective ? '#FCA5A5' : '#22D3EE',
+                        }}
+                      >
+                        <MessageSquare size={11} aria-hidden="true" />
+                        {pendingDirectives.length} Pending Directive{pendingDirectives.length === 1 ? '' : 's'}
                       </span>
                     )}
                   </div>
@@ -1235,6 +1267,17 @@ export default function TabletFleetPanels({
                 >
                   <ExternalLink size={14} aria-hidden="true" />
                 </a>
+
+                {canManageFleet && onOpenDirective && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onOpenDirective(tNum)}
+                    style={{ minHeight: 44 }}
+                  >
+                    <Send size={13} aria-hidden="true" /> Send Directive
+                  </SatinButton>
+                )}
 
                 {canManageFleet && (
                   <SatinButton
