@@ -42,6 +42,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import useClientNow from '../../src/hooks/useClientNow';
 import useDebounce from '../../src/hooks/useDebounce';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
@@ -591,13 +592,8 @@ export default function TimeBilling() {
     }
   };
 
-  // Clean, HTML-escaped 80mm thermal receipt print
-  const printTimeBillingReceipt = (receipt) => {
-    const printWindow = window.open('', '_blank', 'width=400,height=600');
-    if (!printWindow) {
-      setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Receipts.' });
-      return;
-    }
+  // Clean, HTML-escaped 80mm thermal receipt auto-print (Star TSP100III direct -> hidden iframe)
+  const printTimeBillingReceipt = async (receipt) => {
     const isPayment = receipt.type === 'time_payment';
     const mins = Number(receipt.duration_minutes) || 0;
     const durationText = mins > 0 ? formatMinutesLabel(mins) : '0m';
@@ -641,16 +637,27 @@ export default function TimeBilling() {
   <div class="sm center" style="opacity:0.7">${escapeHtml(new Date().toLocaleString())}</div>
   <div class="sm center" style="opacity:0.5;margin-top:1mm">Smarter.Poker Club Commander</div>
 </div></body></html>`;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    setTimeout(() => {
-      try {
-        printWindow.print();
-        printWindow.close();
-      } catch {
-        /* ignore close errors */
-      }
-    }, 350);
+
+    const thermalReceipts = [{
+      venueName: 'SMARTER.POKER',
+      title: isPayment ? 'TIME BILLING PAYMENT RECEIPT' : 'TIME BILLING SESSION SUMMARY',
+      lines: [
+        { label: 'Player', value: receipt.player_name || 'Guest' },
+        { label: 'Table / Seat', value: `T${receipt.table_number || '-'} S${receipt.seat_number || '-'}` },
+        { label: 'Duration', value: durationText },
+        { label: 'Rate', value: `$${rateVal.toFixed(2)}/hr` },
+        ...(isPayment ? [{ label: 'Method', value: methodLabel }] : []),
+        ...(receipt.staff_name ? [{ label: 'Processed By', value: receipt.staff_name }] : []),
+        { label: 'Time', value: new Date().toLocaleString() },
+      ],
+      total: `$${amountVal.toFixed(2)}`,
+      footer: [isPayment ? 'AMOUNT PAID' : 'AMOUNT DUE', 'Smarter.Poker Club Commander'],
+    }];
+
+    const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Time Billing Receipt' });
+    if (!res.printed) {
+      setToast({ type: 'error', text: 'Could Not Auto-Print Receipt. Check Printer Settings.' });
+    }
   };
 
   // Record payment with double-submit lock + server idempotency + cashier reconciliation

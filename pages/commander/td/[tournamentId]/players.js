@@ -14,7 +14,14 @@ import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync'
 import { Trophy, LayoutGrid, Users, Monitor, Search, X, Loader2, ChevronDown, ArrowRightLeft, UserX, RotateCcw, Star, Coins, DollarSign, FileText, UserPlus, Undo2, Package, Bell, Printer, AlertTriangle, Zap } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
-import { buildActionReceiptsHtml, printHtml, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
+import {
+  buildActionReceiptsHtml,
+  buildBuyinReceiptsHtml,
+  buildSeatChangeCardsHtml,
+  buildThermalReceiptsForJob,
+  autoPrintReceipt,
+  autoPrintSeatChangeCards,
+} from '../../../../src/lib/commander/receiptTemplates';
 import { pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { useDirectorFloorSafety } from '../../../../src/hooks/useDirectorFloorSafety';
@@ -296,34 +303,41 @@ export default function TDPlayers() {
       color: '#5AA9FF' });
   };
 
-  // Rebuy / add-on card, rendered by the shared template module.
-  // Returns false when the popup was blocked so the floor gets told.
-  const printBluetoothReceipt = (player, actionType, cost, chips) => {
-    const html = buildActionReceiptsHtml([{
+  // Rebuy / add-on receipt auto-print (Star TSP100III direct -> hidden iframe fallback).
+  const printBluetoothReceipt = async (player, actionType, cost, chips) => {
+    const receipt = {
       tournamentName: floor?.tournament?.name || 'Tournament',
       actionType,
       playerName: player?.player_name || 'Player',
       cost,
       chips
-    }], { title: `${actionType} Receipt` });
-    const printed = printHtml(html, { title: `${actionType} Receipt` });
-    if (!printed) {
-      setToast({ type: 'error', text: `Popup Blocked. The ${actionType} Receipt Did Not Print.` });
+    };
+    const html = buildActionReceiptsHtml([receipt], { title: `${actionType} Receipt` });
+    const thermalReceipts = buildThermalReceiptsForJob({
+      job_type: String(actionType || 'custom').toLowerCase().replace(/[^a-z]/g, '') === 'addon' ? 'addon' : 'rebuy',
+      payload: { receipts: [receipt] }
+    });
+    const res = await autoPrintReceipt({
+      html,
+      thermalReceipts,
+      title: `${actionType} Receipt`
+    });
+    if (!res.printed) {
+      setToast({ type: 'error', text: `Could Not Auto-Print The ${actionType} Receipt.` });
     }
-    return printed;
+    return res.printed;
   };
 
-  // Seat change cards from the shared template module (dealer copy + player copy).
-  // The server already queued these for the floor print station, so a blocked
-  // popup is a warning here, not a lost card.
-  const printAutoBreakReceipts = (autoBreakResult) => {
+  // Seat change cards auto-print (Star TSP100III direct -> hidden iframe fallback).
+  // The server already queued these for the floor print station.
+  const printAutoBreakReceipts = async (autoBreakResult) => {
     const receipts = autoBreakResult?.receipts || [];
     if (receipts.length === 0) return false;
-    const printed = printSeatChangeCards(receipts);
-    if (!printed) {
-      setToast({ type: 'error', text: 'Popup Blocked. Seat Change Cards Are Waiting At The Print Station.' });
+    const res = await autoPrintSeatChangeCards(receipts);
+    if (!res.printed) {
+      setToast({ type: 'error', text: 'Seat Change Cards Are Waiting At The Print Station.' });
     }
-    return printed;
+    return res.printed;
   };
 
   // Seat a waiting alternate into a random open seat via the promote endpoint
@@ -489,6 +503,37 @@ export default function TDPlayers() {
       if (res.ok && json?.success) {
         const d = apiData(json);
         const seat = d.seat_assignment;
+        const entry = d.entry || {};
+        const reentryReceipt = {
+          copyLabel: 'PLAYER COPY',
+          tournament_name: floor?.tournament?.name || 'Tournament',
+          player_name: player.player_name || 'Player',
+          player_id: player.user_id || '',
+          buyin_amount: floor?.tournament?.buyin_amount || 0,
+          buyin_fee: floor?.tournament?.buyin_fee || 0,
+          table_number: seat?.table_number ?? entry.table_number ?? '',
+          seat_number: seat?.seat_number ?? entry.seat_number ?? '',
+          receipt_num: ticketNumber(entry.id),
+          timestamp: new Date().toISOString()
+        };
+        const cfg = floor?.tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
+        const copyLabels = [];
+        if (cfg.player !== false) copyLabels.push('PLAYER COPY');
+        if (cfg.dealer !== false) copyLabels.push('DEALER COPY');
+        if (cfg.cage !== false) copyLabels.push('CASHIER COPY');
+        if (copyLabels.length > 0) {
+          const receipts = copyLabels.map(copyLabel => ({ ...reentryReceipt, copyLabel }));
+          const html = buildBuyinReceiptsHtml(receipts, {
+            title: `Re-Entry Receipt, ${player.player_name}`,
+            copies: ['CUSTOMER COPY']
+          });
+          const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'buyin', payload: { receipts } });
+          autoPrintReceipt({
+            html,
+            thermalReceipts,
+            title: `Re-Entry Receipt, ${player.player_name}`
+          }).catch(() => {});
+        }
         setToast({
           type: 'success',
           text: d.is_alternate
@@ -526,6 +571,17 @@ export default function TDPlayers() {
         chips: player.current_chips ?? null,
         timestamp: new Date().toISOString()
       }];
+      const html = buildSeatChangeCardsHtml(receipts, { title: `Seat Card, ${player.player_name}` });
+      const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'seat_change', payload: { receipts } });
+      const localRes = await autoPrintReceipt({
+        html,
+        thermalReceipts,
+        title: `Seat Card, ${player.player_name}`
+      });
+      if (localRes.printed) {
+        setToast({ type: 'success', text: `Seat Card Auto-Printed For ${player.player_name}.` });
+        return;
+      }
       const res = await safety.write('/api/commander/print-jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -619,7 +675,7 @@ export default function TDPlayers() {
         });
         if (res.success) {
           success = true;
-          const printed = printBluetoothReceipt(player, 'Rebuy', floor?.tournament?.rebuy_cost, floor?.tournament?.rebuy_chips || floor?.tournament?.starting_chips);
+          const printed = await printBluetoothReceipt(player, 'Rebuy', floor?.tournament?.rebuy_cost, floor?.tournament?.rebuy_chips || floor?.tournament?.starting_chips);
           if (printed) {
             setToast({ type: 'success', text: `Rebuy Processed For ${player.player_name}.` });
           }
@@ -632,7 +688,7 @@ export default function TDPlayers() {
         });
         if (res.success) {
           success = true;
-          const printed = printBluetoothReceipt(player, 'Add-On', floor?.tournament?.addon_cost, floor?.tournament?.addon_chips || floor?.tournament?.starting_chips);
+          const printed = await printBluetoothReceipt(player, 'Add-On', floor?.tournament?.addon_cost, floor?.tournament?.addon_chips || floor?.tournament?.starting_chips);
           const addonData = apiData(res);
           if (addonData.outside_addon_window) {
             setToast({

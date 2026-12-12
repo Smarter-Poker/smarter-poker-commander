@@ -11,6 +11,7 @@ import { normalizeSdColor } from '../../../lib/commander/sdPaletteRuntime';
  * - Daily Cage Drawer reconciliation calculator
  */
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
+import { autoPrintReceipt, printHtml } from '../../../lib/commander/receiptTemplates';
 
 /**
  * Safely extract a displayable string from any API error payload.
@@ -350,23 +351,72 @@ export function buildThermalReceiptHtml(tx, options = {}) {
 }
 
 /**
- * Open a browser print window for an 80mm thermal receipt.
- * Returns true if opened, false if blocked by a popup blocker.
+ * Print an 80mm thermal receipt via hidden iframe (zero popup blocking).
+ * Returns true if dispatched.
  */
 export function printThermalReceipt(tx, options = {}) {
   if (typeof window === 'undefined') return false;
-  const printWindow = window.open('', '_blank', 'width=400,height=600');
-  if (!printWindow) return false;
+  const meta = getTxDisplayMeta(tx);
   const html = buildThermalReceiptHtml(tx, options);
-  printWindow.document.write(html);
-  printWindow.document.close();
-  setTimeout(() => {
-    try {
-      printWindow.print();
-      printWindow.close();
-    } catch { /* ignore closed print window */ }
-  }, 450);
-  return true;
+  return printHtml(html, { title: meta.title });
+}
+
+/**
+ * Build structured thermal payload for direct Star TSP100III / ESC-POS printing.
+ */
+export function buildCashierThermalPayload(tx, options = {}) {
+  const type = resolveTxType(tx);
+  const meta = getTxDisplayMeta(tx);
+  const venueName = options.venueName || tx?.venue_name || 'SMARTER.POKER';
+  const playerName = tx?.player_name || 'Walk-Up';
+  const paymentLabel = cashTxPaymentMethodLabel(tx?.payment_method || 'cash').toUpperCase();
+  const amountNum = parseFloat(tx?.amount) || 0;
+  const timestamp = new Date(tx?.created_at || tx?.timestamp || Date.now()).toLocaleString();
+  const txIdShort = tx?.id ? String(tx.id).slice(0, 8).toUpperCase() : '';
+
+  const lines = [
+    { label: type === 'chip_fill' || type === 'table_credit' ? 'Table / Runner' : 'Player', value: playerName },
+  ];
+  if (tx?.table_number) lines.push({ label: 'Table', value: `Table #${tx.table_number}` });
+  if (tx?.seat_number) lines.push({ label: 'Seat', value: `Seat ${tx.seat_number}` });
+  if (type === 'time_purchase') {
+    if (tx?.timeLabel) lines.push({ label: 'Time Added', value: tx.timeLabel });
+    if (tx?.new_balance_minutes !== undefined && tx?.new_balance_minutes !== null) {
+      const balH = Math.floor((tx.new_balance_minutes || 0) / 60);
+      const balM = (tx.new_balance_minutes || 0) % 60;
+      lines.push({ label: 'New Balance', value: `${balH}h ${balM}m` });
+    }
+  }
+  if (type === 'membership') {
+    if (tx?.tier) lines.push({ label: 'Tier', value: tx.tier });
+    if (tx?.expires) lines.push({ label: 'Expires', value: tx.expires });
+  }
+  if (displayTxNotes(tx?.notes)) lines.push({ label: 'Notes', value: displayTxNotes(tx.notes) });
+  if (tx?.staff_name) lines.push({ label: 'Processed By', value: tx.staff_name });
+  if (txIdShort) lines.push({ label: 'Receipt #', value: txIdShort });
+  lines.push({ label: 'Method', value: paymentLabel });
+  lines.push({ label: 'Time', value: timestamp });
+
+  return {
+    venueName,
+    title: meta.heading || meta.title,
+    lines,
+    total: formatCurrency(amountNum),
+    footer: ['Smarter.Poker Club Commander'],
+  };
+}
+
+/**
+ * Standard auto-print for any Cashier receipt: prints directly to paired
+ * Star TSP100III / USB / Serial printer first (zero clicks, zero dialog),
+ * falling back to zero-popup hidden-iframe browser auto-print.
+ */
+export async function autoPrintThermalReceipt(tx, options = {}) {
+  const meta = getTxDisplayMeta(tx);
+  const html = buildThermalReceiptHtml(tx, options);
+  const thermalReceipts = [buildCashierThermalPayload(tx, options)];
+  const res = await autoPrintReceipt({ html, thermalReceipts, title: meta.title });
+  return Boolean(res?.printed);
 }
 
 /**

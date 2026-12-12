@@ -885,24 +885,391 @@ export function buildJobHtml(job) {
   }
 }
 
-/* ── The one browser-side helper ──────────────────────────────── */
+/* ── Structured Thermal Payloads (Star TSP100III / ESC-POS) ──── */
+
+function buildBuyinThermalPayload(receipt, copyLabel) {
+  const r = receipt || {};
+  const buyinAmount = Number(r.buyinAmount ?? r.buyin_amount ?? 0) || 0;
+  const buyinFee = Number(r.buyinFee ?? r.buyin_fee ?? 0) || 0;
+  const total = buyinAmount + buyinFee;
+  const venueName = r.venueName ?? r.venue_name ?? 'POKER ROOM';
+  const location = [r.venueCity ?? r.venue_city, r.venueState ?? r.venue_state].filter(Boolean).join(', ');
+  const playerName = r.playerName ?? r.player_name ?? 'Player';
+  const playerId = r.playerId ?? r.player_id ?? '';
+  const tournamentName = r.tournamentName ?? r.tournament_name ?? 'Tournament';
+  const staffName = r.staffName ?? r.staff_name ?? '';
+  const tableNumber = r.tableNumber ?? r.table_number ?? '';
+  const seatNumber = r.seatNumber ?? r.seat_number ?? '';
+  const receiptNum = r.receiptNum ?? r.receipt_num ?? '';
+  const displayCopy = resolveCopyLabel(copyLabel ?? r.copyLabel);
+
+  const lines = [
+    { label: 'Event', value: tournamentName },
+    { label: 'Player', value: String(playerName).toUpperCase() },
+  ];
+  if (playerId) lines.push({ label: 'Player ID', value: String(playerId).slice(-7) });
+  if (buyinAmount > 0) lines.push({ label: 'Buy-In', value: fmtMoney(buyinAmount) });
+  if (buyinFee > 0) lines.push({ label: 'Entry Fee', value: fmtMoney(buyinFee) });
+  if (staffName) lines.push({ label: 'Received By', value: staffName });
+  lines.push({ label: 'Date', value: `${fmtDate(r.timestamp)} ${fmtTime(r.timestamp)}`.trim() });
+  if (receiptNum) lines.push({ label: 'Ticket #', value: String(receiptNum) });
+
+  return {
+    venueName,
+    subtitle: location,
+    title: 'TOURNAMENT BUY-IN RECEIPT',
+    highlightBoxes: [
+      { label: 'Table', value: tableNumber || '--' },
+      { label: 'Seat', value: seatNumber || '--' },
+    ],
+    lines,
+    total: total > 0 ? fmtMoney(total) : '',
+    footer: [displayCopy, 'Smarter.Poker Club Commander'],
+  };
+}
+
+function buildSeatChangeThermalPayload(r, copyLabel) {
+  const receipt = r || {};
+  const location = [receipt.venue_city, receipt.venue_state].filter(Boolean).join(', ');
+  const buyin = Number(receipt.buyin_amount);
+  const hasFrom = receipt.from_table !== null && receipt.from_table !== undefined && receipt.from_table !== '';
+  const chips = fmtNumber(receipt.chips);
+  const lines = [
+    { label: 'Event', value: `${receipt.tournament_name || 'Tournament'}${Number.isFinite(buyin) && buyin > 0 ? ` - $${buyin.toLocaleString()}` : ''}` },
+    { label: 'Player', value: String(receipt.player_name || 'Player').toUpperCase() },
+  ];
+  if (hasFrom) lines.push({ label: 'Moved From', value: `T${receipt.from_table} S${receipt.from_seat ?? ''}`.trim() });
+  if (chips) lines.push({ label: 'Chip Count', value: chips });
+  lines.push({ label: 'Issued', value: `${fmtDate(receipt.timestamp)} ${fmtTime(receipt.timestamp)}`.trim() });
+
+  return {
+    venueName: receipt.venue_name || 'Club Commander',
+    subtitle: location,
+    title: 'TOURNAMENT SEAT CHANGE CARD',
+    highlightBoxes: [
+      { label: 'Table', value: receipt.to_table ?? '--' },
+      { label: 'Seat', value: receipt.to_seat ?? '--' },
+    ],
+    lines,
+    footer: [copyLabel, 'Smarter.Poker'],
+  };
+}
+
+function buildActionThermalPayload(r, defaultAction = 'Receipt') {
+  const receipt = r || {};
+  const actionType = String(receipt.actionType ?? receipt.action_type ?? defaultAction);
+  const costNum = Number(receipt.cost ?? receipt.amount);
+  const chipsNum = Number(receipt.chips ?? receipt.chips_added);
+  const lines = [
+    { label: 'Event', value: receipt.tournamentName ?? receipt.tournament_name ?? 'Tournament' },
+    { label: 'Player', value: receipt.playerName ?? receipt.player_name ?? 'Player' },
+  ];
+  if (Number.isFinite(chipsNum) && chipsNum > 0) {
+    lines.push({ label: 'Chips Added', value: chipsNum.toLocaleString() });
+  }
+  const extraLines = Array.isArray(receipt.lines) ? receipt.lines : [];
+  for (const line of extraLines) {
+    if (line && typeof line === 'object') {
+      lines.push({ label: String(line.label ?? ''), value: String(line.value ?? '') });
+    } else if (line !== null && line !== undefined) {
+      lines.push(String(line));
+    }
+  }
+  lines.push({ label: 'Time', value: `${fmtDate(receipt.timestamp)} ${fmtTime(receipt.timestamp)}`.trim() });
+
+  return {
+    venueName: receipt.venueName ?? receipt.venue_name ?? 'Club Commander',
+    title: `${actionType.toUpperCase()} RECEIPT`,
+    lines,
+    total: Number.isFinite(costNum) && costNum > 0 ? `$${costNum.toLocaleString()}` : '',
+    footer: ['Smarter.Poker Club Commander'],
+  };
+}
 
 /**
- * Open a print window, write `html` into it, print, close.
+ * Convert ANY queued `commander_print_jobs` row (or single receipt bundle) into
+ * an array of structured thermal receipt payloads ready for direct Star TSP100III
+ * (Star Graphic Mode) or ESC/POS printing. Each element produces one physical
+ * cut receipt.
  *
- * RETURNS FALSE when the popup was blocked (or the document could not be
- * written). Callers MUST react: the old code did `if (!pw) return;` and the
- * cards were lost with no warning and no record.
+ * @param {object} job
+ * @param {object} [options]
+ * @returns {Array<object>}
+ */
+export function buildThermalReceiptsForJob(job, options = {}) {
+  const receipts = Array.isArray(job?.payload?.receipts) ? job.payload.receipts : [];
+  if (receipts.length === 0) return [];
+  const fallbackVenue = options.venueName || 'Club Commander Poker Room';
+  const firstKind = receipts[0]?.receipt_kind;
+
+  if (firstKind === 'cash_seat') {
+    const d = receipts[0] || {};
+    const copies = Array.isArray(d.copies) && d.copies.length > 0 ? d.copies : ["Dealer's Copy", "Player's Copy"];
+    const buyin = Number(d.buyin_amount || 0);
+    return copies.map((copyLabel) => ({
+      venueName: d.venue_name || d.venueName || fallbackVenue,
+      title: 'CASH GAME SEAT RECEIPT',
+      highlightBoxes: [
+        { label: 'Table', value: d.table_number ?? d.to_table ?? '--' },
+        { label: 'Seat', value: d.seat_number ?? d.to_seat ?? '--' },
+      ],
+      lines: [
+        { label: 'Player', value: d.player_name || d.playerName || 'Player' },
+        { label: 'Game', value: `${String(d.game_type || 'NLH').toUpperCase()} ${d.stakes || ''}`.trim() },
+        ...(d.from_table ? [{ label: 'Moved From', value: `Table ${d.from_table}${d.from_seat ? ` Seat ${d.from_seat}` : ''}` }] : []),
+        { label: 'Issued', value: `${fmtDate(d.timestamp)} ${fmtTime(d.timestamp)}`.trim() },
+      ],
+      total: buyin > 0 ? `$${buyin.toLocaleString()}` : '',
+      footer: [copyLabel, 'Smarter.Poker'],
+    }));
+  }
+
+  if (firstKind === 'w2g') {
+    const d = receipts[0] || {};
+    const gross = Number(d.gross_proceeds ?? d.gross_amount ?? 0) || 0;
+    const buyIn = Number(d.wager ?? d.buy_in ?? 0) || 0;
+    const net = Number(d.box1_reportable_winnings ?? d.net_amount ?? (gross - buyIn)) || 0;
+    const withheld = Number(d.box4_federal_withheld ?? d.withholding_amount ?? 0) || 0;
+    return [{
+      venueName: d.payer_name || d.venue_name || fallbackVenue,
+      title: 'IRS FORM W-2G TAX RECEIPT',
+      lines: [
+        { label: 'Winner', value: d.winner_name || d.player_name || 'Player' },
+        { label: 'Date Won', value: d.box2_date_won || d.event_date || '--' },
+        { label: 'Wager Type', value: d.box3_wager_type || d.event_type || 'Poker Tournament' },
+        { label: 'Gross Proceeds', value: `$${gross.toFixed(2)}` },
+        { label: 'Less Buy-In', value: `$${buyIn.toFixed(2)}` },
+        { label: 'Fed Withheld', value: `$${withheld.toFixed(2)}` },
+        'Winner Signature: ____________________',
+        'Manager Signature: ___________________',
+      ],
+      total: `$${net.toFixed(2)}`,
+      footer: ['Retain For Tax Reporting - IRS Form W-2G', 'Smarter.Poker'],
+    }];
+  }
+
+  if (firstKind === 'test_slip') {
+    const d = receipts[0] || {};
+    return [{
+      venueName: d.venueName || fallbackVenue,
+      title: '80MM THERMAL TEST SLIP',
+      lines: [
+        { label: 'Station', value: d.stationName || 'Primary Print Station' },
+        { label: 'Tables', value: d.tablesLabel || 'All Tables' },
+        { label: 'Date', value: fmtDate(d.timestamp) },
+        { label: 'Time', value: fmtTime(d.timestamp) },
+        'ALIGNMENT & DIRECT PRINT OK',
+      ],
+      footer: ['Club Commander Print Station', 'Smarter.Poker'],
+    }];
+  }
+
+  if (receipts.some(isCompVoucherReceipt)) {
+    return receipts.filter(isCompVoucherReceipt).map((r) => ({
+      venueName: r.venue_name || fallbackVenue,
+      title: 'COMP REDEMPTION VOUCHER',
+      lines: [
+        { label: 'Voucher Code', value: r.voucher_code || 'VOUCHER' },
+        { label: 'Member', value: r.member_name || 'Member' },
+        ...(r.member_number ? [{ label: 'Member #', value: r.member_number }] : []),
+        { label: 'Redeem For', value: r.redemption_label || r.redemption_type || 'Comp Voucher' },
+        ...(Number(r.time_minutes_added) > 0 ? [{ label: 'Table Time', value: `+${r.time_minutes_added} Min` }] : []),
+        { label: 'Remaining', value: `$${Number(r.new_balance || 0).toFixed(2)}` },
+      ],
+      total: `$${Number(r.amount || 0).toFixed(2)}`,
+      footer: ['Present Voucher At Point Of Service', 'Smarter.Poker Club Commander'],
+    }));
+  }
+
+  if (receipts.some(isBagTagReceipt)) {
+    const copies = Array.isArray(options.copies) && options.copies.length > 0 ? options.copies : ['Bag Copy', "Player's Copy"];
+    const out = [];
+    for (const r of receipts.filter(isBagTagReceipt)) {
+      const chips = fmtNumber(r.chips) || '0';
+      const hasSeat = r.table_number !== null && r.table_number !== undefined && r.table_number !== '';
+      for (const copyLabel of copies) {
+        out.push({
+          venueName: r.venue_name || fallbackVenue,
+          title: 'CHIP BAG TAG',
+          highlightBoxes: [{ label: 'Chips', value: chips }],
+          lines: [
+            { label: 'Event', value: r.tournament_name || 'Tournament' },
+            { label: 'Player', value: String(r.player_name || 'Player').toUpperCase() },
+            { label: 'Counted At', value: hasSeat ? `T${r.table_number} S${r.seat_number}` : 'No Seat' },
+            ...(r.flight_label ? [{ label: 'Flight', value: r.flight_label }] : []),
+            'Player Sign: _________________________',
+            'Floor Sign: __________________________',
+          ],
+          footer: [copyLabel, `${fmtDate(r.timestamp)} ${fmtTime(r.timestamp)}`.trim()],
+        });
+      }
+    }
+    return out;
+  }
+
+  switch (job?.job_type) {
+    case 'seat_change':
+    case 'table_break': {
+      const copies = Array.isArray(options.copies) && options.copies.length > 0
+        ? options.copies
+        : ["Dealer's Copy", "Player's Copy"];
+      const out = [];
+      for (const r of receipts) {
+        for (const label of copies) {
+          out.push(buildSeatChangeThermalPayload({ venue_name: fallbackVenue, ...r }, label));
+        }
+      }
+      return out;
+    }
+    case 'buyin': {
+      const copies = Array.isArray(options.copies) && options.copies.length > 0
+        ? options.copies
+        : ['CUSTOMER COPY'];
+      const out = [];
+      for (const r of receipts) {
+        if (r?.copyLabel) {
+          out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, r.copyLabel));
+        } else {
+          for (const label of copies) {
+            out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, label));
+          }
+        }
+      }
+      return out;
+    }
+    case 'payout': {
+      if (receipts.some(isReconciliationReceipt)) {
+        return receipts.filter(isReconciliationReceipt).map((r) => ({
+          venueName: r.venue_name || fallbackVenue,
+          title: 'CASH DRAWER RECONCILIATION',
+          lines: [
+            { label: 'Event', value: r.tournament_name || 'Tournament' },
+            { label: 'Entries', value: fmtNumber(r.counts?.entries) || '0' },
+            { label: 'Cash In Act', value: fmtCents(r.actual_in?.total) },
+            { label: 'Cash Out Act', value: fmtCents(r.actual_out?.total) },
+            { label: 'Net Expected', value: fmtCents(r.variance?.net?.expected) },
+            { label: 'Net Actual', value: fmtCents(r.variance?.net?.actual) },
+            { label: 'Status', value: r.balanced ? 'BALANCED' : fmtSigned(r.variance?.over_short) },
+          ],
+          footer: ['Cashier / Manager Sign-Off Required', 'Smarter.Poker'],
+        }));
+      }
+      if (receipts.some(isResultsReceipt)) {
+        return receipts.filter(isResultsReceipt).map((r) => {
+          const results = Array.isArray(r.results) ? r.results : [];
+          return {
+            venueName: r.venue_name || fallbackVenue,
+            title: 'OFFICIAL FINAL RESULTS',
+            lines: [
+              { label: 'Event', value: r.tournament_name || 'Tournament' },
+              ...results.slice(0, 20).map((row) => ({
+                label: `${ordinal(row?.position)} ${row?.player_name || 'Player'}`,
+                value: Number(row?.amount) > 0 ? fmtDollars(row.amount) : '--',
+              })),
+            ],
+            total: Number(r.total_paid) > 0 ? fmtDollars(r.total_paid) : '',
+            footer: [`Printed ${fmtDate(r.timestamp)} ${fmtTime(r.timestamp)}`.trim(), 'Smarter.Poker'],
+          };
+        });
+      }
+      return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, actionType: 'payout', ...r }, 'payout'));
+    }
+    default:
+      return receipts.map((r) => buildActionThermalPayload({ venue_name: fallbackVenue, actionType: job?.job_type || 'custom', ...r }, job?.job_type || 'custom'));
+  }
+}
+
+/* ── The browser-side auto-print helpers ──────────────────────── */
+
+function printHtmlViaIframe(html, opts = {}) {
+  if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') {
+    return false;
+  }
+
+  let iframe = null;
+  try {
+    iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.setAttribute('data-commander-print-frame', '1');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.visibility = 'hidden';
+    iframe.style.pointerEvents = 'none';
+    document.body.appendChild(iframe);
+
+    const frameWin = iframe.contentWindow;
+    const frameDoc = iframe.contentDocument || frameWin?.document;
+    if (!frameWin || !frameDoc || typeof frameWin.print !== 'function') {
+      iframe.remove();
+      return false;
+    }
+
+    frameDoc.open();
+    frameDoc.write(html);
+    frameDoc.close();
+    if (opts.title) {
+      try { frameDoc.title = opts.title; } catch { /* ignore */ }
+    }
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      try { iframe.remove(); } catch { /* ignore */ }
+    };
+
+    try {
+      frameWin.addEventListener('afterprint', cleanup, { once: true });
+    } catch { /* ignore */ }
+
+    const hasImages = /<img\b/i.test(html);
+    const delay = Number.isFinite(Number(opts.delayMs))
+      ? Number(opts.delayMs)
+      : (hasImages ? 350 : 120);
+
+    setTimeout(() => {
+      try {
+        frameWin.focus();
+        frameWin.print();
+      } catch (e) {
+        console.warn('[receiptTemplates] iframe print failed:', e?.message || e);
+      }
+      setTimeout(cleanup, 60000);
+    }, delay);
+
+    return true;
+  } catch (err) {
+    console.warn('[receiptTemplates] iframe print setup failed:', err?.message || err);
+    try { iframe?.remove(); } catch { /* ignore */ }
+    return false;
+  }
+}
+
+/**
+ * Print an HTML receipt document automatically without opening a popup window
+ * that browsers block after async requests.
+ *
+ * Uses a hidden iframe (`contentWindow.print()`) first so popup blockers never
+ * eat receipts after async fetches, and falls back to `window.open()` only if
+ * iframe printing is unavailable in the host environment.
  *
  * @param {string} html
  * @param {object} [opts]
  * @param {string} [opts.title]
  * @param {number} [opts.delayMs]  ms to wait before print() so images load
- * @returns {boolean} true if the window opened and the print was dispatched
+ * @returns {boolean} true if print was dispatched
  */
 export function printHtml(html, opts = {}) {
   if (typeof window === 'undefined') return false;
   if (!html) return false;
+
+  if (printHtmlViaIframe(html, opts)) {
+    return true;
+  }
 
   let pw = null;
   try {
@@ -920,7 +1287,7 @@ export function printHtml(html, opts = {}) {
     if (opts.title) {
       try { pw.document.title = opts.title; } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
     }
-    const delay = Number.isFinite(Number(opts.delayMs)) ? Number(opts.delayMs) : 500;
+    const delay = Number.isFinite(Number(opts.delayMs)) ? Number(opts.delayMs) : 350;
     setTimeout(() => {
       try { pw.print(); pw.close(); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
     }, delay);
@@ -933,12 +1300,89 @@ export function printHtml(html, opts = {}) {
 }
 
 /**
+ * Universal standard auto-print dispatcher for every Club Commander receipt.
+ *
+ * 1. Tries direct silent hardware print FIRST (Star TSP100III via WebUSB Star
+ *    Graphic Mode, or ESC/POS via WebUSB/WebSerial, auto-reconnecting any
+ *    previously paired printer with zero dialog and zero clicks).
+ * 2. Falls back seamlessly to zero-popup hidden-iframe browser auto-print when
+ *    no direct USB/Serial printer is paired.
+ *
+ * @param {object} params
+ * @param {string} [params.html]             80mm black-on-white HTML receipt document
+ * @param {object|Array<object>} [params.thermalReceipts]  structured receipt payload(s)
+ * @param {string} [params.title]
+ * @param {number} [params.delayMs]
+ * @param {boolean} [params.forceDirect]     attempt direct print even if silent toggle was turned off
+ * @returns {Promise<{ printed: boolean, method: 'direct'|'browser'|'none', printer?: object, protocol?: string, transport?: string, bytesWritten?: number }>}
+ */
+export async function autoPrintReceipt({
+  html = '',
+  thermalReceipts = null,
+  title = 'Receipt',
+  delayMs,
+  forceDirect = false,
+} = {}) {
+  const thermalList = Array.isArray(thermalReceipts)
+    ? thermalReceipts.filter(Boolean)
+    : (thermalReceipts ? [thermalReceipts] : []);
+
+  if (thermalList.length > 0 && typeof navigator !== 'undefined') {
+    try {
+      const { isSilentAutoPrintEnabled, printReceiptsDirect } = await import('./escposPrinter');
+      if (forceDirect || isSilentAutoPrintEnabled()) {
+        const direct = await printReceiptsDirect(thermalList);
+        if (direct?.printed) {
+          return {
+            printed: true,
+            method: 'direct',
+            printer: direct.printer,
+            protocol: direct.protocol,
+            transport: direct.transport,
+            bytesWritten: direct.bytesWritten,
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('[receiptTemplates] direct thermal print fallback:', err?.message || err);
+    }
+  }
+
+  if (html) {
+    const ok = printHtml(html, { title, delayMs });
+    return { printed: ok, method: ok ? 'browser' : 'none' };
+  }
+
+  return { printed: false, method: 'none' };
+}
+
+/**
+ * Async seat-change card auto-printer: sends directly to Star TSP100III / ESC-POS
+ * when paired, otherwise auto-prints immediately via hidden iframe.
+ */
+export async function autoPrintSeatChangeCards(receipts, options = {}) {
+  const list = Array.isArray(receipts) ? receipts : [];
+  if (list.length === 0) return { printed: false, method: 'none' };
+  const html = buildSeatChangeCardsHtml(list, options);
+  const thermalReceipts = buildThermalReceiptsForJob(
+    { job_type: 'seat_change', payload: { receipts: list } },
+    options
+  );
+  return autoPrintReceipt({
+    html,
+    thermalReceipts,
+    title: options.title || 'Seat Change Cards',
+  });
+}
+
+/**
  * Convenience used by the TD screens: print the seat-change cards for an
- * auto-break result. Returns false when nothing printed (no receipts, or the
- * popup was blocked) so the caller can warn the floor.
+ * auto-break result. Uses hidden-iframe auto-print when called synchronously,
+ * or routes to direct Star TSP100III thermal printer when already connected.
  */
 export function printSeatChangeCards(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts : [];
   if (list.length === 0) return false;
-  return printHtml(buildSeatChangeCardsHtml(list, options), { title: options.title || 'Seat Change Cards' });
+  autoPrintSeatChangeCards(list, options).catch(() => {});
+  return true;
 }

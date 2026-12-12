@@ -1,0 +1,385 @@
+/**
+ * Regression & Law Tests (2026-12-12):
+ *  1. Members page framed-box click opens player data page (/commander/members/[id])
+ *  2. Star Micronics TSP100III WebUSB recognition & Star Graphic Mode raster encoder
+ *  3. Universal Auto-Print standard across Print Station, Tournaments, Cashier,
+ *     Comps, Time Billing, and Kiosk (zero extra print clicks, hidden-iframe fallback)
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import {
+  STAR_VENDOR_ID,
+  USB_PRINTER_FILTERS,
+  SILENT_AUTOPRINT_KEY,
+  identifyThermalPrinter,
+  buildEscPosReceipt,
+  buildStarGraphicReceipt,
+  isSilentAutoPrintEnabled,
+  setSilentAutoPrintEnabled,
+  connectThermalPrinter,
+  tryReconnectThermalPrinter,
+  disconnectThermalPrinter,
+  isThermalPrinterConnected,
+  getConnectedPrinterInfo,
+  printEscPosReceipt,
+  printReceiptsDirect,
+  setPrinterProtocolOverride,
+} from '../../src/lib/commander/escposPrinter.js';
+import {
+  buildThermalReceiptsForJob,
+  printHtml,
+  autoPrintReceipt,
+} from '../../src/lib/commander/receiptTemplates.js';
+
+const ROOT = join(__dirname, '..', '..');
+const read = (p) => readFileSync(join(ROOT, p), 'utf8');
+
+function createStorageMock() {
+  const store = new Map();
+  return {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+    clear: () => { store.clear(); },
+  };
+}
+
+function createMockStarTsp100UsbDevice({ productName = 'Star TSP100III (TSP143IIIU)', vendorId = 0x0519, productId = 0x0003 } = {}) {
+  const transfers = [];
+  const dev = {
+    vendorId,
+    productId,
+    manufacturerName: 'Star Micronics',
+    productName,
+    opened: false,
+    configuration: null,
+    configurations: [
+      {
+        configurationValue: 1,
+        interfaces: [
+          {
+            interfaceNumber: 0,
+            alternates: [
+              {
+                alternateSetting: 0,
+                interfaceClass: 7,
+                endpoints: [
+                  { endpointNumber: 1, direction: 'in', type: 'bulk' },
+                  { endpointNumber: 2, direction: 'out', type: 'bulk' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    open: vi.fn(async () => { dev.opened = true; }),
+    close: vi.fn(async () => { dev.opened = false; }),
+    selectConfiguration: vi.fn(async (v) => { dev.configuration = dev.configurations.find((c) => c.configurationValue === v) || dev.configurations[0]; }),
+    claimInterface: vi.fn(async () => {}),
+    releaseInterface: vi.fn(async () => {}),
+    transferOut: vi.fn(async (endpointNumber, data) => {
+      const copy = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      transfers.push({ endpointNumber, bytes: new Uint8Array(copy) });
+      return { status: 'ok', bytesWritten: copy.length };
+    }),
+    _transfers: transfers,
+  };
+  return dev;
+}
+
+describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => {
+  let origWindow;
+  let origNavDesc;
+  let origDocument;
+
+  const setMockNavigator = (value) => {
+    Object.defineProperty(globalThis, 'navigator', { value, configurable: true, writable: true });
+  };
+
+  beforeEach(async () => {
+    origWindow = globalThis.window;
+    origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    origDocument = globalThis.document;
+    globalThis.window = { localStorage: createStorageMock() };
+    await disconnectThermalPrinter();
+    setPrinterProtocolOverride('auto');
+  });
+
+  afterEach(async () => {
+    await disconnectThermalPrinter();
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+    if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+    else delete globalThis.navigator;
+    if (origDocument === undefined) delete globalThis.document;
+    else globalThis.document = origDocument;
+  });
+
+  it('includes Star Micronics VID 0x0519, TSP100III PID 0x0003, and USB Printer Class 7 in USB_PRINTER_FILTERS', () => {
+    expect(STAR_VENDOR_ID).toBe(0x0519);
+    expect(USB_PRINTER_FILTERS).toEqual(
+      expect.arrayContaining([
+        { vendorId: 0x0519, productId: 0x0003 },
+        { vendorId: 0x0519 },
+        { classCode: 7 },
+      ])
+    );
+  });
+
+  it('identifies Star TSP100III (0x0519:0x0003) as Star Graphic Mode and Epson/generic as ESC/POS', () => {
+    const tsp = identifyThermalPrinter({ vendorId: 0x0519, productId: 0x0003, productName: '' }, 'usb');
+    expect(tsp.isStarTsp100).toBe(true);
+    expect(tsp.name).toBe('Star TSP100III');
+    expect(tsp.manufacturer).toBe('Star Micronics');
+    expect(tsp.protocol).toBe('star-graphic');
+
+    const tspNamed = identifyThermalPrinter({ vendorId: 0x0519, productId: 0x0017, productName: 'Star TSP143IIIU' }, 'usb');
+    expect(tspNamed.isStarTsp100).toBe(true);
+    expect(tspNamed.protocol).toBe('star-graphic');
+
+    const epson = identifyThermalPrinter({ vendorId: 0x04b8, productId: 0x0202, productName: 'TM-T88V' }, 'usb');
+    expect(epson.isStarTsp100).toBe(false);
+    expect(epson.manufacturer).toBe('Epson');
+    expect(epson.protocol).toBe('escpos');
+  });
+
+  it('buildStarGraphicReceipt emits spec-compliant Star Raster header, 72-byte dot rows, EOT partial cut, and quit sequence', () => {
+    const bytes = buildStarGraphicReceipt({
+      venueName: 'Smarter Poker Club',
+      title: 'TOURNAMENT BUY-IN RECEIPT',
+      highlightBoxes: [
+        { label: 'Table', value: '4' },
+        { label: 'Seat', value: '7' },
+      ],
+      lines: [
+        { label: 'Player', value: 'ALEXANDER ACE' },
+        { label: 'Buy-In', value: '$150.00' },
+      ],
+      total: '$175.00',
+      footer: ['CUSTOMER COPY', 'Smarter.Poker'],
+    });
+
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    expect(bytes.length).toBeGreaterThan(2000);
+
+    // Header: ESC * r R (init), ESC * r A (enter), ESC * r P 0 NUL, ESC * r E 13 NUL
+    const expectedHeader = [
+      0x1b, 0x2a, 0x72, 0x52,
+      0x1b, 0x2a, 0x72, 0x41,
+      0x1b, 0x2a, 0x72, 0x50, 0x30, 0x00,
+      0x1b, 0x2a, 0x72, 0x45, 0x31, 0x33, 0x00,
+    ];
+    expect(Array.from(bytes.slice(0, expectedHeader.length))).toEqual(expectedHeader);
+
+    // First raster data row starts with 'b' (0x62), nL=72 (0x48), nH=0 (0x00)
+    expect(bytes[expectedHeader.length]).toBe(0x62);
+    expect(bytes[expectedHeader.length + 1]).toBe(0x48);
+    expect(bytes[expectedHeader.length + 2]).toBe(0x00);
+
+    // Non-blank ink dots exist in the raster payload
+    const rasterBody = bytes.slice(expectedHeader.length, bytes.length - 7);
+    expect(rasterBody.some((b, idx) => (idx % 75) >= 3 && b !== 0)).toBe(true);
+
+    // Trailer: ESC FF EOT (partial cut) + ESC * r B (quit raster mode)
+    const expectedTrailer = [0x1b, 0x0c, 0x04, 0x1b, 0x2a, 0x72, 0x42];
+    expect(Array.from(bytes.slice(bytes.length - expectedTrailer.length))).toEqual(expectedTrailer);
+  });
+
+  it('connects Star TSP100III via WebUSB, auto-translates receipts to Star Graphic Mode, and silently reconnects', async () => {
+    const dev = createMockStarTsp100UsbDevice();
+    const requestDevice = vi.fn(async () => dev);
+    const getDevices = vi.fn(async () => [dev]);
+    setMockNavigator({
+      usb: {
+        requestDevice,
+        getDevices,
+        addEventListener: vi.fn(),
+      },
+    });
+
+    const conn = await connectThermalPrinter();
+    expect(conn.connected).toBe(true);
+    expect(conn.transport).toBe('usb');
+    expect(conn.protocol).toBe('star-graphic');
+    expect(conn.printer.name).toContain('TSP100III');
+    expect(requestDevice).toHaveBeenCalledWith({ filters: USB_PRINTER_FILTERS });
+    expect(dev.open).toHaveBeenCalledTimes(1);
+    expect(dev.claimInterface).toHaveBeenCalledWith(0);
+    expect(isThermalPrinterConnected()).toBe(true);
+    expect(getConnectedPrinterInfo().protocol).toBe('star-graphic');
+
+    // Even callers passing buildEscPosReceipt(cfg) get Star Graphic Mode bytes on TSP100III!
+    const escBytes = buildEscPosReceipt({
+      venueName: 'Club Commander',
+      title: 'TOURNAMENT BUY-IN RECEIPT',
+      lines: [{ label: 'Player', value: 'Sam Player' }],
+      total: '$100.00',
+    });
+    const res = await printEscPosReceipt(escBytes);
+    expect(res.printed).toBe(true);
+    expect(res.transport).toBe('usb');
+    expect(res.protocol).toBe('star-graphic');
+    expect(dev._transfers.length).toBeGreaterThan(0);
+
+    // Reassemble chunked transferOut bytes and verify Star Graphic Mode header + cut trailer
+    const totalLen = dev._transfers.reduce((s, t) => s + t.bytes.length, 0);
+    const full = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const t of dev._transfers) {
+      expect(t.endpointNumber).toBe(2);
+      expect(t.bytes.length).toBeLessThanOrEqual(4096);
+      full.set(t.bytes, pos);
+      pos += t.bytes.length;
+    }
+    expect(Array.from(full.slice(0, 4))).toEqual([0x1b, 0x2a, 0x72, 0x52]);
+    expect(Array.from(full.slice(full.length - 7))).toEqual([0x1b, 0x0c, 0x04, 0x1b, 0x2a, 0x72, 0x42]);
+
+    // Disconnect and prove tryReconnectThermalPrinter silently reconnects via getDevices()
+    await disconnectThermalPrinter();
+    expect(isThermalPrinterConnected()).toBe(false);
+    const reconn = await tryReconnectThermalPrinter();
+    expect(reconn.connected).toBe(true);
+    expect(reconn.printer.isStarTsp100).toBe(true);
+    expect(requestDevice).toHaveBeenCalledTimes(1); // NEVER re-prompted
+  });
+
+  it('defaults Silent Auto-Print ON unless explicitly turned off', () => {
+    expect(isSilentAutoPrintEnabled()).toBe(true);
+    setSilentAutoPrintEnabled(false);
+    expect(isSilentAutoPrintEnabled()).toBe(false);
+    expect(globalThis.window.localStorage.getItem(SILENT_AUTOPRINT_KEY)).toBe('false');
+    setSilentAutoPrintEnabled(true);
+    expect(isSilentAutoPrintEnabled()).toBe(true);
+  });
+
+  it('printReceiptsDirect prints multi-copy tournament buy-in receipts sequentially with one cut per copy', async () => {
+    const dev = createMockStarTsp100UsbDevice();
+    setMockNavigator({
+      usb: {
+        requestDevice: vi.fn(async () => dev),
+        getDevices: vi.fn(async () => [dev]),
+        addEventListener: vi.fn(),
+      },
+    });
+    const job = {
+      job_type: 'buyin',
+      payload: {
+        receipts: [
+          { copyLabel: 'PLAYER COPY', player_name: 'Alice', tournament_name: 'Nightly NLH', buyin_amount: 100, buyin_fee: 20, table_number: 2, seat_number: 5 },
+          { copyLabel: 'DEALER COPY', player_name: 'Alice', tournament_name: 'Nightly NLH', buyin_amount: 100, buyin_fee: 20, table_number: 2, seat_number: 5 },
+          { copyLabel: 'CASHIER COPY', player_name: 'Alice', tournament_name: 'Nightly NLH', buyin_amount: 100, buyin_fee: 20, table_number: 2, seat_number: 5 },
+        ],
+      },
+    };
+    const payloads = buildThermalReceiptsForJob(job, { venueName: 'Club Commander' });
+    expect(payloads).toHaveLength(3);
+    expect(payloads[0].highlightBoxes).toEqual([
+      { label: 'Table', value: 2 },
+      { label: 'Seat', value: 5 },
+    ]);
+
+    const res = await printReceiptsDirect(payloads);
+    expect(res.printed).toBe(true);
+    expect(res.count).toBe(3);
+    expect(res.protocol).toBe('star-graphic');
+  });
+
+  it('autoPrintReceipt dispatches direct Star TSP100III first and falls back to hidden-iframe browser print without window.open', async () => {
+    vi.useFakeTimers();
+    try {
+      const printSpy = vi.fn();
+      const focusSpy = vi.fn();
+      const removeSpy = vi.fn();
+      const docWrite = vi.fn();
+      const docOpen = vi.fn();
+      const docClose = vi.fn();
+      const openPopupSpy = vi.fn();
+      globalThis.window.open = openPopupSpy;
+      setMockNavigator({});
+      globalThis.document = {
+        body: { appendChild: vi.fn() },
+        createElement: vi.fn(() => ({
+          style: {},
+          setAttribute: vi.fn(),
+          remove: removeSpy,
+          contentWindow: {
+            print: printSpy,
+            focus: focusSpy,
+            addEventListener: vi.fn(),
+          },
+          contentDocument: {
+            open: docOpen,
+            write: docWrite,
+            close: docClose,
+            title: '',
+          },
+        })),
+      };
+
+      const res = await autoPrintReceipt({
+        html: '<!DOCTYPE html><html><body><div>Receipt</div></body></html>',
+        thermalReceipts: [{ venueName: 'Club', title: 'Receipt', lines: ['Test'] }],
+        title: 'Receipt',
+      });
+      expect(res.printed).toBe(true);
+      expect(res.method).toBe('browser');
+      expect(openPopupSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(200);
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(printSpy).toHaveBeenCalledTimes(1);
+
+      // Sync printHtml also routes via hidden iframe
+      expect(printHtml('<html><body>Ok</body></html>', { title: 'Test' })).toBe(true);
+      expect(openPopupSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('Source contracts: Members framed-box click & Universal Auto-Print Standard', () => {
+  it('pages/commander/members.js opens /commander/members/[id] when clicking anywhere in desktop row or mobile card', () => {
+    const src = read('pages/commander/members.js');
+    expect(src).toContain('const openMemberProfile = useCallback');
+    expect(src).toContain('router.push(`/commander/members/${m.id}`)');
+    expect(src).toContain('data-member-row={m.id}');
+    expect(src).toContain('data-member-card={m.id}');
+    expect(src).toContain('onClick={() => openMemberProfile(m)}');
+    // Table cells must not hijack clicks away from the member data page
+    expect(src).not.toContain('router.push(`/commander/cashier?action=membership');
+    expect(src).not.toContain('router.push(`/commander/comps?member=');
+    expect(src).not.toContain('onClick={event => openMemberDetail(m, event.currentTarget)}');
+  });
+
+  it('pages/commander/print-station.js defaults Auto Print and Silent Auto-Print ON and supports Star TSP100III', () => {
+    const src = read('pages/commander/print-station.js');
+    expect(src).toContain('const [autoPrint, setAutoPrint] = useState(true);');
+    expect(src).toContain('const [silentAutoPrint, setSilentAutoPrint] = useState(true);');
+    expect(src).toContain("savedAuto !== 'off'");
+    expect(src).toContain('tryReconnectThermalPrinter');
+    expect(src).toContain('buildThermalReceiptsForJob');
+    expect(src).toContain('printReceiptsDirect');
+    expect(src).toContain('Star TSP100III');
+  });
+
+  it('every receipt-producing Commander screen routes through universal autoPrintReceipt / autoPrintThermalReceipt / autoPrintSeatChangeCards', () => {
+    expect(read('pages/commander/td/[tournamentId]/register.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/td/[tournamentId]/players.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/td/[tournamentId]/players.js')).toContain('autoPrintSeatChangeCards');
+    expect(read('pages/commander/td/[tournamentId]/results.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/td/[tournamentId]/reports.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/td/[tournamentId]/color-up.js')).toContain('autoPrintReceipt');
+    expect(read('src/components/commander/tournaments/PayoutPaySheet.jsx')).toContain('autoPrintReceipt');
+    expect(read('src/components/commander/tournaments/CagePayoutsCard.jsx')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/cashier.js')).toContain('autoPrintThermalReceipt');
+    expect(read('src/components/commander/cashier/ThermalReceiptModal.jsx')).toContain('autoPrintThermalReceipt');
+    expect(read('pages/commander/comps.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/time-billing.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/kiosk.js')).toContain('isSilentAutoPrintEnabled');
+    expect(read('src/components/commander/kiosk/KioskCompRedemptionPanel.jsx')).toContain('autoPrintReceipt');
+  });
+});

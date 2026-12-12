@@ -43,11 +43,15 @@ import { isWebNfcSupported, startNfcScan, parseCardPayload } from '../../src/lib
 import {
   buildEscPosReceipt,
   isDirectPrintSupported,
+  isSilentAutoPrintEnabled,
   isThermalPrinterConnected,
   connectThermalPrinter,
+  tryReconnectThermalPrinter,
+  subscribeThermalPrinter,
   disconnectThermalPrinter,
   printEscPosReceipt,
 } from '../../src/lib/commander/escposPrinter';
+import { printHtml } from '../../src/lib/commander/receiptTemplates';
 import KioskSelfSignup from '../../src/components/commander/kiosk/KioskSelfSignup';
 import RoomAnnouncementBanner from '../../src/components/commander/shared/RoomAnnouncementBanner';
 
@@ -294,6 +298,7 @@ export default function MembershipKiosk() {
 
   // Toast notification state
   const [toast, setToast] = useState(null);
+  const autoPrintedMetaRef = useRef(null);
 
   // Language (EN / ES) state hydrated after mount for SSR safety
   const [lang, setLang] = useState('en');
@@ -309,7 +314,14 @@ export default function MembershipKiosk() {
     setNfcSupported(isWebNfcSupported());
     setDirectPrintSupported(isDirectPrintSupported());
     setThermalConnected(isThermalPrinterConnected());
+    const unsubPrinter = subscribeThermalPrinter((info) => {
+      setThermalConnected(Boolean(info?.connected));
+    });
+    tryReconnectThermalPrinter().then((res) => {
+      if (res?.connected) setThermalConnected(true);
+    }).catch(() => {});
     return () => {
+      unsubPrinter();
       if (stopNfcRef.current) {
         try { stopNfcRef.current(); } catch { /* ignore */ }
         stopNfcRef.current = null;
@@ -650,7 +662,11 @@ export default function MembershipKiosk() {
       const result = await connectThermalPrinter();
       if (result.connected) {
         setThermalConnected(true);
-        setToast({ type: 'success', text: `Thermal Printer Connected (${result.baudRate || 9600} Baud)` });
+        const pName = result.printer?.name || 'Thermal Printer';
+        const modeLabel = result.protocol === 'star-graphic'
+          ? 'Star Graphic'
+          : (result.transport === 'usb' ? 'USB ESC/POS' : `${result.baudRate || 9600} Baud`);
+        setToast({ type: 'success', text: `${pName} Connected (${modeLabel})` });
       } else {
         setThermalConnected(false);
         setToast({ type: 'error', text: result.error || 'Could Not Connect To Thermal Printer.' });
@@ -693,13 +709,7 @@ export default function MembershipKiosk() {
   <div class="footer">${escapeHtml(receiptPayload.footer || 'Thank You For Playing')}</div>
 </body>
 </html>`;
-    const win = window.open('', '_blank', 'width=360,height=560');
-    if (!win) return false;
-    win.document.write(html);
-    win.document.close();
-    win.focus();
-    setTimeout(() => win.print(), 200);
-    return true;
+    return printHtml(html, { title: receiptPayload.title || 'Kiosk Receipt' });
   };
 
   const handlePrintKioskReceipt = async () => {
@@ -737,26 +747,34 @@ export default function MembershipKiosk() {
         footer: 'Smarter.Poker Club Commander Kiosk',
       };
 
-      if (isThermalPrinterConnected()) {
-        const escBytes = buildEscPosReceipt(receiptPayload);
-        const result = await printEscPosReceipt(escBytes);
-        if (result.printed) {
-          setToast({ type: 'success', text: 'Thermal Receipt Printed' });
-          return;
-        }
-        setThermalConnected(false);
+      const escBytes = buildEscPosReceipt(receiptPayload);
+      const result = await printEscPosReceipt(escBytes);
+      if (result.printed) {
+        setThermalConnected(true);
+        setToast({ type: 'success', text: `Receipt Printed On ${result.printer?.name || 'Thermal Printer'}` });
+        return;
       }
+      if (result.error) setThermalConnected(false);
 
       const opened = openBrowserReceiptPrint(receiptPayload);
       if (opened) {
-        setToast({ type: 'success', text: 'Opened Browser Print Receipt' });
+        setToast({ type: 'success', text: 'Receipt Auto-Printed' });
       } else {
-        setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Receipt.' });
+        setToast({ type: 'error', text: 'Could Not Auto-Print Receipt. Check Printer Settings.' });
       }
     } finally {
       setPrintingReceipt(false);
     }
   };
+
+  // Standard Auto-Print: print receipt automatically whenever a kiosk action succeeds
+  useEffect(() => {
+    if (!successMeta || autoPrintedMetaRef.current === successMeta) return;
+    autoPrintedMetaRef.current = successMeta;
+    if (isSilentAutoPrintEnabled()) {
+      handlePrintKioskReceipt();
+    }
+  }, [successMeta]);
 
   // Start optional camera QR scanner for scan modes
   const startCameraScan = async (onDetected) => {

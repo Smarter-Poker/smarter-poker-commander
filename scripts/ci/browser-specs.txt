@@ -37,3 +37,4 @@ tests/e2e/floor-field-resilience.spec.ts
 tests/e2e/comps-kiosk-upgrade.spec.ts
 tests/e2e/tv-upgrade-and-streaming.spec.ts
 tests/e2e/member-player-winback.spec.ts
+tests/e2e/autoprint-star-tsp100iii.spec.ts

@@ -13,7 +13,7 @@ import { businessDateKey } from '../../src/lib/commander/businessDate';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User,
-  Clock, Loader2, DollarSign, CreditCard, Upload, Download,
+  Clock, Loader2, DollarSign, Upload, Download,
   ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Link2,
 } from 'lucide-react';
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
@@ -282,6 +282,12 @@ export default function MembersPage() {
     setSearch(debouncedSearchInput);
     setPage(1);
   }, [debouncedSearchInput, searchInput, search]);
+
+  const openMemberProfile = useCallback((m) => {
+    if (!m?.id) return;
+    if (typeof window !== 'undefined' && window.getSelection?.()?.toString().trim()) return;
+    router.push(`/commander/members/${m.id}`);
+  }, [router]);
 
   // Open MemberDetailPanel with fresh full record (ensures DOB / ID / Notes are present)
   const openMemberDetail = useCallback(async (m, trigger) => {
@@ -751,8 +757,13 @@ export default function MembersPage() {
                           const isBannedOrSuspended = m.membership_status === 'banned' || m.membership_status === 'suspended';
 
                           return (
-                            <tr key={m.id} className="border-b border-[#445E77] last:border-0 hover:bg-[#132A42]/30 transition-colors">
-                              <td className="px-4 py-3 cursor-pointer" onClick={event => openMemberDetail(m, event.currentTarget)}>
+                            <tr
+                              key={m.id}
+                              data-member-row={m.id}
+                              onClick={() => openMemberProfile(m)}
+                              className="border-b border-[#445E77] last:border-0 hover:bg-[#132A42]/30 transition-colors cursor-pointer"
+                            >
+                              <td className="px-4 py-3">
                                 <div className="flex items-center gap-3">
                                   <div className="w-9 h-9 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
                                     {m.photo_url
@@ -780,17 +791,9 @@ export default function MembersPage() {
                                   </div>
                                 </div>
                               </td>
-                              {/* Membership tier - click to go to cashier membership */}
+                              {/* Membership tier */}
                               <td className="px-4 py-3">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
-                                  }}
-                                  className="group flex items-center gap-1.5 hover:opacity-80 transition-opacity"
-                                  title="Click To Update Membership"
-                                >
+                                <div className="inline-flex items-center gap-1.5">
                                   <span
                                     className="text-xs px-2 py-0.5 rounded-full font-medium"
                                     style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
@@ -803,56 +806,32 @@ export default function MembersPage() {
                                   >
                                     {formatStatusLabel(m.membership_status)}
                                   </span>
-                                  <CreditCard className="w-3 h-3 text-[#9FB3C8] opacity-0 group-hover:opacity-100 transition-opacity" />
-                                </button>
+                                </div>
                               </td>
                               {/* Expires */}
                               <td className="px-4 py-3">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
-                                  }}
-                                  className="text-sm hover:underline transition-colors"
+                                <span
+                                  className="text-sm"
                                   style={{ color: isExpired ? '#EF4444' : '#BDD0E2' }}
-                                  title="Click To Renew Membership"
                                 >
                                   {expiresStr}
-                                </button>
+                                </span>
                               </td>
-                              {/* Time Balance - click to add time */}
+                              {/* Time Balance */}
                               <td className="px-4 py-3">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
-                                  }}
-                                  className="flex items-center gap-1.5 group hover:opacity-80 transition-opacity"
-                                  title="Click To Add Time"
-                                >
-                                  <Clock className="w-3.5 h-3.5 text-[#3B82F6]" />
-                                  <span className={`text-sm font-semibold ${timeMin > 0 ? 'text-[#3B82F6]' : 'text-[#9FB3C8]'}`}>{timeStr}</span>
-                                  <span className="text-[10px] text-[#9FB3C8] opacity-0 group-hover:opacity-100 transition-opacity">+ Add</span>
-                                </button>
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0D2136] border border-[#445E77]/70">
+                                  <Clock className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                                  <span className={`text-sm font-semibold ${timeMin > 0 ? 'text-[#86DAFF]' : 'text-[#BDD0E2]'}`}>{timeStr}</span>
+                                </span>
                               </td>
-                              {/* Comp Balance - click to open Comps */}
+                              {/* Comp Balance */}
                               <td className="px-4 py-3">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
-                                  }}
-                                  className="flex items-center gap-1.5 hover:opacity-80 transition-opacity"
-                                  title="Click To Manage Comps"
-                                >
-                                  <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" />
-                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#9FB3C8]'}`}>
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0D2136] border border-[#445E77]/70">
+                                  <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" aria-hidden="true" />
+                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]'}`}>
                                     ${Number(compBal).toFixed(2)}
                                   </span>
-                                </button>
+                                </span>
                               </td>
                               {/* Full Profile Link */}
                               <td className="px-4 py-3 text-right">
@@ -861,7 +840,7 @@ export default function MembersPage() {
                                   size="sm"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    router.push(`/commander/members/${m.id}`);
+                                    openMemberProfile(m);
                                   }}
                                   className="gap-1 px-2.5 py-1.5 text-[#86DAFF] text-xs font-medium"
                                 >
@@ -893,9 +872,14 @@ export default function MembersPage() {
                       const tierColor = TIER_COLORS[m.membership_tier] || '#BDD0E2';
 
                       return (
-                        <div key={m.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 hover:bg-[#132A42]/30 transition-colors">
+                        <div
+                          key={m.id}
+                          data-member-card={m.id}
+                          onClick={() => openMemberProfile(m)}
+                          className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 hover:bg-[#132A42]/30 transition-colors cursor-pointer"
+                        >
                           <div className="cmd-member-identity">
-                            <button type="button" onClick={event => openMemberDetail(m, event.currentTarget)} className="flex items-center gap-3 flex-1 min-w-0 text-left">
+                            <div className="flex items-center gap-3 flex-1 min-w-0 text-left">
                               <div className="cmd-member-avatar w-10 h-10 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
                                 {m.photo_url
                                   ? <Image src={m.photo_url} alt="" width={40} height={40} className="w-10 h-10 rounded-full object-cover" />
@@ -928,11 +912,14 @@ export default function MembersPage() {
                                   </span>
                                 </div>
                               </div>
-                            </button>
+                            </div>
                             <SatinButton
                               variant="secondary"
                               size="sm"
-                              onClick={() => router.push(`/commander/members/${m.id}`)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openMemberProfile(m);
+                              }}
                               className="gap-1 px-2.5 py-1.5 text-[#86DAFF] text-xs font-medium"
                               aria-label={`Full Profile For ${memberName}`}
                             >
@@ -941,34 +928,22 @@ export default function MembersPage() {
                           </div>
 
                           <div className="cmd-member-balances">
-                            <SatinButton
-                              variant="ghost"
-                              onClick={() => router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
-                              className="block min-h-0 p-2 text-center"
-                            >
-                              <div className="text-[10px] text-[#9FB3C8] mb-0.5">Expires</div>
-                              <div className={`text-xs font-bold ${isExpired ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}`}>{expiresStr}</div>
-                            </SatinButton>
-                            <SatinButton
-                              variant="ghost"
-                              onClick={() => router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
-                              className="block min-h-0 p-2 text-center"
-                            >
-                              <div className="text-[10px] text-[#9FB3C8] mb-0.5">Time</div>
-                              <div className={`text-xs font-bold flex items-center justify-center gap-1 ${timeMin > 0 ? 'text-[#3B82F6]' : 'text-[#9FB3C8]'}`}>
-                                <Clock className="w-3 h-3" />{timeStr}
+                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136]/70 p-2 text-center">
+                              <div className="text-[10px] text-[#BDD0E2] mb-0.5">Expires</div>
+                              <div className={`text-xs font-bold ${isExpired ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>{expiresStr}</div>
+                            </div>
+                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136]/70 p-2 text-center">
+                              <div className="text-[10px] text-[#BDD0E2] mb-0.5">Time</div>
+                              <div className={`text-xs font-bold flex items-center justify-center gap-1 ${timeMin > 0 ? 'text-[#86DAFF]' : 'text-[#BDD0E2]'}`}>
+                                <Clock className="w-3 h-3" aria-hidden="true" />{timeStr}
                               </div>
-                            </SatinButton>
-                            <SatinButton
-                              variant="ghost"
-                              onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
-                              className="block min-h-0 p-2 text-center"
-                            >
-                              <div className="text-[10px] text-[#9FB3C8] mb-0.5">Comps</div>
-                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#9FB3C8]'}`}>
-                                <DollarSign className="w-3 h-3" />{Number(compBal).toFixed(2)}
+                            </div>
+                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136]/70 p-2 text-center">
+                              <div className="text-[10px] text-[#BDD0E2] mb-0.5">Comps</div>
+                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]'}`}>
+                                <DollarSign className="w-3 h-3" aria-hidden="true" />{Number(compBal).toFixed(2)}
                               </div>
-                            </SatinButton>
+                            </div>
                           </div>
                         </div>
                       );
@@ -1035,13 +1010,13 @@ export default function MembersPage() {
             display: flex; flex-wrap: wrap;
             align-items: center; gap: .5rem; margin-bottom: .75rem;
           }
-          .cmd-member-identity button:first-child { flex: 1 1 7rem; }
+          .cmd-member-identity > :first-child { flex: 1 1 7rem; }
           .cmd-member-identity button { min-height: 44px; }
           .cmd-member-balances {
             display: grid; grid-template-columns: repeat(auto-fit, minmax(min(5.5rem, 100%), 1fr));
             gap: .5rem; overflow-wrap: anywhere;
           }
-          .cmd-member-balances button { min-width: 0; }
+          .cmd-member-balances > * { min-width: 0; }
           .cmd-members [aria-label="Quick Member Filters"] button:active {
             transform: translateY(1px);
             box-shadow: inset 0 2px 4px #020912;
