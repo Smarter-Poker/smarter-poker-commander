@@ -14,8 +14,16 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User,
   Clock, Loader2, DollarSign, Upload, Download,
-  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Link2,
+  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Link2, Usb,
 } from 'lucide-react';
+import { parseAamva, looksLikeAamva } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
+import {
+  DEFAULT_BAUD_RATE,
+  isWebSerialSupported,
+  normalizeBaudRate,
+  diagnoseRawScanPayload,
+  getSharedSerialScanner,
+} from '@smarter-poker/commander-shared/lib/idscan/serialScanner.mjs';
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
 import useDebounce from '../../src/hooks/useDebounce';
@@ -94,6 +102,57 @@ function formatStatusLabel(status) {
   return STATUS_LABELS[key] || key.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
+
+function readSavedBaudRate() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_BAUD_RATE;
+    return normalizeBaudRate(window.localStorage.getItem(SCANNER_BAUD_PREF_KEY), DEFAULT_BAUD_RATE);
+  } catch (_err) {
+    return DEFAULT_BAUD_RATE;
+  }
+}
+
+function normalizeIdToken(value) {
+  return String(value || '').replace(/[\s-]+/g, '').toUpperCase();
+}
+
+function normalizeNameToken(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function findMatchingMemberByIdFields(candidates, fields) {
+  if (!Array.isArray(candidates) || !candidates.length || !fields) return null;
+  const targetId = normalizeIdToken(fields.id_number);
+  if (targetId) {
+    const byId = candidates.find((m) => normalizeIdToken(m.id_number) === targetId);
+    if (byId) return byId;
+  }
+  const targetFirst = normalizeNameToken(fields.first_name);
+  const targetLast = normalizeNameToken(fields.last_name);
+  if (!targetFirst || !targetLast) return null;
+  const nameMatches = candidates.filter(
+    (m) => normalizeNameToken(m.first_name) === targetFirst && normalizeNameToken(m.last_name) === targetLast
+  );
+  if (!nameMatches.length) return null;
+
+  const targetDob = String(fields.date_of_birth || '').slice(0, 10);
+  if (targetDob) {
+    const byDob = nameMatches.find((m) => String(m.date_of_birth || '').slice(0, 10) === targetDob);
+    if (byDob) return byDob;
+  }
+
+  if (nameMatches.length === 1) {
+    const only = nameMatches[0];
+    const rowId = normalizeIdToken(only.id_number);
+    const rowDob = String(only.date_of_birth || '').slice(0, 10);
+    if (targetId && rowId && rowId !== targetId) return null;
+    if (targetDob && rowDob && rowDob !== targetDob) return null;
+    return only;
+  }
+  return null;
+}
+
 function formatTierLabel(tier) {
   if (!tier) return '--';
   const key = String(tier).toLowerCase();
@@ -133,11 +192,24 @@ export default function MembersPage() {
 
   // Actions / UI state
   const [showAddModal, setShowAddModal] = useState(false);
+  const [pendingScannedId, setPendingScannedId] = useState(null);
+  const [openAddWithScanner, setOpenAddWithScanner] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
   const [selectedMember, setSelectedMember] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [wedgeScanning, setWedgeScanning] = useState(false);
   const [toast, setToast] = useState(null);
+  const [serialSupported, setSerialSupported] = useState(false);
+  const [serialState, setSerialState] = useState({
+    status: 'disconnected',
+    deviceLabel: '',
+    baudRate: DEFAULT_BAUD_RATE,
+  });
+  const serialScannerRef = useRef(null);
+  const showAddModalRef = useRef(false);
+  const idLookupBusyRef = useRef(false);
+
+  useEffect(() => { showAddModalRef.current = showAddModal; }, [showAddModal]);
 
   useEffect(() => { busEmit.sessionStart('commander-members'); }, []);
 
@@ -314,11 +386,127 @@ export default function MembersPage() {
     }
   };
 
+  // Handle an AAMVA driver's license / state ID scan arriving on the Members page:
+  // open an existing member's profile if matched, or launch Add Member pre-filled.
+  const handleScannedIdRecord = useCallback(async (rawValue, diag) => {
+    if (!looksLikeAamva(rawValue)) {
+      const info = diag || diagnoseRawScanPayload(rawValue);
+      setToast({
+        type: 'error',
+        text: info.suggestion || 'Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again.',
+      });
+      return false;
+    }
+    const record = parseAamva(rawValue);
+    if (!record.ok || !record.fields || !Object.keys(record.fields).length) {
+      setToast({ type: 'error', text: 'That Scan Could Not Be Read As An ID.' });
+      return false;
+    }
+    if (idLookupBusyRef.current) return false;
+    idLookupBusyRef.current = true;
+    try {
+      const lookupTerm = record.fields.last_name || record.fields.first_name || '';
+      if (venueId && lookupTerm) {
+        try {
+          const params = new URLSearchParams({
+            venue_id: String(venueId),
+            search: lookupTerm,
+            limit: '50',
+          });
+          const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
+          const json = await readJson(res);
+          if (res.ok && json?.success) {
+            const rows = asArray(apiData(json).members);
+            const match = findMatchingMemberByIdFields(rows, record.fields);
+            if (match) {
+              setShowScanModal(false);
+              setToast({
+                type: 'success',
+                text: `Found Member: ${match.first_name || ''} ${match.last_name || ''}`.trim(),
+              });
+              openMemberDetail(match);
+              return true;
+            }
+          }
+        } catch {
+          // Fall through to Add Member pre-fill if lookup fails transiently
+        }
+      }
+
+      setSelectedMember(null);
+      setShowScanModal(false);
+      setOpenAddWithScanner(false);
+      setPendingScannedId({ fields: record.fields, meta: record.meta || {}, source: 'scanner' });
+      setShowAddModal(true);
+      const scannedName = `${record.fields.first_name || ''} ${record.fields.last_name || ''}`.trim();
+      setToast({
+        type: 'success',
+        text: scannedName ? `New ID Scanned: ${scannedName}` : 'New ID Scanned - Review Member Details',
+      });
+      return true;
+    } finally {
+      idLookupBusyRef.current = false;
+    }
+  }, [venueId, openMemberDetail]);
+
+  // Shared tab-wide Web Serial scanner session (priority 1; AddMemberModal takes priority 10).
+  useEffect(() => {
+    const supported = isWebSerialSupported();
+    setSerialSupported(supported);
+    if (!staff || !supported) return undefined;
+
+    const scanner = getSharedSerialScanner();
+    serialScannerRef.current = scanner;
+    const unsubscribe = scanner.subscribe({
+      priority: 1,
+      onPayload: (payload, diag) => {
+        handleScannedIdRecord(payload, diag);
+      },
+      onStatusChange: (next) => {
+        setSerialState(next);
+      },
+      onError: (msg) => {
+        if (msg && !showAddModalRef.current) {
+          setToast({ type: 'error', text: msg });
+        }
+      },
+    });
+    scanner.reconnectAuthorized({ baudRate: readSavedBaudRate() }).catch(() => {});
+
+    return () => {
+      unsubscribe();
+      serialScannerRef.current = null;
+    };
+  }, [staff, handleScannedIdRecord]);
+
+  const handleToolbarScannerClick = useCallback(async () => {
+    if (!serialSupported || serialState.status === 'connected') {
+      setPendingScannedId(null);
+      setOpenAddWithScanner(true);
+      setShowAddModal(true);
+      return;
+    }
+    const scanner = serialScannerRef.current || getSharedSerialScanner();
+    serialScannerRef.current = scanner;
+    const result = await scanner.connect({ baudRate: readSavedBaudRate() });
+    if (result?.ok) {
+      const label = result.state?.deviceLabel || 'USB ID Scanner';
+      setToast({ type: 'success', text: `Connected: ${label} - Ready To Scan IDs` });
+    }
+  }, [serialSupported, serialState.status]);
+
   // USB Barcode / QR Wedge auto-scan directly in the search input
   const handleSearchKeyDown = async (e) => {
     if (e.key !== 'Enter') return;
     const raw = searchInput.trim();
     if (!raw) return;
+    if (looksLikeAamva(raw)) {
+      e.preventDefault();
+      setSearchInput('');
+      setSearch('');
+      await handleScannedIdRecord(raw);
+      return;
+    }
     const looksLikeScan = /^CMD-/i.test(raw) || /\/check-in\//i.test(raw);
     if (!looksLikeScan || !venueId) return;
 
@@ -544,6 +732,26 @@ export default function MembersPage() {
                 </SatinButton>
                 <SatinButton
                   variant="secondary"
+                  pressed={serialState.status === 'connected'}
+                  disabled={serialState.status === 'connecting'}
+                  onClick={handleToolbarScannerClick}
+                  aria-label={serialState.status === 'connected' ? 'ID Scanner Connected' : 'Connect USB ID Scanner'}
+                  title={serialState.status === 'connected'
+                    ? `${serialState.deviceLabel} Connected (${serialState.baudRate} Baud) - Click For Scanner Controls`
+                    : 'Connect A USB ID Scanner (E-Seek / COM)'}
+                  className="gap-1.5 px-3 py-2 text-sm font-medium"
+                >
+                  {serialState.status === 'connecting'
+                    ? <Loader2 className="w-4 h-4 animate-spin" />
+                    : <Usb className="w-4 h-4" />}
+                  {serialState.status === 'connected'
+                    ? 'Scanner Ready'
+                    : serialState.status === 'connecting'
+                      ? 'Connecting...'
+                      : 'ID Scanner'}
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
                   onClick={() => setShowScanModal(true)}
                   className="gap-1.5 px-3 py-2 text-sm font-medium"
                 >
@@ -551,7 +759,11 @@ export default function MembersPage() {
                 </SatinButton>
                 <SatinButton
                   variant="primary"
-                  onClick={() => setShowAddModal(true)}
+                  onClick={() => {
+                    setPendingScannedId(null);
+                    setOpenAddWithScanner(false);
+                    setShowAddModal(true);
+                  }}
                   className="gap-1.5 px-4 py-2 text-sm font-medium"
                 >
                   <UserPlus className="w-4 h-4" /> Add Member
@@ -701,7 +913,11 @@ export default function MembersPage() {
                   {!search && quickFilter === 'all' && linkedFilter === 'all' && !statusFilter && !tierFilter && (
                     <SatinButton
                       variant="primary"
-                      onClick={() => setShowAddModal(true)}
+                      onClick={() => {
+                        setPendingScannedId(null);
+                        setOpenAddWithScanner(false);
+                        setShowAddModal(true);
+                      }}
                       className="px-6 py-2.5 text-sm font-medium"
                     >
                       Add First Member
@@ -967,9 +1183,15 @@ export default function MembersPage() {
         {showAddModal && (
           <AddMemberModal
             isOpen={showAddModal}
-            onClose={() => setShowAddModal(false)}
+            onClose={() => {
+              setShowAddModal(false);
+              setPendingScannedId(null);
+              setOpenAddWithScanner(false);
+            }}
             onSubmit={handleMemberCreated}
             venueId={venueId}
+            initialIdData={pendingScannedId}
+            initialOpenScanner={openAddWithScanner}
           />
         )}
         <ScanMemberModal

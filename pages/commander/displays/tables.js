@@ -1476,11 +1476,11 @@ export default function TablesDisplay() {
                 <strong>{totalSeated}</strong> Playing
               </span>
               <span className="text-lg text-[#F2F7FF]">
-                <strong className={totalOpen > 0 ? 'text-[#B5E8FF]' : ''}>{totalOpen}</strong> Open
+                <strong className={totalOpen > 0 ? 'text-[#F2F7FF]' : ''}>{totalOpen}</strong> Open
               </span>
               {waitlists.length > 0 && (
                 <span className="text-lg text-[#F2F7FF]">
-                  <strong className="text-[#B5E8FF]">{waitlists.length}</strong> Waiting
+                  <strong className="text-[#F2F7FF]">{waitlists.length}</strong> Waiting
                 </span>
               )}
               {totalTablePages > 1 && (
@@ -1611,7 +1611,7 @@ export default function TablesDisplay() {
                     <div className="mt-1 flex items-center gap-1.5 flex-wrap justify-center">
                       <span className="text-lg font-medium text-[#DCE8F5]">{seated}/{maxSeats}</span>
                       {isActive && open > 0 && (
-                        <span className="text-lg font-bold text-[#9CCBFF] bg-[#1054AE]/20 px-2 py-0.5 rounded-full">
+                        <span className="text-lg font-bold text-[#F2F7FF] bg-[#1054AE]/20 px-2 py-0.5 rounded-full">
                           {open} OPEN
                         </span>
                       )}
