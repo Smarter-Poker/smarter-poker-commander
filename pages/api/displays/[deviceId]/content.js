@@ -257,7 +257,7 @@ async function getClockContent(venueId, tournamentId) {
     .select('*')
     .eq('venue_id', venueId);
   if (tournamentId) tournamentQuery = tournamentQuery.eq('id', tournamentId);
-  else tournamentQuery = tournamentQuery.in('status', ['running', 'paused', 'break', 'final_table', 'hand_for_hand']);
+  else tournamentQuery = tournamentQuery.in('status', ['running', 'paused', 'final_table']);
   const { data: tournament, error: tournamentErr } = await tournamentQuery
     .order('actual_start', { ascending: false }).limit(1).maybeSingle();
   if (tournamentErr) {

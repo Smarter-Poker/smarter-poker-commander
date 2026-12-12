@@ -462,15 +462,15 @@ export default async function handler(req, res) {
         .from('commander_tournaments')
         .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open')
         .eq('venue_id', venueId)
-        .in('status', ['running', 'paused', 'break', 'final_table', 'hand_for_hand'])
+        .in('status', ['running', 'paused', 'final_table'])
         .order('scheduled_start', { ascending: true })
         .limit(25),
-      // Upcoming / registering tournaments within lookback window
+      // Upcoming / registration tournaments within lookback window
       supabase
         .from('commander_tournaments')
         .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open')
         .eq('venue_id', venueId)
-        .in('status', ['scheduled', 'registration', 'registering'])
+        .in('status', ['scheduled', 'registration'])
         .gte('scheduled_start', lookbackIso)
         .order('scheduled_start', { ascending: true })
         .limit(25),

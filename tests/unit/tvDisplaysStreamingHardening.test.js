@@ -388,7 +388,7 @@ describe('Fix 4 & Fix 5: Public Leaderboards member/walk-in names & Display Cont
         id: 't-break',
         venue_id: 12,
         name: 'Evening Deepstack',
-        status: 'hand_for_hand',
+        status: 'paused',
         current_level: 1,
         current_entries: 84,
         players_remaining: 10,
@@ -534,7 +534,7 @@ describe('Fix 10: Fail-closed 500 on DB errors & embed-feed Day-2 / High Hand in
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
-  it('embed-feed.js preserves multi-day active tournaments (started >48h ago), includes registering/break/hand_for_hand, and derives highHandIntervalMinutes', async () => {
+  it('embed-feed.js preserves multi-day active tournaments (started >48h ago), includes paused/final_table/registration, and derives highHandIntervalMinutes', async () => {
     const threeDaysAgo = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
     const soon = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
     resetWithExtras({
@@ -542,9 +542,9 @@ describe('Fix 10: Fail-closed 500 on DB errors & embed-feed Day-2 / High Hand in
       commander_games: [],
       commander_waitlist: [],
       commander_tournaments: [
-        { id: 't-day2', venue_id: 12, name: 'Main Event Day 2', status: 'break', scheduled_start: threeDaysAgo, buyin_amount: 1000 },
-        { id: 't-h4h', venue_id: 12, name: 'High Roller', status: 'hand_for_hand', scheduled_start: threeDaysAgo, buyin_amount: 2500 },
-        { id: 't-reg', venue_id: 12, name: 'Nightly Turbo', status: 'registering', scheduled_start: soon, buyin_amount: 150 },
+        { id: 't-day2', venue_id: 12, name: 'Main Event Day 2', status: 'paused', scheduled_start: threeDaysAgo, buyin_amount: 1000 },
+        { id: 't-h4h', venue_id: 12, name: 'High Roller', status: 'final_table', scheduled_start: threeDaysAgo, buyin_amount: 2500 },
+        { id: 't-reg', venue_id: 12, name: 'Nightly Turbo', status: 'registration', scheduled_start: soon, buyin_amount: 150 },
       ],
       commander_promotions: [
         { id: 'p-hh', venue_id: 12, name: '30-Min High Hand', promotion_type: 'high_hand', status: 'active', settings: { interval_minutes: 30 } },
