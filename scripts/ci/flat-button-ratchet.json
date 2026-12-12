@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "generatedAt": "2026-12-12",
   "note": "Raw flat <button> count per Commander page file (scripts/scan-flat-buttons.mjs). May only shrink: a file not listed must have 0, a listed file may not grow, and a file whose count falls must be lowered here in the same change (deleted at 0). Migrate to SatinButton / SatinChip from src/components/commander/shared/Satin.jsx.",
-  "totalMax": 1032,
+  "totalMax": 1018,
   "baselineByFile": {
     "pages/commander/admin/index.js": 8,
     "pages/commander/admin/leads.js": 7,
@@ -48,7 +48,7 @@
     "pages/commander/player/[tableNumber].js": 22,
     "pages/commander/poker-room.js": 9,
     "pages/commander/print-station.js": 21,
-    "pages/commander/promotions.js": 21,
+    "pages/commander/promotions.js": 7,
     "pages/commander/qr-code.js": 8,
     "pages/commander/register.js": 11,
     "pages/commander/reports/analytics-daily.js": 6,

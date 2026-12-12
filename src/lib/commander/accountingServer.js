@@ -150,7 +150,11 @@ export async function suggestedPostDate(supabase, venueId) {
  */
 export async function buildDayJournal(supabase, venueId, dateKey, { venueName, facts } = {}) {
   const day = facts || await businessDayFacts(supabase, venueId, dateKey);
-  const money = await computeDayMoneySummary(supabase, venueId, dateKey, { timeZone: day.timeZone, rolloverHour: day.rolloverHour });
+  const money = await computeDayMoneySummary(supabase, venueId, dateKey, {
+    timeZone: day.timeZone,
+    rolloverHour: day.rolloverHour,
+    includePromotions: true,
+  });
   const name = venueName || await readVenueName(supabase, venueId);
   const cashVariance = Number(day.close?.totals?.cash_variance) || 0;
   const summary = journalSummaryFromDayMoney(money, { dateKey, venueName: name, cashVariance });

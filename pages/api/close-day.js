@@ -856,6 +856,7 @@ async function closeDay(req, res, staff) {
         : null);
 
     let serverReconciliation = null;
+    let dayMoneyForClose = null;
     if (rawCountedCash !== null) {
       const parsedCounted = Number(rawCountedCash);
       if (!Number.isFinite(parsedCounted) || parsedCounted < 0) {
@@ -864,7 +865,12 @@ async function closeDay(req, res, staff) {
           error: { code: 'INVALID_CASH_COUNT', message: 'Counted Cash Must Be A Non-Negative Number' },
         });
       }
-      const dayMoney = await computeDayMoneySummary(supabase, venueId, targetCloseDate, { timeZone, rolloverHour });
+      dayMoneyForClose = await computeDayMoneySummary(supabase, venueId, targetCloseDate, {
+        timeZone,
+        rolloverHour,
+        includePromotions: true,
+      });
+      const dayMoney = dayMoneyForClose;
       const parsedStartBank = starting_bank !== undefined && starting_bank !== null && starting_bank !== ''
         ? Number(starting_bank)
         : null;
@@ -924,6 +930,9 @@ async function closeDay(req, res, staff) {
             reconciliation: serverReconciliation,
           }
         : {}),
+      ...(dayMoneyForClose?.promotions
+        ? { promotions_tie_out: dayMoneyForClose.promotions }
+        : {}),
       period_locked: true,
       period_locked_at: new Date().toISOString(),
       adjustments: existingAdjustments,
@@ -931,6 +940,7 @@ async function closeDay(req, res, staff) {
 
     const mergedSnapshot = {
       ...(report_snapshot && typeof report_snapshot === 'object' ? report_snapshot : {}),
+      ...(dayMoneyForClose?.promotions ? { promotions_tie_out: dayMoneyForClose.promotions } : {}),
       time_zone: timeZone,
       closed_by_role: verifiedCloserRole,
       amended: Boolean(existingToday),
@@ -1087,7 +1097,7 @@ async function listCloses(req, res, staff) {
         floorCallsRes,
         handoffsRes,
       ] = await Promise.all([
-        computeDayMoneySummary(supabase, venueId, todayKey, { timeZone, rolloverHour }),
+        computeDayMoneySummary(supabase, venueId, todayKey, { timeZone, rolloverHour, includePromotions: true }),
         supabase
           .from('commander_tournaments')
           .select('id, name, status')
@@ -1163,6 +1173,7 @@ async function listCloses(req, res, staff) {
         room_open: money.room_open,
         cage: money.cage,
         revenue: money.revenue,
+        promotions: money.promotions,
         reconciliation_preview: reconciliationPreview,
         readiness: {
           active_tournaments: activeTourneysRes.data || [],

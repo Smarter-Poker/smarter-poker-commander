@@ -1,27 +1,40 @@
 /**
  * Who may do what in Promotions, High Hands, Drawings, Jackpots, Leaderboard
- * entries and Comps (2026-12-11, lane 3).
+ * entries and Comps (2026-12-11, lane 3; reviewed 2026-12-12, lane 1).
  *
  * Every route and every page button in those areas reads this one table.
- * Before it, the award routes compared `staff.role` exactly (a stored role
- * of "Manager" was refused), the drawing route lowercased, and each page
- * carried its own copy of the list, so the page and the route could
- * disagree. `tests/unit/promotionRoles.law.test.js` fails if a route or page
- * in these areas writes a role list of its own again.
+ * `tests/unit/promotionRoles.law.test.js` fails if a route or page in these
+ * areas writes a role list of its own again.
  *
- * The role lists are the ones the routes enforced on 2026-12-11; nothing is
- * widened or narrowed here except that the comparison ignores case and
- * surrounding spaces. Pure; safe on the server and in the browser.
+ * Role Matrix Summary:
+ *  - OWNER_MANAGER:       owner, manager
+ *      (create/edit/delete promotions, record/approve/void awards, high hand
+ *      pay/void/delete/close-period/rollover, jackpot manage/drop/payout/close,
+ *      leaderboard entries/finalize/delete - floor cannot adjust points)
+ *  - OWNER_MANAGER_ADMIN: owner, manager, admin
+ *      (drawing rules, draw winner, pay winner / award.pay, jackpot ledger
+ *      post, promotion results analytics)
+ *  - SUPERVISORS:         owner, manager, admin, dualrate, floor
+ *      (high hand verify/edit/prize, leaderboard edit metadata)
+ *  - DUAL_CUSTODY_APPROVERS: owner, manager, admin, dualrate, cashier
+ *      (second distinct staff PIN approval on payouts >= venue threshold)
+ *  - DRAWING_DESK:        owner, manager, admin, dualrate, floor, cashier
+ *  - HIGH_HAND_BOARD:     owner, manager, admin, dualrate, floor, brush
+ *  - COMP_STAFF:          owner, manager, dualrate
+ *
+ * Pure; safe on the server and in the browser.
  */
 
 export const OWNER_MANAGER = Object.freeze(['owner', 'manager']);
 export const OWNER_MANAGER_ADMIN = Object.freeze(['owner', 'manager', 'admin']);
 export const SUPERVISORS = Object.freeze(['owner', 'manager', 'admin', 'dualrate', 'floor']);
+export const DUAL_CUSTODY_APPROVERS = Object.freeze(['owner', 'manager', 'admin', 'dualrate', 'cashier']);
 export const DRAWING_DESK = Object.freeze(['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier']);
 export const HIGH_HAND_BOARD = Object.freeze(['owner', 'manager', 'admin', 'dualrate', 'floor', 'brush']);
 export const COMP_STAFF = Object.freeze(['owner', 'manager', 'dualrate']);
 
 const PAY_REASON = 'An Owner Or Manager Records And Pays Awards';
+const PAY_WINNER_REASON = 'An Owner, Manager, Or Admin Pays Winners';
 
 /**
  * action -> { roles, reason, service }
@@ -38,8 +51,14 @@ export const PROMOTION_ACTIONS = Object.freeze({
   // Awards.
   'award.record': { roles: OWNER_MANAGER, reason: PAY_REASON },
   'award.approve': { roles: OWNER_MANAGER, reason: PAY_REASON },
-  'award.pay': { roles: OWNER_MANAGER, reason: PAY_REASON },
+  'award.pay': { roles: OWNER_MANAGER_ADMIN, reason: PAY_WINNER_REASON },
   'award.void': { roles: OWNER_MANAGER, reason: PAY_REASON },
+
+  // Dual-custody second-staff PIN approval on promotion payouts.
+  'promo.dual_custody_approve': {
+    roles: DUAL_CUSTODY_APPROVERS,
+    reason: 'An Authorized Second Staff Member Must Approve This Payout',
+  },
 
   // High hands.
   'highhand.view': { roles: HIGH_HAND_BOARD, reason: 'The High-Hand Board Is Not Available For Your Role' },
@@ -58,9 +77,9 @@ export const PROMOTION_ACTIONS = Object.freeze({
   'drawing.view': { roles: DRAWING_DESK, reason: 'Drawings Are Not Available For Your Role', service: true },
   'drawing.entries': { roles: DRAWING_DESK, reason: 'Drawings Are Not Available For Your Role', service: true },
   'drawing.rules': { roles: OWNER_MANAGER_ADMIN, reason: 'An Owner Or Manager Changes Drawing Rules', service: true },
-  'drawing.draw': { roles: OWNER_MANAGER_ADMIN, reason: 'An Owner Or Manager Draws The Winner', service: true },
-  // The winner is paid through the award route.
-  'drawing.pay': { roles: OWNER_MANAGER, reason: 'An Owner Or Manager Pays The Winner' },
+  'drawing.draw': { roles: OWNER_MANAGER_ADMIN, reason: 'An Owner, Manager, Or Admin Draws The Winner', service: true },
+  // Drawing winners are paid through the award route; admin matches owner/manager authority.
+  'drawing.pay': { roles: OWNER_MANAGER_ADMIN, reason: PAY_WINNER_REASON },
 
   // Progressive jackpots (Bad Beat pools on the Promotions page).
   'jackpot.manage': { roles: OWNER_MANAGER, reason: 'An Owner Or Manager Manages Jackpot Pools' },
@@ -78,7 +97,7 @@ export const PROMOTION_ACTIONS = Object.freeze({
   // Ledger and daily report for the cage.
   'ledger.view': { roles: ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier'], reason: 'The Promotions Ledger Is Not Available For Your Role' },
 
-  // Leaderboards.
+  // Leaderboards (floor cannot manually adjust entries without manager role).
   'leaderboard.edit': { roles: SUPERVISORS, reason: 'A Floor Supervisor Or Manager Edits Boards' },
   'leaderboard.entries': { roles: OWNER_MANAGER, reason: 'An Owner Or Manager Adds, Adjusts And Removes Entries, Finalizes And Deletes Boards' },
   'leaderboard.finalize': { roles: OWNER_MANAGER, reason: 'An Owner Or Manager Adds, Adjusts And Removes Entries, Finalizes And Deletes Boards' },
@@ -89,6 +108,13 @@ export const PROMOTION_ACTIONS = Object.freeze({
   'comp.void': { roles: COMP_STAFF, reason: 'Void Or Revoke Requires Owner, Manager, Or Dual Rate Role' },
   'comp.rates': { roles: COMP_STAFF, reason: 'Owner, Manager, Or Dual Rate Role Required' },
 });
+
+/** Canonical read-only view of the role matrix for docs, diagnostics, and tests. */
+export const PROMOTION_ROLE_MATRIX = Object.freeze(
+  Object.fromEntries(
+    Object.entries(PROMOTION_ACTIONS).map(([action, rule]) => [action, Object.freeze([...rule.roles])])
+  )
+);
 
 /** Lower case, trimmed role from a role string or a staff object. */
 export function roleOf(staffOrRole) {

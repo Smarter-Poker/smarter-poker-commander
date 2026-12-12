@@ -15,7 +15,6 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { recomputePromotionTotals } from '../../../../src/lib/commander/promotionTotals';
-import { getExcludedPlayerIdsForVenue } from '../../../../src/lib/commander/selfExclusionGuard';
 import {
   emptyDrawing, entryKey, ticketsOf, eligibleEntries, pickWinner, newSeed, qualifyingTicketsFromMinutes,
 } from '../../../../src/lib/commander/drawing';
@@ -25,6 +24,11 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { drawingRecordFor, trimDrawRecords, verifyDrawingRecord } from '../../../../src/lib/commander/drawingRecord';
 import { canDo } from '../../../../src/lib/commander/promotionRoles';
+import {
+  beginPromoIdempotency,
+  refuseIneligiblePromoPlayer,
+  getIneligibleDrawingEntryKeys,
+} from '../../../../src/lib/commander/promotionCompliance';
 
 let _supabase = null;
 function getSupabase() {
@@ -109,23 +113,51 @@ export default async function handler(req, res) {
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = String(body.action || '');
-    // Two staff saving at once: re-read and retry a few times.
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const current = attempt === 0 ? promo : (await loadPromo(id)).data;
-      if (!current) return res.status(404).json({ success: false, error: 'Promotion Not Found' });
-      const outcome = await applyAction(current, action, body, staff, res);
-      if (outcome.responded) return undefined;
-      const saved = await saveDrawing(current, outcome.drawing);
-      if (!saved) continue;
-      if (outcome.after) await outcome.after();
-      const fresh = (await loadPromo(id)).data || current;
-      return res.status(200).json({
-        success: true,
-        message: outcome.message,
-        data: { ...view(fresh, emptyDrawing(fresh.settings)), last_draw: outcome.lastDraw || null },
-      });
+    const idem = await beginPromoIdempotency(getSupabase(), req, res, {
+      venueId: promo.venue_id,
+      operation: `promo.drawing.${action || 'unknown'}`,
+      intent: {
+        promotion_id: String(id),
+        action,
+        member_id: body.member_id || null,
+        player_name: body.player_name || null,
+        tickets: body.tickets ?? null,
+        prize_value: body.prize_value ?? null,
+      },
+    });
+    if (idem.handled) return undefined;
+
+    try {
+      // Two staff saving at once: re-read and retry a few times.
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const current = attempt === 0 ? promo : (await loadPromo(id)).data;
+        if (!current) {
+          await idem.fail();
+          return res.status(404).json({ success: false, error: 'Promotion Not Found' });
+        }
+        const outcome = await applyAction(current, action, body, staff, res);
+        if (outcome.responded) {
+          await idem.fail();
+          return undefined;
+        }
+        const saved = await saveDrawing(current, outcome.drawing);
+        if (!saved) continue;
+        if (outcome.after) await outcome.after();
+        const fresh = (await loadPromo(id)).data || current;
+        const responsePayload = {
+          success: true,
+          message: outcome.message,
+          data: { ...view(fresh, emptyDrawing(fresh.settings)), last_draw: outcome.lastDraw || null },
+        };
+        await idem.commit(200, responsePayload);
+        return res.status(200).json(responsePayload);
+      }
+      await idem.fail();
+      return res.status(409).json({ success: false, error: 'The Drawing Changed While Saving - Please Try Again' });
+    } catch (innerErr) {
+      await idem.fail().catch(() => {});
+      throw innerErr;
     }
-    return res.status(409).json({ success: false, error: 'The Drawing Changed While Saving - Please Try Again' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[drawing] report failed'); }
     console.warn('[drawing] error:', err?.message || err);
@@ -161,6 +193,11 @@ async function applyAction(promo, action, body, staff, res) {
         .maybeSingle();
       if (error) throw error;
       if (!member) return refuse(res, 404, 'Member Not Found At This Venue');
+      const eligibility = await refuseIneligiblePromoPlayer(getSupabase(), res, {
+        venueId: promo.venue_id,
+        memberId: member.id,
+      });
+      if (eligibility.refused) return { responded: true };
       memberId = member.id;
       playerName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || playerName;
     }
@@ -247,9 +284,8 @@ async function applyAction(promo, action, body, staff, res) {
     if (!canDo(staff, 'drawing.draw')) {
       return refuse(res, 403, 'Owner Or Manager Role Required To Draw A Winner');
     }
-    // Self-excluded members cannot win a promotion.
-    const excludedIds = new Set((await getExcludedPlayerIdsForVenue(getSupabase(), promo.venue_id)).map(String));
-    const excludedKeys = new Set(drawing.entries.filter((e) => e.member_id && excludedIds.has(String(e.member_id))).map((e) => e.key));
+    // Self-excluded, banned, or suspended members cannot win a promotion.
+    const excludedKeys = await getIneligibleDrawingEntryKeys(getSupabase(), promo.venue_id, drawing.entries);
     const pool = eligibleEntries(drawing, excludedKeys);
     if (pool.length === 0) return refuse(res, 400, 'No Eligible Entries To Draw From');
     const seed = newSeed();

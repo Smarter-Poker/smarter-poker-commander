@@ -13,10 +13,11 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../src/lib/commander/businessDate';
 import { resolveHighHandIntervalStart, periodWinner, isPaidHighHand } from '../../../src/lib/commander/highHandInterval';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { normalizeHandRank, comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
+import { normalizeHandRank, comparableHandScore, stripPaidTag, extractProofPhotoTag, attachProofPhotoTag } from '../../../src/lib/commander/handScore';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { highHandPeriodState, intervalMinutesOf } from '../../../src/lib/commander/highHandPeriod';
 import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
+import { refuseIneligiblePromoPlayer, validateFeltPhotoProof } from '../../../src/lib/commander/promotionCompliance';
 
 export { normalizeHandRank, comparableHandScore };
 
@@ -34,12 +35,14 @@ function enrichHighHandRow(row) {
   if (!row) return null;
   const rawNotes = row.notes || '';
   const isPaid = Boolean(row.paid_at || (typeof rawNotes === 'string' && rawNotes.includes('[PAID')));
+  const proofPhotoUrl = extractProofPhotoTag(rawNotes);
   const cleanNotes = stripPaidTag(rawNotes);
   return {
     ...row,
     notes: cleanNotes,
     hand_description: stripPaidTag(row.hand_description || '') || cleanNotes || '',
     hand_cards: row.hand_cards || row.cards || null,
+    proof_photo_url: proofPhotoUrl,
     is_paid: isPaid,
   };
 }
@@ -273,6 +276,7 @@ async function createHighHand(req, res, staff) {
       venue_id,
       promotion_id,
       player_id,
+      member_id,
       player_name,
       hand_description,
       notes,
@@ -284,6 +288,8 @@ async function createHighHand(req, res, staff) {
       table_number,
       prize_amount,
       auto_verify = false,
+      photo_data_url,
+      proof_photo_url,
     } = body;
 
     const resolvedVenueId = venue_id || (staff && staff !== true ? staff.venue_id : null);
@@ -320,6 +326,18 @@ async function createHighHand(req, res, staff) {
 
     if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'High Hand')) return;
 
+    const photoCheck = validateFeltPhotoProof(photo_data_url ?? proof_photo_url);
+    if (!photoCheck.ok) {
+      return res.status(400).json({ success: false, code: 'INVALID_PROOF_PHOTO', error: photoCheck.error });
+    }
+
+    const eligibility = await refuseIneligiblePromoPlayer(getSupabase(), res, {
+      venueId: resolvedVenueId,
+      memberId: member_id || null,
+      playerId: player_id || null,
+    });
+    if (eligibility.refused) return;
+
     // Validate promotion_id belongs to this venue when supplied
     if (promotion_id) {
       const { data: promoRow, error: promoErr } = await getSupabase()
@@ -349,12 +367,16 @@ async function createHighHand(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
     }
 
+    const storedNotes = photoCheck.url
+      ? attachProofPhotoTag(descriptionText, photoCheck.url)
+      : descriptionText;
+
     const insertData = {
       venue_id: resolvedVenueId,
       promotion_id: promotion_id || null,
       player_id: player_id || null,
       player_name: trimmedName || null,
-      notes: descriptionText,
+      notes: storedNotes,
       cards: hand_cards || cards || null,
       board_cards: board_cards || null,
       hand_rank: normalizedRank !== null ? String(normalizedRank) : null,
