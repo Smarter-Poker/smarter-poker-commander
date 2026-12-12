@@ -106,6 +106,30 @@ function seedDb(extra = {}) {
     ...extra,
   });
   installDeskPatch(db);
+  db.rpcHandlers.log_audit_event = (args) => {
+    const id = `audit-${Date.now()}-${(db.tables.commander_audit_logs?.length || 0) + 1}`;
+    const meta = args.p_metadata && typeof args.p_metadata === 'object' ? { ...args.p_metadata } : {};
+    const ip = meta.ip_address || null;
+    delete meta.ip_address;
+    db.tables.commander_audit_logs.push({
+      id,
+      venue_id: args.p_venue_id,
+      user_id: args.p_user_id || null,
+      staff_id: args.p_staff_id || null,
+      actor_type: args.p_actor_type || 'staff',
+      actor_name: meta.actor_name || null,
+      action: args.p_action,
+      action_category: args.p_action_category,
+      target_type: args.p_target_type || null,
+      target_id: args.p_target_id || null,
+      changes: args.p_changes || {},
+      metadata: meta,
+      ip_address: ip,
+      status: 'success',
+      created_at: new Date().toISOString(),
+    });
+    return { data: id, error: null };
+  };
   db.rpcHandlers.commander_txn_award_comp = (args) => {
     const member = (db.tables.commander_members || []).find(
       (m) => String(m.id) === String(args.p_member_id) && String(m.venue_id) === String(args.p_venue_id)
