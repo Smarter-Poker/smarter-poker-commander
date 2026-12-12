@@ -40,6 +40,16 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { computeAuditEntryHash } from '../../../src/lib/commander/auditChain';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages, sortRows, EXPORT_ROW_LIMIT } from '../../../src/lib/commander/pagedRead';
+import {
+  AUDIT_RETENTION_POLICY,
+  isLawfulErasureTombstone,
+  summarizeErasureTombstones,
+  resolveWitnessSigningSecret,
+  buildAuditChainWitness,
+  computeAnchorChainDigest,
+  readVenueAuditAnchors,
+} from '../../../src/lib/commander/auditWitness';
+import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 
 /** Rows read per source before the pack is marked incomplete. */
 export const AUDIT_PACK_ROW_LIMIT = EXPORT_ROW_LIMIT;
@@ -81,7 +91,7 @@ export function escapeCsvCell(val) {
   return safe;
 }
 
-function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, chainBreak = null, windowChain = null, venue, period, summary, auditChain, taxEvents }) {
+function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, chainBreak = null, windowChain = null, erasureTombstones = null, chainWitness = null, venue, period, summary, auditChain, taxEvents }) {
   const lines = [];
   lines.push(`# Regulatory Audit Pack Checksum (SHA-256): ${packChecksum}`);
   lines.push(`# Tamper-Evident Audit Chain Head Hash: ${chainHeadHash}`);
@@ -94,6 +104,13 @@ function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, chainBrea
   }
   if (windowChain && windowChain.first_sequence !== null) {
     lines.push(`# Audit Chain Links In This Window: ${windowChain.first_sequence} To ${windowChain.last_sequence} (Anchor ${windowChain.anchor_hash})`);
+  }
+  lines.push(`# Audit Retention Policy: ${AUDIT_RETENTION_POLICY.retention_years} Years Append-Only (${AUDIT_RETENTION_POLICY.erasure_mechanism})`);
+  if (erasureTombstones && erasureTombstones.count > 0) {
+    lines.push(`# Lawful Erasure Tombstones In Window: ${erasureTombstones.count}`);
+  }
+  if (chainWitness && chainWitness.merkle_root) {
+    lines.push(`# Daily Chain Witness Merkle Root (SHA-256): ${chainWitness.merkle_root} (Signed: ${chainWitness.signed ? 'TRUE' : 'FALSE'})`);
   }
   lines.push(`# Venue: ${String(venue?.name || 'Venue').replace(/[\r\n]+/g, ' ')}`);
   lines.push(`# Reporting Window: ${period.start_date} To ${period.end_date} (${period.timezone})`);
@@ -201,6 +218,7 @@ export default async function handler(req, res) {
 
     const staff = await guardManager(req, res, req.query.venue_id || null);
     if (!staff) return;
+    if (denyExportPermission(res, staff, 'regulatory_audit_pack', 'Regulatory Audit Pack Export')) return;
 
     const venueId = firstParam(req.query.venue_id) || staff.venue_id;
     if (!venueId) {
@@ -243,6 +261,7 @@ export default async function handler(req, res) {
       auditRead,
       taxRead,
       cashRead,
+      anchorRead,
     ] = await Promise.all([
       supabase
         .from('poker_venues')
@@ -267,10 +286,16 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .gte('created_at', startIso)
         .lt('created_at', endIso)),
+      readVenueAuditAnchors(supabase, venueId)
+        .then((out) => ({ ...out, error: null }))
+        .catch((error) => ({ rows: [], truncated: false, error })),
     ]);
     const auditErr = auditRead.error;
     const taxErr = taxRead.error;
     const cashErr = cashRead.error;
+    if (anchorRead.error) {
+      console.warn('[reports/regulatory-audit-pack] audit anchors read warning:', anchorRead.error?.message || anchorRead.error);
+    }
 
     if (venueErr) {
       console.error('[reports/regulatory-audit-pack] venue lookup error:', venueErr.message || venueErr);
@@ -306,11 +331,25 @@ export default async function handler(req, res) {
     }
     // A row without a link predates the chain; its integrity is the venue seal
     // the database just checked (historical_sealed), never assumed here.
-    const auditChain = safeAuditLogs.map((row) => ({
-      ...row,
-      previous_hash: row.prev_hash,
-      chain_status: row.chain_seq === null || row.chain_seq === undefined ? 'sealed-history' : 'linked',
-    }));
+    const auditChain = safeAuditLogs.map((row) => {
+      const tombstone = isLawfulErasureTombstone(row);
+      return {
+        ...row,
+        previous_hash: row.prev_hash,
+        chain_status: row.chain_seq === null || row.chain_seq === undefined ? 'sealed-history' : 'linked',
+        ...(tombstone ? { lawful_erasure_tombstone: true, erasure_classification: 'lawful_erasure_tombstone' } : {}),
+      };
+    });
+    const erasureTombstones = summarizeErasureTombstones(auditChain);
+    const signingSecret = resolveWitnessSigningSecret();
+    const chainWitness = signingSecret
+      ? buildAuditChainWitness({ venueId, anchors: anchorRead.rows || [], signingSecret })
+      : {
+          ...computeAnchorChainDigest(venueId, anchorRead.rows || []),
+          signed: false,
+          signature: null,
+          signature_status: 'signing_secret_unconfigured',
+        };
     const linked = auditChain.filter((row) => row.chain_status === 'linked');
     const chainResult = {
       entries: auditChain,
@@ -391,6 +430,9 @@ export default async function handler(req, res) {
       venue: venueInfo,
       period,
       summary,
+      retention_policy: AUDIT_RETENTION_POLICY,
+      erasure_tombstones: erasureTombstones,
+      chain_witness: chainWitness,
       chain_head_hash: chainResult.head_hash,
       chain_valid: verification.valid,
       chain_checked_count: Number(verification.checked) || 0,
@@ -408,6 +450,26 @@ export default async function handler(req, res) {
       .update(computeAuditEntryHash(packageCore, chainResult.head_hash), 'utf8')
       .digest('hex');
 
+    await logExportAudit(supabase, {
+      venueId,
+      staff,
+      exportType: 'regulatory_audit_pack',
+      format,
+      dateFrom: startKey,
+      dateTo: endKey,
+      rowCount: chainResult.count + safeTaxEvents.length + safeCashTxns.length,
+      action: 'export_regulatory_audit_pack',
+      targetType: 'regulatory_audit_pack',
+      targetId: `${startKey}_to_${endKey}`,
+      metadata: {
+        pack_checksum_sha256: packChecksum,
+        chain_valid: verification.valid,
+        tombstone_count: erasureTombstones.count,
+        witness_merkle_root: chainWitness.merkle_root,
+      },
+      req,
+    });
+
     res.setHeader('X-Audit-Pack-SHA256', packChecksum);
     res.setHeader('X-Audit-Chain-Head', chainResult.head_hash);
     res.setHeader('X-Audit-Chain-Valid', verification.valid ? 'true' : 'false');
@@ -422,6 +484,8 @@ export default async function handler(req, res) {
         chainValid: verification.valid,
         chainBreak,
         windowChain,
+        erasureTombstones,
+        chainWitness,
         venue: venueInfo,
         period,
         summary,

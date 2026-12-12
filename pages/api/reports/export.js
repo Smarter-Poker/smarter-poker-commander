@@ -14,6 +14,7 @@ import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 
 let _supabase = null;
 function getSupabase() {
@@ -45,6 +46,7 @@ export default async function handler(req, res) {
     const { date, format = 'csv' } = req.query;
     const staff = await guardManager(req, res, req.query.venue_id || null);
     if (!staff) return;
+    if (denyExportPermission(res, staff, 'daily_summary', 'Daily Report Export')) return;
 
     const venueId = req.query.venue_id || staff.venue_id;
     if (!venueId || !date) {
@@ -169,6 +171,20 @@ export default async function handler(req, res) {
     const membershipRevenue = roundMoney(
       activeCash.filter((t) => t.type === 'membership').reduce((s, t) => s + (parseFloat(t.amount) || 0), 0)
     );
+
+    await logExportAudit(sb, {
+      venueId,
+      staff,
+      exportType: 'daily_summary',
+      format: format === 'csv' ? 'csv' : 'json',
+      dateFrom: String(date),
+      dateTo: String(date),
+      rowCount: games.length + sessions.length + cashTxns.length,
+      action: 'export_daily_report',
+      targetType: 'daily_report',
+      targetId: String(date),
+      req,
+    });
 
     if (format === 'csv') {
       const csvRows = [

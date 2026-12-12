@@ -18,6 +18,15 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/r
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
+import { logAudit } from '../../../src/lib/commander/audit';
+import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
+import {
+  W2G_DELIVERY_METHODS,
+  parseW2gDeliveryReceipt,
+  stampW2gDeliveryNotes,
+  buildIrsIrisW2gCsv,
+  buildIrsFireW2gText,
+} from '../../../src/lib/commander/irsEfileExport';
 
 let _supabase = null;
 function getSupabase() {
@@ -103,6 +112,7 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       if (req.body?.action === 'create_event') return createManualTaxEvent(req, res, staff);
       if (req.body?.action === 'save_payer') return savePayerDetails(req, res, staff);
+      if (req.body?.action === 'record_delivery') return recordW2gDelivery(req, res, staff);
       return generateW2G(req, res, staff);
     }
     if (req.method === 'PATCH') return updateTaxEvent(req, res, staff);
@@ -117,8 +127,19 @@ export default async function handler(req, res) {
 }
 
 async function listTaxEvents(req, res, staff) {
-  const { year, w2g_generated, limit } = req.query;
+  const { year, w2g_generated, limit, format } = req.query;
   const venueId = req.query.venue_id || staff.venue_id;
+  const exportFormat = typeof format === 'string' && format.trim() ? format.trim().toLowerCase() : 'json';
+
+  if (!['json', 'iris-csv', 'fire-txt'].includes(exportFormat)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_FORMAT', message: 'Format Must Be JSON, IRIS-CSV, Or FIRE-TXT' },
+    });
+  }
+  if (exportFormat !== 'json') {
+    if (denyExportPermission(res, staff, 'w2g', 'IRS W-2G Batch E-File Export')) return;
+  }
 
   if (!venueId) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Is Required' } });
@@ -189,14 +210,59 @@ async function listTaxEvents(req, res, staff) {
       });
     }
 
-    const enriched = yearEvents.map((e) => ({
-      ...e,
-      player_name: playerMap[e.player_id] || extractNotePlayerName(e.notes) || 'Unknown Player',
-    }));
+    const enriched = yearEvents.map((e) => {
+      const receipt = parseW2gDeliveryReceipt(e);
+      return {
+        ...e,
+        player_name: playerMap[e.player_id] || extractNotePlayerName(e.notes) || 'Unknown Player',
+        delivery_method: receipt.delivery_method,
+        delivered_by: receipt.delivered_by,
+        delivered_by_name: receipt.delivered_by_name,
+        delivery_receipt: receipt,
+      };
+    });
     const listLimit = Math.min(Math.max(parseInt(limit, 10) || YEAR_EVENT_CAP, 1), YEAR_EVENT_CAP);
     const listed = enriched
       .filter((e) => (w2g_generated === 'true' ? e.w2g_generated : w2g_generated === 'false' ? !e.w2g_generated : true))
       .slice(0, listLimit);
+
+    const venueDetails = {
+      id: venueId,
+      name: savedTaxConfig.payer_name || venue?.name || '',
+      address: savedTaxConfig.payer_address || formatVenueAddress(venue),
+      city: venue?.city || '',
+      state: venue?.state || '',
+      zip: venue?.zip || '',
+      payer_ein: savedTaxConfig.payer_ein || '',
+    };
+
+    if (exportFormat === 'iris-csv' || exportFormat === 'fire-txt') {
+      await logExportAudit(getSupabase(), {
+        venueId,
+        staff,
+        exportType: 'w2g',
+        format: exportFormat,
+        dateFrom: `${targetYear}-01-01`,
+        dateTo: `${targetYear}-12-31`,
+        rowCount: listed.length,
+        action: exportFormat === 'iris-csv' ? 'export_w2g_iris_csv' : 'export_w2g_fire_txt',
+        targetType: 'commander_tax_events',
+        targetId: String(targetYear),
+        req,
+      });
+
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (exportFormat === 'iris-csv') {
+        const csv = buildIrsIrisW2gCsv(listed, venueDetails);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="irs-iris-w2g-${targetYear}.csv"`);
+        return res.status(200).send(csv);
+      }
+      const fire = buildIrsFireW2gText(listed, venueDetails, { year: targetYear });
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="irs-fire-w2g-${targetYear}.txt"`);
+      return res.status(200).send(fire);
+    }
 
     // P0-45 FIX: Every reportable event not yet generated is W-2G pending,
     // regardless of whether 24% backup withholding was triggered.
@@ -552,15 +618,128 @@ async function generateW2G(req, res, staff) {
   }
 }
 
+async function recordW2gDelivery(req, res, staff) {
+  const { tax_event_id, delivery_method = 'handed', notes } = req.body || {};
+  if (!tax_event_id) {
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Tax Event ID Is Required' } });
+  }
+  if (!['owner', 'manager', 'admin', 'gm'].includes(String(staff.role || '').toLowerCase())) {
+    return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
+  }
+  const normalizedMethod = String(delivery_method || '').trim().toLowerCase();
+  if (!W2G_DELIVERY_METHODS.includes(normalizedMethod)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Delivery Method Must Be Printed, Handed, Or Emailed' },
+    });
+  }
+
+  try {
+    const { data: existing, error: fetchErr } = await getSupabase()
+      .from('commander_tax_events')
+      .select('id, venue_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount, notes, w2g_generated, player_acknowledged, acknowledged_at')
+      .eq('id', tax_event_id)
+      .maybeSingle();
+
+    if (fetchErr || !existing) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tax Event Not Found' } });
+    }
+    if (denyCrossVenue(res, staff, existing, 'Tax Event')) return;
+
+    const nowIso = new Date().toISOString();
+    const deliveredById = staff.id != null ? String(staff.id) : null;
+    const deliveredByName = staff.display_name || staff.name || 'Manager';
+    const baseNotes = notes !== undefined ? String(notes ?? '').trim() : existing.notes;
+    const existingPlayerTag = !existing.player_id ? extractNotePlayerName(existing.notes) : '';
+    let preservedNotes = baseNotes || '';
+    if (existingPlayerTag && !/\[Player:\s*[^\]]+\]/i.test(preservedNotes)) {
+      preservedNotes = preservedNotes ? `[Player: ${existingPlayerTag}] ${preservedNotes}` : `[Player: ${existingPlayerTag}]`;
+    }
+    const stampedNotes = stampW2gDeliveryNotes(preservedNotes, {
+      deliveryMethod: normalizedMethod,
+      deliveredById,
+      deliveredByName,
+      deliveredAt: nowIso,
+    });
+
+    const { data: updated, error: updateErr } = await getSupabase()
+      .from('commander_tax_events')
+      .update({
+        player_acknowledged: true,
+        acknowledged_at: nowIso,
+        notes: stampedNotes,
+      })
+      .eq('id', tax_event_id)
+      .select()
+      .maybeSingle();
+
+    if (updateErr) throw updateErr;
+
+    const receipt = parseW2gDeliveryReceipt(updated || {
+      player_acknowledged: true,
+      acknowledged_at: nowIso,
+      notes: stampedNotes,
+    });
+
+    await logAudit({
+      venueId: existing.venue_id,
+      staffId: staff.id || null,
+      userId: staff.user_id || staff.linked_user_id || null,
+      actorType: 'staff',
+      action: 'w2g_delivery_recorded',
+      actionCategory: 'admin',
+      targetType: 'tax_event',
+      targetId: String(tax_event_id),
+      changes: {
+        player_acknowledged: true,
+        acknowledged_at: nowIso,
+        delivery_method: normalizedMethod,
+        delivered_by: deliveredById,
+        delivered_by_name: deliveredByName,
+      },
+      req,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        event: {
+          ...(updated || existing),
+          delivery_method: receipt.delivery_method,
+          delivered_by: receipt.delivered_by,
+          delivered_by_name: receipt.delivered_by_name,
+          delivery_receipt: receipt,
+        },
+        delivery_receipt: receipt,
+        message: 'W-2G Delivery Receipt Recorded',
+      },
+    });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Record W2G delivery error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Record W-2G Delivery' } });
+  }
+}
+
 async function updateTaxEvent(req, res, staff) {
-  const { tax_event_id, notes, player_acknowledged, withholding_required, tin_status } = req.body || {};
+  const { tax_event_id, notes, player_acknowledged, delivery_method, withholding_required, tin_status } = req.body || {};
 
   if (!tax_event_id) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Tax Event ID Is Required' } });
   }
 
-  if (!['owner', 'manager'].includes(staff.role)) {
+  if (!['owner', 'manager', 'admin', 'gm'].includes(String(staff.role || '').toLowerCase())) {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
+  }
+
+  if (delivery_method !== undefined && delivery_method !== null && delivery_method !== '') {
+    const normalizedMethod = String(delivery_method).trim().toLowerCase();
+    if (!W2G_DELIVERY_METHODS.includes(normalizedMethod)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Delivery Method Must Be Printed, Handed, Or Emailed' },
+      });
+    }
   }
 
   try {
@@ -585,9 +764,24 @@ async function updateTaxEvent(req, res, staff) {
         updates.notes = incoming || null;
       }
     }
-    if (player_acknowledged !== undefined) {
-      updates.player_acknowledged = Boolean(player_acknowledged);
-      updates.acknowledged_at = player_acknowledged ? new Date().toISOString() : null;
+    const normalizedDelivery = delivery_method !== undefined && delivery_method !== null && delivery_method !== ''
+      ? String(delivery_method).trim().toLowerCase()
+      : null;
+    let deliveryRecordedAt = null;
+    if (player_acknowledged !== undefined || normalizedDelivery) {
+      const ack = normalizedDelivery ? true : Boolean(player_acknowledged);
+      deliveryRecordedAt = ack ? new Date().toISOString() : null;
+      updates.player_acknowledged = ack;
+      updates.acknowledged_at = deliveryRecordedAt;
+      if (normalizedDelivery) {
+        const baseNotes = updates.notes !== undefined ? updates.notes : existing.notes;
+        updates.notes = stampW2gDeliveryNotes(baseNotes, {
+          deliveryMethod: normalizedDelivery,
+          deliveredById: staff.id != null ? String(staff.id) : null,
+          deliveredByName: staff.display_name || staff.name || 'Manager',
+          deliveredAt: deliveryRecordedAt,
+        });
+      }
     }
     if (tin_status !== undefined) {
       const nextStatus = tin_status === null ? null : normalizeTinStatus(tin_status);
@@ -638,7 +832,42 @@ async function updateTaxEvent(req, res, staff) {
 
     if (error) throw error;
 
-    return res.status(200).json({ success: true, data: { event, message: 'Tax Event Updated' } });
+    const receipt = parseW2gDeliveryReceipt(event || { ...existing, ...updates });
+    if (normalizedDelivery || updates.player_acknowledged === true) {
+      await logAudit({
+        venueId: existing.venue_id,
+        staffId: staff.id || null,
+        userId: staff.user_id || staff.linked_user_id || null,
+        actorType: 'staff',
+        action: 'w2g_delivery_recorded',
+        actionCategory: 'admin',
+        targetType: 'tax_event',
+        targetId: String(tax_event_id),
+        changes: {
+          player_acknowledged: Boolean(updates.player_acknowledged),
+          acknowledged_at: deliveryRecordedAt,
+          delivery_method: normalizedDelivery,
+          delivered_by: staff.id != null ? String(staff.id) : null,
+          delivered_by_name: staff.display_name || staff.name || 'Manager',
+        },
+        req,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        event: {
+          ...(event || {}),
+          delivery_method: receipt.delivery_method,
+          delivered_by: receipt.delivered_by,
+          delivered_by_name: receipt.delivered_by_name,
+          delivery_receipt: receipt,
+        },
+        delivery_receipt: receipt,
+        message: 'Tax Event Updated',
+      },
+    });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Update tax event error:', error);
