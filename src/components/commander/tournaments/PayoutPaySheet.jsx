@@ -26,7 +26,12 @@ import {
   payoutMoney
 } from '../../../lib/commander/payoutPayments';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { getVenueId } from '../../../lib/commander/clientAuth';
+import { getVenueId, getStaffData } from '../../../lib/commander/clientAuth';
+import {
+  buildActionReceiptsHtml,
+  buildThermalReceiptsForJob,
+  autoPrintReceipt,
+} from '../../../lib/commander/receiptTemplates';
 
 function formatMoney(n) {
   const num = Number(n);
@@ -96,6 +101,29 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
     setBusy(false);
 
     if (result.ok) {
+      let staff = {};
+      try { staff = getStaffData() || {}; } catch { /* ignore */ }
+      const payoutReceipt = {
+        venue_name: staff.venue_name || 'Club Commander',
+        tournament_name: row.tournament_name || 'Tournament',
+        action_type: 'Tournament Payout',
+        player_name: row.player_name || 'Player',
+        amount: entered,
+        timestamp: new Date().toISOString(),
+        lines: [
+          ...(row.position ? [{ label: 'Finish', value: `#${row.position}` }] : []),
+          { label: 'Method', value: String(method || 'cash').toUpperCase() },
+          ...(note.trim() ? [{ label: 'Note', value: note.trim() }] : []),
+          ...(staff.display_name || staff.name ? [{ label: 'Paid By', value: staff.display_name || staff.name }] : []),
+        ],
+      };
+      const html = buildActionReceiptsHtml([payoutReceipt], { title: 'Tournament Payout Receipt' });
+      const thermalReceipts = buildThermalReceiptsForJob({
+        job_type: 'payout',
+        payload: { receipts: [payoutReceipt] },
+      });
+      autoPrintReceipt({ html, thermalReceipts, title: 'Tournament Payout Receipt' }).catch(() => {});
+
       if (setToast) {
         setToast({ type: 'success', text: result.data?.message || `${row.player_name} Paid ${formatMoney(entered)}.` });
       }

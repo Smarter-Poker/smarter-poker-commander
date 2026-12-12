@@ -76,11 +76,12 @@ for (const width of [320, 390, 1440]) {
       : page.getByRole('row').filter({ hasText: 'MontgomeryWorthington12' }).getByRole('button', { name: 'Full Profile' });
     await profile.scrollIntoViewIfNeeded();
     if (width < 768) {
+      const card = page.locator('[data-member-card="13"]');
       const identity = profile.locator('..');
       await expect(identity.getByText('Active', { exact: true })).toBeVisible();
       expect(await identity.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      expect(await identity.locator('..').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      expect(await identity.locator('button').first().evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await identity.locator('> :first-child').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
     const offset = await page.evaluate(() => window.scrollY);
     expect(offset).toBeGreaterThan(100);
@@ -90,15 +91,31 @@ for (const width of [320, 390, 1440]) {
     await drawer.locator('.cmd-menu-close').click();
     await expect(drawer).toHaveCount(0);
     expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(offset, -1);
+
+    // Clicking anywhere inside a player's framed box (not just the Full Profile button)
+    // opens that player's data page (/commander/members/[id]) and restores directory state on back.
     if (width < 768) {
-      const detailButton = profile.locator('..').getByRole('button').first();
-      await detailButton.scrollIntoViewIfNeeded();
-      const detailOffset = await clickAndReadScroll(detailButton);
-      const details = page.getByRole('heading', { name: 'Member Profile', exact: true });
-      await expect(details).toBeVisible();
-      await details.locator('..').getByRole('button').last().click();
-      await expect(details).toHaveCount(0);
-      expect(await page.evaluate(() => window.scrollY)).toBeCloseTo(detailOffset, -1);
+      const card = page.locator('[data-member-card="13"]');
+      const balanceArea = card.locator('.cmd-member-balances');
+      await balanceArea.scrollIntoViewIfNeeded();
+      await balanceArea.click();
+      await expect(page).toHaveURL(/\/commander\/members\/13$/);
+      await page.goBack();
+      await expect(search).toHaveValue('Alexandria');
+    } else {
+      const row = page.locator('tr[data-member-row="13"]');
+      // Clicking player name cell opens player data page
+      await row.locator('td').first().click();
+      await expect(page).toHaveURL(/\/commander\/members\/13$/);
+      await page.goBack();
+      await expect(search).toHaveValue('Alexandria');
+      // Clicking Time Balance pill inside the framed row also opens player data page
+      const timeCell = page.locator('tr[data-member-row="13"] td').nth(3);
+      await timeCell.scrollIntoViewIfNeeded();
+      await timeCell.click();
+      await expect(page).toHaveURL(/\/commander\/members\/13$/);
+      await page.goBack();
+      await expect(search).toHaveValue('Alexandria');
     }
     await profile.scrollIntoViewIfNeeded();
     const profileOffset = await clickAndReadScroll(profile);

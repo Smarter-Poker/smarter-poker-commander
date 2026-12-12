@@ -27,14 +27,24 @@ import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { playToneSequence } from '../../src/lib/commander/soundEngine';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { getVenueId, getStaffData } from '../../src/lib/commander/clientAuth';
-import { buildJobHtml, printHtml, escapeHtml } from '../../src/lib/commander/receiptTemplates';
+import {
+  buildJobHtml,
+  buildThermalReceiptsForJob,
+  autoPrintReceipt,
+  printHtml,
+  escapeHtml,
+} from '../../src/lib/commander/receiptTemplates';
 import {
   buildEscPosReceipt,
   isDirectPrintSupported,
   isSilentAutoPrintEnabled,
   setSilentAutoPrintEnabled,
   connectThermalPrinter,
+  tryReconnectThermalPrinter,
+  getConnectedPrinterInfo,
+  subscribeThermalPrinter,
   printEscPosReceipt,
+  printReceiptsDirect,
 } from '../../src/lib/commander/escposPrinter';
 import { busEmit } from '../../src/engine/EventBus';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
@@ -331,7 +341,7 @@ export default function PrintStation() {
   const loadError = offlineError || '';
   const [tab, setTab] = useState('queue');
   const [toast, setToast] = useState(null);
-  const [autoPrint, setAutoPrint] = useState(false);
+  const [autoPrint, setAutoPrint] = useState(true);
   const [chimeOn, setChimeOn] = useState(true);
   const [popupBlocked, setPopupBlocked] = useState(false);
   const [flash, setFlash] = useState(null);
@@ -339,7 +349,8 @@ export default function PrintStation() {
   const [nowTick, setNowTick] = useClientNow({ asNumber: true });
   const [directPrintSupported, setDirectPrintSupported] = useState(false);
   const [thermalConnected, setThermalConnected] = useState(false);
-  const [silentAutoPrint, setSilentAutoPrint] = useState(false);
+  const [printerInfo, setPrinterInfo] = useState(null);
+  const [silentAutoPrint, setSilentAutoPrint] = useState(true);
   const [thermalBusy, setThermalBusy] = useState(false);
 
   // Quick-Print Table Captain Suite modals
@@ -356,12 +367,12 @@ export default function PrintStation() {
   const autoBusyRef = useRef(false);
   const seenRef = useRef(new Set());
   const seededRef = useRef(false);
-  const autoPrintRef = useRef(false);
+  const autoPrintRef = useRef(true);
   const chimeOnRef = useRef(true);
   const popupBlockedRef = useRef(false);
   const mountedRef = useRef(true);
   const stationRef = useRef(DEFAULT_STATION);
-  const silentAutoPrintRef = useRef(false);
+  const silentAutoPrintRef = useRef(true);
   const thermalConnectedRef = useRef(false);
 
   useEffect(() => { stationRef.current = station; }, [station]);
@@ -375,17 +386,43 @@ export default function PrintStation() {
     return () => { mountedRef.current = false; };
   }, []);
 
-  // Mount: venue + preferences + station config
+  // Mount: venue + preferences + station config + silent printer auto-reconnect
   useEffect(() => {
     setDirectPrintSupported(isDirectPrintSupported());
-    setSilentAutoPrint(isSilentAutoPrintEnabled());
+    const silentPref = isSilentAutoPrintEnabled();
+    silentAutoPrintRef.current = silentPref;
+    setSilentAutoPrint(silentPref);
+    const initialInfo = getConnectedPrinterInfo();
+    setPrinterInfo(initialInfo);
+    setThermalConnected(Boolean(initialInfo?.connected));
+    thermalConnectedRef.current = Boolean(initialInfo?.connected);
+
+    const unsubscribe = subscribeThermalPrinter((info) => {
+      if (!mountedRef.current) return;
+      setPrinterInfo(info);
+      setThermalConnected(Boolean(info?.connected));
+      thermalConnectedRef.current = Boolean(info?.connected);
+    });
+
+    tryReconnectThermalPrinter().then((res) => {
+      if (!mountedRef.current) return;
+      if (res?.connected) {
+        setThermalConnected(true);
+        thermalConnectedRef.current = true;
+        setPrinterInfo(res.printer || getConnectedPrinterInfo());
+      }
+    }).catch(() => {});
+
     try {
       const s = getStaffData();
       setVenueId(s?.venue_id || getVenueId());
       if (s?.venue_name) setVenueName(s.venue_name);
     } catch { /* ignore */ }
     try {
-      setAutoPrint(localStorage.getItem(AUTO_PRINT_KEY) === 'on');
+      const savedAuto = localStorage.getItem(AUTO_PRINT_KEY);
+      const nextAuto = savedAuto !== 'off';
+      autoPrintRef.current = nextAuto;
+      setAutoPrint(nextAuto);
       const savedChime = localStorage.getItem(CHIME_KEY);
       if (savedChime === 'off') setChimeOn(false);
     } catch { /* ignore */ }
@@ -413,6 +450,8 @@ export default function PrintStation() {
         });
       }
     } catch { /* ignore */ }
+
+    return () => { unsubscribe(); };
   }, []);
 
   useEffect(() => {
@@ -631,25 +670,21 @@ export default function PrintStation() {
     }
 
     let printed = false;
-    if (silentAutoPrintRef.current && thermalConnectedRef.current) {
-      const receipts = asArray(job?.payload?.receipts);
-      const firstReceipt = receipts[0] || {};
-      const escBytes = buildEscPosReceipt({
-        venueName: firstReceipt.venue_name || venueName || 'Club Commander Poker Room',
-        title: titleFor(job),
-        lines: [
-          ...(firstReceipt.player_name ? [{ label: 'Player', value: firstReceipt.player_name }] : []),
-          ...(job.table_number !== null && job.table_number !== undefined ? [{ label: 'Table', value: String(job.table_number) }] : []),
-          ...(firstReceipt.seat_number ? [{ label: 'Seat', value: String(firstReceipt.seat_number) }] : []),
-          { label: 'Receipts', value: String(Number(job.receipt_count) || receipts.length || 1) },
-        ],
-        footer: 'Club Commander Print Station',
+    const receipts = asArray(job?.payload?.receipts);
+    const isMemberCard = receipts[0]?.receipt_kind === 'member_card';
+    if (silentAutoPrintRef.current && !isMemberCard) {
+      const thermalReceipts = buildThermalReceiptsForJob(job, {
+        venueName: venueName || 'Club Commander Poker Room',
       });
-      const directResult = await printEscPosReceipt(escBytes);
-      if (directResult?.printed) {
-        printed = true;
-      } else if (directResult?.error) {
-        setThermalConnected(false);
+      if (thermalReceipts.length > 0) {
+        const directResult = await printReceiptsDirect(thermalReceipts);
+        if (directResult?.printed) {
+          printed = true;
+          setThermalConnected(true);
+          if (directResult.printer) setPrinterInfo({ ...directResult.printer, connected: true });
+        } else if (directResult?.error) {
+          setThermalConnected(false);
+        }
       }
     }
 
@@ -761,8 +796,13 @@ export default function PrintStation() {
     try {
       const result = await connectThermalPrinter();
       if (result.connected) {
+        const info = result.printer || getConnectedPrinterInfo();
         setThermalConnected(true);
-        setToast({ type: 'success', text: `Thermal Printer Connected (${result.baudRate || 9600} Baud).` });
+        setPrinterInfo({ ...info, connected: true });
+        const modeLabel = result.protocol === 'star-graphic'
+          ? 'Star Graphic Mode'
+          : (result.transport === 'usb' ? 'USB ESC/POS' : `${result.baudRate || 9600} Baud`);
+        setToast({ type: 'success', text: `${info?.name || 'Thermal Printer'} Connected (${modeLabel}).` });
       } else {
         setThermalConnected(false);
         setToast({ type: 'error', text: result.error || 'Could Not Connect To Thermal Printer.' });
@@ -786,62 +826,81 @@ export default function PrintStation() {
     setThermalBusy(true);
     try {
       const stamp = new Date();
-      const escBytes = buildEscPosReceipt({
+      const receiptConfig = {
         venueName: venueName || 'Club Commander Poker Room',
-        title: 'ESC/POS Thermal Test Receipt',
+        title: 'Thermal Printer Test Receipt',
         lines: [
           { label: 'Station', value: station.name || 'Primary Print Station' },
+          { label: 'Printer', value: printerInfo?.name || 'Star TSP100III / Thermal' },
           { label: 'Tables', value: station.tables.length > 0 ? `Tables ${formatTableList(station.tables)}` : 'All Tables' },
           { label: 'Date', value: stamp.toLocaleDateString('en-US') },
           { label: 'Time', value: stamp.toLocaleTimeString('en-US') },
-          'ESC/POS Direct Print Check OK',
+          'Direct Thermal Print Check OK',
         ],
         total: '$0.00',
         footer: 'Smarter.Poker Print Station',
-      });
+      };
+      const escBytes = buildEscPosReceipt(receiptConfig);
       const result = await printEscPosReceipt(escBytes);
       if (result.printed) {
-        setToast({ type: 'success', text: `ESC/POS Test Printed (${result.bytesWritten || escBytes.length} Bytes).` });
+        const pName = result.printer?.name || printerInfo?.name || 'Thermal Printer';
+        const modeLabel = result.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS';
+        setToast({ type: 'success', text: `${pName} Test Printed (${modeLabel}, ${result.bytesWritten || escBytes.length} Bytes).` });
       } else {
         setThermalConnected(false);
-        handlePrintTestSlip();
-        setToast({ type: 'success', text: 'No Direct USB Printer Connected. Opened Browser Print Fallback.' });
+        await handlePrintTestSlip();
+        setToast({ type: 'success', text: 'No Direct USB Printer Connected. Auto-Printed Via Browser Fallback.' });
       }
     } finally {
       setThermalBusy(false);
     }
   };
 
-  const handlePrintTestSlip = () => {
-    const html = buildTestReceiptHtml({
+  const handlePrintTestSlip = async () => {
+    const opts = {
       venueName: venueName || 'Club Commander Poker Room',
       stationName: station.name || 'Primary Print Station',
       tablesLabel: station.tables.length > 0 ? `Tables ${formatTableList(station.tables)}` : 'All Tables',
-    });
-    const ok = printHtml(html, { title: 'Test Receipt' });
-    if (!ok) {
+    };
+    const html = buildTestReceiptHtml(opts);
+    const thermalReceipts = buildThermalReceiptsForJob(
+      { job_type: 'custom', payload: { receipts: [{ receipt_kind: 'test_slip', ...opts }] } },
+      { venueName: opts.venueName }
+    );
+    const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Test Receipt' });
+    if (!res.printed) {
       setPopupBlocked(true);
-      setToast({ type: 'error', text: 'Popup Blocked! Allow Popups For This Site To Print.' });
+      setToast({ type: 'error', text: 'Print Blocked! Check Browser Permissions To Print.' });
     } else {
       setPopupBlocked(false);
-      setToast({ type: 'success', text: 'Test Receipt Sent To 80mm Thermal Printer.' });
+      setToast({
+        type: 'success',
+        text: res.method === 'direct'
+          ? `Test Receipt Printed On ${res.printer?.name || 'Thermal Printer'}.`
+          : 'Test Receipt Sent To 80mm Thermal Printer.',
+      });
     }
   };
 
-  const handlePrintCashSeat = (e) => {
+  const handlePrintCashSeat = async (e) => {
     e.preventDefault();
     if (!cashForm.player_name.trim()) {
       setToast({ type: 'error', text: 'Player Name Is Required.' });
       return;
     }
-    const html = buildCashSeatReceiptHtml({
+    const data = {
       venue_name: venueName || 'Poker Room',
       ...cashForm,
-    });
-    const ok = printHtml(html, { title: 'Cash Seat Receipt' });
-    if (!ok) {
+    };
+    const html = buildCashSeatReceiptHtml(data);
+    const thermalReceipts = buildThermalReceiptsForJob(
+      { job_type: 'custom', payload: { receipts: [{ receipt_kind: 'cash_seat', ...data }] } },
+      { venueName: data.venue_name }
+    );
+    const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Cash Seat Receipt' });
+    if (!res.printed) {
       setPopupBlocked(true);
-      setToast({ type: 'error', text: 'Popup Blocked. Allow Popups And Try Again.' });
+      setToast({ type: 'error', text: 'Print Blocked. Check Browser Permissions And Try Again.' });
     } else {
       setQuickModal(null);
       setToast({ type: 'success', text: `Cash Seat Receipt Printed For ${cashForm.player_name.trim()}.` });
@@ -911,16 +970,21 @@ export default function PrintStation() {
     setQuickLoading(false);
   };
 
-  const handlePrintW2G = (ev) => {
-    const html = buildW2GReceiptHtml({
+  const handlePrintW2G = async (ev) => {
+    const data = {
       ...ev,
       payer_name: venueName || 'Poker Room',
       winner_name: ev.player_name || 'Player',
-    });
-    const ok = printHtml(html, { title: 'IRS Form W-2G Receipt' });
-    if (!ok) {
+    };
+    const html = buildW2GReceiptHtml(data);
+    const thermalReceipts = buildThermalReceiptsForJob(
+      { job_type: 'custom', payload: { receipts: [{ receipt_kind: 'w2g', ...data }] } },
+      { venueName: data.payer_name }
+    );
+    const res = await autoPrintReceipt({ html, thermalReceipts, title: 'IRS Form W-2G Receipt' });
+    if (!res.printed) {
       setPopupBlocked(true);
-      setToast({ type: 'error', text: 'Popup Blocked. Allow Popups And Try Again.' });
+      setToast({ type: 'error', text: 'Print Blocked. Check Browser Permissions And Try Again.' });
     } else {
       setQuickModal(null);
       setToast({ type: 'success', text: `IRS Form W-2G Receipt Printed For ${ev.player_name || 'Player'}.` });
@@ -1238,23 +1302,26 @@ export default function PrintStation() {
               </div>
             </div>
 
-            {/* Direct Thermal Printer (ESC/POS) Bar */}
+            {/* Direct Thermal Printer (Star TSP100III / ESC-POS) Bar */}
             <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
-                  <p className="text-sm font-bold text-white">Direct Thermal Printer (ESC/POS)</p>
+                  <p className="text-sm font-bold text-white">Direct Thermal Printer (Star TSP100III / ESC-POS)</p>
                   <p className="text-xs text-[#BDD0E2]">
-                    USB / Serial Direct Receipt Bridge And Customer Cage Monitor
+                    Recognizes Star TSP100III Over WebUSB (Star Graphic Mode) Plus Standard USB / Serial Thermal Printers
                   </p>
                 </div>
                 <span
+                  data-testid="thermal-printer-status"
                   className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
                     thermalConnected
                       ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
                       : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
-                  {thermalConnected ? 'USB / Serial Connected' : (directPrintSupported ? 'Not Connected' : 'Browser Fallback')}
+                  {thermalConnected
+                    ? `${printerInfo?.name || 'Thermal Printer'} Connected (${printerInfo?.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS'})`
+                    : (directPrintSupported ? 'Not Connected' : 'Browser Auto-Print')}
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
@@ -1264,7 +1331,7 @@ export default function PrintStation() {
                   disabled={thermalBusy}
                   className="min-h-[44px] px-3 py-2 rounded-xl bg-[#0C55C0] text-white text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
                 >
-                  <Usb className="w-4 h-4 shrink-0" /> Connect USB / Serial Printer
+                  <Usb className="w-4 h-4 shrink-0" /> Connect Star TSP100III / USB
                 </button>
                 <button
                   type="button"
