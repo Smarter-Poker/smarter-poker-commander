@@ -25,6 +25,7 @@ import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderb
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { SatinChip } from '../../../src/components/commander/shared/Satin';
 
 // Medal inks are the light end of the room palette so they hold 4.5:1 on the TV rows.
 const MEDAL = ['#67E8F9', '#DCE8F5', '#9CCBFF'];
@@ -536,35 +537,33 @@ export default function LeaderboardDisplay() {
           </div>
 
           <div className="flex flex-wrap items-center gap-4 min-w-0">
-            <div className="flex items-center gap-1 bg-[#040D18]/35 p-1 rounded-lg border border-white/15" onClick={e => e.stopPropagation()}>
-              <button
-                type="button"
+            <div className="flex items-center gap-1.5 bg-[#040D18]/35 p-1 rounded-full border border-white/15" onClick={e => e.stopPropagation()}>
+              <SatinChip
+                selected={displayMode === 'standard'}
                 onClick={() => setDisplayMode('standard')}
-                aria-pressed={displayMode === 'standard'}
-                className="px-3 py-1 rounded-md text-lg font-bold border border-[#546e85] bg-[#132A42] text-[#DCE8F5] aria-pressed:bg-[#0C55C0] aria-pressed:border-[#6aa9ee] aria-pressed:text-white"
+                className="px-3 py-1 text-lg font-bold"
               >
                 Room Boards
-              </button>
-              <button
-                type="button"
+              </SatinChip>
+              <SatinChip
+                selected={displayMode === 'poy'}
                 onClick={() => setDisplayMode('poy')}
-                aria-pressed={displayMode === 'poy'}
-                className="px-3 py-1 rounded-md text-lg font-bold border border-[#546e85] bg-[#132A42] text-[#DCE8F5] aria-pressed:bg-[#0C55C0] aria-pressed:border-[#6aa9ee] aria-pressed:text-white"
+                className="px-3 py-1 text-lg font-bold"
               >
                 POY Standings
-              </button>
+              </SatinChip>
             </div>
             {isPreview && displayMode === 'standard' && (
-              <div className="flex items-center gap-1 bg-black/25 p-1 rounded-lg" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center gap-1.5 bg-black/25 p-1 rounded-full" onClick={e => e.stopPropagation()}>
                 {PERIOD_OPTIONS.map(opt => (
-                  <button
+                  <SatinChip
                     key={opt.value}
+                    selected={period === opt.value}
                     onClick={() => setPeriod(opt.value)}
-                    aria-pressed={period === opt.value}
-                    className="px-3 py-1 rounded-md text-lg font-bold border border-[#546e85] bg-[#132A42] text-[#DCE8F5] aria-pressed:bg-[#0C55C0] aria-pressed:border-[#6aa9ee] aria-pressed:text-white"
+                    className="px-3 py-1 text-lg font-bold"
                   >
                     {opt.label}
-                  </button>
+                  </SatinChip>
                 ))}
               </div>
             )}
