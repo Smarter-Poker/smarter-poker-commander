@@ -11,7 +11,7 @@ import '../styles/commander-staff-relief.css';
 import '../styles/commander-device-materials.css';
 import '../styles/commander-print.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
@@ -21,7 +21,7 @@ import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
 import { installVersionSkewRecovery } from '../src/lib/commander/versionSkew';
-import { GlobalHeaderRegistryContext } from '../src/lib/commander/globalHeaderRegistry';
+import { GlobalHeaderRegistryContext, LayoutHeaderFallback, createGlobalHeaderRegistry } from '../src/lib/commander/globalHeaderRegistry';
 
 // Standalone staff pages keep their own menu owner and share the global bar.
 const StandaloneGlobalHeader = dynamic(
@@ -213,18 +213,10 @@ export default function CommanderApp({ Component, pageProps }) {
   );
 
   const headerOwner = globalHeaderOwner(router.pathname);
-  // Layout routes: count mounted CommanderLayouts. Until the first client
-  // effect runs the app draws nothing extra, matching the server HTML.
-  const [layoutHeaders, setLayoutHeaders] = useState(0);
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
-  const headerRegistry = useMemo(() => ({
-    register() {
-      setLayoutHeaders((count) => count + 1);
-      return () => setLayoutHeaders((count) => count - 1);
-    },
-  }), []);
-  const appDrawsHeader = headerOwner === 'app' || (headerOwner === 'layout' && hydrated && layoutHeaders === 0);
+  // Layout routes: mounted CommanderLayouts register here. The count lives in
+  // an external store, so it re-renders only the fallback, never the page.
+  const [headerRegistry] = useState(createGlobalHeaderRegistry);
+  const appHeader = <StandaloneGlobalHeader />;
 
   const standaloneMaterial = !staffWorkspace && !OUTPUT_ONLY_ROUTES.has(router.pathname) && (
     needsAppHeader || isPublicScreenRoute(router.pathname) || router.pathname === '/auth/callback'
@@ -270,7 +262,8 @@ export default function CommanderApp({ Component, pageProps }) {
       <GlobalHeaderRegistryContext.Provider value={headerRegistry}>
       <PageHeaderSlotContext.Provider value={renderPageHeader}>
         <div className={`smarterdesign cmd-sd ${rajdhani.variable}${isDirectPublicScreen(router.pathname, router.query) ? ' commander-public-screen' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
-          {appDrawsHeader && <StandaloneGlobalHeader />}
+          {headerOwner === 'app' && appHeader}
+          {headerOwner === 'layout' && <LayoutHeaderFallback registry={headerRegistry}>{appHeader}</LayoutHeaderFallback>}
           {/* Standalone staff routes do not render CommanderLayout, so the
               image header comes from here (no entry = no header). */}
           {needsAppHeader && <CommanderImageHeader />}

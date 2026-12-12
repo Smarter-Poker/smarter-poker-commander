@@ -122,8 +122,9 @@ test('LAW: every Commander page and sub page wears the approved global header un
 
 test('LAW: the app draws the bar wherever no CommanderLayout has drawn it, and never twice', () => {
   assert.match(appRoot, /const headerOwner = globalHeaderOwner\(router\.pathname\);/);
-  assert.match(appRoot, /const appDrawsHeader = headerOwner === 'app' \|\| \(headerOwner === 'layout' && hydrated && layoutHeaders === 0\);/);
-  assert.match(appRoot, /\{appDrawsHeader && <StandaloneGlobalHeader \/>\}/);
+  assert.match(appRoot, /const appHeader = <StandaloneGlobalHeader \/>;/);
+  assert.match(appRoot, /\{headerOwner === 'app' && appHeader\}/);
+  assert.match(appRoot, /\{headerOwner === 'layout' && <LayoutHeaderFallback registry=\{headerRegistry\}>\{appHeader\}<\/LayoutHeaderFallback>\}/);
   assert.match(appRoot, /\{showPublicHeader && <GlobalHeader publicScreen \/>\}/);
   assert.match(appRoot, /<GlobalHeaderRegistryContext\.Provider value=\{headerRegistry\}>/);
   assert.equal((appRoot.match(/<StandaloneGlobalHeader\b/g) || []).length, 1, 'one app-drawn bar');
@@ -131,6 +132,11 @@ test('LAW: the app draws the bar wherever no CommanderLayout has drawn it, and n
   assert.match(shim, /useRegisterLayoutGlobalHeader\(\);/);
   const registry = readFileSync(join(root, 'src/lib/commander/globalHeaderRegistry.js'), 'utf8');
   assert.match(registry, /registry \? registry\.register\(\) : undefined/);
+  // The fallback never draws on the server or before mount, and the page is
+  // never re-rendered by the bookkeeping (no header state in _app).
+  assert.match(registry, /return mounted && layoutHeaders === 0 \? children : null;/);
+  assert.match(registry, /const serverCount = \(\) => 1;/);
+  assert.doesNotMatch(appRoot, /setLayoutHeaders|setHydrated/);
   // Player phone pages and sign-in wear this bar too: without a staff
   // session its menu offers no staff screens, account switching or sign-out.
   assert.match(fallbackHeader, /const GUEST_MENU_ITEMS = \[\['Staff Sign In', '\/commander\/login'\]\];/);
