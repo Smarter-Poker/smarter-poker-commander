@@ -199,6 +199,10 @@ export default async function handler(req, res) {
         .limit(50),
     ]);
 
+    for (const queryRes of [jackpotsRes, tablesRes, gamesRes, highHandsRes]) {
+      if (queryRes?.error) throw queryRes.error;
+    }
+
     const payload = buildRoomBoardPayload({
       jackpots: jackpotsRes.data || [],
       tables: tablesRes.data || [],

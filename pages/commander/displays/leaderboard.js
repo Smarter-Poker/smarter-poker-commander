@@ -6,7 +6,7 @@
  * Custom Leaderboards with Prize-Pool Payout Ladder right rail, League Standings,
  * Time-Period Selector, and crisp 10ft TV typography.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Trophy, Crown, Award, Loader2, DollarSign } from 'lucide-react';
@@ -138,6 +138,7 @@ export default function LeaderboardDisplay() {
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
   const { staleLabel, markGood } = useTvScreen();
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
+  const lastGoodSectionsRef = useRef({ custom: [], leagues: [], hours: [], roster: [] });
 
   useEffect(() => {
     try {
@@ -239,16 +240,21 @@ export default function LeaderboardDisplay() {
 
       const roster = await fetchFullRoster(venueId, fetchOpts);
       const { members, total } = roster;
-      // Any section that failed to read makes this refresh incomplete: the TV
-      // keeps its last good boards instead of showing a shorter or empty set.
-      let readFailed = !roster.ok;
+      // Track section-level health so fresh custom boards keep updating even if
+      // an optional feed (leagues, hours, or member roster) temporarily fails.
+      let customOk = false;
+      let leaguesOk = false;
+      let hoursOk = false;
+      const rosterOk = Boolean(roster.ok);
 
-      const built = [];
+      const customBuilt = [];
+      const leagueBuilt = [];
+      const hoursBuilt = [];
+      const rosterBuilt = [];
 
       // SECTION A: CUSTOM LEADERBOARDS (staff-created, first priority)
       try {
         const lbRes = await commanderFetch(`/api/commander/leaderboards?venue_id=${venueId}&status=active`, fetchOpts);
-        if (!lbRes.ok) readFailed = true;
         if (lbRes.ok) {
           const lbJson = await lbRes.json().catch(() => null);
           const customs = asArray(lbJson?.leaderboards).length > 0
@@ -257,17 +263,23 @@ export default function LeaderboardDisplay() {
               ? asArray(apiData(lbJson).leaderboards)
               : asArray(lbJson?.data);
           const activeBoards = customs.slice(0, 4);
+          let customEntryFailed = false;
           const entryResults = await Promise.all(
             activeBoards.map(async (lb) => {
               try {
                 const r = await commanderFetch(`/api/commander/leaderboards/${lb.id}/entries`, fetchOpts);
+                if (!r.ok) customEntryFailed = true;
                 if (!r.ok) return {};
                 return await r.json().catch(() => ({}));
               } catch {
+                customEntryFailed = true;
                 return {};
               }
             })
           );
+          if (!customEntryFailed) {
+            customOk = true;
+          }
           activeBoards.forEach((lb, idx) => {
             const raw = asArray(entryResults[idx]?.entries).length > 0
               ? asArray(entryResults[idx].entries)
@@ -280,7 +292,7 @@ export default function LeaderboardDisplay() {
                   : lb.leaderboard_type === 'high_hand' ? 'HIGH HAND'
                     : lb.leaderboard_type === 'referrals' ? 'REFERRALS' : 'POINTS';
               const prizeLadder = normalizePrizes(lb.prizes);
-              built.push({
+              customBuilt.push({
                 id: `custom-${lb.id}`,
                 title: lb.name,
                 subtitle: lb.description || `${entries.length} Players · Staff-Managed Board`,
@@ -302,29 +314,32 @@ export default function LeaderboardDisplay() {
               });
             }
           });
+          if (customOk || customBuilt.length > 0) {
+            lastGoodSectionsRef.current.custom = customBuilt;
+          }
         }
-      } catch (e) { readFailed = true; console.warn('[leaderboard.js]', e); }
+      } catch (e) { console.warn('[leaderboard.js]', e); }
 
       // SECTION B: LEAGUE STANDINGS
       try {
         const lgRes = await commanderFetch(`/api/commander/leagues?venue_id=${venueId}&status=active`, fetchOpts);
-        if (!lgRes.ok) readFailed = true;
         if (lgRes.ok) {
           const lgJson = await lgRes.json().catch(() => null);
           const leagues = asArray(apiData(lgJson).leagues).length > 0
             ? asArray(apiData(lgJson).leagues)
             : asArray(lgJson?.leagues);
+          let standingsFailed = false;
           for (const lg of leagues.slice(0, 3)) {
             try {
               const stRes = await commanderFetch(`/api/commander/leagues/${lg.id}/standings?venue_id=${venueId}`, fetchOpts);
-              if (!stRes.ok) continue;
+              if (!stRes.ok) { standingsFailed = true; continue; }
               const stJson = await stRes.json().catch(() => null);
               const standings = asArray(apiData(stJson).standings).length > 0
                 ? asArray(apiData(stJson).standings)
                 : asArray(stJson?.standings);
               if (standings.length > 0) {
                 const maxPts = Math.max(...standings.map(s => Number(s.points || 0)), 1);
-                built.push({
+                leagueBuilt.push({
                   id: `league-${lg.id}`,
                   title: lg.name,
                   subtitle: `${standings.length} Players · ${typeof lg.scoring_system === 'string' && !lg.scoring_system.startsWith('{') ? lg.scoring_system : 'Custom Points'} System${lg.prize_pool ? ` · $${Number(lg.prize_pool).toLocaleString()} Prize Pool` : ''}`,
@@ -343,23 +358,29 @@ export default function LeaderboardDisplay() {
                   })),
                 });
               }
-            } catch (e) { console.warn('[leaderboard.js]', e); }
+            } catch (e) { standingsFailed = true; console.warn('[leaderboard.js]', e); }
+          }
+          if (!standingsFailed) {
+            leaguesOk = true;
+            lastGoodSectionsRef.current.leagues = leagueBuilt;
+          } else if (leagueBuilt.length > 0) {
+            lastGoodSectionsRef.current.leagues = leagueBuilt;
           }
         }
-      } catch (e) { readFailed = true; console.warn('[leaderboard.js]', e); }
+      } catch (e) { console.warn('[leaderboard.js]', e); }
 
       // SECTION C1: Server-Aggregated Full-Field Hours Played
       try {
         const hRes = await commanderFetch(`/api/commander/members/hours?venue_id=${venueId}&period=${period}&limit=15`, fetchOpts);
-        if (!hRes.ok) readFailed = true;
         if (hRes.ok) {
+          hoursOk = true;
           const hJson = await hRes.json().catch(() => null);
           const hd = apiData(hJson);
           const players = asArray(hd.players);
           if (players.length > 0 && players.some(p => Number(p.total_hours || 0) > 0)) {
             const maxH = Math.max(...players.map(p => Number(p.total_hours || 0)), 1);
             const periodLabel = PERIOD_OPTIONS.find(o => o.value === period)?.label || 'All Time';
-            built.push({
+            hoursBuilt.push({
               id: 'hours',
               title: `Hours Played - ${periodLabel}`,
               subtitle: `Full-Field Top ${players.length} By Play Time${!hd.has_session_data ? ' (Estimated From Visits)' : ''}`,
@@ -377,88 +398,100 @@ export default function LeaderboardDisplay() {
               })),
             });
           }
+          lastGoodSectionsRef.current.hours = hoursBuilt;
         }
-      } catch (e) { readFailed = true; console.warn('[leaderboard.js]', e); }
+      } catch (e) { console.warn('[leaderboard.js]', e); }
 
-      // SECTION C2: Full-Field Most Visits
-      const byVisits = [...members]
-        .filter(m => (m.total_visits || 0) > 0)
-        .sort((a, b) => (b.total_visits || 0) - (a.total_visits || 0))
-        .slice(0, 12);
-      if (byVisits.length > 0) {
-        const topV = byVisits[0].total_visits || 1;
-        built.push({
-          id: 'visits',
-          title: 'Most Visits - All Time',
-          subtitle: `Top ${byVisits.length} By Total Check-Ins · ${members.length} Active Members`,
-          scoreHeader: 'VISITS',
-          source: 'auto',
-          entries: byVisits.map((m, i) => ({
-            rank: i + 1,
-            name: mName(m),
-            avatar: m.photo_url,
-            score: m.total_visits || 0,
-            scoreDisplay: String(m.total_visits),
-            detail: m.last_visit ? `Last Seen ${tAgo(m.last_visit)}` : 'Never Checked In',
-            barPct: Math.round(((m.total_visits || 0) / topV) * 100),
-            tier: m.membership_tier,
-          })),
-        });
+      // SECTION C2-C4: Member Roster Boards (Visits, Today, VIP)
+      if (rosterOk) {
+        const byVisits = [...members]
+          .filter(m => (m.total_visits || 0) > 0)
+          .sort((a, b) => (b.total_visits || 0) - (a.total_visits || 0))
+          .slice(0, 12);
+        if (byVisits.length > 0) {
+          const topV = byVisits[0].total_visits || 1;
+          rosterBuilt.push({
+            id: 'visits',
+            title: 'Most Visits - All Time',
+            subtitle: `Top ${byVisits.length} By Total Check-Ins · ${members.length} Active Members`,
+            scoreHeader: 'VISITS',
+            source: 'auto',
+            entries: byVisits.map((m, i) => ({
+              rank: i + 1,
+              name: mName(m),
+              avatar: m.photo_url,
+              score: m.total_visits || 0,
+              scoreDisplay: String(m.total_visits),
+              detail: m.last_visit ? `Last Seen ${tAgo(m.last_visit)}` : 'Never Checked In',
+              barPct: Math.round(((m.total_visits || 0) / topV) * 100),
+              tier: m.membership_tier,
+            })),
+          });
+        }
+
+        const tStart = new Date();
+        tStart.setHours(0, 0, 0, 0);
+        const todayIn = [...members]
+          .filter(m => m.last_visit && new Date(m.last_visit) >= tStart)
+          .sort((a, b) => new Date(b.last_visit) - new Date(a.last_visit))
+          .slice(0, 12);
+        if (todayIn.length > 0) {
+          rosterBuilt.push({
+            id: 'today',
+            title: "Today's Check-Ins",
+            subtitle: `${todayIn.length} ${todayIn.length === 1 ? 'Player' : 'Players'} Today`,
+            scoreHeader: 'CHECKED IN',
+            source: 'auto',
+            entries: todayIn.map((m, i) => ({
+              rank: i + 1,
+              name: mName(m),
+              avatar: m.photo_url,
+              score: m.total_visits || 0,
+              scoreDisplay: tAgo(m.last_visit),
+              detail: `${m.total_visits || 0} Lifetime Visits · ${ti(m.membership_tier).l}`,
+              barPct: 0,
+              tier: m.membership_tier,
+            })),
+          });
+        }
+
+        const tierOrder = { platinum: 0, gold: 1, vip: 2, silver: 3, annual: 4, monthly: 5, weekly: 6 };
+        const vips = [...members]
+          .filter(m => m.membership_tier && m.membership_tier !== 'daily')
+          .sort((a, b) => (tierOrder[(a.membership_tier || '').toLowerCase()] ?? 99) - (tierOrder[(b.membership_tier || '').toLowerCase()] ?? 99) || (b.total_visits || 0) - (a.total_visits || 0))
+          .slice(0, 12);
+        if (vips.length > 0 && vips.some(m => (m.total_visits || 0) > 0)) {
+          rosterBuilt.push({
+            id: 'vip',
+            title: 'VIP Hall Of Fame',
+            subtitle: `${vips.length} Premium Members · Ranked By Tier And Activity`,
+            scoreHeader: 'VISITS',
+            source: 'auto',
+            entries: vips.map((m, i) => ({
+              rank: i + 1,
+              name: mName(m),
+              avatar: m.photo_url,
+              score: m.total_visits || 0,
+              scoreDisplay: String(m.total_visits || 0),
+              detail: `${ti(m.membership_tier).l} · Member Since ${mSince(m.created_at)}`,
+              barPct: 0,
+              tier: m.membership_tier,
+              tierBadge: true,
+            })),
+          });
+        }
+        lastGoodSectionsRef.current.roster = rosterBuilt;
+        setTotalMembers(total || members.length);
       }
 
-      // SECTION C3: Today's Check-Ins
-      const tStart = new Date();
-      tStart.setHours(0, 0, 0, 0);
-      const todayIn = [...members]
-        .filter(m => m.last_visit && new Date(m.last_visit) >= tStart)
-        .sort((a, b) => new Date(b.last_visit) - new Date(a.last_visit))
-        .slice(0, 12);
-      if (todayIn.length > 0) {
-        built.push({
-          id: 'today',
-          title: "Today's Check-Ins",
-          subtitle: `${todayIn.length} ${todayIn.length === 1 ? 'Player' : 'Players'} Today`,
-          scoreHeader: 'CHECKED IN',
-          source: 'auto',
-          entries: todayIn.map((m, i) => ({
-            rank: i + 1,
-            name: mName(m),
-            avatar: m.photo_url,
-            score: m.total_visits || 0,
-            scoreDisplay: tAgo(m.last_visit),
-            detail: `${m.total_visits || 0} Lifetime Visits · ${ti(m.membership_tier).l}`,
-            barPct: 0,
-            tier: m.membership_tier,
-          })),
-        });
-      }
-
-      // SECTION C4: VIP Hall Of Fame
-      const tierOrder = { platinum: 0, gold: 1, vip: 2, silver: 3, annual: 4, monthly: 5, weekly: 6 };
-      const vips = [...members]
-        .filter(m => m.membership_tier && m.membership_tier !== 'daily')
-        .sort((a, b) => (tierOrder[(a.membership_tier || '').toLowerCase()] ?? 99) - (tierOrder[(b.membership_tier || '').toLowerCase()] ?? 99) || (b.total_visits || 0) - (a.total_visits || 0))
-        .slice(0, 12);
-      if (vips.length > 0 && vips.some(m => (m.total_visits || 0) > 0)) {
-        built.push({
-          id: 'vip',
-          title: 'VIP Hall Of Fame',
-          subtitle: `${vips.length} Premium Members · Ranked By Tier And Activity`,
-          scoreHeader: 'VISITS',
-          source: 'auto',
-          entries: vips.map((m, i) => ({
-            rank: i + 1,
-            name: mName(m),
-            avatar: m.photo_url,
-            score: m.total_visits || 0,
-            scoreDisplay: String(m.total_visits || 0),
-            detail: `${ti(m.membership_tier).l} · Member Since ${mSince(m.created_at)}`,
-            barPct: 0,
-            tier: m.membership_tier,
-            tierBadge: true,
-          })),
-        });
-      }
+      const anySectionOk = customOk || leaguesOk || hoursOk || rosterOk;
+      const allSectionsOk = customOk && leaguesOk && hoursOk && rosterOk;
+      const built = [
+        ...lastGoodSectionsRef.current.custom,
+        ...lastGoodSectionsRef.current.leagues,
+        ...lastGoodSectionsRef.current.hours,
+        ...lastGoodSectionsRef.current.roster,
+      ];
 
       if (built.length === 0) {
         built.push({
@@ -472,13 +505,12 @@ export default function LeaderboardDisplay() {
       }
 
       if (fetchOpts.signal?.aborted) return;
-      if (readFailed) {
+      if (!anySectionOk) {
         setBoards(previous => (previous.length > 0 ? previous : built));
         return;
       }
-      setTotalMembers(total || members.length);
       setBoards(built);
-      markGood();
+      if (allSectionsOk) markGood();
     } catch (err) {
       if (err?.name !== 'AbortError') console.warn('[LeaderboardDisplay]', err);
     } finally {
@@ -761,11 +793,6 @@ export default function LeaderboardDisplay() {
             </>
           )}
         </div>
-        <TvStaleNote label={staleLabel} />
-        <TvDimOverlay config={deviceConfig} />
-        <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-        <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
-
         {/* TICKER */}
         <div className="flex-shrink-0">
           <DealerTicker accentColor="#1054AE" bgColor="#000" fontSize={22} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
@@ -782,6 +809,10 @@ export default function LeaderboardDisplay() {
         </div>
       </div>
       </TvOrientationFrame>
+      <TvStaleNote label={staleLabel} />
+      <TvDimOverlay config={deviceConfig} />
+      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
+      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
     </>
   );
 
