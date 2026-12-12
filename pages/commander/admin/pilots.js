@@ -861,6 +861,7 @@ function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
 function MetricCard({ label, value, unit, target, targetUnit, status }) {
   return (
     <CommanderMetricCard
+      data-metric-status={value === 'Unavailable' || value === 'Loading…' || undefined}
       className="p-4 text-2xl"
       label={label}
       value={<>{value}<span className="text-sm font-normal text-[#BDD0E2]">{unit}</span></>}

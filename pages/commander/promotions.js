@@ -10,32 +10,61 @@ import { useRouter } from 'next/router';
 import { supabase } from '../../src/lib/supabase';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Gift, Plus, DollarSign, Edit, Trash2, ToggleLeft, ToggleRight, Trophy, Zap,
-  Target, Loader2, X, Check, Award, CheckCircle, User, BarChart3, CheckSquare,
-  Square, GripVertical, Tv, Search, ArrowUp, ArrowDown, Download, Flame,
-  Ban, ShieldCheck, AlertTriangle, Shuffle
+  Gift, Plus, DollarSign, Trophy, Zap, Target, Loader2, X, BarChart3,
+  Tv, Download, ShieldCheck, Shuffle
 } from 'lucide-react';
-import PromotionCard from '../../src/components/commander/promotions/PromotionCard';
-import HighHandDisplay from '../../src/components/commander/promotions/HighHandDisplay';
 import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getToken } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { jackpotPayoutPlan } from '../../src/lib/commander/jackpotPayout';
-import { canDo, reasonFor } from '../../src/lib/commander/promotionRoles';
+import { canDo } from '../../src/lib/commander/promotionRoles';
+import {
+  extractDualCustodyThreshold,
+  isDualCustodyRequired,
+  makeIdempotencyKey,
+} from '../../src/lib/commander/promoPayoutSlip';
 
 const PromotionEditorModal = dynamic(
   () => import('../../src/components/commander/promotions/PromotionEditorModal'),
+  { ssr: false }
+);
+const RecordHighHandModal = dynamic(
+  () => import('../../src/components/commander/promotions/RecordHighHandModal'),
+  { ssr: false }
+);
+const JackpotPayoutModal = dynamic(
+  () => import('../../src/components/commander/promotions/JackpotPayoutModal'),
+  { ssr: false }
+);
+const PromotionAwardsModal = dynamic(
+  () => import('../../src/components/commander/promotions/PromotionAwardsModal'),
+  { ssr: false }
+);
+const PromoQuickModals = dynamic(
+  () => import('../../src/components/commander/promotions/PromoQuickModals'),
+  { ssr: false }
+);
+const PromoDualCustodyModal = dynamic(
+  () => import('../../src/components/commander/promotions/PromoDualCustodyModal'),
+  { ssr: false }
+);
+const FeltPhotoLightboxModal = dynamic(
+  () => import('../../src/components/commander/promotions/FeltPhotoLightboxModal'),
+  { ssr: false }
+);
+const PromotionComplianceSettingsModal = dynamic(
+  () => import('../../src/components/commander/promotions/PromotionComplianceSettingsModal'),
   { ssr: false }
 );
 // Promotions Now, the Ledger tab and Promotion Results (2026-12-11, lane 3).
@@ -59,186 +88,10 @@ const RoomEconomicsWinBackPanel = dynamic(
 );
 
 import {
-  HAND_RANKS, TYPE_FILTER_OPTIONS, isPromoActive, formatHandRankLabel, extractError, PAYOUT_ROLE_REASON,
+  isPromoActive, formatHandRankLabel, extractError,
 } from '../../src/components/commander/promotions/tabs/promotionsShared';
 
 export { isPromoActive, formatHandRankLabel };
-
-function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staff }) {
-  const [formData, setFormData] = useState({
-    player_name: '',
-    hand_description: '',
-    hand_rank: 8,
-    table_number: '',
-    prize_amount: 500,
-    auto_verify: true,
-  });
-  const [submitting, setSubmitting] = useState(false);
-  const [errorText, setErrorText] = useState('');
-
-  async function handleSubmit() {
-    if (!formData.player_name.trim() || !formData.hand_description.trim()) return;
-    setSubmitting(true);
-    setErrorText('');
-    try {
-      const res = await commanderFetch('/api/commander/high-hands', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          player_name: formData.player_name.trim(),
-          hand_description: formData.hand_description.trim(),
-          hand_rank: Number(formData.hand_rank) || 8,
-          table_number: formData.table_number ? parseInt(formData.table_number, 10) : null,
-          prize_amount: Number(formData.prize_amount) || 0,
-          auto_verify: Boolean(formData.auto_verify),
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok) {
-        const msg = extractError(json, `Request Failed (${res.status})`);
-        setErrorText(msg);
-        onError?.(msg);
-        return;
-      }
-      const created = json?.high_hand || apiData(json).high_hand;
-      if (created) {
-        onSubmit?.(created);
-        onClose();
-        setFormData({
-          player_name: '',
-          hand_description: '',
-          hand_rank: 8,
-          table_number: '',
-          prize_amount: 500,
-          auto_verify: true,
-        });
-      } else {
-        const msg = extractError(json, 'Failed To Record High Hand');
-        setErrorText(msg);
-        onError?.(msg);
-      }
-    } catch (error) {
-      const msg = error?.message || 'Network Error';
-      setErrorText(msg);
-      onError?.(msg);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  if (!isOpen) return null;
-
-  return (
-    <div
-      className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div className="cmd-panel cmd-corner-lights w-full max-w-lg max-h-[90vh] flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h3 className="text-lg font-semibold text-white">Record High Hand</h3>
-          <button type="button" onClick={onClose} className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg" aria-label="Close Modal">
-            <X className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {errorText && (
-            <div className="p-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-sm text-[#EF4444] font-medium">
-              {errorText}
-            </div>
-          )}
-
-          <div>
-            <label className="block text-sm font-medium text-white mb-2">Player Name</label>
-            <input
-              type="text"
-              value={formData.player_name}
-              onChange={(e) => setFormData(prev => ({ ...prev, player_name: e.target.value }))}
-              placeholder="E.g., John Smith"
-              className="cmd-input w-full"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-white mb-2">Hand Type</label>
-            <select
-              value={formData.hand_rank}
-              onChange={(e) => setFormData(prev => ({ ...prev, hand_rank: parseInt(e.target.value, 10) }))}
-              className="cmd-input w-full"
-            >
-              {HAND_RANKS.map((rank) => (
-                <option key={rank.value} value={rank.value}>{rank.label}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-white mb-2">Hand Description</label>
-            <input
-              type="text"
-              value={formData.hand_description}
-              onChange={(e) => setFormData(prev => ({ ...prev, hand_description: e.target.value }))}
-              placeholder="E.g., Aces Full Of Kings, Quad Jacks"
-              className="cmd-input w-full"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-white mb-2">Table Number</label>
-              <input
-                type="text"
-                value={formData.table_number}
-                onChange={(e) => setFormData(prev => ({ ...prev, table_number: e.target.value }))}
-                placeholder="E.g., 5"
-                className="cmd-input w-full"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-white mb-2">Prize Amount</label>
-              <div className="relative">
-                <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" />
-                <input
-                  type="number"
-                  value={formData.prize_amount}
-                  onChange={(e) => setFormData(prev => ({ ...prev, prize_amount: parseInt(e.target.value, 10) || 0 }))}
-                  className="cmd-input w-full pl-10"
-                />
-              </div>
-            </div>
-          </div>
-
-          <label className="flex items-center gap-3 p-3 bg-[#132A42] rounded-lg cursor-pointer">
-            <input
-              type="checkbox"
-              checked={formData.auto_verify}
-              onChange={(e) => setFormData(prev => ({ ...prev, auto_verify: e.target.checked }))}
-              className="w-5 h-5 text-[#F2F7FF] border-[#445E77] rounded focus:ring-[#1054AE]"
-            />
-            <div>
-              <p className="font-medium text-white">Auto-Verify This Hand</p>
-              <p className="text-sm text-[#BDD0E2]">Mark As Verified By {staff?.display_name || 'You'}</p>
-            </div>
-          </label>
-        </div>
-
-        <div className="p-4 border-t border-[#445E77]">
-          <SatinButton
-            variant="primary"
-            size="lg"
-            onClick={handleSubmit}
-            disabled={!formData.player_name.trim() || !formData.hand_description.trim() || submitting}
-            className="w-full h-12 font-bold flex items-center justify-center gap-2"
-          >
-            {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5" />}
-            Record High Hand
-          </SatinButton>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 const PROMO_STEPS = [
   {
@@ -319,6 +172,7 @@ export default function PromotionsPage() {
     prize_description: '',
     notes: '',
     auto_approve: true,
+    photo_data_url: '',
   });
 
   // Progressive BBJ Manager state (PR-P1-1)
@@ -334,8 +188,15 @@ export default function PromotionsPage() {
     loser_pct: '50',
     winner_pct: '25',
     table_pct: '25',
+    photo_data_url: '',
   });
   const [jackpotBusy, setJackpotBusy] = useState(false);
+  const [backupJackpotMap, setBackupJackpotMap] = useState({});
+  const [showComplianceSettings, setShowComplianceSettings] = useState(false);
+  const [lightboxPhoto, setLightboxPhoto] = useState(null);
+  const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
+  const [dualCustodyError, setDualCustodyError] = useState('');
+  const [dualCustodyBusy, setDualCustodyBusy] = useState(false);
   // A second tap before the busy state renders must not send a second drop.
   const dropInFlight = useRef(false);
 
@@ -608,6 +469,25 @@ export default function PromotionsPage() {
     }
   };
 
+  const fetchComplianceSettings = useCallback(async (signal) => {
+    if (!venueId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    try {
+      const json = await commanderFetchJSON(
+        `/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}&resource=settings`,
+        validSignal ? { signal: validSignal } : {}
+      );
+      if (json) {
+        const d = apiData(json);
+        if (d.backup_jackpot_map && typeof d.backup_jackpot_map === 'object') {
+          setBackupJackpotMap(d.backup_jackpot_map);
+        }
+      }
+    } catch {
+      /* non-fatal settings prefetch */
+    }
+  }, [venueId]);
+
   // Initial load with AbortController cleanup (zero infinite loop!)
   useEffect(() => {
     if (!venueId) return undefined;
@@ -615,8 +495,9 @@ export default function PromotionsPage() {
     fetchPromotions(c.signal);
     fetchHighHands(c.signal);
     fetchJackpots(c.signal);
+    fetchComplianceSettings(c.signal);
     return () => c.abort();
-  }, [venueId, fetchPromotions, fetchHighHands, fetchJackpots]);
+  }, [venueId, fetchPromotions, fetchHighHands, fetchJackpots, fetchComplianceSettings]);
 
   useCommanderSync(
     venueId,
@@ -825,6 +706,7 @@ export default function PromotionsPage() {
       prize_description: `${promo.name} Winner`,
       notes: '',
       auto_approve: true,
+      photo_data_url: '',
     });
     loadPromoAwards(promo.id);
   }
@@ -835,13 +717,17 @@ export default function PromotionsPage() {
     try {
       const res = await commanderFetch(`/api/commander/promotions/${selectedPromoForAwards.id}/awards`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': makeIdempotencyKey(),
+        },
         body: JSON.stringify({
           player_name: newAwardForm.player_name.trim(),
           prize_value: Number(newAwardForm.prize_value),
           prize_description: newAwardForm.prize_description.trim() || `${selectedPromoForAwards.name} Winner`,
           notes: newAwardForm.notes.trim() || null,
           auto_approve: Boolean(newAwardForm.auto_approve),
+          photo_data_url: newAwardForm.photo_data_url?.trim() || undefined,
         }),
       });
       const json = await readJson(res);
@@ -857,6 +743,7 @@ export default function PromotionsPage() {
         prize_description: `${selectedPromoForAwards.name} Winner`,
         notes: '',
         auto_approve: true,
+        photo_data_url: '',
       });
       await loadPromoAwards(selectedPromoForAwards.id);
       fetchPromotions();
@@ -864,6 +751,57 @@ export default function PromotionsPage() {
       setToast({ type: 'error', text: err?.message || 'Failed To Record Award' });
     } finally {
       setAwardBusyId(null);
+    }
+  }
+
+  async function executeAwardAction(award, action, { idempotencyKey, approverPin } = {}) {
+    if (!selectedPromoForAwards) return;
+    const key = idempotencyKey || makeIdempotencyKey();
+    const awardWho = award.player_name || award.profiles?.display_name || 'Player';
+    setAwardBusyId(award.id);
+    if (approverPin) setDualCustodyBusy(true);
+    setDualCustodyError('');
+    try {
+      const payload = { action };
+      if (approverPin) payload.approver_pin = approverPin;
+      const res = await commanderFetch(`/api/commander/promotions/${selectedPromoForAwards.id}/awards/${award.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(payload),
+      });
+      const json = await readJson(res);
+      if (isDualCustodyRequired(res, json)) {
+        setDualCustodyChallenge({
+          title: 'Approve Promotion Award Payout',
+          detail: `Pay $${Number(award.prize_value || 0).toLocaleString()} To ${awardWho}`,
+          amount: Number(award.prize_value || 0),
+          threshold: extractDualCustodyThreshold(json),
+          onApprove: (pin) => executeAwardAction(award, action, { idempotencyKey: key, approverPin: pin }),
+        });
+        return;
+      }
+      if (!res.ok) {
+        const msg = extractError(json, `Award Update Failed (${res.status})`);
+        if (approverPin) {
+          setDualCustodyError(msg);
+          return;
+        }
+        setToast({ type: 'error', text: msg });
+        return;
+      }
+      setDualCustodyChallenge(null);
+      setDualCustodyError('');
+      setToast({ type: 'success', text: json?.message || 'Award Updated' });
+      await loadPromoAwards(selectedPromoForAwards.id);
+      fetchPromotions();
+    } catch (err) {
+      setToast({ type: 'error', text: err?.message || 'Award Update Failed' });
+    } finally {
+      setAwardBusyId(null);
+      setDualCustodyBusy(false);
     }
   }
 
@@ -890,26 +828,7 @@ export default function PromotionsPage() {
       });
       if (!ok) return;
     }
-    setAwardBusyId(award.id);
-    try {
-      const res = await commanderFetch(`/api/commander/promotions/${selectedPromoForAwards.id}/awards/${award.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
-      });
-      const json = await readJson(res);
-      if (!res.ok) {
-        setToast({ type: 'error', text: extractError(json, `Award Update Failed (${res.status})`) });
-        return;
-      }
-      setToast({ type: 'success', text: json?.message || 'Award Updated' });
-      await loadPromoAwards(selectedPromoForAwards.id);
-      fetchPromotions();
-    } catch (err) {
-      setToast({ type: 'error', text: err?.message || 'Award Update Failed' });
-    } finally {
-      setAwardBusyId(null);
-    }
+    await executeAwardAction(award, action, { idempotencyKey: makeIdempotencyKey() });
   }
 
   // ── Progressive Bad Beat Jackpot Handlers (PR-P1-1) ──
@@ -1040,76 +959,133 @@ export default function PromotionsPage() {
     }
   }
 
-  async function handleConfirmJackpotPayout() {
+  async function executeJackpotPayout({ idempotencyKey, approverPin } = {}) {
     if (!payoutJackpot || jackpotBusy) return;
     const plan = jackpotPayoutPlan(payoutForm, payoutJackpot.current_amount);
     if (plan.error) {
       setToast({ type: 'error', text: plan.error });
       return;
     }
+    const key = idempotencyKey || makeIdempotencyKey();
     setJackpotBusy(true);
+    if (approverPin) setDualCustodyBusy(true);
+    setDualCustodyError('');
     try {
+      const bodyPayload = {
+        resource: 'jackpot',
+        action: 'payout_jackpot',
+        venue_id: venueId,
+        jackpot_id: payoutJackpot.id,
+        promotion_id: activeBadBeatPromo?.id || null,
+        payout_amount: plan.total,
+        loser_name: payoutForm.loser_name,
+        winner_name: payoutForm.winner_name,
+        table_number: payoutForm.table_number,
+        table_seats: plan.seats,
+        loser_pct: plan.loserPct,
+        winner_pct: plan.winnerPct,
+        table_pct: plan.tablePct,
+        photo_data_url: payoutForm.photo_data_url?.trim() || undefined,
+      };
+      if (approverPin) bodyPayload.approver_pin = approverPin;
       const res = await commanderFetch('/api/commander/promotions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          resource: 'jackpot',
-          action: 'payout_jackpot',
-          venue_id: venueId,
-          jackpot_id: payoutJackpot.id,
-          promotion_id: activeBadBeatPromo?.id || null,
-          payout_amount: plan.total,
-          loser_name: payoutForm.loser_name,
-          winner_name: payoutForm.winner_name,
-          table_number: payoutForm.table_number,
-          table_seats: plan.seats,
-          loser_pct: plan.loserPct,
-          winner_pct: plan.winnerPct,
-          table_pct: plan.tablePct,
-        }),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(bodyPayload),
       });
       const json = await readJson(res);
-      if (!res.ok) {
-        setToast({ type: 'error', text: extractError(json, `Jackpot Payout Failed (${res.status})`) });
+      if (isDualCustodyRequired(res, json)) {
+        setDualCustodyChallenge({
+          title: 'Approve Bad Beat Jackpot Payout',
+          detail: `${payoutJackpot.name} - $${plan.total.toLocaleString()}`,
+          amount: plan.total,
+          threshold: extractDualCustodyThreshold(json),
+          onApprove: (pin) => executeJackpotPayout({ idempotencyKey: key, approverPin: pin }),
+        });
         return;
       }
+      if (!res.ok) {
+        const msg = extractError(json, `Jackpot Payout Failed (${res.status})`);
+        if (approverPin) {
+          setDualCustodyError(msg);
+          return;
+        }
+        setToast({ type: 'error', text: msg });
+        return;
+      }
+      setDualCustodyChallenge(null);
+      setDualCustodyError('');
       jackpotResultToast(json, json?.message || 'Jackpot Paid Out And Reset!');
       busEmit.celebration('confetti');
       setPayoutJackpot(null);
+      setPayoutForm((f) => ({ ...f, photo_data_url: '' }));
       fetchJackpots();
       fetchPromotions();
     } catch (err) {
       setToast({ type: 'error', text: err?.message || 'Jackpot Payout Failed' });
     } finally {
       setJackpotBusy(false);
+      setDualCustodyBusy(false);
     }
   }
 
+  async function handleConfirmJackpotPayout() {
+    await executeJackpotPayout({ idempotencyKey: makeIdempotencyKey() });
+  }
+
   // ── Splash Pot Quick-Trigger (PR-P1-3) ──
-  async function handleTriggerSplashPot() {
+  async function executeSplashPot({ idempotencyKey, approverPin } = {}) {
     if (!splashPromo) return;
     const amt = Number(splashForm.amount || splashPromo.prize_value || 0);
     if (!Number.isFinite(amt) || amt <= 0) {
       setToast({ type: 'error', text: 'Valid Splash Pot Amount Required' });
       return;
     }
+    const key = idempotencyKey || makeIdempotencyKey();
     setSplashBusy(true);
+    if (approverPin) setDualCustodyBusy(true);
+    setDualCustodyError('');
     try {
+      const payload = {
+        player_name: splashForm.player_name.trim() || `Table ${splashForm.table_number || 'Floor'} Splash`,
+        prize_value: amt,
+        prize_description: `Splash Pot${splashForm.table_number ? ` - Table ${splashForm.table_number}` : ''}`,
+        mark_paid: true,
+      };
+      if (approverPin) payload.approver_pin = approverPin;
       const res = await commanderFetch(`/api/commander/promotions/${splashPromo.id}/awards`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          player_name: splashForm.player_name.trim() || `Table ${splashForm.table_number || 'Floor'} Splash`,
-          prize_value: amt,
-          prize_description: `Splash Pot${splashForm.table_number ? ` - Table ${splashForm.table_number}` : ''}`,
-          mark_paid: true,
-        }),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(payload),
       });
       const json = await readJson(res);
-      if (!res.ok) {
-        setToast({ type: 'error', text: extractError(json, `Splash Pot Failed (${res.status})`) });
+      if (isDualCustodyRequired(res, json)) {
+        setDualCustodyChallenge({
+          title: 'Approve Splash Pot Payout',
+          detail: `$${amt.toLocaleString()} Splash Pot${splashForm.table_number ? ` At Table ${splashForm.table_number}` : ''}`,
+          amount: amt,
+          threshold: extractDualCustodyThreshold(json),
+          onApprove: (pin) => executeSplashPot({ idempotencyKey: key, approverPin: pin }),
+        });
         return;
       }
+      if (!res.ok) {
+        const msg = extractError(json, `Splash Pot Failed (${res.status})`);
+        if (approverPin) {
+          setDualCustodyError(msg);
+          return;
+        }
+        setToast({ type: 'error', text: msg });
+        return;
+      }
+      setDualCustodyChallenge(null);
+      setDualCustodyError('');
       // Best-effort TV announcement flash
       try {
         await commanderFetch('/api/commander/announcements', {
@@ -1133,7 +1109,12 @@ export default function PromotionsPage() {
       setToast({ type: 'error', text: err?.message || 'Splash Pot Failed' });
     } finally {
       setSplashBusy(false);
+      setDualCustodyBusy(false);
     }
+  }
+
+  async function handleTriggerSplashPot() {
+    await executeSplashPot({ idempotencyKey: makeIdempotencyKey() });
   }
 
   // ── High Hand Actions ──
@@ -1143,7 +1124,10 @@ export default function PromotionsPage() {
     try {
       const res = await commanderFetch(`/api/commander/high-hands/${highHand.id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': makeIdempotencyKey(),
+        },
         body: JSON.stringify({ action: 'verify' }),
       });
       const json = await readJson(res);
@@ -1161,25 +1145,44 @@ export default function PromotionsPage() {
     }
   }
 
-  async function handlePayHighHand(highHand) {
-    const ok = await requestConfirm({
-      title: 'Mark High Hand Paid',
-      message: `Mark ${highHand.player_name || 'Player'} As Paid?`,
-      confirmLabel: 'Mark Paid',
-    });
-    if (!ok || highHandBusyId) return;
+  async function executePayHighHand(highHand, { idempotencyKey, approverPin } = {}) {
+    const key = idempotencyKey || makeIdempotencyKey();
     setHighHandBusyId(highHand.id);
+    if (approverPin) setDualCustodyBusy(true);
+    setDualCustodyError('');
     try {
+      const payload = { action: 'pay', promotion_id: highHandPromo?.id || null };
+      if (approverPin) payload.approver_pin = approverPin;
       const res = await commanderFetch(`/api/commander/high-hands/${highHand.id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'pay', promotion_id: highHandPromo?.id || null }),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(payload),
       });
       const json = await readJson(res);
-      if (!res.ok) {
-        setToast({ type: 'error', text: extractError(json, `Payout Failed (${res.status})`) });
+      if (isDualCustodyRequired(res, json)) {
+        setDualCustodyChallenge({
+          title: 'Approve High Hand Payout',
+          detail: `Pay ${highHand.player_name || 'Player'} ($${Number(highHand.prize_amount || 0).toLocaleString()})`,
+          amount: Number(highHand.prize_amount || 0),
+          threshold: extractDualCustodyThreshold(json),
+          onApprove: (pin) => executePayHighHand(highHand, { idempotencyKey: key, approverPin: pin }),
+        });
         return;
       }
+      if (!res.ok) {
+        const msg = extractError(json, `Payout Failed (${res.status})`);
+        if (approverPin) {
+          setDualCustodyError(msg);
+          return;
+        }
+        setToast({ type: 'error', text: msg });
+        return;
+      }
+      setDualCustodyChallenge(null);
+      setDualCustodyError('');
       setToast({ type: 'success', text: 'High Hand Marked Paid!' });
       fetchHighHands();
       fetchPromotions();
@@ -1187,7 +1190,18 @@ export default function PromotionsPage() {
       setToast({ type: 'error', text: err?.message || 'Payout Failed' });
     } finally {
       setHighHandBusyId(null);
+      setDualCustodyBusy(false);
     }
+  }
+
+  async function handlePayHighHand(highHand) {
+    const ok = await requestConfirm({
+      title: 'Mark High Hand Paid',
+      message: `Mark ${highHand.player_name || 'Player'} As Paid?`,
+      confirmLabel: 'Mark Paid',
+    });
+    if (!ok || highHandBusyId) return;
+    await executePayHighHand(highHand, { idempotencyKey: makeIdempotencyKey() });
   }
 
   // ── Promotion CRUD Handlers ──
@@ -1363,14 +1377,24 @@ export default function PromotionsPage() {
     );
   }
 
+  const describeBackupPool = (backupId) => {
+    if (!backupId) return '';
+    if (backupId === 'backup_bbj') return 'Backup Seed Pool';
+    if (backupId === 'high_hand_pool') return 'High Hand Fund';
+    if (backupId === 'splash_pot_pool') return 'Splash Pot Fund';
+    const found = jackpots.find((j) => String(j.id) === String(backupId));
+    return found ? found.name : String(backupId);
+  };
+
   // Everything the tab components read (src/components/commander/promotions/tabs).
   const tabCtx = {
-    analytics, bulkBusy, bulkDelete, bulkToggle, canPayPromotions, clearSelection,
+    analytics, backupJackpotMap, bulkBusy, bulkDelete, bulkToggle, canPayPromotions, clearSelection,
     currentHighHand, deletePromoCode, dragOverId, draggedId, dropInputs, fetchHighHands,
     fetchJackpots, filter, filteredPromos, handleAddJackpotDrop, handleCloseJackpot, handleCreateJackpot,
     handleDelete, handleDragEnd, handleDuplicate, handleEdit, handleMoveOrder, handlePayHighHand,
     handleToggle, handleVerifyHighHand, handleViewAwards, highHandBusyId, highHandPromo, highHands,
     highHandsError, jackpotBusy, jackpots, jackpotsError, loading, newJackpotForm,
+    onPreviewPhoto: setLightboxPhoto, openComplianceSettings: () => setShowComplianceSettings(true),
     openEditPromoCode, promoCodes, promoCodesLoading, searchQuery, seedPremadePromos, seedingPromos,
     selectAll, selectedIds, selectedVisibleIds, setDragOverId, setDraggedId, setDropInputs,
     setFilter, setNewJackpotForm, setPayoutJackpot, setSearchQuery, setShowCreateJackpot, setShowCreateModal,
@@ -1425,6 +1449,17 @@ export default function PromotionsPage() {
                 <Tv size={14} color="#1054AE" />
                 Preview TV
               </a>
+
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowComplianceSettings(true)}
+                data-testid="open-compliance-settings-btn"
+                className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <ShieldCheck size={14} aria-hidden="true" />
+                Compliance &amp; Backup
+              </SatinButton>
 
               <SatinButton
                 variant="secondary"
@@ -1597,291 +1632,35 @@ export default function PromotionsPage() {
         </main>
       </div>
 
-      {/* BBJ Payout Split Calculator Modal (PR-P1-1) */}
+      {/* BBJ Payout Split Calculator Modal (Lazy-Loaded) */}
       {payoutJackpot && payoutPreview && (
-        <div
-          className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
-          onClick={e => { if (e.target === e.currentTarget) setPayoutJackpot(null); }}
-        >
-          <div className="cmd-panel w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#2A4560] pb-3">
-              <div>
-                <h3 className="text-lg font-bold text-white">Pay Out Bad Beat Jackpot</h3>
-                <p className="text-xs text-[#9FB3C8]">{payoutJackpot.name} · Pool: ${payoutPreview.total.toLocaleString()}</p>
-              </div>
-              <button type="button" onClick={() => setPayoutJackpot(null)} className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-[#132A42]">
-                <X className="w-5 h-5 text-[#BDD0E2]" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Losing Hand Player</label>
-                <input
-                  type="text"
-                  value={payoutForm.loser_name}
-                  onChange={e => setPayoutForm(f => ({ ...f, loser_name: e.target.value }))}
-                  placeholder="Player Name"
-                  className="cmd-input w-full text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Winning Hand Player</label>
-                <input
-                  type="text"
-                  value={payoutForm.winner_name}
-                  onChange={e => setPayoutForm(f => ({ ...f, winner_name: e.target.value }))}
-                  placeholder="Player Name"
-                  className="cmd-input w-full text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Table Number</label>
-                <input
-                  type="text"
-                  value={payoutForm.table_number}
-                  onChange={e => setPayoutForm(f => ({ ...f, table_number: e.target.value }))}
-                  placeholder="E.g., 4"
-                  className="cmd-input w-full text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Table Share Seats</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="10"
-                  value={payoutForm.table_seats}
-                  onChange={e => setPayoutForm(f => ({ ...f, table_seats: e.target.value }))}
-                  className="cmd-input w-full text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Loser %</label>
-                <input
-                  type="number"
-                  value={payoutForm.loser_pct}
-                  onChange={e => setPayoutForm(f => ({ ...f, loser_pct: e.target.value }))}
-                  className="cmd-input w-full text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Winner %</label>
-                <input
-                  type="number"
-                  value={payoutForm.winner_pct}
-                  onChange={e => setPayoutForm(f => ({ ...f, winner_pct: e.target.value }))}
-                  className="cmd-input w-full text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Table %</label>
-                <input
-                  type="number"
-                  value={payoutForm.table_pct}
-                  onChange={e => setPayoutForm(f => ({ ...f, table_pct: e.target.value }))}
-                  className="cmd-input w-full text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-[#9FB3C8]">Loser Share ({payoutForm.loser_pct}%)</span>
-                <span className="font-bold text-[#F2F7FF]">${payoutPreview.loser.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#9FB3C8]">Winner Share ({payoutForm.winner_pct}%)</span>
-                <span className="font-bold text-[#F2F7FF]">${payoutPreview.winner.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#9FB3C8]">Table Share ({payoutForm.table_pct}%, {payoutPreview.seats} Seats)</span>
-                <span className="font-bold text-[#F2F7FF]">
-                  ${payoutPreview.tableTotal.toLocaleString()} (${payoutPreview.perSeat.toLocaleString()}/Seat)
-                </span>
-              </div>
-              <div className="flex justify-between pt-2 border-t border-[#2A4560] text-xs text-[#BDD0E2]">
-                <span>Pool Resets To Seed</span>
-                <span className="font-bold">${Number(payoutJackpot.seed_amount || 0).toLocaleString()}</span>
-              </div>
-            </div>
-
-            {payoutPreview.error && (
-              <p role="alert" className="text-sm font-semibold text-[#EF4444]">{payoutPreview.error}</p>
-            )}
-
-            <div className="flex gap-3">
-              <SatinButton
-                variant="secondary"
-                onClick={() => setPayoutJackpot(null)}
-                className="flex-1 min-h-[44px] font-semibold text-sm justify-center"
-              >
-                Cancel
-              </SatinButton>
-              <SatinButton
-                variant="danger"
-                disabled={jackpotBusy || Boolean(payoutPreview.error)}
-                onClick={handleConfirmJackpotPayout}
-                className="flex-1 min-h-[44px] font-bold text-sm justify-center"
-              >
-                Confirm Payout And Reset
-              </SatinButton>
-            </div>
-          </div>
-        </div>
+        <JackpotPayoutModal
+          payoutJackpot={payoutJackpot}
+          payoutPreview={payoutPreview}
+          payoutForm={payoutForm}
+          setPayoutForm={setPayoutForm}
+          jackpotBusy={jackpotBusy}
+          backupPoolLabel={describeBackupPool(backupJackpotMap[String(payoutJackpot.id)])}
+          onClose={() => setPayoutJackpot(null)}
+          onConfirm={handleConfirmJackpotPayout}
+        />
       )}
 
-      {/* Splash Pot Quick-Trigger Modal (PR-P1-3) */}
-      {splashPromo && (
-        <div
-          className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
-          onClick={e => { if (e.target === e.currentTarget) setSplashPromo(null); }}
-        >
-          <div className="cmd-panel w-full max-w-md p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#2A4560] pb-3">
-              <h3 className="text-lg font-bold text-white">Trigger Splash Pot</h3>
-              <button type="button" onClick={() => setSplashPromo(null)} className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-[#132A42]">
-                <X className="w-5 h-5 text-[#BDD0E2]" />
-              </button>
-            </div>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Amount ($)</label>
-                <input
-                  type="number"
-                  value={splashForm.amount}
-                  onChange={e => setSplashForm(f => ({ ...f, amount: e.target.value }))}
-                  className="cmd-input w-full text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Table Number</label>
-                <input
-                  type="text"
-                  value={splashForm.table_number}
-                  onChange={e => setSplashForm(f => ({ ...f, table_number: e.target.value }))}
-                  placeholder="E.g., 7"
-                  className="cmd-input w-full text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Recipient / Note</label>
-                <input
-                  type="text"
-                  value={splashForm.player_name}
-                  onChange={e => setSplashForm(f => ({ ...f, player_name: e.target.value }))}
-                  className="cmd-input w-full text-sm"
-                />
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <SatinButton variant="secondary" onClick={() => setSplashPromo(null)} className="flex-1 min-h-[44px] font-semibold text-sm justify-center">
-                Cancel
-              </SatinButton>
-              <SatinButton variant="primary" disabled={splashBusy} onClick={handleTriggerSplashPot} className="flex-1 min-h-[44px] font-bold text-sm justify-center">
-                Splash Pot Now
-              </SatinButton>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Promo Code Modal */}
-      {editingPromoCode && (
-        <div
-          style={{
-            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex',
-            alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 16,
-          }}
-          onClick={e => { if (e.target === e.currentTarget) setEditingPromoCode(null); }}
-        >
-          <div style={{
-            background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14,
-            width: '100%', maxWidth: 440, padding: 24,
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-              <h3 style={{ fontSize: 17, fontWeight: 700, color: '#F2F7FF' }}>Edit Promo Code</h3>
-              <button
-                type="button"
-                onClick={() => setEditingPromoCode(null)}
-                style={{ background: 'none', border: 'none', color: '#9FB3C8', cursor: 'pointer', padding: 4 }}
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6 }}>
-                Code Name
-              </label>
-              <input
-                value={editCodeForm.code}
-                onChange={e => setEditCodeForm(f => ({ ...f, code: e.target.value.toUpperCase() }))}
-                style={{
-                  width: '100%', padding: '10px 14px', borderRadius: 8,
-                  background: '#040D18', border: '1px solid #2A4560', color: '#F2F7FF',
-                  fontSize: 15, fontFamily: 'monospace', fontWeight: 700, outline: 'none',
-                }}
-                placeholder="E.g. WELCOME50"
-              />
-            </div>
-
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6 }}>
-                Description
-              </label>
-              <input
-                value={editCodeForm.description}
-                onChange={e => setEditCodeForm(f => ({ ...f, description: e.target.value }))}
-                style={{
-                  width: '100%', padding: '10px 14px', borderRadius: 8,
-                  background: '#040D18', border: '1px solid #2A4560', color: '#F2F7FF',
-                  fontSize: 14, outline: 'none',
-                }}
-                placeholder="Promotion Description"
-              />
-            </div>
-
-            <div style={{ marginBottom: 24 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6 }}>
-                Max Uses (Leave Blank For Unlimited)
-              </label>
-              <input
-                type="number"
-                value={editCodeForm.max_uses}
-                onChange={e => setEditCodeForm(f => ({ ...f, max_uses: e.target.value }))}
-                style={{
-                  width: '100%', padding: '10px 14px', borderRadius: 8,
-                  background: '#040D18', border: '1px solid #2A4560', color: '#F2F7FF',
-                  fontSize: 15, outline: 'none',
-                }}
-                placeholder="Unlimited"
-                min="0"
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: 10 }}>
-              <SatinButton
-                variant="secondary"
-                onClick={() => setEditingPromoCode(null)}
-                className="flex-1 py-2.5 px-4 text-sm font-semibold justify-center"
-              >
-                Cancel
-              </SatinButton>
-              <SatinButton
-                variant="primary"
-                onClick={savePromoCode}
-                className="flex-1 py-2.5 px-4 text-sm font-semibold flex items-center justify-center gap-1.5"
-              >
-                <Check size={15} />
-                Save Changes
-              </SatinButton>
-            </div>
-          </div>
-        </div>
+      {/* Splash Pot & Edit Promo Code Modals (Lazy-Loaded) */}
+      {(splashPromo || editingPromoCode) && (
+        <PromoQuickModals
+          splashPromo={splashPromo}
+          splashForm={splashForm}
+          setSplashForm={setSplashForm}
+          splashBusy={splashBusy}
+          onCloseSplash={() => setSplashPromo(null)}
+          onTriggerSplash={handleTriggerSplashPot}
+          editingPromoCode={editingPromoCode}
+          editCodeForm={editCodeForm}
+          setEditCodeForm={setEditCodeForm}
+          onCloseEditCode={() => setEditingPromoCode(null)}
+          onSaveCode={savePromoCode}
+        />
       )}
 
       {/* Create / Edit Promotion Modal (Lazy-Loaded) */}
@@ -1902,251 +1681,82 @@ export default function PromotionsPage() {
         />
       )}
 
-      <RecordHighHandModal
-        isOpen={showHighHandModal}
-        onClose={() => setShowHighHandModal(false)}
-        onSubmit={() => {
-          setToast({ type: 'success', text: 'High Hand Recorded!' });
-          fetchHighHands();
-        }}
-        onError={(msg) => setToast({ type: 'error', text: msg })}
-        venueId={venueId}
-        staff={staff}
-      />
+      {showHighHandModal && (
+        <RecordHighHandModal
+          isOpen={showHighHandModal}
+          onClose={() => setShowHighHandModal(false)}
+          onSubmit={() => {
+            setToast({ type: 'success', text: 'High Hand Recorded!' });
+            fetchHighHands();
+          }}
+          onError={(msg) => setToast({ type: 'error', text: msg })}
+          venueId={venueId}
+          staff={staff}
+        />
+      )}
 
-      {/* Interactive Awards Modal (PR-P1-2: Create, Approve, Mark Paid, Void) */}
+      {/* Interactive Awards Modal (Lazy-Loaded) */}
       {showAwardsModal && selectedPromoForAwards && (
-        <div
-          className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
-          onClick={e => { if (e.target === e.currentTarget) { setShowAwardsModal(false); setSelectedPromoForAwards(null); setPromoAwards([]); } }}
-        >
-          <div className="cmd-panel cmd-corner-lights w-full max-w-xl max-h-[90vh] flex flex-col">
-            <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-              <div>
-                <h3 className="text-lg font-semibold text-white">Promotion Awards</h3>
-                <p className="text-sm text-[#BDD0E2]">{selectedPromoForAwards.name}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <SatinButton
-                  variant="primary"
-                  size="sm"
-                  onClick={() => setShowNewAwardForm(v => !v)}
-                  disabled={!canPayPromotions}
-                  title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
-                  className="min-h-[38px] px-3 text-xs font-bold flex items-center gap-1"
-                >
-                  <Plus className="w-4 h-4" />
-                  Record Award
-                </SatinButton>
-                <button
-                  type="button"
-                  onClick={() => { setShowAwardsModal(false); setSelectedPromoForAwards(null); setPromoAwards([]); }}
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg"
-                >
-                  <X className="w-5 h-5 text-[#BDD0E2]" />
-                </button>
-              </div>
-            </div>
+        <PromotionAwardsModal
+          open={showAwardsModal}
+          selectedPromoForAwards={selectedPromoForAwards}
+          promoAwards={promoAwards}
+          awardsLoading={awardsLoading}
+          awardsError={awardsError}
+          showNewAwardForm={showNewAwardForm}
+          setShowNewAwardForm={setShowNewAwardForm}
+          newAwardForm={newAwardForm}
+          setNewAwardForm={setNewAwardForm}
+          awardBusyId={awardBusyId}
+          canPayPromotions={canPayPromotions}
+          venueName={staff?.venue_name || 'Poker Room'}
+          onClose={() => { setShowAwardsModal(false); setSelectedPromoForAwards(null); setPromoAwards([]); }}
+          onRetry={() => loadPromoAwards(selectedPromoForAwards.id)}
+          onCreateAward={handleCreateAward}
+          onAwardAction={handleAwardAction}
+          onPreviewPhoto={setLightboxPhoto}
+        />
+      )}
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {!canPayPromotions && (
-                <p role="note" className="text-xs text-[#BDD0E2] mb-3">
-                  {PAYOUT_ROLE_REASON}. You Can Review Awards Here.
-                </p>
-              )}
-              {showNewAwardForm && canPayPromotions && (
-                <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
-                  <h4 className="text-sm font-bold text-white">New Award Entry</h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Player Name *</label>
-                      <input
-                        type="text"
-                        value={newAwardForm.player_name}
-                        onChange={e => setNewAwardForm(f => ({ ...f, player_name: e.target.value }))}
-                        placeholder="Player Name"
-                        className="cmd-input w-full text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Prize Value ($) *</label>
-                      <input
-                        type="number"
-                        value={newAwardForm.prize_value}
-                        onChange={e => setNewAwardForm(f => ({ ...f, prize_value: e.target.value }))}
-                        placeholder="500"
-                        className="cmd-input w-full text-sm"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Description / Table</label>
-                    <input
-                      type="text"
-                      value={newAwardForm.prize_description}
-                      onChange={e => setNewAwardForm(f => ({ ...f, prize_description: e.target.value }))}
-                      placeholder="E.g., Table 3 Winner"
-                      className="cmd-input w-full text-sm"
-                    />
-                  </div>
-                  <label className="flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={newAwardForm.auto_approve}
-                      onChange={e => setNewAwardForm(f => ({ ...f, auto_approve: e.target.checked }))}
-                      className="w-4 h-4 rounded"
-                    />
-                    Auto-Approve Immediately
-                  </label>
-                  <div className="flex justify-end gap-2">
-                    <SatinButton
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setShowNewAwardForm(false)}
-                      className="min-h-[38px] px-3 text-xs font-semibold"
-                    >
-                      Cancel
-                    </SatinButton>
-                    <SatinButton
-                      variant="primary"
-                      size="sm"
-                      disabled={awardBusyId === 'new' || !newAwardForm.player_name.trim() || !newAwardForm.prize_value}
-                      onClick={handleCreateAward}
-                      className="min-h-[38px] px-4 text-xs font-bold"
-                    >
-                      Save Award
-                    </SatinButton>
-                  </div>
-                </div>
-              )}
+      {/* Dual-Custody Second Staff PIN Modal (Lazy-Loaded) */}
+      {dualCustodyChallenge && (
+        <PromoDualCustodyModal
+          open={Boolean(dualCustodyChallenge)}
+          title={dualCustodyChallenge.title}
+          detail={dualCustodyChallenge.detail}
+          amount={dualCustodyChallenge.amount}
+          threshold={dualCustodyChallenge.threshold}
+          busy={dualCustodyBusy}
+          error={dualCustodyError}
+          onSubmitPin={(pin) => dualCustodyChallenge.onApprove?.(pin)}
+          onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }}
+        />
+      )}
 
-              {awardsLoading ? (
-                <div className="flex justify-center py-8">
-                  <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
-                </div>
-              ) : awardsError ? (
-                <LoadError message={`Awards Did Not Load: ${awardsError}`} onRetry={() => loadPromoAwards(selectedPromoForAwards.id)} />
-              ) : promoAwards.length === 0 ? (
-                <div className="text-center py-8">
-                  <Award className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
-                  <p className="text-[#BDD0E2]">No Awards Recorded Yet</p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {promoAwards.map((award) => {
-                    const isBusy = awardBusyId === award.id;
-                    const needsW2G = Number(award.prize_value || 0) >= 600;
-                    const statusLabel = award.status
-                      ? award.status.charAt(0).toUpperCase() + award.status.slice(1)
-                      : 'Pending';
-                    return (
-                      <div key={award.id} className="p-3.5 bg-[#132A42] border border-[#2A4560] rounded-xl space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <div className="w-8 h-8 rounded-full bg-[#0C55C0]/20 flex items-center justify-center shrink-0">
-                              {award.profiles?.avatar_url ? (
-                                <img src={award.profiles.avatar_url} alt="" className="w-8 h-8 rounded-full object-cover" />
-                              ) : (
-                                <User className="w-4 h-4 text-[#F2F7FF]" />
-                              )}
-                            </div>
-                            <span className="font-semibold text-white text-sm truncate">
-                              {award.profiles?.display_name || award.player_name || 'Unknown'}
-                            </span>
-                            {needsW2G && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EF4444]/15 text-[#EF4444] text-xs font-bold">
-                                <AlertTriangle className="w-3 h-3" />
-                                W-2G
-                              </span>
-                            )}
-                          </div>
-                          <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
-                            award.status === 'paid'
-                              ? 'bg-[#1054AE]/15 text-[#F2F7FF]'
-                              : award.status === 'approved'
-                                ? 'bg-[#1054AE]/15 text-[#F2F7FF]'
-                                : award.status === 'void'
-                                  ? 'bg-[#EF4444]/15 text-[#EF4444]'
-                                  : 'bg-[#1054AE]/15 text-[#F2F7FF]'
-                          }`}>
-                            {statusLabel}
-                          </span>
-                        </div>
+      {/* Felt Photo Proof Lightbox (Lazy-Loaded) */}
+      {lightboxPhoto && (
+        <FeltPhotoLightboxModal
+          open={Boolean(lightboxPhoto)}
+          photoUrl={lightboxPhoto.url}
+          title={lightboxPhoto.title}
+          subtitle={lightboxPhoto.subtitle}
+          onClose={() => setLightboxPhoto(null)}
+        />
+      )}
 
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2]">
-                          <span className="flex items-center gap-1 font-bold text-white">
-                            <DollarSign className="w-3.5 h-3.5 text-[#F2F7FF]" />
-                            ${Number(award.prize_value || 0).toLocaleString()}
-                          </span>
-                          {award.prize_description && <span>{award.prize_description}</span>}
-                          <span className="ml-auto text-[#9FB3C8]">
-                            {award.created_at ? new Date(award.created_at).toLocaleDateString() : ''}
-                          </span>
-                        </div>
-
-                        {award.status === 'paid' && (
-                          <div className="flex items-center justify-end pt-2 border-t border-[#2A4560]">
-                            <SatinButton
-                              variant="danger"
-                              size="sm"
-                              disabled={isBusy || !canPayPromotions}
-                              title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
-                              onClick={() => handleAwardAction(award, 'void')}
-                              className="min-h-[36px] px-3 text-xs font-bold flex items-center gap-1"
-                            >
-                              <Ban className="w-3.5 h-3.5" />
-                              Void Paid Award
-                            </SatinButton>
-                          </div>
-                        )}
-
-                        {award.status !== 'void' && award.status !== 'paid' && (
-                          <div className="flex items-center gap-2 pt-2 border-t border-[#2A4560]">
-                            {award.status === 'pending' && (
-                              <SatinButton
-                                variant="secondary"
-                                size="sm"
-                                disabled={isBusy || !canPayPromotions}
-                                title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
-                                onClick={() => handleAwardAction(award, 'approve')}
-                                className="min-h-[36px] px-3 text-[#F2F7FF] text-xs font-bold flex items-center gap-1"
-                              >
-                                <ShieldCheck className="w-3.5 h-3.5" />
-                                Approve
-                              </SatinButton>
-                            )}
-                            <SatinButton
-                              variant="primary"
-                              size="sm"
-                              disabled={isBusy || !canPayPromotions}
-                              title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
-                              onClick={() => handleAwardAction(award, 'pay')}
-                              className="min-h-[36px] px-3 text-xs font-bold flex items-center gap-1"
-                            >
-                              <DollarSign className="w-3.5 h-3.5" />
-                              Mark Paid
-                            </SatinButton>
-                            <SatinButton
-                              variant="danger"
-                              size="sm"
-                              disabled={isBusy || !canPayPromotions}
-                              title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
-                              onClick={() => handleAwardAction(award, 'void')}
-                              className="min-h-[36px] px-3 text-xs font-bold flex items-center gap-1 ml-auto"
-                            >
-                              <Ban className="w-3.5 h-3.5" />
-                              Void
-                            </SatinButton>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+      {/* Compliance & Backup Auto-Seed Settings Modal (Lazy-Loaded) */}
+      {showComplianceSettings && (
+        <PromotionComplianceSettingsModal
+          open={showComplianceSettings}
+          venueId={venueId}
+          jackpots={jackpots}
+          canEdit={canDo(staff, 'promotion.settings')}
+          onClose={() => setShowComplianceSettings(false)}
+          onSaved={(saved) => {
+            if (saved?.backup_jackpot_map) setBackupJackpotMap(saved.backup_jackpot_map);
+            setToast({ type: 'success', text: 'Promotions Compliance Settings Saved' });
+          }}
+        />
       )}
 
       {/* Toast */}

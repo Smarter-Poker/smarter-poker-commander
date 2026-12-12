@@ -486,7 +486,7 @@ export default function CommanderTablesPage() {
                 variant={showDemandAdvisor ? 'primary' : 'secondary'}
                 aria-expanded={showDemandAdvisor}
                 onClick={() => setShowDemandAdvisor((v) => !v)}
-                style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: showDemandAdvisor ? '#FFFFFF' : '#1054AE', fontWeight: 600, fontSize: '13px' }}
+                style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: showDemandAdvisor ? '#FFFFFF' : '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
               >
                 <Table2 size={15} aria-hidden="true" /> Demand Advisor
               </SatinButton>
@@ -807,13 +807,13 @@ export default function CommanderTablesPage() {
                                           {isOccupied ? (
                                             <span style={{ fontSize: sp(20, 9), fontWeight: 800, color: '#fff' }}>{(firstName.charAt(0) || 'P').toUpperCase()}</span>
                                           ) : (
-                                            <span style={{ fontSize: sp(16, 8), fontWeight: 600, color: held ? '#1054AE' : '#BDD0E2' }}>{seat.number}</span>
+                                            <span style={{ fontSize: sp(16, 8), fontWeight: 600, color: held ? '#F2F7FF' : '#BDD0E2' }}>{seat.number}</span>
                                           )}
                                         </div>
                                         <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
                                           <div className="ca-seat__name" style={{
                                             fontSize: sp(13, 9), fontWeight: 600, lineHeight: 1.2,
-                                            color: isOccupied ? '#F2F7FF' : held ? '#1054AE' : '#BDD0E2',
+                                            color: isOccupied ? '#F2F7FF' : held ? '#F2F7FF' : '#BDD0E2',
                                             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                                             maxWidth: sp(110, 40),
                                           }}>

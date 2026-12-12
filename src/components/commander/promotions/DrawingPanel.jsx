@@ -6,11 +6,25 @@
  * (which records the cage payout).
  */
 import { useState, useEffect, useCallback } from 'react';
-import { Ticket, Shuffle, Trash2, Loader2, Plus, Clock, DollarSign } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { Ticket, Shuffle, Trash2, Loader2, Plus, Clock, DollarSign, Printer } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { useConfirmAction } from '../shared/ConfirmModal';
+import { SatinButton } from '../shared/Satin';
+import { reasonFor } from '../../../lib/commander/promotionRoles';
+import {
+  extractDualCustodyThreshold,
+  isDualCustodyRequired,
+  makeIdempotencyKey,
+  printPromoPayoutSlip,
+} from '../../../lib/commander/promoPayoutSlip';
 import DrawingRecordModal from './DrawingRecordModal';
+
+const PromoDualCustodyModal = dynamic(
+  () => import('./PromoDualCustodyModal'),
+  { ssr: false }
+);
 
 function errText(json, fallback) {
   const e = json?.error;
@@ -23,9 +37,9 @@ function money(n) {
   return `$${v.toLocaleString('en-US')}`;
 }
 
-// The award route (`/api/promotions/[id]/awards/[awardId]`) pays an award
-// for an owner or manager only; the drawing route also lets an admin draw.
-// An admin sees Pay Winner disabled with the reason instead of a refusal.
+// Role permissions live in src/lib/commander/promotionRoles.js (owner, manager, admin).
+const DRAWING_PAY_REASON = reasonFor('drawing.pay');
+
 export default function DrawingPanel({ promotions = [], venueId, canDraw = false, canPay = false, onChanged }) {
   const drawings = promotions.filter((p) => p.promotion_type === 'drawing');
   const [selectedId, setSelectedId] = useState('');
@@ -42,6 +56,8 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
   // View Drawing Record (2026-12-11): the draw whose record is open.
   const [recordDraw, setRecordDraw] = useState(null);
+  const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
+  const [dualCustodyError, setDualCustodyError] = useState('');
 
   // The rules form follows what the server last returned for this drawing.
   const serverHours = state?.hours_per_ticket;
@@ -94,9 +110,11 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
     setBusy(label);
     setMsg(null);
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (action === 'draw') headers['Idempotency-Key'] = makeIdempotencyKey();
       const res = await commanderFetch(`/api/commander/promotions/${selectedId}/drawing`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ action, ...body }),
       });
       const json = await readJson(res);
@@ -132,23 +150,43 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
     await act('set_rules', { hours_per_ticket: hours, exclude_previous_winners: rulesDraft.excludeWinners }, 'rules');
   };
 
-  const payAward = async (awardId, winnerName, prizeValue) => {
-    const ok = await requestConfirm({
-      title: 'Pay Winner',
-      message: `Pay ${money(prizeValue)} To ${winnerName || 'The Winner'}? This Records A Cage Payout.`,
-      confirmLabel: 'Pay Winner',
-    });
-    if (!ok) return;
+  const executePayAward = async (awardId, winnerName, prizeValue, { idempotencyKey, approverPin } = {}) => {
+    const key = idempotencyKey || makeIdempotencyKey();
     setBusy(`pay-${awardId}`);
     setMsg(null);
+    setDualCustodyError('');
     try {
+      const payload = { action: 'pay' };
+      if (approverPin) payload.approver_pin = approverPin;
       const res = await commanderFetch(`/api/commander/promotions/${selectedId}/awards/${awardId}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'pay' }),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(payload),
       });
       const json = await readJson(res);
-      if (!res.ok || !json?.success) throw new Error(errText(json, 'Payout Failed'));
+      if (isDualCustodyRequired(res, json)) {
+        setDualCustodyChallenge({
+          awardId,
+          winnerName,
+          prizeValue,
+          idempotencyKey: key,
+          threshold: extractDualCustodyThreshold(json),
+        });
+        return;
+      }
+      if (!res.ok || !json?.success) {
+        const message = errText(json, 'Payout Failed');
+        if (approverPin) {
+          setDualCustodyError(message);
+          return;
+        }
+        throw new Error(message);
+      }
+      setDualCustodyChallenge(null);
+      setDualCustodyError('');
       setMsg({ ok: true, text: 'Winner Paid And Recorded In The Cage' });
       await load();
       onChanged?.();
@@ -157,6 +195,16 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
     } finally {
       setBusy('');
     }
+  };
+
+  const payAward = async (awardId, winnerName, prizeValue) => {
+    const ok = await requestConfirm({
+      title: 'Pay Winner',
+      message: `Pay ${money(prizeValue)} To ${winnerName || 'The Winner'}? This Records A Cage Payout.`,
+      confirmLabel: 'Pay Winner',
+    });
+    if (!ok) return;
+    await executePayAward(awardId, winnerName, prizeValue, { idempotencyKey: makeIdempotencyKey() });
   };
 
   if (drawings.length === 0) {
@@ -383,21 +431,38 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                         </button>
                       </div>
                       {award && (paid ? (
-                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#0C55C0]/15 text-[#F2F7FF] font-semibold">Paid</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs px-2.5 py-1 rounded-full bg-[#0C55C0]/15 text-[#F2F7FF] font-semibold">Paid</span>
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => printPromoPayoutSlip({
+                              title: 'Drawing Payout Slip',
+                              playerName: d.winner?.player_name || 'Winner',
+                              amount: d.prize_value,
+                              prizeDescription: state?.promotion?.name || 'Drawing Winner',
+                              approverName: award?.metadata?.dual_custody?.display_name || award?.metadata?.dual_custody?.approver_name || '',
+                            })}
+                            className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1"
+                          >
+                            <Printer className="w-3.5 h-3.5" aria-hidden="true" /> Print Slip
+                          </SatinButton>
+                        </div>
                       ) : award.status === 'void' ? (
                         <span className="text-xs px-2.5 py-1 rounded-full bg-[#132A42] text-[#9FB3C8] font-semibold">Voided</span>
                       ) : canDraw ? (
                         <span className="inline-flex flex-col items-end gap-1">
-                          <button
-                            type="button"
+                          <SatinButton
+                            variant="primary"
+                            size="sm"
                             disabled={!!busy || !canPay}
-                            title={canPay ? undefined : 'An Owner Or Manager Pays The Winner'}
+                            title={canPay ? undefined : DRAWING_PAY_REASON}
                             onClick={() => payAward(award.id, d.winner?.player_name, d.prize_value)}
-                            className="min-h-[44px] px-3 rounded-xl bg-[#1054AE] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                            className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
                           >
                             <DollarSign className="w-4 h-4" aria-hidden="true" /> Pay Winner
-                          </button>
-                          {!canPay && <span className="text-[11px] text-[#9FB3C8]">An Owner Or Manager Pays The Winner</span>}
+                          </SatinButton>
+                          {!canPay && <span className="text-[11px] text-[#9FB3C8]">{DRAWING_PAY_REASON}</span>}
                         </span>
                       ) : null)}
                     </li>
@@ -413,6 +478,24 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
           draw={recordDraw}
           promotionName={state?.promotion?.name}
           onClose={() => setRecordDraw(null)}
+        />
+      )}
+      {dualCustodyChallenge && (
+        <PromoDualCustodyModal
+          open={Boolean(dualCustodyChallenge)}
+          title="Approve Drawing Winner Payout"
+          detail={`Pay ${money(dualCustodyChallenge.prizeValue)} To ${dualCustodyChallenge.winnerName || 'Winner'}`}
+          amount={dualCustodyChallenge.prizeValue}
+          threshold={dualCustodyChallenge.threshold}
+          busy={Boolean(busy)}
+          error={dualCustodyError}
+          onSubmitPin={(pin) => executePayAward(
+            dualCustodyChallenge.awardId,
+            dualCustodyChallenge.winnerName,
+            dualCustodyChallenge.prizeValue,
+            { idempotencyKey: dualCustodyChallenge.idempotencyKey, approverPin: pin }
+          )}
+          onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }}
         />
       )}
       <ConfirmDialog />

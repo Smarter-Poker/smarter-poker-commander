@@ -1396,7 +1396,7 @@ export default function TDClock() {
                   <div className="flex gap-2">
                     <button
                       onClick={() => setShotClockRunning(r => !r)}
-                      className={`min-h-[44px] px-4 rounded-xl text-sm font-bold flex items-center gap-1.5 ${shotClockRunning ? 'bg-[#1054AE] text-[#0A1829]' : 'bg-[#0C55C0] text-white'}`}
+                      className={`min-h-[44px] px-4 rounded-xl text-sm font-bold flex items-center gap-1.5 ${shotClockRunning ? 'bg-[#1054AE] text-white' : 'bg-[#0C55C0] text-white'}`}
                     >
                       {shotClockRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                       {shotClockRunning ? 'Pause' : 'Start'}

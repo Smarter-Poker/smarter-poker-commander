@@ -19,7 +19,8 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { createPinSession, buildSessionCookie } from '../../../src/lib/auth/pinSession.js';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
-import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey, ServiceRoleKeyMissingError } from '../../../src/lib/commander/serviceRoleKey';
 
 export const runtime = 'nodejs';
 
@@ -131,54 +132,68 @@ export default async function handler(req, res) {
   }
   const token = authHeader.slice(7).trim();
 
-  const supabase = getSupabase();
-  const { data: authData, error: authError } = await supabase.auth.getUser(token);
-  const user = authData?.user;
-  if (authError || !user) {
-    return res.status(401).json({ error: 'Invalid Token' });
-  }
-
-  const { pin } = req.body || {};
-  if (typeof pin !== 'string' || pin.length < 4 || pin.length > 12) {
-    return res.status(400).json({ error: 'PIN Must Be 4-12 Characters' });
-  }
-
-  // Re-verify active admin/owner status before checking the PIN or issuing a cookie
-  const { eligible, isPlatformAdmin } = await resolveAdminEligibility(supabase, user);
-  if (!eligible) {
-    return res.status(403).json({ error: 'Owner Or Platform Admin Role Required' });
-  }
-
-  const pinHash = await sha256Hex(`${user.id}:${pin}`);
-
-  const { data: verified, error: rpcErr } = await supabase
-    .rpc('verify_commander_admin_pin', { p_user_id: user.id, p_pin_hash: pinHash });
-
-  if (rpcErr) {
-    console.warn('[pin-verify] RPC error:', rpcErr.message);
-    return res.status(500).json({ error: 'Verification Failed' });
-  }
-
-  if (!verified?.pin_set) {
-    return res.status(409).json({ error: 'No Admin PIN Set For This Account', code: 'PIN_NOT_SET' });
-  }
-  if (verified?.locked) {
-    return res.status(429).json({
-      error: 'Too Many Attempts. Try Again In 15 Minutes.',
-      code: 'LOCKED',
-      retry_after_minutes: 15,
-    });
-  }
-  if (!verified?.valid) {
-    return res.status(401).json({ error: 'Incorrect PIN', code: 'PIN_INCORRECT' });
-  }
-
   try {
-    const cookieValue = await createPinSession(user.id);
-    res.setHeader('Set-Cookie', buildSessionCookie(cookieValue));
-    return res.status(200).json({ ok: true, ttlSec: 30 * 60, is_platform_admin: isPlatformAdmin });
+    const supabase = getSupabase();
+    const { data: authData, error: authError } = await supabase.auth.getUser(token);
+    const user = authData?.user;
+    if (authError || !user) {
+      return res.status(401).json({ error: 'Invalid Token' });
+    }
+
+    const { pin } = req.body || {};
+    if (typeof pin !== 'string' || pin.length < 4 || pin.length > 12) {
+      return res.status(400).json({ error: 'PIN Must Be 4-12 Characters' });
+    }
+
+    // Re-verify active admin/owner status before checking the PIN or issuing a cookie
+    const { eligible, isPlatformAdmin } = await resolveAdminEligibility(supabase, user);
+    if (!eligible) {
+      return res.status(403).json({ error: 'Owner Or Platform Admin Role Required' });
+    }
+
+    const pinHash = await sha256Hex(`${user.id}:${pin}`);
+
+    const { data: verified, error: rpcErr } = await supabase
+      .rpc('verify_commander_admin_pin', { p_user_id: user.id, p_pin_hash: pinHash });
+
+    if (rpcErr) {
+      console.warn('[pin-verify] RPC error:', rpcErr.message);
+      return res.status(500).json({ error: 'Verification Failed' });
+    }
+
+    if (!verified?.pin_set) {
+      return res.status(409).json({ error: 'No Admin PIN Set For This Account', code: 'PIN_NOT_SET' });
+    }
+    if (verified?.locked) {
+      return res.status(429).json({
+        error: 'Too Many Attempts. Try Again In 15 Minutes.',
+        code: 'LOCKED',
+        retry_after_minutes: 15,
+      });
+    }
+    if (!verified?.valid) {
+      return res.status(401).json({ error: 'Incorrect PIN', code: 'PIN_INCORRECT' });
+    }
+
+    try {
+      const cookieValue = await createPinSession(user.id);
+      res.setHeader('Set-Cookie', buildSessionCookie(cookieValue));
+      return res.status(200).json({ ok: true, ttlSec: 30 * 60, is_platform_admin: isPlatformAdmin });
+    } catch (err) {
+      console.warn('[pin-verify] session create failed:', err.message);
+      return res.status(500).json({ error: 'Session Create Failed' });
+    }
   } catch (err) {
-    console.warn('[pin-verify] session create failed:', err.message);
-    return res.status(500).json({ error: 'Session Create Failed' });
+    if (err instanceof ServiceRoleKeyMissingError || err?.code === 'SERVICE_ROLE_KEY_MISSING') {
+      return res.status(503).json({
+        success: false,
+        error: 'Service Temporarily Unavailable',
+        code: 'SERVICE_ROLE_KEY_MISSING',
+      });
+    }
+    try { reportApiError(err, req); } catch { /* ignore telemetry failure */ }
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
   }
 }

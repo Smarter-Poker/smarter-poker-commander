@@ -737,8 +737,8 @@ async function createAutoStory(playerId, storyType, tournament, position, payout
   };
 
   const gradients = {
-    itm: 'linear-gradient(135deg, #1054AE 0%, #0C55C0 100%)',
-    winner: 'linear-gradient(135deg, #1054AE 0%, #1054AE 50%, #1054AE 100%)'
+    itm: 'var(--sd-cobalt, #1054AE)',
+    winner: 'var(--sd-cobalt, #1054AE)'
   };
 
   // link_url ties the story to the event it is about. Two reasons, both real:

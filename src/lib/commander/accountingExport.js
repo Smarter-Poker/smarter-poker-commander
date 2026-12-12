@@ -17,10 +17,12 @@ export const DEFAULT_ACCOUNTS = Object.freeze({
   cageCashVault: { code: '1010', name: 'Cage Cash Vault' },
   playerChipLiability: { code: '2100', name: 'Player Chip Liability' },
   playerCompLiability: { code: '2200', name: 'Player Comp Liability' },
+  promoFundLiability: { code: '2300', name: 'Promotional Jackpot Fund Liability' },
   timeBillingRevenue: { code: '4000', name: 'Time Billing Revenue' },
   membershipRevenue: { code: '4010', name: 'Membership Revenue' },
   tournamentFeeRevenue: { code: '4020', name: 'Tournament Fee Revenue' },
   compExpense: { code: '5100', name: 'Player Comps Expense' },
+  promoPayoutExpense: { code: '5150', name: 'Promotions & Jackpot Payouts' },
   cashOverShort: { code: '5200', name: 'Cash Over / Short' },
 });
 
@@ -102,6 +104,8 @@ export function buildAccountingJournalLines(summary = {}, opts = {}) {
   const adjustmentsCents = toCents(src.adjustments_net_delta ?? src.manager_adjustments_delta ?? 0);
   const cashInCents = toCents(src.total_cash_in ?? src.total_buy_ins ?? src.cash_in ?? 0);
   const cashOutCents = toCents(src.total_cash_out ?? src.total_cash_outs ?? 0);
+  const promoDropsCents = toCents(src.jackpot_drops ?? src.promotions?.jackpot_drops_total ?? 0);
+  const promoPayoutsCents = toCents(src.promo_payouts ?? src.promotions?.total_promo_payouts ?? 0);
 
   // 1. House Revenue Recognition (Time Billing, Memberships, Tournament Fees)
   const netRevenueCents = timeCents + membershipCents + tournamentCents;
@@ -178,6 +182,16 @@ export function buildAccountingJournalLines(summary = {}, opts = {}) {
     pushLine(lines, accounts.cashClearing, 0, absAdj, `Manager Adjusting Entries Net Debit - ${dateKey}`);
   }
 
+  // 6. Promotional Jackpot Drops & Promotion / High-Hand / Jackpot Payouts
+  if (promoDropsCents > 0) {
+    pushLine(lines, accounts.cageCashVault, promoDropsCents, 0, `Daily Jackpot Drops Collected - ${dateKey}`);
+    pushLine(lines, accounts.promoFundLiability, 0, promoDropsCents, `Promotional Jackpot Fund Liability - ${dateKey}`);
+  }
+  if (promoPayoutsCents > 0) {
+    pushLine(lines, accounts.promoPayoutExpense, promoPayoutsCents, 0, `Daily Promotions & Jackpot Payouts - ${dateKey}`);
+    pushLine(lines, accounts.cageCashVault, 0, promoPayoutsCents, `Cage Promotional Payout Disbursements - ${dateKey}`);
+  }
+
   return lines;
 }
 
@@ -207,12 +221,15 @@ export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker 
   const src = plainObject(money);
   const cage = plainObject(src.cage);
   const revenue = plainObject(src.revenue);
+  const promotions = plainObject(src.promotions);
   const timeRevenue = num(revenue.time_revenue ?? cage.total_time_sales);
   const membershipRevenue = num(revenue.membership_revenue ?? cage.total_memberships);
+  const jackpotDrops = num(promotions.jackpot_drops_total);
+  const promoPayouts = num(promotions.total_promo_payouts ?? cage.total_promo_payouts);
   const adjDelta = adjustmentsNetDelta !== undefined
     ? num(adjustmentsNetDelta)
     : num(src.adjustments_net_delta ?? revenue.adjustments_net_delta ?? 0);
-  return {
+  const out = {
     date: dateKey,
     venue_name: venueName,
     time_revenue: timeRevenue,
@@ -227,6 +244,9 @@ export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker 
       : Math.max(0, num(cage.total_buy_ins) - timeRevenue - membershipRevenue),
     total_cash_out: num(cage.total_cash_outs),
   };
+  if (jackpotDrops > 0) out.jackpot_drops = jackpotDrops;
+  if (promoPayouts > 0) out.promo_payouts = promoPayouts;
+  return out;
 }
 
 /** Sum of debits and credits in whole cents. */

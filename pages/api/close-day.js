@@ -923,7 +923,11 @@ async function closeDay(req, res, staff) {
         .select('room_open, desk_customization')
         .eq('venue_id', venueId)
         .maybeSingle(),
-      computeDayMoneySummary(supabase, venueId, targetCloseDate, { timeZone, rolloverHour }),
+      computeDayMoneySummary(supabase, venueId, targetCloseDate, {
+        timeZone,
+        rolloverHour,
+        includePromotions: true,
+      }),
     ]);
     if (venueSettingsRes.error) throw venueSettingsRes.error;
     const venueSettingsRow = venueSettingsRes.data || null;
@@ -1073,6 +1077,9 @@ async function closeDay(req, res, staff) {
             reconciliation: serverReconciliation,
           }
         : {}),
+      ...(dayMoney?.promotions
+        ? { promotions_tie_out: dayMoney.promotions }
+        : {}),
       period_locked: true,
       period_locked_at: new Date().toISOString(),
       adjustments: existingAdjustments,
@@ -1083,6 +1090,7 @@ async function closeDay(req, res, staff) {
 
     const mergedSnapshot = {
       ...(report_snapshot && typeof report_snapshot === 'object' && !Array.isArray(report_snapshot) ? report_snapshot : {}),
+      ...(dayMoney?.promotions ? { promotions_tie_out: dayMoney.promotions } : {}),
       time_zone: timeZone,
       closed_by_role: verifiedCloserRole,
       amended: Boolean(existingToday),
@@ -1248,7 +1256,7 @@ async function listCloses(req, res, staff) {
         floorCallsRes,
         handoffsRes,
       ] = await Promise.all([
-        computeDayMoneySummary(supabase, venueId, targetDateKey, { timeZone, rolloverHour }),
+        computeDayMoneySummary(supabase, venueId, targetDateKey, { timeZone, rolloverHour, includePromotions: true }),
         supabase
           .from('commander_venue_settings')
           .select('room_open, desk_customization')
@@ -1334,6 +1342,7 @@ async function listCloses(req, res, staff) {
         room_open: money.room_open,
         cage: money.cage,
         revenue: money.revenue,
+        promotions: money.promotions,
         ...(money.adjustments_net_delta !== undefined
           ? { adjustments_net_delta: money.adjustments_net_delta, manager_adjustments: money.manager_adjustments }
           : {}),

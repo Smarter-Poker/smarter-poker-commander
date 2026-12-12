@@ -743,7 +743,7 @@ export default function GameTypesPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="font-semibold text-white break-words">{gt.name}</h3>
-                        <span className="text-lg font-bold" style={{ color: gt.color || '#1054AE' }}>
+                        <span className="text-lg font-bold" style={{ color: gt.color || '#F2F7FF' }}>
                           {gt.stakes}
                         </span>
                         {!gt.is_active && (

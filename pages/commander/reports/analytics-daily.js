@@ -435,7 +435,7 @@ export default function AnalyticsDailyReport() {
                   { label: 'Table / Play Hours', val: `${totals.tableHours.toFixed(1)}h`, avg: `${avg(totals.tableHours)}h/Day`, icon: Clock, color: '#F2F7FF' },
                   { label: 'Time Revenue', val: fmtMoney(totals.timeRevenue), avg: `${fmtMoney(totals.timeRevenue / Math.max(totals.days, 1))}/Day`, icon: DollarSign, color: '#F2F7FF' },
                   { label: 'Tournament Fees', val: fmtMoney(totals.tournamentFees), avg: '', icon: Trophy, color: '#F2F7FF' },
-                  { label: 'Net Drop', val: fmtMoney(totals.netDrop), avg: '', icon: CreditCard, color: totals.netDrop >= 0 ? '#1054AE' : '#EF4444' },
+                  { label: 'Net Drop', val: fmtMoney(totals.netDrop), avg: '', icon: CreditCard, color: totals.netDrop >= 0 ? '#F2F7FF' : '#EF4444' },
                   { label: 'Waitlist Seated', val: `${totals.waitlistSeated}/${totals.waitlistEntries}`, avg: totals.waitlistEntries > 0 ? `${Math.round((totals.waitlistSeated / totals.waitlistEntries) * 100)}% Conv` : '', icon: TrendingUp, color: '#F2F7FF' },
                   { label: 'Incidents', val: totals.incidents, avg: '', icon: AlertTriangle, color: '#EF4444' },
                 ].map((c) => (

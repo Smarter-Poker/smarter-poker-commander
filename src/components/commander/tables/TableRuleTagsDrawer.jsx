@@ -171,7 +171,7 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
                     onClick={() => toggleLabel(tag.label)}
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                       active
-                        ? 'bg-[#1054AE] text-[#111827] border-[#1054AE]'
+                        ? 'bg-[#1054AE] text-white border-[#1054AE]'
                         : 'bg-[#0A1829] text-[#F2F7FF] border-[#445E77] hover:border-[#BDD0E2]'
                     }`}
                   >

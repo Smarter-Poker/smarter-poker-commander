@@ -20,6 +20,7 @@
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -28,8 +29,7 @@ let _adminClient = null;
 function getAdminClient() {
   if (!_adminClient) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!key) throw new Error('[sso-exchange] SUPABASE_SERVICE_ROLE_KEY not configured');
+    const key = requireServiceRoleKey('auth/sso-exchange');
     _adminClient = createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
   }
   return _adminClient;

@@ -109,14 +109,14 @@ function ordinal(n) {
 
 export const STATUS_CONFIG = {
   scheduled: { color: '#BDD0E2', label: 'Upcoming', bg: '#BDD0E2' },
-  registering: { color: '#F2F7FF', label: 'Registration Open', bg: '#1054AE' },
-  registration: { color: '#F2F7FF', label: 'Registration Open', bg: '#1054AE' },
-  running: { color: '#F2F7FF', label: 'In Progress', bg: '#1054AE' },
-  paused: { color: '#F2F7FF', label: 'Paused', bg: '#1054AE' },
-  break: { color: '#F2F7FF', label: 'On Break', bg: '#1054AE' },
+  registering: { color: '#F2F7FF', label: 'Registration Open', bg: '#F2F7FF' },
+  registration: { color: '#F2F7FF', label: 'Registration Open', bg: '#F2F7FF' },
+  running: { color: '#F2F7FF', label: 'In Progress', bg: '#F2F7FF' },
+  paused: { color: '#F2F7FF', label: 'Paused', bg: '#F2F7FF' },
+  break: { color: '#F2F7FF', label: 'On Break', bg: '#F2F7FF' },
   hand_for_hand: { color: '#EF4444', label: 'Hand-For-Hand', bg: '#EF4444' },
-  final_table: { color: '#F2F7FF', label: 'Final Table', bg: '#1054AE' },
-  completed: { color: '#F2F7FF', label: 'Completed', bg: '#1054AE' },
+  final_table: { color: '#F2F7FF', label: 'Final Table', bg: '#F2F7FF' },
+  completed: { color: '#F2F7FF', label: 'Completed', bg: '#F2F7FF' },
   cancelled: { color: '#EF4444', label: 'Cancelled', bg: '#EF4444' },
 };
 

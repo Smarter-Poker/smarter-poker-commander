@@ -1483,7 +1483,7 @@ export default function ClockDisplay() {
                     {(blinds.small_blind || 0).toLocaleString()} / {(blinds.big_blind || 0).toLocaleString()}
                   </div>
                   {(blinds.ante || 0) > 0 && (
-                    <div style={{ ...S.blindsAnte, color: Number(blinds.ante) === Number(blinds.big_blind) ? '#1054AE' : theme.accent }}>
+                    <div style={{ ...S.blindsAnte, color: Number(blinds.ante) === Number(blinds.big_blind) ? '#F2F7FF' : theme.accent }}>
                       {formatAnteLabel(blinds)}
                     </div>
                   )}
@@ -1680,7 +1680,7 @@ export default function ClockDisplay() {
                     background: i < 3 ? 'rgba(16, 84, 174, 0.12)' : 'rgba(255,255,255,0.05)',
                     border: i < 3 ? '1px solid rgba(16, 84, 174, 0.4)' : '1px solid rgba(255,255,255,0.1)',
                   }}>
-                    <span style={{ fontSize: 24, fontWeight: 800, color: i < 3 ? '#1054AE' : '#BDD0E2', minWidth: 40 }}>
+                    <span style={{ fontSize: 24, fontWeight: 800, color: i < 3 ? '#F2F7FF' : '#BDD0E2', minWidth: 40 }}>
                       #{i + 1}
                     </span>
                     <span style={{ flex: 1, fontSize: 24, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

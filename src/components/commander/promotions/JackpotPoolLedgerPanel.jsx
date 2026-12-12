@@ -7,6 +7,7 @@
  * audited immutable ledger table, and 1-click CSV export.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Vault,
   Download,
@@ -38,6 +39,16 @@ import { useBusinessDate } from '../../../hooks/useVenueTimeZone';
 import { formatClientDateTime } from '../../../hooks/useClientNow';
 import LoadError from '../shared/LoadError';
 import { canDo } from '../../../lib/commander/promotionRoles';
+import {
+  extractDualCustodyThreshold,
+  isDualCustodyRequired,
+  makeIdempotencyKey,
+} from '../../../lib/commander/promoPayoutSlip';
+
+const PromoDualCustodyModal = dynamic(
+  () => import('./PromoDualCustodyModal'),
+  { ssr: false }
+);
 
 export const JACKPOT_POOL_DEFS = [
   { key: 'primary_bbj', label: 'Primary Bad Beat', accent: '#1054AE' },
@@ -183,6 +194,8 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
+  const [dualCustodyError, setDualCustodyError] = useState('');
 
   const normalizedRole = String(staffRole || '').toLowerCase();
   const isManagerRole = !normalizedRole || canDo(normalizedRole, 'jackpot.ledger_post');
@@ -270,9 +283,9 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
     return entries.filter((row) => row.pool === filterPool || row.target_pool === filterPool);
   }, [entries, filterPool]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const submitLedgerEntry = async ({ idempotencyKey, approverPin } = {}) => {
     if (!venueId || submitting) return;
+    const key = idempotencyKey || makeIdempotencyKey();
 
     const localCheck = applyJackpotLedgerEntry(pools, {
       pool,
@@ -287,25 +300,42 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
 
     setSubmitting(true);
     setFeedback(null);
+    setDualCustodyError('');
     try {
+      const bodyPayload = {
+        venue_id: venueId,
+        pool,
+        entry_type: entryType,
+        amount: Number(amount),
+        note: note.trim(),
+        target_pool: entryType === 'transfer' ? targetPool : null,
+      };
+      if (approverPin) bodyPayload.approver_pin = approverPin;
       const res = await commanderFetch('/api/commander/promotions/jackpot-ledger', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          pool,
-          entry_type: entryType,
-          amount: Number(amount),
-          note: note.trim(),
-          target_pool: entryType === 'transfer' ? targetPool : null,
-        }),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(bodyPayload),
       });
       const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        setFeedback({
-          type: 'error',
-          text: apiError(res, json, 'Jackpot Ledger Entry'),
+      if (isDualCustodyRequired(res, json)) {
+        setDualCustodyChallenge({
+          pool,
+          amount: Number(amount),
+          idempotencyKey: key,
+          threshold: extractDualCustodyThreshold(json),
         });
+        return;
+      }
+      if (apiFailed(res, json)) {
+        const errMsg = apiError(res, json, 'Jackpot Ledger Entry');
+        if (approverPin) {
+          setDualCustodyError(errMsg);
+          return;
+        }
+        setFeedback({ type: 'error', text: errMsg });
         return;
       }
 
@@ -323,6 +353,8 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
         setEntries((prev) => [payload.entry, ...prev].slice(0, MAX_LEDGER_ROWS));
       }
 
+      setDualCustodyChallenge(null);
+      setDualCustodyError('');
       setAmount('');
       setNote('');
       setFeedback({
@@ -339,6 +371,11 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await submitLedgerEntry({ idempotencyKey: makeIdempotencyKey() });
   };
 
   const handleExportCsv = () => {
@@ -738,6 +775,22 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
             </div>
           )}
         </div>
+      )}
+      {dualCustodyChallenge && (
+        <PromoDualCustodyModal
+          open={Boolean(dualCustodyChallenge)}
+          title="Approve Jackpot Reserve Payout"
+          detail={`Payout From ${POOL_LABEL_MAP[dualCustodyChallenge.pool] || dualCustodyChallenge.pool}`}
+          amount={dualCustodyChallenge.amount}
+          threshold={dualCustodyChallenge.threshold}
+          busy={submitting}
+          error={dualCustodyError}
+          onSubmitPin={(pin) => submitLedgerEntry({
+            idempotencyKey: dualCustodyChallenge.idempotencyKey,
+            approverPin: pin,
+          })}
+          onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }}
+        />
       )}
     </div>
   );

@@ -283,7 +283,7 @@ export default function FloorHeatmapBar({
                       fontSize: 12,
                       fontWeight: 800,
                       background: item.accent,
-                      color: item.accent === '#EF4444' || item.accent === '#1054AE' ? '#F2F7FF' : '#040D18',
+                      color: item.accent === '#EF4444' || item.accent === '#F2F7FF' ? '#F2F7FF' : '#040D18',
                       lineHeight: 1.3,
                     }}
                   >

@@ -4,15 +4,17 @@
  * page keeps the state and the handlers and passes them in `ctx`; nothing in
  * the tab's behaviour changed.
  */
-import { Award, Loader2, Trophy, CheckCircle, DollarSign } from 'lucide-react';
+import { Award, Camera, Loader2, Printer, Trophy, CheckCircle, DollarSign } from 'lucide-react';
 import LoadError from '../../shared/LoadError';
+import { SatinButton } from '../../shared/Satin';
 import HighHandDisplay from '../HighHandDisplay';
 import { broadcastChange } from '../../../../lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../../lib/commander/commanderFetch';
 import { readJson } from '../../../../lib/commander/apiShape';
+import { printPromoPayoutSlip } from '../../../../lib/commander/promoPayoutSlip';
 import { extractError, formatHandRankLabel, PAYOUT_ROLE_REASON } from './promotionsShared';
 
-function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }) {
+function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false, canPay = true }) {
   const rankLabel = formatHandRankLabel(highHand.hand_rank);
   const description = highHand.hand_description || highHand.notes || rankLabel;
 
@@ -32,9 +34,26 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {highHand.is_paid && (
-            <span className="flex items-center gap-1 px-2.5 py-1 bg-[#1054AE]/15 text-[#F2F7FF] text-xs font-semibold rounded-full">
-              Paid
-            </span>
+            <>
+              <span className="flex items-center gap-1 px-2.5 py-1 bg-[#1054AE]/15 text-[#F2F7FF] text-xs font-semibold rounded-full">
+                Paid
+              </span>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => printPromoPayoutSlip({
+                  title: 'High Hand Payout Slip',
+                  playerName: highHand.profiles?.display_name || highHand.player_name || 'Player',
+                  amount: highHand.prize_amount,
+                  tableNumber: highHand.table_number,
+                  prizeDescription: description,
+                })}
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1"
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                Print Slip
+              </SatinButton>
+            </>
           )}
           {highHand.verified_at ? (
             <>
@@ -91,6 +110,27 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
             {new Date(highHand.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
         )}
+        {highHand.proof_photo_url && (
+          <SatinButton
+            variant="ghost"
+            size="sm"
+            data-testid="hh-card-photo-thumb"
+            onClick={() => onPreviewPhoto?.({
+              url: highHand.proof_photo_url,
+              title: `Felt Photo Proof - ${highHand.profiles?.display_name || highHand.player_name || 'Player'}`,
+              subtitle: description,
+            })}
+            className="min-h-[36px] px-2 text-xs inline-flex items-center gap-1.5"
+          >
+            <img
+              src={highHand.proof_photo_url}
+              alt="Felt Proof"
+              className="w-6 h-4 object-cover rounded"
+            />
+            <Camera className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+            Felt Proof
+          </SatinButton>
+        )}
       </div>
     </div>
   );
@@ -99,7 +139,7 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
 export default function HighHandsTab({ ctx }) {
   const {
     canPayPromotions, currentHighHand, fetchHighHands, handlePayHighHand, handleVerifyHighHand, highHandBusyId,
-    highHandPromo, highHands, highHandsError, loading, setShowHighHandModal, setToast,
+    highHandPromo, highHands, highHandsError, loading, onPreviewPhoto, setShowHighHandModal, setToast,
     venueId,
   } = ctx;
   return (
@@ -145,7 +185,7 @@ export default function HighHandsTab({ ctx }) {
 
         {loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-            <Loader2 size={32} color="#F2F7FF" className="animate-spin" />
+            <Loader2 size={32} color="#1054AE" className="animate-spin" />
           </div>
         ) : highHands.length === 0 && highHandsError ? null : highHands.length === 0 ? (
           <div style={{
@@ -179,6 +219,7 @@ export default function HighHandsTab({ ctx }) {
                 highHand={hh}
                 onVerify={handleVerifyHighHand}
                 onPay={handlePayHighHand}
+                onPreviewPhoto={onPreviewPhoto}
                 canPay={canPayPromotions}
                 busy={highHandBusyId === hh.id}
               />

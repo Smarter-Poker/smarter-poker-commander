@@ -48,7 +48,7 @@ const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
 function seed(extra = {}) {
   const db = resetWithExtras({
     commander_staff: [MANAGER, FLOOR],
-    commander_venue_settings: [{ venue_id: VENUE, desk_customization: {}, updated_at: minutesAgo(1000) }],
+    commander_venue_settings: [{ venue_id: VENUE, desk_customization: { dual_custody_promo_threshold: 0 }, updated_at: minutesAgo(1000) }],
     commander_promotions: [],
     commander_promotion_awards: [],
     commander_high_hands: [],

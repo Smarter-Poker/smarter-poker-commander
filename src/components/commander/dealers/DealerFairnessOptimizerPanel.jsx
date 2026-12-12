@@ -13,16 +13,15 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
-  Clock,
   Coffee,
   Eye,
   Play,
   RefreshCw,
   Scale,
   ShieldAlert,
-  Users,
   X,
 } from 'lucide-react';
+import CommanderMetricCard from '../shared/CommanderMetricCard';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import {
   apiData,
@@ -40,7 +39,7 @@ function getFairnessTone(score) {
     return {
       label: 'Balanced',
       textColor: '#F2F7FF',
-      borderColor: '#1054AE',
+      borderColor: '#F2F7FF',
       bgColor: '#132A42',
     };
   }
@@ -48,7 +47,7 @@ function getFairnessTone(score) {
     return {
       label: 'Watch',
       textColor: '#F2F7FF',
-      borderColor: '#1054AE',
+      borderColor: '#F2F7FF',
       bgColor: '#132A42',
     };
   }
@@ -69,14 +68,14 @@ function formatTierLabel(tier) {
 function getTierBadgeStyle(tier) {
   if (tier === 'premium') {
     return {
-      borderColor: '#1054AE',
+      borderColor: '#F2F7FF',
       color: '#F2F7FF',
       backgroundColor: '#132A42',
     };
   }
   if (tier === 'tournament') {
     return {
-      borderColor: '#1054AE',
+      borderColor: '#F2F7FF',
       color: '#F2F7FF',
       backgroundColor: '#0D192E',
     };
@@ -427,69 +426,40 @@ export default function DealerFairnessOptimizerPanel({
 
       {/* KPI Summary Strip */}
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-[#2A4560] bg-[#040D18] p-3">
-          <div className="flex items-center justify-between gap-1 text-xs font-semibold text-[#9FB3C8]">
-            <span>Room Fairness Score</span>
-            <Scale className="w-3.5 h-3.5 text-[#F2F7FF]" />
-          </div>
-          <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="text-2xl font-extrabold" style={{ color: scoreTone.textColor }}>
-              {loading ? '--' : fairnessScore}
-            </span>
-            <span className="text-xs font-semibold text-[#7F97B0]">/ 100</span>
-          </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#132A42]">
-            <div
-              className="h-full rounded-full transition-all"
-              style={{
+        <CommanderMetricCard
+          className="p-3 text-base lg:text-lg"
+          labelFirst label="Room Fairness Score"
+          value={loading ? '--' : fairnessScore}
+          color={scoreTone.textColor}
+          footer={<>
+            <span className="text-sm text-[#BDD0E2]">/ 100</span>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#132A42]">
+              <div className="h-full rounded-full transition-all" style={{
                 width: `${Math.max(0, Math.min(100, fairnessScore))}%`,
                 backgroundColor: scoreTone.borderColor,
-              }}
-            />
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-[#2A4560] bg-[#040D18] p-3">
-          <div className="flex items-center justify-between gap-1 text-xs font-semibold text-[#9FB3C8]">
-            <span>Overdue Breaks</span>
-            <Coffee className="w-3.5 h-3.5 text-[#F2F7FF]" />
-          </div>
-          <div
-            className="mt-1 text-2xl font-extrabold"
-            style={{ color: overdueBreakCount > 0 ? '#DC2626' : '#F2F7FF' }}
-          >
-            {loading ? '--' : overdueBreakCount}
-          </div>
-          <div className="mt-1 text-xs text-[#7F97B0]">
-            Max {asNumber(policy?.maxConsecutiveDowns, 3)} Consecutive Downs
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-[#2A4560] bg-[#040D18] p-3">
-          <div className="flex items-center justify-between gap-1 text-xs font-semibold text-[#9FB3C8]">
-            <span>Average Downs</span>
-            <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" />
-          </div>
-          <div className="mt-1 text-2xl font-extrabold text-[#F2F7FF]">
-            {loading ? '--' : averageDowns.toFixed(1)}
-          </div>
-          <div className="mt-1 text-xs text-[#7F97B0]">
-            {asNumber(metrics?.total_downs, 0)} Shift Downs Logged
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-[#2A4560] bg-[#040D18] p-3">
-          <div className="flex items-center justify-between gap-1 text-xs font-semibold text-[#9FB3C8]">
-            <span>Active Roster</span>
-            <Users className="w-3.5 h-3.5 text-[#F2F7FF]" />
-          </div>
-          <div className="mt-1 text-2xl font-extrabold text-[#F2F7FF]">
-            {loading ? '--' : activeDealerCount}
-          </div>
-          <div className="mt-1 text-xs text-[#7F97B0]">
-            {previewAssignments.length} Ready For Push
-          </div>
-        </div>
+              }} />
+            </div>
+          </>}
+        />
+        <CommanderMetricCard
+          className="p-3 text-base lg:text-lg"
+          labelFirst label="Overdue Breaks"
+          value={loading ? '--' : overdueBreakCount}
+          color={overdueBreakCount > 0 ? '#DC2626' : '#1054AE'}
+          footer={<span className="text-sm text-[#BDD0E2]">Max {asNumber(policy?.maxConsecutiveDowns, 3)} Consecutive Downs</span>}
+        />
+        <CommanderMetricCard
+          className="p-3 text-base lg:text-lg"
+          labelFirst label="Average Downs"
+          value={loading ? '--' : averageDowns.toFixed(1)}
+          footer={<span className="text-sm text-[#BDD0E2]">{asNumber(metrics?.total_downs, 0)} Shift Downs Logged</span>}
+        />
+        <CommanderMetricCard
+          className="p-3 text-base lg:text-lg"
+          labelFirst label="Active Roster"
+          value={loading ? '--' : activeDealerCount}
+          footer={<span className="text-sm text-[#BDD0E2]">{previewAssignments.length} Ready For Push</span>}
+        />
       </div>
 
       {/* Break-Compliance & Fairness Alerts */}
