@@ -17,6 +17,7 @@ import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const QR_STEPS = [
   {
@@ -405,18 +406,18 @@ export default function VenueQRCodePage() {
                 const Icon = m.icon;
                 const active = m.id === activeMode.id;
                 return (
-                  <button
+                  <SatinButton variant={active ? 'primary' : 'secondary'}
                     key={m.id}
                     onClick={() => setModeId(m.id)}
                     className={`min-w-0 min-h-[48px] px-1 sm:px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 transition-colors ${
                       active
-                        ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                        : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'
+                        ? 'border-[#1054AE] text-white'
+                        : 'border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
                     <span className="leading-tight text-center">{m.label}</span>
-                  </button>
+                  </SatinButton>
                 );
               })}
             </div>
@@ -453,42 +454,42 @@ export default function VenueQRCodePage() {
                   <p className="text-xs text-[#F2F7FF] font-semibold mb-0.5">{activeMode.label} URL</p>
                   <p className="text-xs sm:text-sm text-white font-mono break-all">{qrUrl}</p>
                 </div>
-                <button
+                <SatinButton variant="secondary"
                   onClick={handleCopyUrl}
                   aria-label="Copy URL"
-                  className="shrink-0 min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
+                  className="shrink-0 min-h-[40px] px-3 rounded-lg border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
                 >
                   {copied ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4 text-[#F2F7FF]" />}
                   {copied ? 'Copied' : 'Copy'}
-                </button>
+                </SatinButton>
               </div>
 
               {/* Action Buttons */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-tour="qr-actions">
-                <button
+                <SatinButton variant="secondary"
                   onClick={handleDownload}
                   disabled={downloading || !qrUrl}
-                  className="min-h-[46px] rounded-xl bg-[#132A42] border border-[#445E77] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                  className="min-h-[46px] rounded-xl border border-[#445E77] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
                 >
                   <Download className="w-4 h-4 text-[#F2F7FF]" />
                   {downloading ? 'Saving...' : 'Download PNG'}
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="secondary"
                   onClick={handlePrintPoster}
                   disabled={!qrUrl}
-                  className="min-h-[46px] rounded-xl bg-[#132A42] border border-[#445E77] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                  className="min-h-[46px] rounded-xl border border-[#445E77] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
                 >
                   <Printer className="w-4 h-4 text-[#F2F7FF]" />
                   Print Poster
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   onClick={toggleFullscreen}
                   disabled={!qrUrl}
-                  className="min-h-[46px] rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                  className="min-h-[46px] rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
                 >
                   <Maximize2 className="w-4 h-4" />
                   Fullscreen
-                </button>
+                </SatinButton>
               </div>
             </div>
 
@@ -514,7 +515,7 @@ export default function VenueQRCodePage() {
                 </div>
 
                 {/* Compact Mode Toggle */}
-                <button
+                <SatinButton variant={embedCompact ? 'primary' : 'secondary'}
                   type="button"
                   role="switch"
                   aria-checked={embedCompact}
@@ -522,8 +523,8 @@ export default function VenueQRCodePage() {
                   onClick={() => setEmbedCompact((prev) => !prev)}
                   className={`shrink-0 min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-2.5 transition-colors ${
                     embedCompact
-                      ? 'bg-[#132240] border-[#1054AE] text-[#F2F7FF]'
-                      : 'bg-[#0D192E] border-[#445E77] text-[#A9BDD1]'
+                      ? 'border-[#1054AE] text-[#F2F7FF]'
+                      : 'border-[#445E77] text-[#A9BDD1]'
                   }`}
                 >
                   <span>Compact Mode</span>
@@ -534,7 +535,7 @@ export default function VenueQRCodePage() {
                   >
                     <span className="w-4 h-4 rounded-full bg-[#F2F7FF] block" />
                   </span>
-                </button>
+                </SatinButton>
               </div>
 
               {/* Embed URL Preview */}
@@ -548,16 +549,16 @@ export default function VenueQRCodePage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={handleCopyEmbedUrl}
                     disabled={!embedUrl}
                     aria-label="Copy Embed URL"
-                    className="min-h-[38px] px-3 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
+                    className="min-h-[38px] px-3 rounded-lg border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
                   >
                     {embedUrlCopied ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4 text-[#F2F7FF]" />}
                     {embedUrlCopied ? 'Copied' : 'Copy URL'}
-                  </button>
+                  </SatinButton>
                   {embedPreviewHref && (
                     <a
                       href={embedPreviewHref}
@@ -578,16 +579,16 @@ export default function VenueQRCodePage() {
                   <p className="text-xs font-bold text-[#F2F7FF]">
                     Ready-To-Paste Embed Code
                   </p>
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={handleCopyEmbedSnippet}
                     disabled={!embedSnippet}
                     aria-label="Copy Embed Code"
-                    className="min-h-[36px] px-3.5 rounded-lg bg-[#1054AE] text-xs font-bold text-white flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
+                    className="min-h-[36px] px-3.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
                   >
                     {embedCodeCopied ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4 text-[#F2F7FF]" />}
                     {embedCodeCopied ? 'Copied Snippet' : 'Copy Embed Code'}
-                  </button>
+                  </SatinButton>
                 </div>
                 <pre className="bg-[#0A1829] border border-[#1E3A5F] rounded-lg p-3 overflow-x-auto text-xs font-mono text-[#A9BDD1] whitespace-pre-wrap break-all">
                   <code>{embedSnippet}</code>

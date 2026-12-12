@@ -22,6 +22,7 @@ import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { getToken, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t as translate } from '../../../src/lib/commander/i18n';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined || seconds < 0) return '--:--';
@@ -258,13 +259,13 @@ export default function PlayerCheckIn() {
         <h2 className="text-xl font-bold text-white mb-2">Check-In Unavailable</h2>
         <p className="text-[#BDD0E2]">{error}</p>
         <p className="text-sm text-[#BDD0E2] mt-4">Show This Screen To Staff For Help.</p>
-        <button
+        <SatinButton variant="primary"
           type="button"
           onClick={() => fetchMember(undefined, true)}
-          className="mt-5 px-6 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2"
+          className="mt-5 px-6 py-3 rounded-xl text-white text-sm font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2"
         >
           <RefreshCw className="w-4 h-4" /> Try Again
-        </button>
+        </SatinButton>
       </div>
     </div>
   );
@@ -324,30 +325,30 @@ export default function PlayerCheckIn() {
               className="inline-flex items-center rounded-xl bg-[#0A1829] border border-[#445E77] p-0.5"
             >
               {['en', 'es'].map(c => (
-                <button
+                <SatinButton variant={lang === c ? 'primary' : 'secondary'}
                   key={c}
                   type="button"
                   onClick={() => handleLangChange(c)}
                   aria-pressed={lang === c}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-bold ${
                     lang === c
-                      ? 'bg-[#0C55C0] text-white border border-[#1054AE]'
+                      ? 'text-white border border-[#1054AE]'
                       : 'text-[#9FB3C8] border border-transparent'
                   }`}
                 >
                   {c.toUpperCase()}
-                </button>
+                </SatinButton>
               ))}
             </div>
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={() => fetchMember(undefined, true)}
               disabled={refreshing}
               aria-label="Refresh Account"
-              className="w-11 h-11 rounded-xl bg-[#0A1829] border border-[#445E77] flex items-center justify-center active:bg-[#132A42] flex-shrink-0"
+              className="w-11 h-11 rounded-xl border border-[#445E77] flex items-center justify-center active:bg-[#132A42] flex-shrink-0"
             >
               <RefreshCw className={`w-5 h-5 text-[#F2F7FF] ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
+            </SatinButton>
           </div>
         </div>
 
@@ -449,12 +450,12 @@ export default function PlayerCheckIn() {
               <h2 className="text-sm font-bold text-white">{translate(lang, 'yourWaitlistEntries', 'Your Waitlist Entries')}</h2>
             </div>
             {waitlistEntries.map((wl, wlIndex) => (
-              <button
+              <SatinButton variant="secondary"
                 key={wl.id || `wl-${wlIndex}`}
                 type="button"
                 disabled={!wl.id}
                 onClick={() => { if (wl.id) router.push(`/commander/waitlist/status/${wl.id}${wl.status_token ? `?k=${wl.status_token}` : ''}`); }}
-                className="w-full p-3 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-between text-left active:bg-[#1B3753]"
+                className="w-full p-3 rounded-xl border border-[#445E77] flex items-center justify-between text-left active:bg-[#1B3753]"
               >
                 <div>
                   <p className="text-sm font-bold text-white">{formatGameLabel(wl.game_type, wl.stakes)}</p>
@@ -467,7 +468,7 @@ export default function PlayerCheckIn() {
                   </p>
                 </div>
                 {wl.id && <ChevronRight className="w-5 h-5 text-[#F2F7FF]" />}
-              </button>
+              </SatinButton>
             ))}
           </div>
         )}
@@ -541,15 +542,15 @@ export default function PlayerCheckIn() {
                         {g.current_players || 0}/{g.max_players || 9} {translate(lang, 'seatedLabel', 'Seated')}
                       </p>
                     </div>
-                    <button
+                    <SatinButton variant="primary"
                       type="button"
                       onClick={() => handleJoinGame(g)}
                       disabled={isJoining}
-                      className="px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center gap-1.5 flex-shrink-0"
+                      className="px-4 py-2 rounded-lg text-white text-xs font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center gap-1.5 flex-shrink-0"
                     >
                       {isJoining ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
                       {translate(lang, 'joinWaitlist', 'Join Waitlist')}
-                    </button>
+                    </SatinButton>
                   </div>
                 );
               })}

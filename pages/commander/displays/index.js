@@ -854,7 +854,7 @@ export default function DisplayManagement() {
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 disabled={Boolean(takeoverBusy) || !venueId}
                 onClick={() => handleTakeoverBlast({
@@ -863,13 +863,13 @@ export default function DisplayManagement() {
                   subtext: 'Congratulations To Our New Live High Hand Leader',
                   duration_seconds: 15,
                 })}
-                className="px-3 py-2.5 rounded-lg bg-[#132A42] border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
+                className="px-3 py-2.5 rounded-lg border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
               >
                 <Trophy className="w-4 h-4 shrink-0" />
                 {takeoverBusy === 'high_hand' ? 'Sending...' : 'High Hand Winner'}
-              </button>
+              </SatinButton>
 
-              <button
+              <SatinButton variant="danger"
                 type="button"
                 disabled={Boolean(takeoverBusy) || !venueId}
                 onClick={() => handleTakeoverBlast({
@@ -878,13 +878,13 @@ export default function DisplayManagement() {
                   subtext: 'All Qualifying Tables Hold Action For Floor Verification',
                   duration_seconds: 25,
                 })}
-                className="px-3 py-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#EF4444] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#EF4444]/25 disabled:opacity-50"
+                className="px-3 py-2.5 rounded-lg border border-[#EF4444]/50 text-[#EF4444] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#EF4444]/25 disabled:opacity-50"
               >
                 <Sparkles className="w-4 h-4 shrink-0" />
                 {takeoverBusy === 'bbj' ? 'Sending...' : 'Bad Beat Jackpot'}
-              </button>
+              </SatinButton>
 
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 disabled={Boolean(takeoverBusy) || !venueId}
                 onClick={() => handleTakeoverBlast({
@@ -893,25 +893,25 @@ export default function DisplayManagement() {
                   subtext: 'Please Return To Your Seats When Play Resumes',
                   duration_seconds: 15,
                 })}
-                className="px-3 py-2.5 rounded-lg bg-[#132A42] border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
+                className="px-3 py-2.5 rounded-lg border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
               >
                 <Clock className="w-4 h-4 shrink-0" />
                 {takeoverBusy === 'break' ? 'Sending...' : 'Tournament Break'}
-              </button>
+              </SatinButton>
 
-              <button
+              <SatinButton variant={showCustomAlert ? 'primary' : 'secondary'}
                 type="button"
                 disabled={Boolean(takeoverBusy) || !venueId}
                 onClick={() => setShowCustomAlert(v => !v)}
                 className={`px-3 py-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 ${
                   showCustomAlert
-                    ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                    : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:bg-[#193554]'
+                    ? 'border-[#1054AE] text-white'
+                    : 'border-[#445E77] text-[#F2F7FF] hover:bg-[#193554]'
                 }`}
               >
                 <Megaphone className="w-4 h-4 shrink-0" />
                 Custom Alert
-              </button>
+              </SatinButton>
             </div>
 
             {showCustomAlert && (
@@ -979,43 +979,43 @@ export default function DisplayManagement() {
                   </div>
                 </div>
                 <div className="flex justify-end gap-2 pt-1">
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={() => setShowCustomAlert(false)}
-                    className="px-3 py-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold"
+                    className="px-3 py-1.5 rounded-lg text-[#BDD0E2] text-xs font-semibold"
                   >
                     Cancel
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="primary"
                     type="submit"
                     disabled={Boolean(takeoverBusy)}
-                    className="px-4 py-1.5 rounded-lg bg-[#1054AE] text-white text-xs font-bold disabled:opacity-50"
+                    className="px-4 py-1.5 rounded-lg text-white text-xs font-bold disabled:opacity-50"
                   >
                     {takeoverBusy === 'announcement' ? 'Launching...' : 'Broadcast Custom Alert'}
-                  </button>
+                  </SatinButton>
                 </div>
               </form>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 disabled={Boolean(takeoverBusy) || !venueId}
                 onClick={handleClearTakeover}
-                className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 hover:text-white disabled:opacity-50"
+                className="px-3 py-2 rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 hover:text-white disabled:opacity-50"
               >
                 <XCircle className="w-4 h-4 text-[#EF4444]" />
                 {takeoverBusy === 'clear' ? 'Clearing...' : 'Clear Active Takeover'}
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 disabled={Boolean(takeoverBusy) || !venueId}
                 onClick={handleRemoteReloadAll}
-                className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                className="px-3.5 py-2 rounded-lg hover:bg-[#1054AE] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
               >
                 <RotateCw className={`w-4 h-4 ${takeoverBusy === 'reload_all' ? 'animate-spin' : ''}`} />
                 {takeoverBusy === 'reload_all' ? 'Reloading Displays...' : 'Remote Reload All Displays'}
-              </button>
+              </SatinButton>
             </div>
 
             <div className="pt-2 border-t border-[#445E77]/40 space-y-2">
@@ -1095,16 +1095,16 @@ export default function DisplayManagement() {
             <div className="pt-2 border-t border-[#445E77]/40 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[#9FB3C8] max-w-md">Clears Any Takeover And Returns Every Paired TV To Its Standard Screen. Owners And Managers.</p>
-                <button
+                <SatinButton variant="danger"
                   type="button"
                   disabled={Boolean(takeoverBusy) || !venueId || !canResetTvs || tvList.length === 0}
                   title={!canResetTvs ? 'Owners And Managers Only' : tvList.length === 0 ? 'No TV Is Paired' : undefined}
                   onClick={handleResetAllTvs}
-                  className="px-3.5 py-2 rounded-lg bg-[#132A42] border border-[#EF4444]/60 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
+                  className="px-3.5 py-2 rounded-lg border border-[#EF4444]/60 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
                 >
                   {takeoverBusy === 'reset_all_tvs' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4 text-[#EF4444]" />}
                   {takeoverBusy === 'reset_all_tvs' ? 'Resetting TVs...' : 'Reset All TVs To Standard'}
-                </button>
+                </SatinButton>
               </div>
               {!canResetTvs && <p className="text-xs text-[#BDD0E2]">Reset All TVs Is For Owners And Managers.</p>}
               {resetState?.status === 'failed' && <p role="alert" className="text-xs font-semibold text-[#EF4444]">Reset Failed: {resetState.message}</p>}
@@ -1151,19 +1151,19 @@ export default function DisplayManagement() {
                 <RotateCw className={`w-3.5 h-3.5 ${reloadingOutdated ? 'animate-spin' : ''}`} aria-hidden="true" />
                 Reload Outdated TVs{outdatedTvCount > 0 ? ` (${outdatedTvCount})` : ''}
               </SatinButton>
-              <button
+              <SatinButton variant="secondary"
                 onClick={() => fetchData()}
-                className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
+                className="px-2.5 py-1.5 rounded-lg text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
                 aria-label="Refresh Devices"
               >
                 <RefreshCw className="w-3.5 h-3.5" /> Refresh
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 onClick={() => setShowPairForm(v => !v)}
-                className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
+                className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
               >
                 <Plus className="w-3.5 h-3.5" /> Pair TV Device
-              </button>
+              </SatinButton>
             </div>
           </div>
 
@@ -1222,19 +1222,19 @@ export default function DisplayManagement() {
                     {ROTATION_SCREEN_OPTIONS.map(opt => {
                       const active = pairDraft.rotation_screens.includes(opt.value);
                       return (
-                        <button
+                        <SatinButton variant={active ? 'primary' : 'secondary'}
                           key={opt.value}
                           type="button"
                           onClick={() => togglePairScreen(opt.value)}
                           aria-pressed={active}
                           className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
                             active
-                              ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                              : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                              ? 'border-[#1054AE] text-white'
+                              : 'border-[#445E77] text-[#BDD0E2]'
                           }`}
                         >
                           {opt.label}
-                        </button>
+                        </SatinButton>
                       );
                     })}
                   </div>
@@ -1242,20 +1242,20 @@ export default function DisplayManagement() {
               )}
 
               <div className="flex justify-end gap-2 pt-1">
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setShowPairForm(false)}
-                  className="px-4 py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold"
+                  className="px-4 py-2 rounded-lg text-[#BDD0E2] text-xs font-semibold"
                 >
                   Cancel
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   type="submit"
                   disabled={pairSubmitting}
-                  className="px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg text-white text-xs font-semibold disabled:opacity-50"
                 >
                   {pairSubmitting ? 'Pairing...' : 'Save And Pair TV'}
-                </button>
+                </SatinButton>
               </div>
             </form>
           )}
@@ -1367,14 +1367,14 @@ export default function DisplayManagement() {
                           <option value={45}>45s</option>
                           <option value={60}>60s</option>
                         </select>
-                        <button
+                        <SatinButton variant="danger"
                           onClick={() => handleRemoveDevice(dev.device_id, dev.device_name)}
                           disabled={isBusy}
-                          className="p-2 rounded-lg bg-[#EF4444]/15 text-[#EF4444] active:bg-[#EF4444]/25 disabled:opacity-50"
+                          className="p-2 rounded-lg text-[#EF4444] active:bg-[#EF4444]/25 disabled:opacity-50"
                           aria-label={`Remove ${dev.device_name || dev.device_id}`}
                         >
                           <Trash2 className="w-4 h-4" />
-                        </button>
+                        </SatinButton>
                       </div>
                     </div>
 
@@ -1384,19 +1384,19 @@ export default function DisplayManagement() {
                         {ROTATION_SCREEN_OPTIONS.map(opt => {
                           const on = screens.includes(opt.value);
                           return (
-                            <button
+                            <SatinButton variant={on ? 'primary' : 'secondary'}
                               key={opt.value}
                               disabled={isBusy}
                               onClick={() => toggleDeviceScreen(dev, opt.value)}
                               aria-pressed={on}
                               className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
                                 on
-                                  ? 'bg-[#0C55C0]/30 border-[#1054AE] text-[#F2F7FF]'
-                                  : 'bg-[#040D18] border-[#445E77]/60 text-[#7F97B0]'
+                                  ? 'border-[#1054AE] text-[#F2F7FF]'
+                                  : 'border-[#445E77]/60 text-[#7F97B0]'
                               }`}
                             >
                               {opt.label}
-                            </button>
+                            </SatinButton>
                           );
                         })}
                       </div>
@@ -1407,16 +1407,16 @@ export default function DisplayManagement() {
                       return (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
                           <span className="text-xs text-[#BDD0E2]">Standard: {std.saved ? modeLabel(std.display_mode) : 'Default Playlist (Not Saved)'}</span>
-                          <button
+                          <SatinButton variant="secondary"
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdateDeviceConfig(dev.device_id, { save_as_standard: true }, `${dev.device_name || 'TV'} Standard Saved: ${modeLabel(dev.display_mode || 'rotation')}`)}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
+                            className="px-2.5 py-1.5 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
                             aria-label={`Save Current Screen As Standard For ${dev.device_name || dev.device_id}`}
                           >
                             {updatingDeviceId === dev.device_id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                             Save As Standard
-                          </button>
+                          </SatinButton>
                         </div>
                       );
                     })()}
@@ -1895,35 +1895,35 @@ function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy
       </div>
       <div className="flex flex-wrap md:flex-nowrap items-start gap-2 md:shrink-0">
         {send && <SendToTvControl {...send} title={send.title || title} />}
-        <button
+        <SatinButton variant="secondary"
           type="button"
           onClick={() => onCopy(url)}
           title="Copy Clean Fullscreen TV URL"
           aria-label={`Copy Clean TV URL For ${title}`}
-          className="h-9 px-3 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
+          className="h-9 px-3 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
         >
           {isCopied
             ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />
             : <Copy className="w-4 h-4" />}
           {isCopied ? 'Copied' : 'Copy Link'}
-        </button>
-        <button
+        </SatinButton>
+        <SatinButton variant="secondary"
           type="button"
           onClick={() => onOpen(previewPath)}
           title="Open With Staff Preview Controls"
-          className="h-9 px-3 flex-1 md:flex-none whitespace-nowrap rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold active:bg-[#1B3753]"
+          className="h-9 px-3 flex-1 md:flex-none whitespace-nowrap rounded-lg text-[#BDD0E2] text-xs font-semibold active:bg-[#1B3753]"
         >
           Preview
-        </button>
-        <button
+        </SatinButton>
+        <SatinButton variant="primary"
           type="button"
           onClick={() => onOpen(path)}
           title="Launch Clean Fullscreen TV Display"
           className="h-9 px-3 md:px-4 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-xs font-semibold flex items-center gap-1.5 active:opacity-90"
-          style={{ backgroundColor: '#0C55C0', color: '#FFFFFF' }}
+          style={{ color: '#FFFFFF' }}
         >
           <ExternalLink className="w-4 h-4" /> Open Display
-        </button>
+        </SatinButton>
       </div>
     </div>
   );

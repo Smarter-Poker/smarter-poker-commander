@@ -29,6 +29,7 @@ import {
   MIGRATION_VENDOR_PRESETS,
   applyVendorPresetMapping,
 } from '../../src/lib/commander/sandboxMode';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const VENDOR_PRESET_LIST = Object.values(MIGRATION_VENDOR_PRESETS);
 
@@ -479,13 +480,13 @@ export default function MemberImport() {
               status={`Step ${step} Of 5`}
               className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
             >
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={downloadSampleCSV}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-xs font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-xs font-semibold transition-colors"
               >
                 <Download className="w-3.5 h-3.5" /> Download Sample CSV
-              </button>
+              </SatinButton>
             </PageBar>
 
             <div className="p-4 max-w-xl mx-auto space-y-4 pb-12">
@@ -508,20 +509,20 @@ export default function MemberImport() {
                       {VENDOR_PRESET_LIST.map((preset) => {
                         const active = vendorPreset === preset.id;
                         return (
-                          <button
+                          <SatinButton variant="primary"
                             key={preset.id}
                             type="button"
                             onClick={() => handleSelectVendorPreset(preset.id)}
                             aria-pressed={active}
                             className={`p-3 rounded-xl border text-left transition-colors ${
                               active
-                                ? 'bg-[#0C55C0]/25 border-[#1054AE] text-[#F2F7FF]'
-                                : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]'
+                                ? 'border-[#1054AE] text-[#F2F7FF]'
+                                : 'border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]'
                             }`}
                           >
                             <p className="text-xs font-bold text-[#F2F7FF]">{preset.label}</p>
                             <p className="text-xs text-[#9FB3C8] mt-1">{preset.description}</p>
-                          </button>
+                          </SatinButton>
                         );
                       })}
                     </div>
@@ -614,19 +615,19 @@ export default function MemberImport() {
                       {VENDOR_PRESET_LIST.map((preset) => {
                         const active = vendorPreset === preset.id;
                         return (
-                          <button
+                          <SatinButton variant="primary"
                             key={preset.id}
                             type="button"
                             onClick={() => handleSelectVendorPreset(preset.id)}
                             aria-pressed={active}
                             className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
                               active
-                                ? 'bg-[#0C55C0] border-[#1054AE] text-[#F2F7FF]'
-                                : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]'
+                                ? 'border-[#1054AE] text-[#F2F7FF]'
+                                : 'border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]'
                             }`}
                           >
                             {preset.label}
-                          </button>
+                          </SatinButton>
                         );
                       })}
                     </div>
@@ -673,21 +674,21 @@ export default function MemberImport() {
                   )}
 
                   <div className="flex gap-3">
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={() => setStep(1)}
-                      className="px-5 py-3.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold inline-flex items-center gap-1.5"
+                      className="px-5 py-3.5 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold inline-flex items-center gap-1.5"
                     >
                       <ChevronLeft className="w-4 h-4" /> Back
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="primary"
                       type="button"
                       onClick={() => setStep(3)}
                       disabled={!hasRequired || validRows.length === 0}
-                      className="flex-1 py-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-30"
+                      className="flex-1 py-3.5 rounded-xl hover:bg-[#0A4AA8] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-30"
                     >
                       Preview <ChevronRight className="w-5 h-5" />
-                    </button>
+                    </SatinButton>
                   </div>
                 </>
               )}
@@ -701,32 +702,32 @@ export default function MemberImport() {
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-2">
                     <p className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">Duplicate Handling</p>
                     <div className="grid grid-cols-2 gap-2">
-                      <button
+                      <SatinButton variant={dedupMode === 'skip' ? 'primary' : 'secondary'}
                         type="button"
                         onClick={() => setDedupMode('skip')}
                         aria-pressed={dedupMode === 'skip'}
                         className={`p-3 rounded-lg border text-left transition-colors ${
                           dedupMode === 'skip'
-                            ? 'bg-[#0C55C0]/20 border-[#1054AE] text-white'
-                            : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                            ? 'border-[#1054AE] text-white'
+                            : 'border-[#445E77] text-[#BDD0E2]'
                         }`}
                       >
                         <p className="text-sm font-semibold">Skip Duplicates</p>
                         <p className="text-[11px] text-[#9FB3C8] mt-0.5">Keep Existing Member Records Untouched</p>
-                      </button>
-                      <button
+                      </SatinButton>
+                      <SatinButton variant={dedupMode === 'update' ? 'primary' : 'secondary'}
                         type="button"
                         onClick={() => setDedupMode('update')}
                         aria-pressed={dedupMode === 'update'}
                         className={`p-3 rounded-lg border text-left transition-colors ${
                           dedupMode === 'update'
-                            ? 'bg-[#0C55C0]/20 border-[#1054AE] text-white'
-                            : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                            ? 'border-[#1054AE] text-white'
+                            : 'border-[#445E77] text-[#BDD0E2]'
                         }`}
                       >
                         <p className="text-sm font-semibold">Update Existing</p>
                         <p className="text-[11px] text-[#9FB3C8] mt-0.5">Merge Mapped Fields Into Matching Members</p>
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
 
@@ -797,21 +798,21 @@ export default function MemberImport() {
                   </div>
 
                   <div className="flex gap-3">
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={() => setStep(2)}
-                      className="px-5 py-3.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold inline-flex items-center gap-1.5"
+                      className="px-5 py-3.5 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold inline-flex items-center gap-1.5"
                     >
                       <ChevronLeft className="w-4 h-4" /> Back
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="primary"
                       type="button"
                       onClick={startImport}
                       disabled={importing || validRows.length === 0}
-                      className="flex-1 py-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#22558D] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
+                      className="flex-1 py-3.5 rounded-xl hover:bg-[#22558D] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
                     >
                       <Upload className="w-5 h-5" /> Import {validRows.length} Members
-                    </button>
+                    </SatinButton>
                   </div>
                 </>
               )}
@@ -869,31 +870,31 @@ export default function MemberImport() {
                           </p>
                         )}
                       </div>
-                      <button
+                      <SatinButton variant="secondary"
                         type="button"
                         onClick={downloadErrorReportCSV}
-                        className="w-full py-2.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold inline-flex items-center justify-center gap-2"
+                        className="w-full py-2.5 rounded-xl hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold inline-flex items-center justify-center gap-2"
                       >
                         <Download className="w-4 h-4" /> Download Error Report CSV
-                      </button>
+                      </SatinButton>
                     </div>
                   )}
 
                   <div className="flex gap-3 pt-2">
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={resetWizard}
-                      className="flex-1 py-3.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold inline-flex items-center justify-center gap-1.5"
+                      className="flex-1 py-3.5 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold inline-flex items-center justify-center gap-1.5"
                     >
                       <RotateCcw className="w-4 h-4" /> Import Another File
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="primary"
                       type="button"
                       onClick={() => router.push('/commander/members')}
-                      className="flex-1 py-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold"
+                      className="flex-1 py-3.5 rounded-xl hover:bg-[#0A4AA8] text-white text-sm font-semibold"
                     >
                       View Members
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               )}

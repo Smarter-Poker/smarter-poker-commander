@@ -29,6 +29,7 @@ import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/ap
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { prizesToFormRows, serializePrizes } from '../../src/lib/commander/leaderboardPrizes';
 import { canChangeLeaderboardEntries, LEADERBOARD_ENTRY_ROLE_REASON } from '../../src/lib/commander/leaderboardRoles';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const SeriesPoyPanel = dynamic(
   () => import('../../src/components/commander/tournaments/SeriesPoyPanel'),
@@ -652,15 +653,15 @@ export default function LeaderboardBuilder() {
             className="bg-[#0A1829] border border-[#2A4560] rounded-2xl px-4 py-2"
           >
             <div className="grid grid-cols-2 w-full gap-2 sm:w-auto sm:flex sm:flex-wrap sm:items-center sm:ml-auto" data-tour="lb-actions">
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={() => fetchBoards()}
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center text-[#BDD0E2] hover:text-white"
+                className="min-w-[44px] min-h-[44px] rounded-xl border border-[#2A4560] flex items-center justify-center text-[#BDD0E2] hover:text-white"
                 aria-label="Refresh Leaderboards"
               >
                 <RefreshCw className="w-4 h-4" />
                 <span className="ml-1.5 text-sm sm:hidden">Refresh</span>
-              </button>
+              </SatinButton>
               <a
                 href="/commander/displays/leaderboard?preview=1"
                 target="_blank"
@@ -670,26 +671,26 @@ export default function LeaderboardBuilder() {
                 <Tv className="w-4 h-4 text-[#F2F7FF]" />
                 Preview Display
               </a>
-              <button
+              <SatinButton variant={showPoyEngine ? 'primary' : 'secondary'}
                 type="button"
                 onClick={() => setShowPoyEngine(prev => !prev)}
                 className={`min-h-[44px] px-3.5 rounded-xl border text-sm font-bold flex items-center gap-1.5 ${
                   showPoyEngine
-                    ? 'bg-[#0C55C0] border-[#1054AE] text-[#FFFFFF]'
-                    : 'bg-[#132A42] border-[#2A4560] text-[#F2F7FF] hover:text-[#FFFFFF]'
+                    ? 'border-[#1054AE] text-[#FFFFFF]'
+                    : 'border-[#2A4560] text-[#F2F7FF] hover:text-[#FFFFFF]'
                 }`}
               >
                 <Trophy className="w-4 h-4 text-[#F2F7FF]" />
                 Series POY Engine
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 onClick={openCreateForm}
-                className="min-h-[44px] px-4 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center gap-1.5 hover:bg-[#0C55C0]"
+                className="min-h-[44px] px-4 rounded-xl text-white text-sm font-bold flex items-center gap-1.5 hover:bg-[#0C55C0]"
               >
                 <Plus className="w-4 h-4" />
                 Create Board
-              </button>
+              </SatinButton>
             </div>
           </PageBar>
 
@@ -723,18 +724,18 @@ export default function LeaderboardBuilder() {
                 { key: 'upcoming', label: 'Upcoming' },
                 { key: 'completed', label: 'Completed' },
               ].map(pill => (
-                <button
+                <SatinButton variant={statusFilter === pill.key ? 'primary' : 'secondary'}
                   key={pill.key}
                   type="button"
                   onClick={() => setStatusFilter(pill.key)}
                   className={`min-h-[40px] px-4 rounded-xl text-xs font-bold border transition-colors ${
                     statusFilter === pill.key
-                      ? 'bg-[#1054AE] text-white border-[#1054AE]'
-                      : 'bg-[#0A1829] text-[#BDD0E2] border-[#2A4560] hover:border-[#445E77]'
+                      ? 'text-white border-[#1054AE]'
+                      : 'text-[#BDD0E2] border-[#2A4560] hover:border-[#445E77]'
                   }`}
                 >
                   {pill.label}
-                </button>
+                </SatinButton>
               ))}
             </div>
           </div>
@@ -870,18 +871,18 @@ export default function LeaderboardBuilder() {
                         {ELIGIBLE_GAME_OPTIONS.map(game => {
                           const selected = boardForm.eligible_games.includes(game);
                           return (
-                            <button
+                            <SatinButton variant={selected ? 'primary' : 'secondary'}
                               key={game}
                               type="button"
                               onClick={() => toggleEligibleGame(game)}
                               className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border ${
                                 selected
-                                  ? 'bg-[#1054AE] text-white border-[#1054AE]'
-                                  : 'bg-[#0A1829] text-[#BDD0E2] border-[#2A4560]'
+                                  ? 'text-white border-[#1054AE]'
+                                  : 'text-[#BDD0E2] border-[#2A4560]'
                               }`}
                             >
                               {game}
-                            </button>
+                            </SatinButton>
                           );
                         })}
                       </div>
@@ -902,17 +903,17 @@ export default function LeaderboardBuilder() {
                   <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Prize Payout Structure</h3>
-                      <button
+                      <SatinButton variant="secondary"
                         type="button"
                         onClick={() => setBoardForm(prev => ({
                           ...prev,
                           prizes: [...prev.prizes, { place: `Place ${prev.prizes.length + 1}`, amount: '' }],
                         }))}
-                        className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#2A4560] text-[#F2F7FF] text-xs font-bold flex items-center gap-1"
+                        className="px-2.5 py-1 rounded-lg border border-[#2A4560] text-[#F2F7FF] text-xs font-bold flex items-center gap-1"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Add Place
-                      </button>
+                      </SatinButton>
                     </div>
                     <div className="space-y-2">
                       {boardForm.prizes.map((row, idx) => (
@@ -940,17 +941,17 @@ export default function LeaderboardBuilder() {
                             className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0A1829] border border-[#2A4560] text-sm text-white"
                           />
                           {boardForm.prizes.length > 1 && (
-                            <button
+                            <SatinButton variant="danger"
                               type="button"
                               onClick={() => setBoardForm(prev => ({
                                 ...prev,
                                 prizes: prev.prizes.filter((_, i) => i !== idx),
                               }))}
-                              className="min-w-[40px] min-h-[40px] rounded-lg bg-[#EF4444]/15 text-[#EF4444] flex items-center justify-center"
+                              className="min-w-[40px] min-h-[40px] rounded-lg text-[#EF4444] flex items-center justify-center"
                               aria-label="Remove Prize Tier"
                             >
                               <Trash2 className="w-4 h-4" />
-                            </button>
+                            </SatinButton>
                           )}
                         </div>
                       ))}
@@ -958,22 +959,22 @@ export default function LeaderboardBuilder() {
                   </div>
 
                   <div className="flex justify-end gap-3 pt-2">
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={() => setShowBoardForm(false)}
-                      className="min-h-[44px] px-5 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] text-sm font-semibold"
+                      className="min-h-[44px] px-5 rounded-xl border border-[#2A4560] text-[#BDD0E2] text-sm font-semibold"
                     >
                       Cancel
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="primary"
                       type="button"
                       disabled={savingBoard}
                       onClick={handleSaveBoard}
-                      className="min-h-[44px] px-6 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center gap-2 disabled:opacity-50"
+                      className="min-h-[44px] px-6 rounded-xl text-white text-sm font-bold flex items-center gap-2 disabled:opacity-50"
                     >
                       {savingBoard && <Loader2 className="w-4 h-4 animate-spin" />}
                       {editingBoardId ? 'Save Changes' : 'Create Board'}
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               </div>
@@ -1053,37 +1054,37 @@ export default function LeaderboardBuilder() {
                       </div>
 
                       <div className="flex basis-full flex-wrap items-center justify-end gap-2 border-t border-[#445E77]/40 pt-2 sm:basis-auto sm:shrink-0 sm:border-0 sm:pt-0" onClick={e => e.stopPropagation()}>
-                        <button
+                        <SatinButton variant="primary"
                           type="button"
                           disabled={isBusy}
                           onClick={() => openEditForm(board)}
-                          className="min-w-[44px] min-h-[44px] rounded-xl bg-[#132A42] border border-[#2A4560] text-[#F2F7FF] flex items-center justify-center hover:border-[#1054AE] disabled:opacity-50"
+                          className="min-w-[44px] min-h-[44px] rounded-xl border border-[#2A4560] text-[#F2F7FF] flex items-center justify-center hover:border-[#1054AE] disabled:opacity-50"
                           aria-label={`Edit ${board.name}`}
                         >
                           <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
+                        </SatinButton>
+                        <SatinButton variant={isActive ? 'danger' : 'primary'}
                           type="button"
                           disabled={isBusy}
                           onClick={() => toggleStatus(board)}
                           className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold border disabled:opacity-50 ${
                             isActive
-                              ? 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/35'
-                              : 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/35'
+                              ? 'text-[#EF4444] border-[#EF4444]/35'
+                              : 'text-[#F2F7FF] border-[#1054AE]/35'
                           }`}
                         >
                           {isActive ? 'Complete' : 'Activate'}
-                        </button>
-                        <button
+                        </SatinButton>
+                        <SatinButton variant="danger"
                           type="button"
                           disabled={isBusy || !canEditEntries}
                           title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                           onClick={() => handleDeleteBoard(board)}
-                          className="min-w-[44px] min-h-[44px] rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/35 text-[#EF4444] flex items-center justify-center disabled:opacity-50"
+                          className="min-w-[44px] min-h-[44px] rounded-xl border border-[#EF4444]/35 text-[#EF4444] flex items-center justify-center disabled:opacity-50"
                           aria-label={`Delete ${board.name}`}
                         >
                           <Trash2 className="w-4 h-4" />
-                        </button>
+                        </SatinButton>
                         <button
                           type="button"
                           onClick={() => expandBoard(board.id)}
@@ -1120,37 +1121,37 @@ export default function LeaderboardBuilder() {
                         {/* Action Bar: Auto-Calculate, Export CSV, Finalize */}
                         <div className="flex flex-wrap items-center gap-2">
                           {canAutoCalc && !isCompleted && (
-                            <button
+                            <SatinButton variant="primary"
                               type="button"
                               disabled={calculatingId === board.id}
                               onClick={() => autoCalculate(board.id)}
-                              className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0]/25 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-2 disabled:opacity-50"
+                              className="min-h-[44px] px-4 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-2 disabled:opacity-50"
                             >
                               {calculatingId === board.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Calculator className="w-4 h-4" />}
                               Auto-Calculate Standings
-                            </button>
+                            </SatinButton>
                           )}
-                          <button
+                          <SatinButton variant="secondary"
                             type="button"
                             disabled={boardEntries.length === 0}
                             title={boardEntries.length === 0 ? 'No Entries To Export Yet' : undefined}
                             onClick={() => exportBoardCsv(board)}
-                            className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] hover:text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                            className="min-h-[44px] px-3.5 rounded-xl border border-[#2A4560] text-[#BDD0E2] hover:text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                           >
                             <Download className="w-4 h-4 text-[#F2F7FF]" />
                             Export CSV
-                          </button>
+                          </SatinButton>
                           {!prizesPaidAt && (
-                            <button
+                            <SatinButton variant="primary"
                               type="button"
                               disabled={isBusy || !canEditEntries}
                               title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                               onClick={() => handleFinalizeBoard(board)}
-                              className="min-h-[44px] px-3.5 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 ml-auto disabled:opacity-50"
+                              className="min-h-[44px] px-3.5 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 ml-auto disabled:opacity-50"
                             >
                               <CheckCircle2 className="w-4 h-4" />
                               Finalize And Mark Prizes Paid
-                            </button>
+                            </SatinButton>
                           )}
                           {!canEditEntries && !isCompleted && (
                             <p role="note" className="basis-full text-xs text-[#9FB3C8]">{LEADERBOARD_ENTRY_ROLE_REASON}.</p>
@@ -1199,36 +1200,36 @@ export default function LeaderboardBuilder() {
                                       {!isCompleted && (
                                         <td className="py-2.5 px-3 text-right">
                                           <div className="inline-flex items-center gap-1.5">
-                                            <button
+                                            <SatinButton variant="primary"
                                               type="button"
                                               disabled={rowBusy || !canEditEntries}
                                               title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                               onClick={() => handleAdjustEntry(board.id, entry, 10)}
-                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/35 text-[#F2F7FF] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
+                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-[#1054AE]/35 text-[#F2F7FF] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Add 10 Points"
                                             >
                                               <Plus className="w-3.5 h-3.5" />10
-                                            </button>
-                                            <button
+                                            </SatinButton>
+                                            <SatinButton variant="secondary"
                                               type="button"
                                               disabled={rowBusy || !canEditEntries}
                                               title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                               onClick={() => handleAdjustEntry(board.id, entry, -10)}
-                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
+                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg border border-[#2A4560] text-[#BDD0E2] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Subtract 10 Points"
                                             >
                                               <Minus className="w-3.5 h-3.5" />10
-                                            </button>
-                                            <button
+                                            </SatinButton>
+                                            <SatinButton variant="danger"
                                               type="button"
                                               disabled={rowBusy || !canEditEntries}
                                               title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                               onClick={() => handleDeleteEntry(board.id, entry)}
-                                              className="min-w-[36px] min-h-[36px] rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/35 text-[#EF4444] inline-flex items-center justify-center disabled:opacity-50"
+                                              className="min-w-[36px] min-h-[36px] rounded-lg border border-[#EF4444]/35 text-[#EF4444] inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Remove Entry"
                                             >
                                               <Trash2 className="w-3.5 h-3.5" />
-                                            </button>
+                                            </SatinButton>
                                           </div>
                                         </td>
                                       )}
@@ -1346,15 +1347,15 @@ export default function LeaderboardBuilder() {
                                     placeholder="0"
                                     className="w-full min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white"
                                   />
-                                  <button
+                                  <SatinButton variant="primary"
                                     type="button"
                                     disabled={addingEntry || !addEntry.player_id || !canEditEntries}
                                     title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                     onClick={() => handleAddEntry(board.id)}
-                                    className="min-h-[44px] px-4 rounded-xl bg-[#1054AE] text-white text-sm font-bold whitespace-nowrap disabled:opacity-50"
+                                    className="min-h-[44px] px-4 rounded-xl text-white text-sm font-bold whitespace-nowrap disabled:opacity-50"
                                   >
                                     {addingEntry ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Add'}
-                                  </button>
+                                  </SatinButton>
                                 </div>
                               </div>
                             </div>

@@ -834,13 +834,13 @@ export default function MemberProfile() {
         ) : loadError ? (
           <div className="min-h-screen bg-[#040D18] p-4">
             <LoadError message={loadError} onRetry={() => fetchMember()}>
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={() => returnToPreviousPage(router, '/commander/members')}
-                className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-medium"
+                className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 text-[#F2F7FF] rounded-lg text-sm font-medium"
               >
                 <ArrowLeft className="w-4 h-4" /> Back
-              </button>
+              </SatinButton>
             </LoadError>
           </div>
         ) : !m ? (
@@ -849,20 +849,20 @@ export default function MemberProfile() {
             <h2 className="text-xl font-bold text-[#F2F7FF] mb-2">Member Not Found</h2>
             <p className="text-sm text-[#BDD0E2] mb-5">This Member Record Could Not Be Located At Your Venue.</p>
             <div className="flex gap-3">
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={() => returnToPreviousPage(router, '/commander/members')}
-                className="px-5 py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-semibold"
+                className="px-5 py-2.5 text-[#F2F7FF] rounded-lg text-sm font-semibold"
               >
                 Back
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => fetchMember()}
-                className="px-5 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-semibold"
+                className="px-5 py-2.5 text-white rounded-lg text-sm font-semibold"
               >
                 Try Again
-              </button>
+              </SatinButton>
             </div>
           </div>
         ) : (
@@ -891,13 +891,13 @@ export default function MemberProfile() {
                     <Ban className="w-3.5 h-3.5" /> Banned
                   </span>
                 )}
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setShowCardModal(true)}
-                  className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-xs font-semibold transition-colors"
+                  className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-xs font-semibold transition-colors"
                 >
                   <Printer className="w-3.5 h-3.5" /> Print Member Card
-                </button>
+                </SatinButton>
               </div>
             </PageBar>
 
@@ -994,58 +994,58 @@ export default function MemberProfile() {
 
               {/* Quick Actions */}
               <div className="px-4 flex flex-wrap gap-2">
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => { setReverseReceipt(null); setShowAddTime(!showAddTime); }}
-                  className="flex-1 min-w-[130px] py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#0A4AA8]"
+                  className="flex-1 min-w-[130px] py-3 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#0A4AA8]"
                 >
                   <Plus className="w-4 h-4" /> Add Time
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${id}`)}
-                  className="flex-1 min-w-[130px] py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#22558D]"
+                  className="flex-1 min-w-[130px] py-3 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#22558D]"
                 >
                   <DollarSign className="w-4 h-4" /> Award Comp
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${id}`)}
-                  className="py-3 px-4 rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
+                  className="py-3 px-4 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
                   <CreditCard className="w-4 h-4" /> Cashier
-                </button>
+                </SatinButton>
               </div>
 
               {/* Status Controls (Ban / Suspend / Reinstate) */}
               <div className="px-4 mt-2 flex flex-wrap items-center gap-2">
                 <span className="text-xs text-[#9FB3C8] font-medium mr-1">Account Status:</span>
                 {m.membership_status !== 'active' && (
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => requestStatusChange('active')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1054AE]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/30"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/30"
                   >
                     <Check className="w-3.5 h-3.5" /> Reinstate Active
-                  </button>
+                  </SatinButton>
                 )}
                 {m.membership_status !== 'suspended' && (
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => requestStatusChange('suspended')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/25"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/25"
                   >
                     <AlertTriangle className="w-3.5 h-3.5" /> Suspend
-                  </button>
+                  </SatinButton>
                 )}
                 {m.membership_status !== 'banned' && (
-                  <button
+                  <SatinButton variant="danger"
                     type="button"
                     onClick={() => requestStatusChange('banned')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-semibold hover:bg-[#EF4444]/25"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#EF4444]/40 text-[#EF4444] text-xs font-semibold hover:bg-[#EF4444]/25"
                   >
                     <Ban className="w-3.5 h-3.5" /> Ban Member
-                  </button>
+                  </SatinButton>
                 )}
               </div>
 
@@ -1064,14 +1064,14 @@ export default function MemberProfile() {
                     </label>
                     <div className="grid grid-cols-4 gap-2 mb-3">
                       {[30, 60, 120, 180].map((mins) => (
-                        <button
+                        <SatinButton variant={addTimeAmount === String(mins) ? 'primary' : 'secondary'}
                           key={mins}
                           type="button"
                           onClick={() => setAddTimeAmount(String(mins))}
-                          className={`py-2 rounded-lg text-sm font-medium ${addTimeAmount === String(mins) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}
+                          className={`py-2 rounded-lg text-sm font-medium ${addTimeAmount === String(mins) ? 'text-white' : 'text-[#F2F7FF]'}`}
                         >
                           {mins >= 60 ? `${mins / 60}h` : `${mins}m`}
-                        </button>
+                        </SatinButton>
                       ))}
                     </div>
                     <div className="flex gap-2">
@@ -1083,14 +1083,14 @@ export default function MemberProfile() {
                         placeholder="Custom Minutes"
                         className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1054AE]"
                       />
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={requestAddTime}
                         disabled={submittingAction}
-                        className="px-4 py-2 bg-[#0C55C0] rounded-lg text-white text-sm font-semibold disabled:opacity-50"
+                        className="px-4 py-2 rounded-lg text-white text-sm font-semibold disabled:opacity-50"
                       >
                         Add With PIN
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
                 </div>
@@ -1358,13 +1358,13 @@ export default function MemberProfile() {
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Comp History</h3>
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${id}`)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0C55C0] text-white rounded-lg text-xs font-semibold"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-white rounded-lg text-xs font-semibold"
                       >
                         <Award className="w-3.5 h-3.5" /> Award Or Redeem Comp
-                      </button>
+                      </SatinButton>
                     </div>
                     {compHistory.length === 0 ? (
                       <p className="py-6 text-center text-[#BDD0E2]">No Comp History</p>
@@ -1481,14 +1481,14 @@ export default function MemberProfile() {
                       <span className="text-xs text-[#9FB3C8] inline-flex items-center gap-1">
                         <Lock className="w-3 h-3" /> Saving Requires Staff PIN
                       </span>
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={requestSaveNotes}
                         disabled={savingNotes || notesDraft === (m.notes || '')}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-semibold disabled:opacity-40"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-semibold disabled:opacity-40"
                       >
                         {savingNotes ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save Notes
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
                 )}
@@ -1576,22 +1576,22 @@ export default function MemberProfile() {
                 </div>
               )}
               <div className="flex gap-2">
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setPinModal(null)}
                   disabled={pinLoading}
-                  className="flex-1 py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium"
+                  className="flex-1 py-2.5 text-[#BDD0E2] rounded-lg text-sm font-medium"
                 >
                   Cancel
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   type="button"
                   onClick={handlePinConfirm}
                   disabled={pinLoading}
-                  className="flex-1 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-semibold disabled:opacity-50"
+                  className="flex-1 py-2.5 text-white rounded-lg text-sm font-semibold disabled:opacity-50"
                 >
                   {pinLoading ? 'Verifying...' : 'Confirm'}
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>

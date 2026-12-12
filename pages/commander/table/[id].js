@@ -33,6 +33,7 @@ import ClubArenaTableFelt, {
   SEAT_BOX_CLASS,
   SEAT_BOX_STYLE,
 } from '../../../src/components/commander/shared/ClubArenaTable';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
 const SeatActionDrawer = dynamic(() => import('../../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
@@ -318,20 +319,20 @@ export default function TableSeating() {
         <div className="min-h-screen bg-[#040D18] flex flex-col items-center justify-center gap-4 text-[#F2F7FF] p-6">
           <p className="text-base font-bold">{loadError || 'Table Not Found'}</p>
           <div className="flex gap-3">
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={() => returnToPreviousPage(router, '/commander/tables')}
-              className="min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] text-sm font-semibold"
+              className="min-h-[44px] px-4 rounded-lg border border-[#2A4560] text-[#BDD0E2] text-sm font-semibold"
             >
               Back
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="primary"
               type="button"
               onClick={() => { setLoading(true); fetchData(); }}
-              className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold"
+              className="min-h-[44px] px-4 rounded-lg text-white text-sm font-semibold"
             >
               Retry
-            </button>
+            </SatinButton>
           </div>
         </div>
       </CommanderLayout>
@@ -366,15 +367,15 @@ export default function TableSeating() {
         >
           <h1 className="sr-only">Table {tableNum ?? ''}</h1>
           <div className="flex items-center gap-3 min-w-0">
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={() => returnToPreviousPage(router, '/commander/tables')}
               aria-label="Back"
               className="w-11 h-11 rounded-lg flex-shrink-0 flex items-center justify-center"
-              style={{ background: '#132A42', border: '1px solid #2A4560' }}
+              style={{ border: '1px solid #2A4560' }}
             >
               <ArrowLeft className="w-5 h-5 text-white" />
-            </button>
+            </SatinButton>
             <p className="text-xs font-semibold text-[#BDD0E2] min-w-0" role="status">
               T{tableNum ?? '--'} · {displayGameType} {displayStakes} · {occupiedCount}/{maxSeats} Seats
             </p>
@@ -384,22 +385,22 @@ export default function TableSeating() {
               {statusBadge.label}
             </span>
             {tableNum != null && (
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => router.push(`/commander/dealer/${tableNum}`)}
-                className="min-h-[44px] px-3 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5"
+                className="min-h-[44px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1.5"
               >
                 <ExternalLink className="w-4 h-4" /> Dealer View
-              </button>
+              </SatinButton>
             )}
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={() => fetchData()}
-              className="w-11 h-11 rounded-lg flex items-center justify-center bg-[#132A42] border border-[#2A4560]"
+              className="w-11 h-11 rounded-lg flex items-center justify-center border border-[#2A4560]"
               aria-label="Refresh Table"
             >
               <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
-            </button>
+            </SatinButton>
             <PageHelp
               title={`Table ${tableNum ?? ''}`}
               summary="A Live View Of This Table: Its Game, Stakes, Dealer And Every Seat. Each Seated Player Shows Their Time Remaining, Turning Cyan Then Red As It Runs Out. Tap Any Seat To Seat From Waitlist, Move, Pause, Add Time, Hold Or Unseat."
@@ -492,25 +493,13 @@ export default function TableSeating() {
                   const firstInitial = (fullName.trim().charAt(0) || String(seatNum)).toUpperCase();
 
                   return (
-                    <button
+                    <SatinButton variant="secondary"
                       key={seatNum}
                       type="button"
                       onClick={() => setActiveSeatNum(seatNum)}
                       aria-label={isOccupied ? `Manage Seat ${seatNum} ${fullName}` : `Seat ${seatNum} Open`}
                       className={seatClass(leftPct)}
-                      style={{
-                        position: 'absolute', top: pos.top, left: pos.left,
-                        transform: badgeTransform, zIndex: 4,
-                        display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(8, 3),
-                        background: 'rgba(10, 24, 41, 0.92)',
-                        borderRadius: sp(12, 6),
-                        padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`,
-                        border: `2px solid ${borderColor}`,
-                        backdropFilter: 'blur(6px)',
-                        minWidth: sp(74, 32),
-                        cursor: 'pointer',
-                        color: '#F2F7FF',
-                      }}
+                      style={{ position: 'absolute', top: pos.top, left: pos.left, transform: badgeTransform, zIndex: 4, display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(8, 3), borderRadius: sp(12, 6), padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`, border: `2px solid ${borderColor}`, backdropFilter: 'blur(6px)', minWidth: sp(74, 32), cursor: 'pointer', color: '#F2F7FF' }}
                     >
                       <div
                         className="ca-seat__avatar"
@@ -563,7 +552,7 @@ export default function TableSeating() {
                           </div>
                         )}
                       </div>
-                    </button>
+                    </SatinButton>
                   );
                 })}
               </div>

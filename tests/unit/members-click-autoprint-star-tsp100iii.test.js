@@ -13,11 +13,17 @@ import {
   STAR_VENDOR_ID,
   USB_PRINTER_FILTERS,
   SILENT_AUTOPRINT_KEY,
+  LAN_PRINTER_STORAGE_KEY,
   identifyThermalPrinter,
   buildEscPosReceipt,
   buildStarGraphicReceipt,
   isSilentAutoPrintEnabled,
   setSilentAutoPrintEnabled,
+  isDesktopLanPrintingAvailable,
+  discoverLanPrinters,
+  connectLanPrinter,
+  getSavedLanPrinter,
+  clearSavedLanPrinter,
   connectThermalPrinter,
   tryReconnectThermalPrinter,
   disconnectThermalPrinter,
@@ -339,6 +345,101 @@ describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => 
       vi.useRealTimers();
     }
   });
+
+  it('auto-discovers router Star TSP100III (TSP143IIILAN) via Desktop bridge, prints Star Graphic Mode bytes to TCP 9100, and reconnects silently', async () => {
+    const rawWrites = [];
+    const discoveredPrinter = {
+      host: '192.168.1.50',
+      port: 9100,
+      transport: 'lan',
+      name: 'Star TSP100III (TSP143IIILAN)',
+      manufacturer: 'Star Micronics',
+      model: 'TSP143IIILAN',
+      protocol: 'star-graphic',
+      isStarTsp100: true,
+      isThermalReceiptPrinter: true,
+    };
+    const discover = vi.fn(async () => ({
+      ok: true,
+      printers: [discoveredPrinter],
+      scannedSubnets: ['192.168.1.0/24'],
+      durationMs: 42,
+    }));
+    const probe = vi.fn(async (host, port) => ({
+      ok: true,
+      reachable: true,
+      printer: { ...discoveredPrinter, host, port },
+    }));
+    const printRaw = vi.fn(async (host, port, bytes) => {
+      rawWrites.push({ host, port, bytes: new Uint8Array(bytes) });
+      return { ok: true, printed: true, bytesWritten: bytes.length, host, port };
+    });
+    globalThis.window.clubCommanderLanPrinter = { discover, probe, printRaw };
+    setMockNavigator({});
+
+    expect(isDesktopLanPrintingAvailable()).toBe(true);
+
+    // First auto-reconnect discovers the router Star TSP100III automatically with zero user clicks
+    const first = await tryReconnectThermalPrinter();
+    expect(first.connected).toBe(true);
+    expect(first.transport).toBe('lan');
+    expect(first.protocol).toBe('star-graphic');
+    expect(first.host).toBe('192.168.1.50');
+    expect(first.port).toBe(9100);
+    expect(discover).toHaveBeenCalledTimes(1);
+    expect(getSavedLanPrinter()?.host).toBe('192.168.1.50');
+    expect(globalThis.window.localStorage.getItem(LAN_PRINTER_STORAGE_KEY)).toContain('192.168.1.50');
+
+    // autoPrintReceipt routes directly to TCP 9100 in Star Graphic Mode without touching browser print
+    const printRes = await autoPrintReceipt({
+      html: '<html><body>Fallback</body></html>',
+      thermalReceipts: [
+        {
+          venueName: 'Club Commander',
+          title: 'TOURNAMENT BUY-IN RECEIPT',
+          highlightBoxes: [{ label: 'Table', value: 1 }, { label: 'Seat', value: 9 }],
+          lines: [{ label: 'Player', value: 'Router Player' }],
+          total: '$200.00',
+        },
+      ],
+      title: 'Tournament Receipt',
+    });
+    expect(printRes.printed).toBe(true);
+    expect(printRes.method).toBe('direct');
+    expect(rawWrites).toHaveLength(1);
+    expect(rawWrites[0].host).toBe('192.168.1.50');
+    expect(rawWrites[0].port).toBe(9100);
+    expect(Array.from(rawWrites[0].bytes.slice(0, 4))).toEqual([0x1b, 0x2a, 0x72, 0x52]);
+    expect(Array.from(rawWrites[0].bytes.slice(-7))).toEqual([0x1b, 0x0c, 0x04, 0x1b, 0x2a, 0x72, 0x42]);
+
+    // Disconnect without forgetting -> reconnects via saved IP probe without re-scanning whole subnet
+    await disconnectThermalPrinter();
+    expect(isThermalPrinterConnected()).toBe(false);
+    const second = await tryReconnectThermalPrinter();
+    expect(second.connected).toBe(true);
+    expect(probe).toHaveBeenCalledWith('192.168.1.50', 9100);
+    expect(discover).toHaveBeenCalledTimes(1);
+
+    // Explicit forgetLan clears saved IP and does not immediately auto-reattach
+    await disconnectThermalPrinter({ forgetLan: true });
+    expect(getSavedLanPrinter()).toBeNull();
+    const afterForget = await tryReconnectThermalPrinter();
+    expect(afterForget.connected).toBe(false);
+
+    // Manual IP connection validates port range and connects cleanly
+    const badPort = await connectLanPrinter({ host: '192.168.1.50', port: 80 });
+    expect(badPort.connected).toBe(false);
+    const manual = await connectLanPrinter({ host: '192.168.1.77', port: 9100 });
+    expect(manual.connected).toBe(true);
+    expect(manual.host).toBe('192.168.1.77');
+    expect(manual.protocol).toBe('star-graphic');
+
+    const scanRes = await discoverLanPrinters();
+    expect(scanRes.ok).toBe(true);
+    expect(scanRes.printers[0].host).toBe('192.168.1.50');
+    clearSavedLanPrinter();
+    expect(getSavedLanPrinter()).toBeNull();
+  });
 });
 
 describe('Source contracts: Members framed-box click & Universal Auto-Print Standard', () => {
@@ -363,6 +464,10 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
     expect(src).toContain('tryReconnectThermalPrinter');
     expect(src).toContain('buildThermalReceiptsForJob');
     expect(src).toContain('printReceiptsDirect');
+    expect(src).toContain('discoverLanPrinters');
+    expect(src).toContain('connectLanPrinter');
+    expect(src).toContain('scan-lan-printers-btn');
+    expect(src).toContain('lan-printer-ip-input');
     expect(src).toContain('Star TSP100III');
   });
 

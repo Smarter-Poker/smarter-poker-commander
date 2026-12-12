@@ -35,6 +35,7 @@ import {
     buildThermalReceiptsForJob,
     autoPrintReceipt,
 } from '../../../../src/lib/commander/receiptTemplates';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -705,12 +706,12 @@ export default function TDResults() {
                         message={loadError}
                         onRetry={() => { setLoading(true); fetchAll(); }}
                     >
-                        <button
+                        <SatinButton variant="secondary"
                             onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
-                            className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium"
+                            className="min-h-[44px] px-6 py-3 text-[#F2F7FF] rounded-lg text-base font-medium"
                         >
                             Back
-                        </button>
+                        </SatinButton>
                     </LoadError>
                 </div>
             </CommanderLayout>
@@ -733,15 +734,15 @@ export default function TDResults() {
                     sticky
                 >
                     <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
-                        <button onClick={() => window.print()} disabled={standings.length === 0}
-                            className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
+                        <SatinButton variant="secondary" onClick={() => window.print()} disabled={standings.length === 0}
+                            className="h-11 px-3 rounded-xl text-[#F2F7FF] text-sm font-medium flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
                             title="Print Final Results Sheet">
                             <Printer className="w-4 h-4" /> Print
-                        </button>
-                        <button onClick={() => setExportOpen(true)} disabled={busy}
-                            className="h-11 px-3 rounded-xl bg-[#0C55C0] text-white text-sm font-medium flex items-center gap-1.5 active:scale-95 disabled:opacity-50">
+                        </SatinButton>
+                        <SatinButton variant="primary" onClick={() => setExportOpen(true)} disabled={busy}
+                            className="h-11 px-3 rounded-xl text-white text-sm font-medium flex items-center gap-1.5 active:scale-95 disabled:opacity-50">
                             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export
-                        </button>
+                        </SatinButton>
                     </div>
                 </PageBar>
 
@@ -774,29 +775,29 @@ export default function TDResults() {
 
                     {/* Quick Hendon Mob + CSV Export & Publish Bar (P1-23) */}
                     <div className="grid grid-cols-2 gap-2 no-print">
-                        <button
+                        <SatinButton variant="secondary"
                             type="button"
                             onClick={exportHendonMobCSV}
                             disabled={busy}
-                            className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
+                            className="min-h-[44px] px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
                         >
                             <Scale className="w-4 h-4 text-[#F2F7FF]" /> Export Hendon Mob CSV
-                        </button>
-                        <button
+                        </SatinButton>
+                        <SatinButton variant="secondary"
                             onClick={() => downloadPacket('csv', `results_${tournamentId}.csv`)}
                             disabled={busy}
-                            className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
+                            className="min-h-[44px] px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
                         >
                             <FileSpreadsheet className="w-4 h-4 text-[#F2F7FF]" /> Official Results CSV
-                        </button>
-                        {!isCashier && <button
+                        </SatinButton>
+                        {!isCashier && <SatinButton variant="primary"
                             onClick={publishToClubPage}
                             disabled={publishing || !tournament}
-                            className="col-span-2 min-h-[44px] px-4 rounded-xl bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#0C55C0]/30 disabled:opacity-50"
+                            className="col-span-2 min-h-[44px] px-4 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#0C55C0]/30 disabled:opacity-50"
                         >
                             {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
                             {publishing ? 'Publishing Results...' : 'Publish Official Results To Club Page'}
-                        </button>}
+                        </SatinButton>}
                     </div>
 
                     {/* Money summary */}
@@ -837,12 +838,12 @@ export default function TDResults() {
                                         W-2G Required ({w2gRows.length})
                                     </h3>
                                 </div>
-                                <button
+                                <SatinButton variant="danger"
                                     onClick={() => router.push('/commander/reports/tax-compliance')}
-                                    className="no-print min-h-[34px] px-2.5 rounded-lg bg-[#EF4444] text-white text-xs font-bold flex items-center gap-1"
+                                    className="no-print min-h-[34px] px-2.5 rounded-lg text-white text-xs font-bold flex items-center gap-1"
                                 >
                                     <ExternalLink className="w-3.5 h-3.5" /> Open W-2G Forms
-                                </button>
+                                </SatinButton>
                             </div>
                             <div className="divide-y divide-[#EF4444]/20">
                                 {w2gRows.map(x => (
@@ -1071,10 +1072,10 @@ export default function TDResults() {
                             )}
 
                             {!confirmFinalize ? (
-                                <button onClick={() => setConfirmFinalize(true)} disabled={busy || standings.length === 0}
-                                    className="w-full h-12 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                                <SatinButton variant="primary" onClick={() => setConfirmFinalize(true)} disabled={busy || standings.length === 0}
+                                    className="w-full h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
                                     <CheckCircle2 className="w-5 h-5" /> Finalize Tournament
-                                </button>
+                                </SatinButton>
                             ) : (
                                 <div className="space-y-2">
                                     <p className="text-xs text-[#F2F7FF]">
@@ -1083,15 +1084,15 @@ export default function TDResults() {
                                             : 'Confirm Finalize? This Cannot Be Undone From This Screen.'}
                                     </p>
                                     <div className="flex gap-2">
-                                        <button onClick={() => setConfirmFinalize(false)} disabled={busy}
-                                            className="flex-1 h-12 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50">
+                                        <SatinButton variant="secondary" onClick={() => setConfirmFinalize(false)} disabled={busy}
+                                            className="flex-1 h-12 rounded-xl text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50">
                                             Cancel
-                                        </button>
-                                        <button onClick={finalize} disabled={busy}
-                                            className="flex-1 h-12 rounded-xl bg-[#EF4444] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                                        </SatinButton>
+                                        <SatinButton variant="danger" onClick={finalize} disabled={busy}
+                                            className="flex-1 h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
                                             {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
                                             Yes, Finalize
-                                        </button>
+                                        </SatinButton>
                                     </div>
                                 </div>
                             )}
@@ -1177,10 +1178,10 @@ export default function TDResults() {
                 {isCashier ? (
                 <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40 no-print">
                     <div className="flex items-center justify-center h-16 max-w-2xl mx-auto">
-                        <button onClick={() => returnToPreviousPage(router, '/commander/cashier')}
-                            className="min-h-[44px] px-6 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90">
+                        <SatinButton variant="primary" onClick={() => returnToPreviousPage(router, '/commander/cashier')}
+                            className="min-h-[44px] px-6 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90">
                             <DollarSign className="w-4 h-4" /> Back
-                        </button>
+                        </SatinButton>
                     </div>
                 </nav>
                 ) : (
@@ -1229,13 +1230,13 @@ function CloseoutChecklistRow({ checked, title, detail, onToggle, actionLabel, o
                 </span>
             </button>
             {actionLabel && onAction && (
-                <button
+                <SatinButton variant="secondary"
                     type="button"
                     onClick={onAction}
-                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex-shrink-0 active:bg-[#1E3A5F]"
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex-shrink-0 active:bg-[#1E3A5F]"
                 >
                     {actionLabel}
-                </button>
+                </SatinButton>
             )}
         </div>
     );
@@ -1253,12 +1254,12 @@ function ChecklistRow({ ok, label, actionLabel, onAction }) {
                 </span>
             </div>
             {actionLabel && onAction && (
-                <button
+                <SatinButton variant="secondary"
                     onClick={onAction}
-                    className="px-2.5 py-1 rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-semibold flex-shrink-0 active:bg-[#1B3753]"
+                    className="px-2.5 py-1 rounded-lg text-[#F2F7FF] text-xs font-semibold flex-shrink-0 active:bg-[#1B3753]"
                 >
                     {actionLabel}
-                </button>
+                </SatinButton>
             )}
         </div>
     );
@@ -1275,17 +1276,17 @@ function SummaryCard({ label, value, color }) {
 
 function ExportOption({ icon: Icon, title, subtitle, onClick, disabled }) {
     return (
-        <button
+        <SatinButton variant="secondary"
             onClick={onClick}
             disabled={disabled}
-            className="w-full min-h-[56px] px-4 py-3 rounded-xl bg-[#132A42] text-left flex items-center gap-3 active:bg-[#1B3753] disabled:opacity-50"
+            className="w-full min-h-[56px] px-4 py-3 rounded-xl text-left flex items-center gap-3 active:bg-[#1B3753] disabled:opacity-50"
         >
             <Icon className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
             <span className="flex-1 min-w-0">
                 <span className="block text-sm font-semibold text-[#F2F7FF]">{title}</span>
                 <span className="block text-xs text-[#BDD0E2] leading-snug">{subtitle}</span>
             </span>
-        </button>
+        </SatinButton>
     );
 }
 

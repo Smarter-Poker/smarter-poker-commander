@@ -18,6 +18,7 @@ import {
   Server, Download, Tablet, CheckCircle2, ArrowRight,
 } from 'lucide-react';
 import { busEmit } from '../../../src/engine/EventBus';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const DOCUMENTATION = [
   {
@@ -252,18 +253,18 @@ export default function DocumentationIndexPage() {
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {Object.entries(ROLE_CHECKLISTS).map(([key, role]) => (
-                  <button
+                  <SatinButton variant={activeRole === key ? 'primary' : 'secondary'}
                     type="button"
                     key={key}
                     onClick={() => setActiveRole(key)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                       activeRole === key
-                        ? 'bg-[#0C55C0] text-white'
-                        : 'bg-[#132A42] text-[#BDD0E2] hover:text-white'
+                        ? 'text-white'
+                        : 'text-[#BDD0E2] hover:text-white'
                     }`}
                   >
                     {role.label}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
             </div>

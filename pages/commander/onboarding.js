@@ -27,6 +27,7 @@ import {
   evaluateCertificationDrill,
   setSandboxMode,
 } from '../../src/lib/commander/sandboxMode';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const BLUEPRINT_LIST = Object.values(ROOM_STARTER_BLUEPRINTS);
 const DRILL_PROGRESS_STORAGE_KEY = 'commander_cert_drills_v1';
@@ -397,14 +398,14 @@ export default function VenueOnboardingPage() {
                           </ul>
                         </div>
 
-                        <button
+                        <SatinButton variant="primary"
                           type="button"
                           onClick={() => handleApplyBlueprint(bp, true)}
                           aria-pressed={isSelected}
                           className={`w-full py-2.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
                             isSelected
-                              ? 'bg-[#0C55C0] text-white'
-                              : 'bg-[#0C55C0] hover:bg-[#1054AE] text-[#F2F7FF]'
+                              ? 'text-white'
+                              : 'hover:bg-[#1054AE] text-[#F2F7FF]'
                           }`}
                         >
                           {isSelected ? (
@@ -417,7 +418,7 @@ export default function VenueOnboardingPage() {
                               <ArrowRight className="w-3.5 h-3.5" />
                             </>
                           )}
-                        </button>
+                        </SatinButton>
                       </div>
                     );
                   })}
@@ -457,14 +458,14 @@ export default function VenueOnboardingPage() {
                           <Award className="w-3.5 h-3.5" />
                           {certifiedCount} / {CERTIFICATION_DRILLS.length} Certified
                         </span>
-                        <button
+                        <SatinButton variant="primary"
                           type="button"
                           onClick={handleEnableTrainingSandbox}
-                          className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                          className="px-3 py-1.5 rounded-lg hover:bg-[#1054AE] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
                         >
                           <PlayCircle className="w-3.5 h-3.5" />
                           {sandboxActivated ? 'Training Sandbox Active' : 'Enable Training Sandbox'}
-                        </button>
+                        </SatinButton>
                       </div>
                     </div>
 
@@ -524,7 +525,7 @@ export default function VenueOnboardingPage() {
                                 {drill.steps.map((drillStep) => {
                                   const isDone = completedList.includes(drillStep.id);
                                   return (
-                                    <button
+                                    <SatinButton variant={isDone ? 'primary' : 'secondary'}
                                       key={drillStep.id}
                                       type="button"
                                       role="checkbox"
@@ -532,8 +533,8 @@ export default function VenueOnboardingPage() {
                                       onClick={() => handleToggleDrillStep(drill.id, drillStep.id)}
                                       className={`w-full text-left px-2.5 py-2 rounded-lg border flex items-start gap-2 transition-colors ${
                                         isDone
-                                          ? 'bg-[#1054AE]/10 border-[#1054AE]/40 text-[#F2F7FF]'
-                                          : 'bg-[#0A1829] border-[#132A42] hover:border-[#445E77] text-[#BDD0E2]'
+                                          ? 'border-[#1054AE]/40 text-[#F2F7FF]'
+                                          : 'border-[#132A42] hover:border-[#445E77] text-[#BDD0E2]'
                                       }`}
                                     >
                                       {isDone ? (
@@ -549,7 +550,7 @@ export default function VenueOnboardingPage() {
                                           {drillStep.instruction}
                                         </span>
                                       </span>
-                                    </button>
+                                    </SatinButton>
                                   );
                                 })}
                               </div>
@@ -661,19 +662,19 @@ export default function VenueOnboardingPage() {
                     {BLUEPRINT_LIST.map((bp) => {
                       const active = selectedBlueprintId === bp.id;
                       return (
-                        <button
+                        <SatinButton variant="primary"
                           key={bp.id}
                           type="button"
                           onClick={() => handleApplyBlueprint(bp, false)}
                           aria-pressed={active}
                           className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
                             active
-                              ? 'bg-[#0C55C0] border-[#1054AE] text-[#F2F7FF]'
-                              : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]'
+                              ? 'border-[#1054AE] text-[#F2F7FF]'
+                              : 'border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]'
                           }`}
                         >
                           {bp.title}
-                        </button>
+                        </SatinButton>
                       );
                     })}
                   </div>
@@ -836,14 +837,14 @@ export default function VenueOnboardingPage() {
                           className="cmd-input w-full pl-10 uppercase font-mono tracking-widest"
                         />
                       </div>
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={handleValidatePromo}
                         disabled={!formData.promoCode.trim() || promoStatus === 'checking'}
-                        className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold disabled:opacity-40"
+                        className="px-4 py-2 rounded-lg hover:bg-[#0A4AA8] text-white text-sm font-semibold disabled:opacity-40"
                       >
                         {promoStatus === 'checking' ? 'Checking...' : 'Apply'}
-                      </button>
+                      </SatinButton>
                     </div>
                     {promoMessage && (
                       <p className={`text-xs mt-1.5 ${promoStatus === 'valid' ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
