@@ -1,0 +1,6 @@
+# 2026-12-12 — Wave 4: AVIF Header Scenes, Sticky Bar Z-Order Hardening, and Full-App Visual Contract Audit
+
+## Summary
+- **AVIF header scenes (`133/133`)**: Generated AVIF variants (`*-scene.avif` and `*-scene-640.avif`) for all 82 page-header scenes (33.6% / 1,647 KiB reduction vs WebP) and wired `<picture><source type="image/avif" ... />` in `CommanderImageHeader.jsx` with `tests/unit/headerSceneAvif.law.test.js`.
+- **Every-page & pop-up static polish**: Standardized `pages/commander/admin/leads.js` status badges onto `#1054AE`, replaced remaining 2-stop middle-band gradients in `WaitlistSecondaryModals.jsx`, `pages/commander/waitlist/desk.js`, and `pages/commander/tournaments/[id]/settings.js` with solid-middle edge shading, and docked sticky `PageBar`/sub-headers cleanly beneath the World Hub Global Header (`z-30`, `top: var(--app-header-height, 0px)`).
+- **Playwright Visual Contract (`tests/e2e/commander-visual-contract.spec.ts`)**: Registered in `scripts/ci/browser-specs.txt` to guard World Hub Global Header mounting, AVIF seamless scene fade geometry, zero unauthorized baby-blue/cyan rendered pixels, zero 2-stop middle-band gradients, sticky bar non-overlap, and interactive pop-ups/modals/drawers.

@@ -166,13 +166,29 @@ export function resetPdf417ForTests() {
 async function decodeWithFallback(source) {
     if (!hasPdf417Fallback()) return { ok: false, reason: 'unsupported' };
     if (!fallbackDecode) {
-        // One load, however many candidates are tried. A loader that throws
-        // leaves the browser exactly where it was: unsupported, said plainly.
+        // One load, however many candidates are tried. A loader that throws or
+        // resolves to a non-function resets fallbackLoading so transient
+        // network errors do not permanently poison the session.
         if (!fallbackLoading) {
-            fallbackLoading = Promise.resolve()
-                .then(() => fallbackLoader())
-                .then((fn) => { fallbackDecode = typeof fn === 'function' ? fn : null; })
-                .catch(() => { fallbackDecode = null; });
+            const loader = fallbackLoader;
+            const pending = Promise.resolve()
+                .then(() => loader())
+                .then((fn) => {
+                    if (fallbackLoading !== pending) return;
+                    if (typeof fn === 'function') {
+                        fallbackDecode = fn;
+                    } else {
+                        fallbackDecode = null;
+                        fallbackLoading = null;
+                    }
+                })
+                .catch(() => {
+                    if (fallbackLoading === pending) {
+                        fallbackDecode = null;
+                        fallbackLoading = null;
+                    }
+                });
+            fallbackLoading = pending;
         }
         await fallbackLoading;
         if (!fallbackDecode) return { ok: false, reason: 'unsupported' };
@@ -190,19 +206,37 @@ async function decodeWithFallback(source) {
 /**
  * Adapt a zxing-wasm style reader into the contract above.
  *
- * `loadReader` is called at most once and must resolve to a module exposing
- * `readBarcodes(source, options)`. Kept here rather than in the consumer so
- * every consumer adapts it the same way, and so the adaptation is tested in
- * this package with a fake reader instead of in three apps with none.
+ * `loadReader` is called at most once on success and must resolve to a module
+ * exposing `readBarcodes(source, options)`. Rejections reset the cached loader
+ * promise so transient dynamic-import or WASM fetch errors can retry.
  */
 export function createZxingPdf417Decoder(loadReader) {
     let readerPromise = null;
     return async function decode(source) {
-        if (!readerPromise) readerPromise = Promise.resolve().then(() => loadReader());
+        if (!readerPromise) {
+            const pending = Promise.resolve()
+                .then(() => loadReader())
+                .catch((err) => {
+                    if (readerPromise === pending) readerPromise = null;
+                    throw err;
+                });
+            readerPromise = pending;
+        }
         const mod = await readerPromise;
         const readBarcodes = mod && (mod.readBarcodes || (mod.default && mod.default.readBarcodes));
         if (typeof readBarcodes !== 'function') return { ok: false, reason: 'unsupported' };
-        const results = await readBarcodes(source, { formats: ['PDF417'], tryHarder: true });
+
+        // zxing-wasm's readBarcodes rejects HTMLCanvasElement directly with
+        // TypeError: Invalid input type. Extract ImageData when given a canvas.
+        let input = source;
+        if (source && typeof source.getContext === 'function' && source.width > 0 && source.height > 0) {
+            const ctx = source.getContext('2d');
+            input = ctx ? ctx.getImageData(0, 0, source.width, source.height) : source;
+        }
+
+        // Plain textMode preserves raw control characters (\x1e, \n, \r) that
+        // AAMVA relies on; default HRI escapes them into <RS>/<LF>/<CR>.
+        const results = await readBarcodes(input, { formats: ['PDF417'], tryHarder: true, textMode: 'Plain' });
         if (!Array.isArray(results) || results.length === 0) return { ok: false, reason: 'not-found' };
         const best = results.reduce((a, b) => ((b.text || '').length > (a.text || '').length ? b : a));
         const value = best.text || '';

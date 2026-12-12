@@ -469,7 +469,7 @@ describe('4. Floor Map Touch/Undo/Redo/Templates & Pit Boss Wallboard', () => {
     expect(wbSrc).toContain('/api/commander/dealers/rotation?venue_id=');
     expect(wbSrc).toContain('/api/commander/waitlist?venue_id=');
     expect(wbSrc).toContain('useCommanderSync(venueId');
-    expect(wbSrc).toContain('if (!isPreview) return content;');
+    expect(wbSrc).not.toMatch(/<CommanderLayout\b/);
     expect(wbSrc).toContain('PIT BOSS COMMAND WALLBOARD');
     expect(wbSrc).toContain('Back To Floor Map');
     expect(wbSrc).toContain('PUSH DUE');

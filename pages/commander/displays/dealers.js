@@ -10,7 +10,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Loader2, AlertTriangle, ArrowRight, Coffee, Users, Clock } from 'lucide-react';
-import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -262,11 +262,12 @@ export default function DealerRotationDisplay() {
       <TvOrientationFrame orientation={orientation}>
       <div
         onClick={goFullscreen}
-        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
+        className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
         {/* Header */}
         <div className="cmd-tv-header-stack bg-[#132A42] px-4 sm:px-8 py-4 flex flex-wrap gap-3 items-center justify-between flex-shrink-0">
           <div className="flex flex-wrap items-center gap-2 sm:gap-6">
+            {isPreview && <DisplayPreviewBackButton />}
             <h1 className="text-3xl font-black tracking-wide text-[#F2F7FF]">DEALER ROTATION</h1>
             <span className="text-lg font-bold text-[#BDD0E2]">
               <strong className="text-[#F2F7FF]">{onDutyCount}</strong> Dealers On Duty
@@ -462,10 +463,5 @@ export default function DealerRotationDisplay() {
     </>
   );
 
-  if (!isPreview) return content;
-  return (
-    <CommanderLayout title="Dealer Rotation Display" backHref="/commander/dashboard?card=displays">
-      {content}
-    </CommanderLayout>
-  );
+  return content;
 }
