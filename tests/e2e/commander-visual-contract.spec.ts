@@ -108,16 +108,8 @@ async function seedMockStaffAndApis(page: Page) {
       city: 'Austin',
       state: 'TX',
     }));
-    // Dismiss one-time club-page setup prompt so pages render cleanly
-    sessionStorage.setItem('commander_club_page_dismissed', '1');
-    localStorage.setItem('commander_club_page_dismissed', '1');
-  });
-
-  // Automatically dismiss the delayed "Create Your Club Page" modal whenever it pops up
-  // during interactive clicks (same pattern used by tests/e2e/staff-headers.spec.ts).
-  const clubPagePrompt = page.getByRole('dialog', { name: 'Create Your Club Page' });
-  await page.addLocatorHandler(clubPagePrompt, async () => {
-    await clubPagePrompt.getByRole('button', { name: 'Remind Me Later' }).click();
+    // Suppress the 2s delayed club-page setup reminder using CommanderLayout's exact dismissal key
+    localStorage.setItem('club_page_popup_dismissed', new Date().toISOString());
   });
 
   // Fulfill external Supabase traffic deterministically so offline/mock audits never stall
