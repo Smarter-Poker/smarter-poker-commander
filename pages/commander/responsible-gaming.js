@@ -21,7 +21,7 @@ import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAut
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
 import {
   apiData, asArray, asNumber, asObject, apiFailed, apiError, readJson
@@ -176,6 +176,11 @@ export default function ResponsibleGaming() {
   const [extendDays, setExtendDays] = useState(30);
   const [liftTarget, setLiftTarget] = useState(null);
   const [mutatingId, setMutatingId] = useState(null);
+  const enrollingRef = useRef(false);
+  const savingLimitsRef = useRef(false);
+  const mutatingRef = useRef(false);
+  const coalitionTogglingRef = useRef(false);
+  const coalitionBroadcastingRef = useRef(false);
 
   // Toast
   const [toast, setToast] = useState(null);
@@ -247,7 +252,7 @@ export default function ResponsibleGaming() {
       if (err?.name === 'AbortError') return;
       setLoadError('Could Not Load Responsible Gaming Registry');
     } finally {
-      setLoading(false);
+      if (!(signal instanceof AbortSignal && signal.aborted)) setLoading(false);
     }
   }, [venueId]);
 
@@ -294,7 +299,8 @@ export default function ResponsibleGaming() {
   }, { entities: ['members', 'settings'] });
 
   const handleToggleCoalitionOptIn = async () => {
-    if (!venueId || coalitionToggling) return;
+    if (!venueId || coalitionToggling || coalitionTogglingRef.current) return;
+    coalitionTogglingRef.current = true;
     setCoalitionToggling(true);
     try {
       const nextOptedIn = !coalitionOptedIn;
@@ -324,18 +330,20 @@ export default function ResponsibleGaming() {
     } catch {
       setToast({ type: 'error', text: 'Network Error Updating Coalition Opt-In' });
     } finally {
+      coalitionTogglingRef.current = false;
       setCoalitionToggling(false);
     }
   };
 
   const handleBroadcastCoalitionAlert = async (e) => {
     e.preventDefault();
-    if (!venueId || coalitionBroadcasting) return;
+    if (!venueId || coalitionBroadcasting || coalitionBroadcastingRef.current) return;
     const trimmedSummary = String(coalitionForm.summary || '').trim();
     if (trimmedSummary.length < 5) {
       setToast({ type: 'error', text: 'Enter A Non-Empty Alert Summary Before Broadcasting' });
       return;
     }
+    coalitionBroadcastingRef.current = true;
     setCoalitionBroadcasting(true);
     try {
       const res = await commanderFetch('/api/commander/responsible-gaming/coalition-alerts', {
@@ -362,6 +370,7 @@ export default function ResponsibleGaming() {
     } catch {
       setToast({ type: 'error', text: 'Network Error Broadcasting Coalition Alert' });
     } finally {
+      coalitionBroadcastingRef.current = false;
       setCoalitionBroadcasting(false);
     }
   };
@@ -575,7 +584,8 @@ export default function ResponsibleGaming() {
   // Submit Staff-Assisted Exclusion
   const handleEnrollExclusion = async (e) => {
     e.preventDefault();
-    if (!selectedMember || !venueId) return;
+    if (!selectedMember || !venueId || submittingExclusion || enrollingRef.current) return;
+    enrollingRef.current = true;
     setSubmittingExclusion(true);
     try {
       const res = await commanderFetch('/api/commander/responsible-gaming/exclusion', {
@@ -605,6 +615,7 @@ export default function ResponsibleGaming() {
     } catch {
       setToast({ type: 'error', text: 'Network Error While Recording Exclusion' });
     } finally {
+      enrollingRef.current = false;
       setSubmittingExclusion(false);
     }
   };
@@ -613,6 +624,8 @@ export default function ResponsibleGaming() {
   const handleSaveLimits = async (e) => {
     e.preventDefault();
     if (!selectedMember || !venueId || limitsLoading || limitsLoadError) return;
+    if (savingLimits || savingLimitsRef.current) return;
+    savingLimitsRef.current = true;
     setSavingLimits(true);
     try {
       const res = await commanderFetch('/api/commander/responsible-gaming/limits', {
@@ -641,13 +654,15 @@ export default function ResponsibleGaming() {
     } catch {
       setToast({ type: 'error', text: 'Network Error While Saving Limits' });
     } finally {
+      savingLimitsRef.current = false;
       setSavingLimits(false);
     }
   };
 
   // Manager Lift Exclusion
   const handleConfirmLift = async () => {
-    if (!liftTarget) return;
+    if (!liftTarget || mutatingRef.current) return;
+    mutatingRef.current = true;
     setMutatingId(liftTarget.id);
     try {
       const res = await commanderFetch('/api/commander/responsible-gaming/exclusion', {
@@ -671,13 +686,15 @@ export default function ResponsibleGaming() {
     } catch {
       setToast({ type: 'error', text: 'Network Error While Lifting Exclusion' });
     } finally {
+      mutatingRef.current = false;
       setMutatingId(null);
     }
   };
 
   // Manager Extend Exclusion
   const handleConfirmExtend = async () => {
-    if (!extendTarget) return;
+    if (!extendTarget || mutatingRef.current) return;
+    mutatingRef.current = true;
     setMutatingId(extendTarget.id);
     try {
       const res = await commanderFetch('/api/commander/responsible-gaming/exclusion', {
@@ -701,6 +718,7 @@ export default function ResponsibleGaming() {
     } catch {
       setToast({ type: 'error', text: 'Network Error While Extending Exclusion' });
     } finally {
+      mutatingRef.current = false;
       setMutatingId(null);
     }
   };
@@ -1647,108 +1665,113 @@ export default function ResponsibleGaming() {
 
         {/* Manager Extend Modal */}
         {extendTarget && (
-          <div
-            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Extend Exclusion"
+          <SatinDialog
+            id="rg-extend-exclusion"
+            open
+            onDismiss={() => { if (!mutatingId) setExtendTarget(null); }}
+            disableEscape={Boolean(mutatingId)}
+            labelledBy="rg-extend-exclusion-title"
+            sheetClassName="w-full max-w-md p-5 space-y-4"
           >
-            <div className="w-full max-w-md bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-white">Extend Exclusion</h3>
-                <SatinButton
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setExtendTarget(null)}
-                  className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
-                  aria-label="Close Extend Dialog"
-                >
-                  <X className="w-5 h-5" aria-hidden="true" />
-                </SatinButton>
-              </div>
-              <p className="text-sm text-[#BDD0E2]">
-                Select Additional Exclusion Duration For <span className="text-white font-semibold">{extendTarget.player_name}</span>.
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                {EXTEND_PRESETS.map((p) => (
-                  <SatinButton
-                    key={p.label}
-                    variant={extendDays === p.days ? 'primary' : 'secondary'}
-                    size="sm"
-                    pressed={extendDays === p.days}
-                    onClick={() => setExtendDays(p.days)}
-                    className="min-h-[44px] px-3 text-xs font-semibold"
-                  >
-                    {p.label}
-                  </SatinButton>
-                ))}
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <SatinButton
-                  variant="secondary"
-                  onClick={() => setExtendTarget(null)}
-                  className="min-h-[44px] px-4 text-sm font-semibold"
-                >
-                  Cancel
-                </SatinButton>
-                <SatinButton
-                  variant="primary"
-                  disabled={mutatingId === extendTarget.id}
-                  onClick={handleConfirmExtend}
-                  className="min-h-[44px] px-4 text-sm font-bold inline-flex items-center gap-1.5"
-                >
-                  {mutatingId === extendTarget.id && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Apply Extension
-                </SatinButton>
-              </div>
+            <div className="flex items-center justify-between">
+              <h3 id="rg-extend-exclusion-title" className="text-base font-bold text-white">Extend Exclusion</h3>
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                disabled={Boolean(mutatingId)}
+                onClick={() => setExtendTarget(null)}
+                className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
+                aria-label="Close Extend Dialog"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </SatinButton>
             </div>
-          </div>
+            <p className="text-sm text-[#BDD0E2]">
+              Select Additional Exclusion Duration For <span className="text-white font-semibold">{extendTarget.player_name}</span>.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {EXTEND_PRESETS.map((p) => (
+                <SatinButton
+                  key={p.label}
+                  variant={extendDays === p.days ? 'primary' : 'secondary'}
+                  size="sm"
+                  pressed={extendDays === p.days}
+                  onClick={() => setExtendDays(p.days)}
+                  className="min-h-[44px] px-3 text-xs font-semibold"
+                >
+                  {p.label}
+                </SatinButton>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <SatinButton
+                variant="secondary"
+                disabled={Boolean(mutatingId)}
+                onClick={() => setExtendTarget(null)}
+                className="min-h-[44px] px-4 text-sm font-semibold"
+              >
+                Cancel
+              </SatinButton>
+              <SatinButton
+                variant="primary"
+                disabled={mutatingId === extendTarget.id}
+                onClick={handleConfirmExtend}
+                className="min-h-[44px] px-4 text-sm font-bold inline-flex items-center gap-1.5"
+              >
+                {mutatingId === extendTarget.id && <Loader2 className="w-4 h-4 animate-spin" />}
+                Apply Extension
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* Manager Lift Confirmation Modal */}
         {liftTarget && (
-          <div
-            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Lift Exclusion"
+          <SatinDialog
+            id="rg-lift-exclusion"
+            open
+            tone="danger"
+            onDismiss={() => { if (!mutatingId) setLiftTarget(null); }}
+            disableEscape={Boolean(mutatingId)}
+            labelledBy="rg-lift-exclusion-title"
+            sheetClassName="w-full max-w-md p-5 space-y-4"
           >
-            <div className="w-full max-w-md bg-[#0A1829] border border-[#EF4444]/50 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-white">Confirm Lift Exclusion</h3>
-                <SatinButton
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setLiftTarget(null)}
-                  className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
-                  aria-label="Close Lift Dialog"
-                >
-                  <X className="w-5 h-5" aria-hidden="true" />
-                </SatinButton>
-              </div>
-              <p className="text-sm text-[#BDD0E2]">
-                Lift The Active Exclusion For <span className="text-white font-semibold">{liftTarget.player_name}</span>? Self-Exclusions Within The 7-Day Cooling-Off Period Cannot Be Lifted Early.
-              </p>
-              <div className="flex justify-end gap-2 pt-2">
-                <SatinButton
-                  variant="secondary"
-                  onClick={() => setLiftTarget(null)}
-                  className="min-h-[44px] px-4 text-sm font-semibold"
-                >
-                  Cancel
-                </SatinButton>
-                <SatinButton
-                  variant="danger"
-                  disabled={mutatingId === liftTarget.id}
-                  onClick={handleConfirmLift}
-                  className="min-h-[44px] px-4 text-sm font-bold inline-flex items-center gap-1.5"
-                >
-                  {mutatingId === liftTarget.id && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Confirm Lift
-                </SatinButton>
-              </div>
+            <div className="flex items-center justify-between">
+              <h3 id="rg-lift-exclusion-title" className="text-base font-bold text-white">Confirm Lift Exclusion</h3>
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                disabled={Boolean(mutatingId)}
+                onClick={() => setLiftTarget(null)}
+                className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
+                aria-label="Close Lift Dialog"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </SatinButton>
             </div>
-          </div>
+            <p className="text-sm text-[#BDD0E2]">
+              Lift The Active Exclusion For <span className="text-white font-semibold">{liftTarget.player_name}</span>? Self-Exclusions Within The 7-Day Cooling-Off Period Cannot Be Lifted Early.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <SatinButton
+                variant="secondary"
+                disabled={Boolean(mutatingId)}
+                onClick={() => setLiftTarget(null)}
+                className="min-h-[44px] px-4 text-sm font-semibold"
+              >
+                Cancel
+              </SatinButton>
+              <SatinButton
+                variant="danger"
+                disabled={mutatingId === liftTarget.id}
+                onClick={handleConfirmLift}
+                className="min-h-[44px] px-4 text-sm font-bold inline-flex items-center gap-1.5"
+              >
+                {mutatingId === liftTarget.id && <Loader2 className="w-4 h-4 animate-spin" />}
+                Confirm Lift
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* Toast */}

@@ -586,8 +586,9 @@ async function visitAndSettle(page: Page, routePath: string) {
     await page.getByRole('button', { name: /^(Unlock|Desbloquear)$/ }).click();
   }
   await expect(page.locator('main').first()).toBeVisible({ timeout: 15000 });
-  await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
-  await page.waitForTimeout(350);
+  await expect(page.locator('main .animate-spin')).toHaveCount(0, { timeout: 15000 });
+  await expect(page.locator('main h1, main h2, main h3, main button, main [role="heading"]').first()).toBeVisible({ timeout: 15000 });
+  await page.evaluate(() => document.fonts.ready);
 }
 
 async function runAxeAudit(page: Page): Promise<AxeFinding[]> {

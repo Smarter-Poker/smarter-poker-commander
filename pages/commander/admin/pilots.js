@@ -21,7 +21,7 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -107,6 +107,7 @@ function AddPilotModal({ isOpen, onClose, onAdded }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (saving) return;
     if (!venueId) { setError('Select A Venue'); return; }
     setSaving(true);
     setError(null);
@@ -135,65 +136,73 @@ function AddPilotModal({ isOpen, onClose, onAdded }) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div className="cmd-panel w-full max-w-md" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h3 className="text-lg font-semibold text-white">Add Pilot Venue</h3>
-          <button type="button" onClick={onClose} aria-label="Close Add Pilot Modal" className="text-[#BDD0E2] hover:text-white">
-            <XCircle className="w-5 h-5" />
-          </button>
-        </div>
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
-          {error && (
-            <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/20 rounded-lg text-[#FCA5A5] text-sm">
-              {error}
-            </div>
-          )}
-          <div>
-            <label className="block text-sm text-[#BDD0E2] mb-2">Venue</label>
-            {venues.length > 0 ? (
-              <select value={venueId} onChange={(e) => setVenueId(e.target.value)} className="cmd-input w-full">
-                <option value="">Select A Venue...</option>
-                {venues.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}{v.city ? ` (${v.city}, ${v.state})` : ''}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                type="text"
-                value={venueId}
-                onChange={(e) => setVenueId(e.target.value)}
-                placeholder="Venue ID"
-                className="cmd-input w-full"
-              />
-            )}
+    <SatinDialog
+      id="admin-add-pilot"
+      open
+      onDismiss={() => { if (!saving) onClose(); }}
+      disableEscape={saving}
+      labelledBy="admin-add-pilot-title"
+      sheetClassName="w-full max-w-md p-0"
+    >
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h3 id="admin-add-pilot-title" className="text-lg font-semibold text-white">Add Pilot Venue</h3>
+        <SatinButton variant="ghost" size="sm" disabled={saving} onClick={onClose} aria-label="Close Add Pilot Modal" className="min-h-[36px] min-w-[36px] p-1">
+          <XCircle className="w-5 h-5" />
+        </SatinButton>
+      </div>
+      <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        {error && (
+          <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/20 rounded-lg text-[#FCA5A5] text-sm">
+            {error}
           </div>
-          <div>
-            <label className="block text-sm text-[#BDD0E2] mb-2">Notes (Optional)</label>
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              rows={3}
-              placeholder="Deployment Notes..."
+        )}
+        <div>
+          <label htmlFor="admin-add-pilot-venue" className="block text-sm text-[#BDD0E2] mb-2">Venue</label>
+          {venues.length > 0 ? (
+            <select id="admin-add-pilot-venue" value={venueId} onChange={(e) => setVenueId(e.target.value)} className="cmd-input w-full">
+              <option value="">Select A Venue...</option>
+              {venues.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}{v.city ? ` (${v.city}, ${v.state})` : ''}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              id="admin-add-pilot-venue"
+              type="text"
+              value={venueId}
+              onChange={(e) => setVenueId(e.target.value)}
+              placeholder="Venue ID"
               className="cmd-input w-full"
             />
-          </div>
-          <div className="flex gap-3">
-            <button type="button" onClick={onClose} className="cmd-btn flex-1">Cancel</button>
-            <button
-              type="submit"
-              disabled={saving || !venueId}
-              className="cmd-btn cmd-btn-primary flex-1 flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              Add Pilot
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          )}
+        </div>
+        <div>
+          <label htmlFor="admin-add-pilot-notes" className="block text-sm text-[#BDD0E2] mb-2">Notes (Optional)</label>
+          <textarea
+            id="admin-add-pilot-notes"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={3}
+            placeholder="Deployment Notes..."
+            className="cmd-input w-full"
+          />
+        </div>
+        <div className="flex gap-3">
+          <SatinButton variant="secondary" disabled={saving} onClick={onClose} className="flex-1">Cancel</SatinButton>
+          <SatinButton
+            type="submit"
+            variant="primary"
+            disabled={saving || !venueId}
+            className="flex-1 flex items-center justify-center gap-2"
+          >
+            {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+            Add Pilot
+          </SatinButton>
+        </div>
+      </form>
+    </SatinDialog>
   );
 }
 
@@ -647,6 +656,7 @@ function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
 
   async function handleSave(e) {
     e.preventDefault();
+    if (saving || deleting) return;
     setSaving(true);
     setError('');
     try {
@@ -678,6 +688,7 @@ function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
   }
 
   async function handleDelete() {
+    if (saving || deleting) return;
     const confirmed = await requestConfirm({
       title: 'Remove Pilot Venue',
       message: `Remove "${pilot.venue_name}" From Pilot Tracking?`,
@@ -706,155 +717,167 @@ function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div className="cmd-panel w-full max-w-lg max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <div>
-            <h3 className="text-lg font-semibold text-white">{pilot.venue_name}</h3>
-            <p className="text-sm text-[#BDD0E2] flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5" />
-              {[pilot.city, normalizePilotStateCode(pilot.state) || pilot.state].filter(Boolean).join(', ')}
-            </p>
+    <SatinDialog
+      id="admin-pilot-detail"
+      open
+      onDismiss={() => { if (!saving && !deleting) onClose(); }}
+      disableEscape={saving || deleting}
+      labelledBy="admin-pilot-detail-title"
+      sheetClassName="w-full max-w-lg max-h-[90vh] overflow-y-auto p-0"
+    >
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <div>
+          <h3 id="admin-pilot-detail-title" className="text-lg font-semibold text-white">{pilot.venue_name}</h3>
+          <p className="text-sm text-[#BDD0E2] flex items-center gap-1">
+            <MapPin className="w-3.5 h-3.5" />
+            {[pilot.city, normalizePilotStateCode(pilot.state) || pilot.state].filter(Boolean).join(', ')}
+          </p>
+        </div>
+        <SatinButton variant="ghost" size="sm" disabled={saving || deleting} onClick={onClose} aria-label="Close Pilot Modal" className="min-h-[36px] min-w-[36px] p-1">
+          <XCircle className="w-5 h-5" />
+        </SatinButton>
+      </div>
+
+      <form onSubmit={handleSave} className="p-4 space-y-4">
+        {error && (
+          <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-[#FCA5A5] text-sm">
+            {error}
           </div>
-          <button type="button" onClick={onClose} aria-label="Close Pilot Modal" className="text-[#BDD0E2] hover:text-white">
-            <XCircle className="w-5 h-5" />
-          </button>
+        )}
+
+        <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-[#132A42]">
+            <span className="text-[#BDD0E2] block">Pilot Start</span>
+            <span className="text-white font-medium text-sm">{fmtDate(pilot.pilot_start_date)}</span>
+          </div>
+          <div className="p-3 rounded-lg bg-[#132A42]">
+            <span className="text-[#BDD0E2] block">Live Telemetry</span>
+            <span className="text-[#F2F7FF] font-medium text-sm">
+              {pilot.live_active_games ?? 'Unavailable'} Games / {pilot.live_tables_count ?? 'Unavailable'} Tables
+            </span>
+          </div>
         </div>
 
-        <form onSubmit={handleSave} className="p-4 space-y-4">
-          {error && (
-            <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-[#FCA5A5] text-sm">
-              {error}
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-3 text-xs">
-            <div className="p-3 rounded-lg bg-[#132A42]">
-              <span className="text-[#BDD0E2] block">Pilot Start</span>
-              <span className="text-white font-medium text-sm">{fmtDate(pilot.pilot_start_date)}</span>
-            </div>
-            <div className="p-3 rounded-lg bg-[#132A42]">
-              <span className="text-[#BDD0E2] block">Live Telemetry</span>
-              <span className="text-[#F2F7FF] font-medium text-sm">
-                {pilot.live_active_games ?? 'Unavailable'} Games / {pilot.live_tables_count ?? 'Unavailable'} Tables
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1">Status</label>
-              <select value={status} onChange={(e) => setStatus(e.target.value)} className="cmd-input w-full text-sm">
-                <option value="active">Active</option>
-                <option value="completed">Completed</option>
-                <option value="paused">Paused</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
-            </div>
-            <div className="flex items-end pb-2">
-              <label className="flex items-center gap-2 text-sm text-white cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={converted}
-                  onChange={(e) => setConverted(e.target.checked)}
-                  className="w-4 h-4 rounded accent-[#0C55C0]"
-                />
-                Converted To Paid
-              </label>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1">Uptime (%)</label>
-              <input
-                type="number"
-                step="0.1"
-                min={0}
-                max={100}
-                value={uptime}
-                onChange={(e) => setUptime(e.target.value)}
-                placeholder="Pending"
-                className="cmd-input w-full text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1">Support Tickets / Week</label>
-              <input
-                type="number"
-                min={0}
-                max={1000}
-                value={tickets}
-                onChange={(e) => setTickets(e.target.value)}
-                placeholder="Pending"
-                className="cmd-input w-full text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1">Staff Satisfaction (0-5)</label>
-              <input
-                type="number"
-                step="0.1"
-                min={0}
-                max={5}
-                value={satisfaction}
-                onChange={(e) => setSatisfaction(e.target.value)}
-                placeholder="Pending"
-                className="cmd-input w-full text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-[#BDD0E2] mb-1">Player Adoption (%)</label>
-              <input
-                type="number"
-                step="1"
-                min={0}
-                max={100}
-                value={adoption}
-                onChange={(e) => setAdoption(e.target.value)}
-                placeholder="Pending"
-                className="cmd-input w-full text-sm"
-              />
-            </div>
-          </div>
-
+        <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs text-[#BDD0E2] mb-1">Final Assessment</label>
-            <textarea
-              rows={3}
-              value={assessment}
-              onChange={(e) => setAssessment(e.target.value)}
-              placeholder="Summary Notes, Blockers, And Go-Live Sign-Off..."
+            <label htmlFor="admin-pilot-status" className="block text-xs text-[#BDD0E2] mb-1">Status</label>
+            <select id="admin-pilot-status" value={status} onChange={(e) => setStatus(e.target.value)} className="cmd-input w-full text-sm">
+              <option value="active">Active</option>
+              <option value="completed">Completed</option>
+              <option value="paused">Paused</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </div>
+          <div className="flex items-end pb-2">
+            <label className="flex items-center gap-2 text-sm text-white cursor-pointer">
+              <input
+                type="checkbox"
+                checked={converted}
+                onChange={(e) => setConverted(e.target.checked)}
+                className="w-4 h-4 rounded accent-[#0C55C0]"
+              />
+              Converted To Paid
+            </label>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="admin-pilot-uptime" className="block text-xs text-[#BDD0E2] mb-1">Uptime (%)</label>
+            <input
+              id="admin-pilot-uptime"
+              type="number"
+              step="0.1"
+              min={0}
+              max={100}
+              value={uptime}
+              onChange={(e) => setUptime(e.target.value)}
+              placeholder="Pending"
               className="cmd-input w-full text-sm"
             />
           </div>
-
-          <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#445E77]">
-            <SatinButton
-              variant="danger"
-              size="sm"
-              onClick={handleDelete}
-              disabled={deleting || saving}
-              className="px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
-            >
-              {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-              Delete Pilot
-            </SatinButton>
-            <div className="flex gap-2">
-              <button type="button" onClick={onClose} className="cmd-btn text-sm">Cancel</button>
-              <button
-                type="submit"
-                disabled={saving || deleting}
-                className="cmd-btn cmd-btn-primary text-sm flex items-center gap-1.5 disabled:opacity-50"
-              >
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                Save Pilot
-              </button>
-            </div>
+          <div>
+            <label htmlFor="admin-pilot-tickets" className="block text-xs text-[#BDD0E2] mb-1">Support Tickets / Week</label>
+            <input
+              id="admin-pilot-tickets"
+              type="number"
+              min={0}
+              max={1000}
+              value={tickets}
+              onChange={(e) => setTickets(e.target.value)}
+              placeholder="Pending"
+              className="cmd-input w-full text-sm"
+            />
           </div>
-        </form>
-      </div>
-    </div>
+          <div>
+            <label htmlFor="admin-pilot-satisfaction" className="block text-xs text-[#BDD0E2] mb-1">Staff Satisfaction (0-5)</label>
+            <input
+              id="admin-pilot-satisfaction"
+              type="number"
+              step="0.1"
+              min={0}
+              max={5}
+              value={satisfaction}
+              onChange={(e) => setSatisfaction(e.target.value)}
+              placeholder="Pending"
+              className="cmd-input w-full text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="admin-pilot-adoption" className="block text-xs text-[#BDD0E2] mb-1">Player Adoption (%)</label>
+            <input
+              id="admin-pilot-adoption"
+              type="number"
+              step="1"
+              min={0}
+              max={100}
+              value={adoption}
+              onChange={(e) => setAdoption(e.target.value)}
+              placeholder="Pending"
+              className="cmd-input w-full text-sm"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="admin-pilot-assessment" className="block text-xs text-[#BDD0E2] mb-1">Final Assessment</label>
+          <textarea
+            id="admin-pilot-assessment"
+            rows={3}
+            value={assessment}
+            onChange={(e) => setAssessment(e.target.value)}
+            placeholder="Summary Notes, Blockers, And Go-Live Sign-Off..."
+            className="cmd-input w-full text-sm"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#445E77]">
+          <SatinButton
+            variant="danger"
+            size="sm"
+            onClick={handleDelete}
+            disabled={deleting || saving}
+            className="px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+          >
+            {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+            Delete Pilot
+          </SatinButton>
+          <div className="flex gap-2">
+            <SatinButton variant="secondary" size="sm" disabled={saving || deleting} onClick={onClose} className="text-sm">Cancel</SatinButton>
+            <SatinButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={saving || deleting}
+              className="text-sm flex items-center gap-1.5"
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              Save Pilot
+            </SatinButton>
+          </div>
+        </div>
+      </form>
+    </SatinDialog>
   );
 }
 
