@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 116,
+  "tableCount": 118,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
