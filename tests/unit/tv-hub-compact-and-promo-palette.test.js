@@ -43,7 +43,7 @@ describe('promotions and leaderboard palette (synced from commander-shared #132)
   }
 
   it('labels the promotion card selection and reorder controls on hover', () => {
-    const page = read('pages/commander/promotions.js');
+    const page = read('src/components/commander/promotions/tabs/PromotionsTab.jsx');
     expect(page).toContain('title="Select For Bulk Pause, Resume Or Delete"');
     expect(page).toContain('title="Show This Promotion Earlier On The TVs"');
   });

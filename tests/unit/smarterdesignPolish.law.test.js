@@ -102,7 +102,7 @@ describe('dense pages have readable text', () => {
   it('body copy on those pages is 13px', () => {
     const comps = read('pages/commander/comps.js');
     expect(comps).toMatch(/<p className="text-\[13px\] text-\[#93A9C0\]">\{cat\.desc\}<\/p>/);
-    expect(comps).toMatch(/text-\[13px\] text-\[#BDD0E2\]">Players Earn Comps Per Hour Of Play/);
+    expect(comps).toMatch(/text-\[13px\] text-\[#BDD0E2\]">Paid Per Hour Of Play/);
     expect(read('pages/commander/floor-calls.js')).toMatch(/fontSize: 13, color: '#9FB3C8', margin: '0 0 6px', lineHeight: 1\.4 \}\}>\{call\.description\}/);
     expect(read('pages/commander/incidents.js')).toMatch(/fontSize: 14, color: '#F2F7FF', lineHeight: 1\.5, whiteSpace: 'pre-wrap' \}\}>\{incident\.description\}/);
   });
