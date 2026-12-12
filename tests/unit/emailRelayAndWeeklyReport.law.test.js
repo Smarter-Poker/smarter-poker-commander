@@ -101,10 +101,13 @@ describe('weekly owner report', () => {
     expect(out.subject).toMatch(/^Aces <b>Room<\/b>: Your Week \(Nov 30 - Dec 6, 2026\)$/);
     expect(out.html).not.toContain('<b>Room</b>');
     expect(out.html).toContain('$1,250.50');
-    expect(out.text).toContain('House Revenue: $1,250.50 (Up 25% From The Week Before)');
-    expect(out.text).toContain('Players: 80 (Same As The Week Before)');
-    expect(out.text).toContain('Table Hours: 120.5 (Nothing The Week Before)');
-    expect(out.text).toContain('Tournaments Run: 3 (Down 50% From The Week Before)');
+    // Each figure against the week before, with the change (round 3, 2026-12-11).
+    expect(out.text).toContain('House Revenue: $1,250.50 (Week Before: $1,000.00; Up $250.50 (+25%))');
+    expect(out.text).toContain('Players: 80 (Week Before: 80; No Change)');
+    expect(out.text).toContain('Table Hours: 120.5 (Week Before: 0; Up 120.5 (None Before))');
+    expect(out.text).toContain('Tournaments Run: 3 (Week Before: 6; Down 3 (-50%))');
+    expect(out.text).toContain('Cash Game Players: 60 (Week Before: 0; Up 60 (None Before))');
+    expect(out.html).toContain('Week Before</td>');
   });
   it('the route refuses anything without a valid ticket and records each week once', () => {
     const src = read('pages/api/internal/weekly-owner-report.js');

@@ -3,8 +3,37 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 114,
+  "tableCount": 118,
   "tables": {
+    "commander_accounting_connections": {
+      "access_token_enc": "string | null",
+      "account_map": "Json",
+      "connected_at": "string | null",
+      "connected_by": "string | null",
+      "disconnected_at": "string | null",
+      "external_org_id": "string | null",
+      "org_name": "string | null",
+      "provider": "string",
+      "refresh_token_enc": "string | null",
+      "token_expires_at": "string | null",
+      "venue_id": "number"
+    },
+    "commander_accounting_posts": {
+      "ambiguous": "boolean",
+      "business_date": "string",
+      "created_at": "string",
+      "error": "string | null",
+      "id": "string",
+      "idempotency_key": "string",
+      "line_count": "number | null",
+      "posted_at": "string | null",
+      "posted_by": "string | null",
+      "provider": "string",
+      "provider_ref": "string | null",
+      "status": "string",
+      "total_debits": "number | null",
+      "venue_id": "number"
+    },
     "commander_activity_log": {
       "actor_id": "string | null",
       "actor_name": "string | null",
@@ -84,6 +113,22 @@
       "rate_limit": "number | null",
       "use_count": "number | null",
       "venue_id": "number | null"
+    },
+    "commander_audit_chain_anchors": {
+      "anchor_date": "string",
+      "anchored_at": "string",
+      "head_hash": "string | null",
+      "head_seq": "number | null",
+      "id": "number",
+      "reason": "string | null",
+      "venue_key": "number",
+      "verified": "boolean"
+    },
+    "commander_audit_chain_checkpoints": {
+      "chain_seq": "number",
+      "checked_at": "string",
+      "entry_hash": "string",
+      "venue_key": "number"
     },
     "commander_audit_logs": {
       "action": "string",
@@ -2503,6 +2548,14 @@
         "p_delta"
       ]
     },
+    "commander_audit_chain_nightly": {
+      "params": []
+    },
+    "commander_verify_audit_chain_since_checkpoint": {
+      "params": [
+        "p_venue_id"
+      ]
+    },
     "commander_claim_finish_position": {
       "params": [
         "p_entry_id",
@@ -2986,5 +3039,5 @@
       ]
     }
   },
-  "rpcCount": 70
+  "rpcCount": 72
 }

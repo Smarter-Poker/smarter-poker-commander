@@ -4,7 +4,7 @@
  * Create & manage venue promotions, Progressive Bad Beat Jackpot (BBJ),
  * interactive Awards approval/payout workflow, High Hands, Promo Codes & Analytics.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../src/lib/supabase';
@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import PromotionCard from '../../src/components/commander/promotions/PromotionCard';
 import HighHandDisplay from '../../src/components/commander/promotions/HighHandDisplay';
-import DrawingPanel from '../../src/components/commander/promotions/DrawingPanel';
 import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -32,76 +31,37 @@ import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { jackpotPayoutPlan } from '../../src/lib/commander/jackpotPayout';
+import { canDo, reasonFor } from '../../src/lib/commander/promotionRoles';
 
 const PromotionEditorModal = dynamic(
   () => import('../../src/components/commander/promotions/PromotionEditorModal'),
   { ssr: false }
 );
+// Promotions Now, the Ledger tab and Promotion Results (2026-12-11, lane 3).
+const PromotionsNowPanel = dynamic(
+  () => import('../../src/components/commander/promotions/PromotionsNowPanel'),
+  { ssr: false }
+);
+const PromotionsLedgerTab = dynamic(
+  () => import('../../src/components/commander/promotions/PromotionsLedgerTab'),
+  { ssr: false }
+);
+// Each tab's content loads the first time the tab is opened (2026-12-11).
+const PromotionsTab = dynamic(() => import('../../src/components/commander/promotions/tabs/PromotionsTab'), { ssr: false });
+const HighHandsTab = dynamic(() => import('../../src/components/commander/promotions/tabs/HighHandsTab'), { ssr: false });
+const PromoCodesTab = dynamic(() => import('../../src/components/commander/promotions/tabs/PromoCodesTab'), { ssr: false });
+const AnalyticsTab = dynamic(() => import('../../src/components/commander/promotions/tabs/AnalyticsTab'), { ssr: false });
+const DrawingPanel = dynamic(() => import('../../src/components/commander/promotions/DrawingPanel'), { ssr: false });
 const RoomEconomicsWinBackPanel = dynamic(
   () => import('../../src/components/commander/analytics/RoomEconomicsWinBackPanel'),
   { ssr: false }
 );
 
-const HAND_RANKS = [
-  { value: 10, label: 'Royal Flush' },
-  { value: 9, label: 'Straight Flush' },
-  { value: 8, label: 'Four Of A Kind' },
-  { value: 7, label: 'Full House' },
-  { value: 6, label: 'Flush' },
-  { value: 5, label: 'Straight' },
-  { value: 4, label: 'Three Of A Kind' },
-  { value: 3, label: 'Two Pair' },
-  { value: 2, label: 'One Pair' },
-  { value: 1, label: 'High Card' },
-];
+import {
+  HAND_RANKS, TYPE_FILTER_OPTIONS, isPromoActive, formatHandRankLabel, extractError, PAYOUT_ROLE_REASON,
+} from '../../src/components/commander/promotions/tabs/promotionsShared';
 
-const TYPE_FILTER_OPTIONS = [
-  { value: 'all', label: 'All Types' },
-  { value: 'high_hand', label: 'High Hand' },
-  { value: 'bad_beat', label: 'Bad Beat' },
-  { value: 'splash_pot', label: 'Splash Pot' },
-  { value: 'happy_hour', label: 'Happy Hour' },
-  { value: 'tournament_bonus', label: 'Tournament Bonus' },
-  { value: 'drawing', label: 'Drawing' },
-  { value: 'loyalty', label: 'Loyalty' },
-];
-
-/**
- * PR-P0-4: Single source of truth for whether a promotion is active,
- * honoring `status` first and falling back to `is_active` only when status is unset.
- */
-export function isPromoActive(promo) {
-  if (!promo) return false;
-  if (promo.status !== undefined && promo.status !== null && promo.status !== '') {
-    return promo.status === 'active';
-  }
-  return Boolean(promo.is_active);
-}
-
-/**
- * PR-P0-5: Format stored hand_rank (numeric string "8", number 8, or exact
- * 7-digit evaluator score like 7141300) into its display rank label.
- */
-export function formatHandRankLabel(rank) {
-  if (rank === null || rank === undefined || rank === '') return 'Unknown';
-  const num = Number(rank);
-  if (Number.isFinite(num) && num > 0) {
-    const cat = num > 10 ? Math.floor(num / 1000000) : num;
-    const found = HAND_RANKS.find(r => r.value === cat);
-    if (found) return found.label;
-  }
-  const text = String(rank).trim();
-  const byName = HAND_RANKS.find(r => r.label.toLowerCase() === text.toLowerCase());
-  return byName ? byName.label : (text || 'Unknown');
-}
-
-function extractError(json, fallback) {
-  if (!json) return fallback;
-  if (typeof json.error === 'string' && json.error.trim()) return json.error;
-  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message;
-  if (typeof json.message === 'string' && json.message.trim()) return json.message;
-  return fallback;
-}
+export { isPromoActive, formatHandRankLabel };
 
 function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staff }) {
   const [formData, setFormData] = useState({
@@ -278,98 +238,31 @@ function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staf
   );
 }
 
-const PAYOUT_ROLES = ['owner', 'manager'];
-const PAYOUT_ROLE_REASON = 'An Owner Or Manager Records And Pays Awards';
-
-function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }) {
-  const rankLabel = formatHandRankLabel(highHand.hand_rank);
-  const description = highHand.hand_description || highHand.notes || rankLabel;
-
-  return (
-    <div className="cmd-panel p-4">
-      <div className="flex items-start justify-between gap-3 mb-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-lg bg-[#22D3EE]/10 flex items-center justify-center shrink-0">
-            <Trophy className="w-5 h-5 text-[#22D3EE]" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="font-semibold text-white truncate">
-              {highHand.profiles?.display_name || highHand.player_name || 'Unknown Player'}
-            </h3>
-            <p className="text-sm text-[#BDD0E2] truncate">{description}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {highHand.is_paid && (
-            <span className="flex items-center gap-1 px-2.5 py-1 bg-[#5AA9FF]/15 text-[#5AA9FF] text-xs font-semibold rounded-full">
-              Paid
-            </span>
-          )}
-          {highHand.verified_at ? (
-            <>
-              <span className="flex items-center gap-1 px-2.5 py-1 bg-[#5AA9FF]/10 text-[#5AA9FF] text-xs font-medium rounded-full">
-                <CheckCircle className="w-3.5 h-3.5" />
-                Verified
-              </span>
-              {!highHand.is_paid && onPay && (
-                <button
-                  type="button"
-                  disabled={busy || !canPay}
-                  title={canPay ? undefined : PAYOUT_ROLE_REASON}
-                  onClick={() => onPay(highHand)}
-                  className="px-3 min-h-[36px] rounded-full bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold disabled:opacity-50"
-                >
-                  Mark Paid
-                </button>
-              )}
-            </>
-          ) : String(highHand.status || '') === 'rejected' ? (
-            // Voided from the High Hands page: off the board, not verifiable.
-            <span className="px-2.5 py-1 bg-[#132A42] text-[#9FB3C8] text-xs font-semibold rounded-full">
-              Voided
-            </span>
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onVerify?.(highHand)}
-              className="cmd-btn cmd-btn-primary px-3 min-h-[36px] text-xs font-semibold rounded-full disabled:opacity-50"
-            >
-              Verify
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-4 text-xs text-[#BDD0E2]">
-        <span className="flex items-center gap-1">
-          <Award className="w-4 h-4 text-[#22D3EE]" />
-          {rankLabel}
-        </span>
-        {highHand.table_number && (
-          <span>Table {highHand.table_number}</span>
-        )}
-        {Number(highHand.prize_amount || 0) > 0 && (
-          <span className="flex items-center gap-1 text-[#5AA9FF] font-semibold">
-            <DollarSign className="w-4 h-4" />
-            ${Number(highHand.prize_amount).toLocaleString()}
-          </span>
-        )}
-        {highHand.created_at && (
-          <span>
-            {new Date(highHand.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
 const PROMO_STEPS = [
   {
-    title: 'Four Tabs',
-    body: 'Promotions, High Hands, Promo Codes And Analytics. The Button Beside The Count Changes With The Tab.',
+    title: 'Promotions Now',
+    body: 'The Panel At The Top Shows What Is Running Right Now (Promotions Inside Their Hours, The High Hand Leader And When Its Period Ends, Jackpot Amounts) And What Needs A Person: Hands To Verify, Hands And Awards To Pay, Awards To Approve, Drawings Due And A High Hand Period Ending Within 10 Minutes. One Tap Runs The Action; Money Actions Ask First. When Nothing Is Waiting It Says Nothing Needs Attention.',
+  },
+  {
+    title: 'Hours Run Themselves',
+    body: 'A Promotion With Hours Or Weekdays (Like A Happy Hour) Shows On The TVs Only While Its Hours Are Open, With Nobody Switching It On And Off. A High Hand Period That Has Ended Shows Ready To Award; Nothing Is Paid Until A Manager Taps Award Winner.',
+  },
+  {
+    title: 'Big Wins On The TVs',
+    body: 'A Bad Beat Jackpot Payout Or A High Hand Period Winner Takes Over The Room TVs For 20 Seconds. An Owner Or Manager Turns This On Or Off With Big Wins On TVs.',
+  },
+  {
+    title: 'Six Tabs',
+    body: 'Promotions, High Hands, Promo Codes, Drawings, Ledger And Analytics. The Button Beside The Count Changes With The Tab.',
     target: '[data-tour="promo-tabs"]',
+  },
+  {
+    title: 'Ledger And Daily Report',
+    body: 'The Ledger Tab Lists Every Award, Cage Payout, Void And Jackpot Pool Entry For The Business Days You Choose, With Who, When, Amount And Source, Totals And Export CSV. The Daily Report Shows Jackpot Money Held Against Paid Out, Jackpot Drops, High Hand Prizes Paid And Awards Paid And Voided. Every Drop, Payout, Amount Edit And Close On A Jackpot Card Is Listed With The Jackpot\'s Name; Drops Made Before These Rows Began Are Not Itemized, And The Report Says From Which Day.',
+  },
+  {
+    title: 'Drawing Records And Results',
+    body: 'Every Drawing Keeps Its Entrants, Ticket Counts, Method, Seed And Receipt; View Drawing Record Shows And Prints It. The Analytics Tab Compares Hours Played And The Waitlist During Each Timed Promotion With The Same Hours Without It.',
   },
   {
     title: 'Create A Promotion',
@@ -377,7 +270,7 @@ const PROMO_STEPS = [
   },
   {
     title: 'Progressive BBJ And Awards',
-    body: 'Manage Your Bad Beat Jackpot Pool, Add Daily Drops, And Approve Or Pay Out Promotion Awards.',
+    body: 'Manage Your Bad Beat Jackpot Pool, Add Daily Drops, And Approve Or Pay Out Promotion Awards. Each Drop, Payout, Amount Edit And Close Writes One Ledger Row. A Drop Is Added Only Onto The Amount On Screen, So A Double Tap Adds It Once; If The Pool Changed, Nothing Is Added And The Card Refreshes. If The Money Saved But Its Ledger Row Did Not, The Page Says So In Red.',
   },
 ];
 
@@ -390,7 +283,7 @@ export default function PromotionsPage() {
 
   const [staff, setStaff] = useState(null);
   // The award and high-hand payout routes accept owner and manager only.
-  const canPayPromotions = PAYOUT_ROLES.includes(String(staff?.role || '').toLowerCase());
+  const canPayPromotions = canDo(staff, 'award.pay');
   const [venueId, setVenueId] = useState(null);
   const [promotions, setPromotions] = useState([]);
   const [highHands, setHighHands] = useState([]);
@@ -441,6 +334,8 @@ export default function PromotionsPage() {
     table_pct: '25',
   });
   const [jackpotBusy, setJackpotBusy] = useState(false);
+  // A second tap before the busy state renders must not send a second drop.
+  const dropInFlight = useRef(false);
 
   // Splash Pot Quick-Trigger Modal (PR-P1-3)
   const [splashPromo, setSplashPromo] = useState(null);
@@ -1016,6 +911,20 @@ export default function PromotionsPage() {
   }
 
   // ── Progressive Bad Beat Jackpot Handlers (PR-P1-1) ──
+  // A jackpot money change that saved while its ledger row did not is said
+  // out loud, never shown as a plain success (2026-12-11).
+  function jackpotResultToast(json, successText) {
+    if (json?.ledger_warning) {
+      setToast({ type: 'error', text: json.ledger_warning });
+    } else {
+      setToast({ type: 'success', text: successText });
+    }
+  }
+
+  function applyJackpotRow(row) {
+    if (row && row.id) setJackpots((prev) => prev.map((j) => (j.id === row.id ? { ...j, ...row } : j)));
+  }
+
   async function handleCreateJackpot() {
     if (!newJackpotForm.name.trim()) return;
     setJackpotBusy(true);
@@ -1037,7 +946,7 @@ export default function PromotionsPage() {
         setToast({ type: 'error', text: extractError(json, `Failed To Create Jackpot (${res.status})`) });
         return;
       }
-      setToast({ type: 'success', text: 'Progressive Jackpot Created!' });
+      jackpotResultToast(json, 'Progressive Jackpot Created!');
       setShowCreateJackpot(false);
       setNewJackpotForm({ name: 'Bad Beat Jackpot', current_amount: '10000', seed_amount: '5000' });
       fetchJackpots();
@@ -1055,6 +964,8 @@ export default function PromotionsPage() {
       setToast({ type: 'error', text: 'Enter A Valid Drop Amount' });
       return;
     }
+    if (dropInFlight.current) return;
+    dropInFlight.current = true;
     setJackpotBusy(true);
     try {
       const res = await commanderFetch('/api/commander/promotions', {
@@ -1066,19 +977,27 @@ export default function PromotionsPage() {
           venue_id: venueId,
           jackpot_id: jp.id,
           drop_amount: dropAmount,
+          // Added only onto the amount on screen, so a resent drop is refused.
+          expected_amount: Number(jp.current_amount || 0),
         }),
       });
       const json = await readJson(res);
       if (!res.ok) {
         setToast({ type: 'error', text: extractError(json, `Drop Failed (${res.status})`) });
+        if (json?.code === 'JACKPOT_AMOUNT_CHANGED') {
+          applyJackpotRow(json.jackpot);
+          fetchJackpots();
+        }
         return;
       }
-      setToast({ type: 'success', text: json?.message || `Added $${dropAmount.toLocaleString()} Drop` });
+      jackpotResultToast(json, json?.message || `Added $${dropAmount.toLocaleString()} Drop`);
+      applyJackpotRow(json?.jackpot);
       setDropInputs(prev => ({ ...prev, [jp.id]: '' }));
       fetchJackpots();
     } catch (err) {
       setToast({ type: 'error', text: err?.message || 'Drop Failed' });
     } finally {
+      dropInFlight.current = false;
       setJackpotBusy(false);
     }
   }
@@ -1109,7 +1028,7 @@ export default function PromotionsPage() {
         setToast({ type: 'error', text: extractError(json, `Close Pool Failed (${res.status})`) });
         return;
       }
-      setToast({ type: 'success', text: 'Jackpot Pool Closed' });
+      jackpotResultToast(json, 'Jackpot Pool Closed');
       fetchJackpots();
       broadcastChange('settings');
     } catch (err) {
@@ -1152,7 +1071,7 @@ export default function PromotionsPage() {
         setToast({ type: 'error', text: extractError(json, `Jackpot Payout Failed (${res.status})`) });
         return;
       }
-      setToast({ type: 'success', text: json?.message || 'Jackpot Paid Out And Reset!' });
+      jackpotResultToast(json, json?.message || 'Jackpot Paid Out And Reset!');
       busEmit.celebration('confetti');
       setPayoutJackpot(null);
       fetchJackpots();
@@ -1442,6 +1361,20 @@ export default function PromotionsPage() {
     );
   }
 
+  // Everything the tab components read (src/components/commander/promotions/tabs).
+  const tabCtx = {
+    analytics, bulkBusy, bulkDelete, bulkToggle, canPayPromotions, clearSelection,
+    currentHighHand, deletePromoCode, dragOverId, draggedId, dropInputs, fetchHighHands,
+    fetchJackpots, filter, filteredPromos, handleAddJackpotDrop, handleCloseJackpot, handleCreateJackpot,
+    handleDelete, handleDragEnd, handleDuplicate, handleEdit, handleMoveOrder, handlePayHighHand,
+    handleToggle, handleVerifyHighHand, handleViewAwards, highHandBusyId, highHandPromo, highHands,
+    highHandsError, jackpotBusy, jackpots, jackpotsError, loading, newJackpotForm,
+    openEditPromoCode, promoCodes, promoCodesLoading, searchQuery, seedPremadePromos, seedingPromos,
+    selectAll, selectedIds, selectedVisibleIds, setDragOverId, setDraggedId, setDropInputs,
+    setFilter, setNewJackpotForm, setPayoutJackpot, setSearchQuery, setShowCreateJackpot, setShowCreateModal,
+    setShowHighHandModal, setSplashForm, setSplashPromo, setToast, setTypeFilter, setUseWizard,
+    showCreateJackpot, staff, togglePromoCode, toggleSelect, typeFilter, venueId,
+  };
   const headerStatusText = activeTab === 'promotions'
     ? `${promotions.length} Promotion${promotions.length !== 1 ? 's' : ''}`
     : activeTab === 'high-hands'
@@ -1450,6 +1383,8 @@ export default function PromotionsPage() {
         ? `${promoCodes.length} Promo Code${promoCodes.length !== 1 ? 's' : ''}`
         : activeTab === 'drawings'
           ? `${promotions.filter((p) => p.promotion_type === 'drawing').length} Drawing${promotions.filter((p) => p.promotion_type === 'drawing').length !== 1 ? 's' : ''}`
+        : activeTab === 'ledger'
+          ? 'Promotions Ledger'
         : `${analytics?.total || 0} Promotion${(analytics?.total || 0) !== 1 ? 's' : ''} Tracked`;
 
   return (
@@ -1579,7 +1514,7 @@ export default function PromotionsPage() {
                   <Plus size={15} />
                   New Drawing
                 </button>
-              ) : (
+              ) : activeTab === 'ledger' ? null : (
                 <button
                   type="button"
                   onClick={exportAnalyticsCsv}
@@ -1612,6 +1547,7 @@ export default function PromotionsPage() {
               { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#22D3EE' },
               { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#5AA9FF' },
               { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#5AA9FF' },
+              { key: 'ledger', label: 'Ledger', icon: DollarSign, color: '#5AA9FF' },
               { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#5AA9FF' },
             ].map(tab => {
               const isActive = activeTab === tab.key;
@@ -1660,778 +1596,32 @@ export default function PromotionsPage() {
           {loadError && (
             <LoadError message={loadError} onRetry={() => fetchPromotions()} />
           )}
+          {venueId && (
+            <PromotionsNowPanel
+              venueId={venueId}
+              promotions={promotions}
+              onOpenTab={setActiveTab}
+              onChanged={() => { fetchPromotions(); fetchHighHands(); fetchJackpots(); }}
+            />
+          )}
           {activeTab === 'promotions' ? (
-            <>
-              {/* PR-P1-1: Progressive Bad Beat Jackpot (BBJ) Manager */}
-              <section style={{
-                background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14,
-                padding: 16, marginBottom: 20,
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: jackpots.length > 0 || showCreateJackpot ? 14 : 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div style={{
-                      width: 38, height: 38, borderRadius: 10,
-                      background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}>
-                      <Flame size={20} color="#EF4444" />
-                    </div>
-                    <div>
-                      <h2 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
-                        Progressive Bad Beat Jackpot (BBJ)
-                      </h2>
-                      <p style={{ fontSize: 12, color: '#9FB3C8', margin: 0 }}>
-                        Track Live Jackpot Pools, Log Daily Drops, And Calculate Table Splits
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateJackpot(v => !v)}
-                    style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 6,
-                      padding: '8px 14px', borderRadius: 8, minHeight: 38,
-                      background: '#132A42', color: '#86DAFF',
-                      border: '1px solid #38BDF8', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                    }}
-                  >
-                    <Plus size={14} />
-                    New Jackpot Pool
-                  </button>
-                </div>
-
-                {showCreateJackpot && (
-                  <div style={{
-                    background: '#040D18', border: '1px solid #2A4560', borderRadius: 10,
-                    padding: 14, marginBottom: 14,
-                    display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, alignItems: 'end',
-                  }}>
-                    <div>
-                      <label style={{ display: 'block', fontSize: 12, color: '#BDD0E2', marginBottom: 4 }}>Jackpot Name</label>
-                      <input
-                        type="text"
-                        value={newJackpotForm.name}
-                        onChange={e => setNewJackpotForm(f => ({ ...f, name: e.target.value }))}
-                        className="cmd-input w-full text-sm"
-                        placeholder="Bad Beat Jackpot"
-                      />
-                    </div>
-                    <div>
-                      <label style={{ display: 'block', fontSize: 12, color: '#BDD0E2', marginBottom: 4 }}>Current Pool ($)</label>
-                      <input
-                        type="number"
-                        value={newJackpotForm.current_amount}
-                        onChange={e => setNewJackpotForm(f => ({ ...f, current_amount: e.target.value }))}
-                        className="cmd-input w-full text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label style={{ display: 'block', fontSize: 12, color: '#BDD0E2', marginBottom: 4 }}>Seed Reset ($)</label>
-                      <input
-                        type="number"
-                        value={newJackpotForm.seed_amount}
-                        onChange={e => setNewJackpotForm(f => ({ ...f, seed_amount: e.target.value }))}
-                        className="cmd-input w-full text-sm"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={jackpotBusy}
-                      onClick={handleCreateJackpot}
-                      style={{
-                        minHeight: 42, padding: '0 16px', borderRadius: 8,
-                        background: '#5AA9FF', color: '#040D18', border: 'none',
-                        fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                      }}
-                    >
-                      Save Pool
-                    </button>
-                  </div>
-                )}
-
-                {jackpotsError && (
-                  <div style={{ marginTop: jackpots.length > 0 || showCreateJackpot ? 0 : 14, marginBottom: 14 }}>
-                    <LoadError message={`Jackpot Pools Did Not Load: ${jackpotsError}`} onRetry={() => fetchJackpots()} />
-                  </div>
-                )}
-
-                {jackpots.length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
-                    {jackpots.map(jp => (
-                      <div key={jp.id} style={{
-                        background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 14,
-                      }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                          <span style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>{jp.name}</span>
-                          <span style={{ fontSize: 12, color: '#9FB3C8' }}>
-                            Seed: ${Number(jp.seed_amount || 0).toLocaleString()}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 26, fontWeight: 800, color: '#22D3EE', marginBottom: 10, fontFamily: 'monospace' }}>
-                          ${Number(jp.current_amount || 0).toLocaleString()}
-                        </div>
-                        <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-                          <input
-                            type="number"
-                            value={dropInputs[jp.id] || ''}
-                            onChange={e => setDropInputs(prev => ({ ...prev, [jp.id]: e.target.value }))}
-                            placeholder="Daily Drop $"
-                            style={{
-                              flex: 1, minHeight: 38, padding: '6px 10px', borderRadius: 8,
-                              background: '#0A1829', border: '1px solid #2A4560', color: '#F2F7FF', fontSize: 13,
-                            }}
-                          />
-                          <button
-                            type="button"
-                            disabled={jackpotBusy}
-                            onClick={() => handleAddJackpotDrop(jp)}
-                            style={{
-                              minHeight: 38, padding: '0 12px', borderRadius: 8,
-                              background: '#0C55C0', color: '#fff', border: 'none',
-                              fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            }}
-                          >
-                            + Drop
-                          </button>
-                        </div>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          {[100, 250, 500].map(preset => (
-                            <button
-                              key={preset}
-                              type="button"
-                              disabled={jackpotBusy}
-                              onClick={() => handleAddJackpotDrop(jp, preset)}
-                              style={{
-                                padding: '5px 10px', borderRadius: 6,
-                                background: '#132A42', color: '#86DAFF',
-                                border: '1px solid #2A4560', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                              }}
-                            >
-                              +${preset}
-                            </button>
-                          ))}
-                          <button
-                            type="button"
-                            onClick={() => setPayoutJackpot(jp)}
-                            style={{
-                              marginLeft: 'auto', padding: '5px 12px', borderRadius: 6,
-                              background: 'rgba(239,68,68,0.15)', color: '#EF4444',
-                              border: '1px solid rgba(239,68,68,0.4)', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            }}
-                          >
-                            Pay Out BBJ
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={jackpotBusy}
-                          onClick={() => handleCloseJackpot(jp)}
-                          style={{
-                            marginTop: 10, padding: 0, background: 'none', border: 'none',
-                            color: '#9FB3C8', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                            textDecoration: 'underline',
-                          }}
-                        >
-                          Close This Pool
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              {/* Search, Status Filter Pills & Promotion Type Chips */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 12 }}>
-                <div style={{ position: 'relative', flex: '1 1 220px' }}>
-                  <Search size={15} color="#9FB3C8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }} />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={e => setSearchQuery(e.target.value)}
-                    placeholder="Search Promotions..."
-                    style={{
-                      width: '100%', minHeight: 40, padding: '8px 12px 8px 34px', borderRadius: 8,
-                      background: '#0A1829', border: '1px solid #2A4560', color: '#F2F7FF', fontSize: 13,
-                    }}
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  {['All', 'Active', 'Inactive'].map((f) => {
-                    const filterVal = f.toLowerCase();
-                    const isActive = filter === filterVal;
-                    return (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => setFilter(filterVal)}
-                        style={{
-                          padding: '8px 16px', borderRadius: 8, minHeight: 40,
-                          fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                          background: isActive ? '#1981EC' : '#132A42',
-                          color: isActive ? '#fff' : '#BDD0E2',
-                          border: isActive ? '1px solid #1981EC' : '1px solid #2A4560',
-                        }}
-                      >
-                        {f}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 16 }}>
-                {TYPE_FILTER_OPTIONS.map(opt => {
-                  const selected = typeFilter === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setTypeFilter(opt.value)}
-                      style={{
-                        padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                        background: selected ? 'rgba(34,211,238,0.18)' : '#0A1829',
-                        color: selected ? '#22D3EE' : '#9FB3C8',
-                        border: `1px solid ${selected ? '#22D3EE' : '#2A4560'}`,
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Bulk Action Toolbar */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
-                <button
-                  type="button"
-                  onClick={selectAll}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '7px 12px', borderRadius: 8, minHeight: 36,
-                    background: selectedVisibleIds.length > 0 ? 'rgba(25, 129, 236,0.15)' : '#132A42',
-                    color: selectedVisibleIds.length > 0 ? '#86DAFF' : '#BDD0E2',
-                    border: `1px solid ${selectedVisibleIds.length > 0 ? 'rgba(56, 189, 248,0.4)' : '#2A4560'}`,
-                    fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                  }}
-                >
-                  {selectedVisibleIds.length > 0 ? <CheckSquare size={14} /> : <Square size={14} />}
-                  {selectedVisibleIds.length > 0 ? `${selectedVisibleIds.length} Selected` : 'Select All'}
-                </button>
-                {selectedVisibleIds.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={bulkBusy}
-                      onClick={() => bulkToggle(true)}
-                      style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(90, 169, 255,0.15)', color: '#5AA9FF', border: '1px solid rgba(90, 169, 255,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
-                    >
-                      Activate Selected
-                    </button>
-                    <button
-                      type="button"
-                      disabled={bulkBusy}
-                      onClick={() => bulkToggle(false)}
-                      style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(34,211,238,0.15)', color: '#22D3EE', border: '1px solid rgba(34,211,238,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
-                    >
-                      Pause Selected
-                    </button>
-                    <button
-                      type="button"
-                      disabled={bulkBusy}
-                      onClick={bulkDelete}
-                      style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.15)', color: '#EF4444', border: '1px solid rgba(239,68,68,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
-                    >
-                      <Trash2 size={13} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
-                      Delete Selected
-                    </button>
-                    <button
-                      type="button"
-                      onClick={clearSelection}
-                      style={{ padding: '7px 12px', borderRadius: 8, background: '#132A42', color: '#BDD0E2', border: '1px solid #2A4560', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
-                    >
-                      Cancel
-                    </button>
-                  </>
-                )}
-              </div>
-
-              {loading ? (
-                <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-                  <Loader2 size={32} color="#1981EC" className="animate-spin" />
-                </div>
-              ) : filteredPromos.length === 0 ? (
-                <div style={{
-                  background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14,
-                  padding: '48px 24px', textAlign: 'center',
-                }}>
-                  <Gift size={48} color="#2A4560" style={{ margin: '0 auto 12px' }} />
-                  <p style={{ color: '#BDD0E2', fontSize: 15, fontWeight: 500, marginBottom: 12 }}>
-                    {filter !== 'all' || typeFilter !== 'all' || searchQuery ? 'No Matching Promotions Found' : 'No Promotions Yet'}
-                  </p>
-                  {(filter !== 'all' || typeFilter !== 'all' || searchQuery) && (
-                    <button
-                      type="button"
-                      onClick={() => { setFilter('all'); setTypeFilter('all'); setSearchQuery(''); }}
-                      style={{
-                        padding: '9px 20px', borderRadius: 8,
-                        background: '#2A4560', color: '#F2F7FF',
-                        border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer', marginRight: 8,
-                      }}
-                    >
-                      Clear Filters
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
-                    style={{
-                      padding: '9px 20px', borderRadius: 8,
-                      background: '#1981EC', color: '#fff',
-                      border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                    }}
-                  >
-                    Create Promotion
-                  </button>
-                </div>
-              ) : (
-                <div style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))',
-                  gap: 16,
-                }}>
-                  {filteredPromos.map((promo, idx) => {
-                    const active = isPromoActive(promo);
-                    return (
-                      <div
-                        key={promo.id}
-                        style={{
-                          position: 'relative',
-                          opacity: draggedId === promo.id ? 0.4 : 1,
-                          border: dragOverId === promo.id ? '2px dashed #1981EC' : '1px solid #2A4560',
-                          borderRadius: 14,
-                          background: '#0A1829',
-                          overflow: 'hidden',
-                        }}
-                        draggable
-                        onDragStart={(e) => { setDraggedId(promo.id); e.dataTransfer.effectAllowed = 'move'; }}
-                        onDragOver={(e) => { e.preventDefault(); setDragOverId(promo.id); }}
-                        onDragLeave={() => setDragOverId(null)}
-                        onDrop={(e) => { e.preventDefault(); handleDragEnd(); }}
-                        onDragEnd={() => { setDraggedId(null); setDragOverId(null); }}
-                      >
-                        {/* Quick Control Strip (Selection, Reorder, Toggle, Splash Pot, Delete) */}
-                        <div style={{
-                          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
-                          padding: '6px 12px', background: '#040D18', borderBottom: '1px solid #2A4560',
-                        }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ cursor: 'grab', color: '#9FB3C8', display: 'inline-flex' }} title="Drag To Reorder">
-                              <GripVertical size={16} />
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => toggleSelect(promo.id)}
-                              aria-label="Select Promotion"
-                              title="Select For Bulk Pause, Resume Or Delete"
-                              style={{
-                                background: selectedIds.has(promo.id) ? '#1981EC' : '#132A42',
-                                border: '1px solid #3A5873', borderRadius: 6, width: 24, height: 24,
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
-                              }}
-                            >
-                              {selectedIds.has(promo.id) && <Check size={14} color="#fff" />}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleMoveOrder(idx, -1)}
-                              disabled={idx === 0}
-                              aria-label="Move Promotion Up"
-                              title="Show This Promotion Earlier On The TVs"
-                              style={{
-                                width: 28, height: 28, borderRadius: 6, background: '#132A42',
-                                border: '1px solid #2A4560', color: '#BDD0E2', cursor: 'pointer',
-                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                opacity: idx === 0 ? 0.35 : 1,
-                              }}
-                            >
-                              <ArrowUp size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleMoveOrder(idx, 1)}
-                              disabled={idx === filteredPromos.length - 1}
-                              aria-label="Move Promotion Down"
-                              title="Show This Promotion Later On The TVs"
-                              style={{
-                                width: 28, height: 28, borderRadius: 6, background: '#132A42',
-                                border: '1px solid #2A4560', color: '#BDD0E2', cursor: 'pointer',
-                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                opacity: idx === filteredPromos.length - 1 ? 0.35 : 1,
-                              }}
-                            >
-                              <ArrowDown size={13} />
-                            </button>
-                          </div>
-
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            {promo.promotion_type === 'splash_pot' && active && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSplashPromo(promo);
-                                  setSplashForm({
-                                    table_number: '',
-                                    amount: promo.prize_value ? String(promo.prize_value) : '100',
-                                    player_name: 'Table Splash',
-                                  });
-                                }}
-                                style={{
-                                  padding: '4px 10px', borderRadius: 6,
-                                  background: 'rgba(90, 169, 255,0.18)', color: '#5AA9FF',
-                                  border: '1px solid rgba(90, 169, 255,0.4)',
-                                  fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                                }}
-                              >
-                                Splash Pot Now
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleToggle(promo)}
-                              style={{
-                                padding: '4px 10px', borderRadius: 6,
-                                background: active ? 'rgba(34,211,238,0.12)' : 'rgba(90, 169, 255,0.12)',
-                                color: active ? '#22D3EE' : '#5AA9FF',
-                                border: `1px solid ${active ? 'rgba(34,211,238,0.35)' : 'rgba(90, 169, 255,0.35)'}`,
-                                fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                              }}
-                            >
-                              {active ? 'Pause' : 'Activate'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(promo)}
-                              aria-label={`Delete ${promo.name}`}
-                              style={{
-                                width: 30, height: 30, borderRadius: 6,
-                                background: 'rgba(239,68,68,0.12)', color: '#EF4444',
-                                border: '1px solid rgba(239,68,68,0.35)', cursor: 'pointer',
-                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                              }}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        </div>
-
-                        <PromotionCard
-                          promotion={promo}
-                          onEdit={handleEdit}
-                          onViewAwards={handleViewAwards}
-                          onDuplicate={handleDuplicate}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
+            <PromotionsTab ctx={tabCtx} />
           ) : activeTab === 'high-hands' ? (
-            /* Deduplicated High Hands Tab (PR-P1-4) */
-            <>
-              <HighHandDisplay
-                promotion={highHandPromo}
-                currentHighHand={currentHighHand}
-                recentHighHands={highHands.slice(0, 5)}
-                isStaff={true}
-                onSubmitHand={async (handData) => {
-                  try {
-                    const res = await commanderFetch('/api/commander/high-hands', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        venue_id: venueId,
-                        promotion_id: highHandPromo?.id || null,
-                        ...handData,
-                      }),
-                    });
-                    const json = await readJson(res);
-                    if (!res.ok) {
-                      setToast({ type: 'error', text: extractError(json, `Submit Failed (${res.status})`) });
-                      return false;
-                    }
-                    setToast({ type: 'success', text: 'High Hand Recorded!' });
-                    fetchHighHands();
-                    broadcastChange('settings');
-                    return true;
-                  } catch (error) {
-                    setToast({ type: 'error', text: error?.message || 'Failed To Submit High Hand. Please Try Again.' });
-                    return false;
-                  }
-                }}
-              />
-
-              {highHandsError && (
-                <div style={{ marginTop: 16 }}>
-                  <LoadError message={`High Hands Did Not Load: ${highHandsError}`} onRetry={() => fetchHighHands()} />
-                </div>
-              )}
-
-              {loading ? (
-                <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-                  <Loader2 size={32} color="#22D3EE" className="animate-spin" />
-                </div>
-              ) : highHands.length === 0 && highHandsError ? null : highHands.length === 0 ? (
-                <div style={{
-                  background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14,
-                  padding: '48px 24px', textAlign: 'center', marginTop: 16,
-                }}>
-                  <Trophy size={48} color="#2A4560" style={{ margin: '0 auto 12px' }} />
-                  <p style={{ color: '#BDD0E2', fontSize: 15, fontWeight: 500, marginBottom: 16 }}>
-                    No High Hands Recorded Yet
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setShowHighHandModal(true)}
-                    style={{
-                      padding: '10px 24px', borderRadius: 8,
-                      background: '#22D3EE', color: '#040D18',
-                      border: 'none', fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                    }}
-                  >
-                    Record High Hand
-                  </button>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 16 }}>
-                  <h3 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
-                    Verify And Pay Recent High Hands
-                  </h3>
-                  {highHands.map((hh) => (
-                    <HighHandCard
-                      key={hh.id}
-                      highHand={hh}
-                      onVerify={handleVerifyHighHand}
-                      onPay={handlePayHighHand}
-                      canPay={canPayPromotions}
-                      busy={highHandBusyId === hh.id}
-                    />
-                  ))}
-                </div>
-              )}
-            </>
+            <HighHandsTab ctx={tabCtx} />
           ) : activeTab === 'drawings' ? (
             <DrawingPanel
               promotions={promotions}
               venueId={venueId}
-              canDraw={['owner', 'manager', 'admin'].includes(String(staff?.role || '').toLowerCase())}
-              canPay={['owner', 'manager'].includes(String(staff?.role || '').toLowerCase())}
+              canDraw={canDo(staff, 'drawing.draw')}
+              canPay={canDo(staff, 'drawing.pay')}
               onChanged={() => fetchPromotions()}
             />
+          ) : activeTab === 'ledger' ? (
+            <PromotionsLedgerTab venueId={venueId} today={today} />
           ) : activeTab === 'promo-codes' ? (
-            /* Promo Codes Tab */
-            <>
-              {promoCodesLoading ? (
-                <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-                  <Loader2 size={32} color="#5AA9FF" className="animate-spin" />
-                </div>
-              ) : promoCodes.length === 0 ? (
-                <div style={{
-                  background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14,
-                  padding: '48px 24px', textAlign: 'center',
-                }}>
-                  <Target size={48} color="#2A4560" style={{ margin: '0 auto 12px' }} />
-                  <p style={{ color: '#BDD0E2', fontSize: 15, fontWeight: 500, marginBottom: 6 }}>
-                    No Promo Codes Yet
-                  </p>
-                  <p style={{ color: '#9FB3C8', fontSize: 13, marginBottom: 16 }}>
-                    Click &quot;Load 25 Pre-Made&quot; Above To Add Ready-To-Use Promo Codes
-                  </p>
-                  <button
-                    type="button"
-                    onClick={seedPremadePromos}
-                    disabled={seedingPromos}
-                    style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 6,
-                      padding: '10px 24px', borderRadius: 8,
-                      background: '#5AA9FF', color: '#fff',
-                      border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                      opacity: seedingPromos ? 0.5 : 1,
-                    }}
-                  >
-                    {seedingPromos ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
-                    Load 25 Pre-Made Promo Codes
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-                    <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>
-                      {promoCodes.length} Promo Codes · {promoCodes.filter(c => c.is_active).length} Active
-                    </p>
-                  </div>
-                  <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))',
-                    gap: 14,
-                  }}>
-                    {promoCodes.map(code => (
-                      <div key={code.id} style={{
-                        background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12, padding: 16,
-                      }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{
-                              background: 'rgba(90, 169, 255,0.15)', color: '#5AA9FF',
-                              padding: '3px 10px', borderRadius: 6,
-                              fontFamily: 'monospace', fontSize: 13, fontWeight: 700,
-                              border: '1px solid rgba(90, 169, 255,0.3)',
-                            }}>{code.code}</span>
-                            <span style={{
-                              fontSize: 12, fontWeight: 700, padding: '2px 8px', borderRadius: 20,
-                              background: code.is_active ? 'rgba(90, 169, 255,0.15)' : '#2A4560',
-                              color: code.is_active ? '#5AA9FF' : '#9FB3C8',
-                              border: `1px solid ${code.is_active ? 'rgba(90, 169, 255,0.3)' : '#3A5873'}`,
-                            }}>
-                              {code.is_active ? 'Active' : 'Inactive'}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => togglePromoCode(code)}
-                            aria-label={`Toggle ${code.code}`}
-                            style={{
-                              background: 'none', border: 'none', padding: 4, cursor: 'pointer',
-                              color: code.is_active ? '#5AA9FF' : '#9FB3C8',
-                            }}
-                          >
-                            {code.is_active ? <ToggleRight size={26} /> : <ToggleLeft size={26} />}
-                          </button>
-                        </div>
-                        <p style={{ fontSize: 13, color: '#F2F7FF', marginBottom: 6, lineHeight: 1.4 }}>{code.description}</p>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 12, color: '#9FB3C8' }}>
-                          <span>Type: {(code.reward_type || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}</span>
-                          <span>Value: {code.reward_value}</span>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 12, color: '#9FB3C8', marginTop: 4 }}>
-                          <span>Uses: {code.promo_code_redemptions?.[0]?.count || code.times_used || 0}{code.max_uses ? ` / ${code.max_uses}` : ' / Unlimited'}</span>
-                          {code.expires_at && <span>Exp: {new Date(code.expires_at).toLocaleDateString()}</span>}
-                        </div>
-                        <div style={{ display: 'flex', gap: 8, marginTop: 12, paddingTop: 10, borderTop: '1px solid #2A4560' }}>
-                          <button
-                            type="button"
-                            onClick={() => openEditPromoCode(code)}
-                            style={{
-                              flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
-                              padding: '9px 12px', borderRadius: 8,
-                              background: 'transparent', color: '#86DAFF',
-                              border: '1px solid #2A4560', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                            }}
-                          >
-                            <Edit size={13} />
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deletePromoCode(code)}
-                            style={{
-                              flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
-                              padding: '9px 12px', borderRadius: 8,
-                              background: 'transparent', color: '#EF4444',
-                              border: '1px solid rgba(239,68,68,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                            }}
-                          >
-                            <Trash2 size={13} />
-                            Remove
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-            </>
+            <PromoCodesTab ctx={tabCtx} />
           ) : (
-            /* Analytics Tab */
-            <div>
-              <h2 style={{ fontSize: 18, fontWeight: 700, color: '#F2F7FF', marginBottom: 20 }}>Promotions Analytics</h2>
-              {analytics ? (
-                <>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14, marginBottom: 16 }}>
-                    {[
-                      { label: 'Total Promotions', value: analytics.total, color: '#1981EC', icon: Gift },
-                      { label: 'Active Now', value: analytics.activeCount, color: '#5AA9FF', icon: CheckCircle },
-                      { label: 'Total Awarded', value: analytics.totalAwarded, color: '#22D3EE', icon: Award },
-                      { label: 'Total Value', value: `$${analytics.totalValue.toLocaleString()}`, color: '#38BDF8', icon: DollarSign },
-                      { label: 'Avg Per Award', value: analytics.avgPerAward > 0 ? `$${analytics.avgPerAward.toLocaleString()}` : '-', color: '#22D3EE', icon: BarChart3 },
-                    ].map((card, i) => {
-                      const CardIcon = card.icon;
-                      return (
-                        <div key={i} style={{
-                          background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12,
-                          padding: 18, display: 'flex', flexDirection: 'column', gap: 8,
-                        }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <div style={{ width: 32, height: 32, borderRadius: 8, background: `${card.color}15`, border: `1px solid ${card.color}30`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                              <CardIcon size={16} color={card.color} />
-                            </div>
-                            <span style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 500 }}>{card.label}</span>
-                          </div>
-                          <span style={{ fontSize: 24, fontWeight: 800, color: '#F2F7FF' }}>{card.value}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 12, marginBottom: 24, flexWrap: 'wrap' }}>
-                    {[
-                      { label: 'Draft', value: analytics.draftCount, color: '#9FB3C8' },
-                      { label: 'Active', value: analytics.activeCount, color: '#5AA9FF' },
-                      { label: 'Expired', value: analytics.expiredCount, color: '#EF4444' },
-                      { label: 'Paused', value: analytics.pausedCount, color: '#22D3EE' },
-                    ].map((s, i) => (
-                      <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 20, background: '#0A1829', border: '1px solid #2A4560' }}>
-                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: s.color }} />
-                        <span style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 500 }}>{s.label}: <strong style={{ color: '#F2F7FF' }}>{s.value}</strong></span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12, overflow: 'hidden' }}>
-                    <div style={{ padding: '14px 18px', borderBottom: '1px solid #2A4560' }}>
-                      <h3 style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>By Promotion Type</h3>
-                    </div>
-                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                      <thead>
-                        <tr style={{ borderBottom: '1px solid #2A4560' }}>
-                          <th style={{ textAlign: 'left', padding: '10px 18px', fontSize: 12, fontWeight: 600, color: '#9FB3C8' }}>Type</th>
-                          <th style={{ textAlign: 'center', padding: '10px 18px', fontSize: 12, fontWeight: 600, color: '#9FB3C8' }}>Count</th>
-                          <th style={{ textAlign: 'center', padding: '10px 18px', fontSize: 12, fontWeight: 600, color: '#9FB3C8' }}>Awarded</th>
-                          <th style={{ textAlign: 'right', padding: '10px 18px', fontSize: 12, fontWeight: 600, color: '#9FB3C8' }}>Total Value</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {Object.entries(analytics.byType || {}).map(([type, data]) => (
-                          <tr key={type} style={{ borderBottom: '1px solid #132A42' }}>
-                            <td style={{ padding: '10px 18px', fontSize: 13, color: '#F2F7FF', fontWeight: 600 }}>
-                              {type.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
-                            </td>
-                            <td style={{ padding: '10px 18px', fontSize: 13, color: '#BDD0E2', textAlign: 'center' }}>{data.count}</td>
-                            <td style={{ padding: '10px 18px', fontSize: 13, color: '#BDD0E2', textAlign: 'center' }}>{data.awarded}</td>
-                            <td style={{ padding: '10px 18px', fontSize: 13, color: '#5AA9FF', fontWeight: 600, textAlign: 'right' }}>${data.value.toLocaleString()}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              ) : (
-                <div style={{ textAlign: 'center', padding: '60px 0', color: '#9FB3C8' }}>
-                  <BarChart3 size={48} style={{ margin: '0 auto 12px', opacity: 0.3 }} />
-                  <p>No Promotion Data Available</p>
-                </div>
-              )}
-            </div>
+            <AnalyticsTab ctx={tabCtx} />
           )}
         </main>
       </div>

@@ -37,6 +37,7 @@ import { businessDateKey } from '../../../lib/commander/businessDate';
 import { useBusinessDate } from '../../../hooks/useVenueTimeZone';
 import { formatClientDateTime } from '../../../hooks/useClientNow';
 import LoadError from '../shared/LoadError';
+import { canDo } from '../../../lib/commander/promotionRoles';
 
 export const JACKPOT_POOL_DEFS = [
   { key: 'primary_bbj', label: 'Primary Bad Beat', accent: '#22D3EE' },
@@ -69,6 +70,18 @@ function roundMoney(value) {
 function formatMoney(value) {
   const n = roundMoney(value);
   return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * Pure helper: only this panel's reserve pool rows. The ledger table also
+ * holds the progressive jackpot cards' rows (pool_key progressive:<id>,
+ * src/lib/commander/progressiveJackpotLedger.js); they are listed on the
+ * Promotions Ledger tab, never here as extra pools.
+ */
+export function reservePoolEntries(entries) {
+  return (Array.isArray(entries) ? entries : []).filter(
+    (row) => row && VALID_POOL_KEYS.includes(row.pool)
+  );
 }
 
 /**
@@ -172,7 +185,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
   const [feedback, setFeedback] = useState(null);
 
   const normalizedRole = String(staffRole || '').toLowerCase();
-  const isManagerRole = !normalizedRole || ['owner', 'manager', 'admin'].includes(normalizedRole);
+  const isManagerRole = !normalizedRole || canDo(normalizedRole, 'jackpot.ledger_post');
 
   const fetchLedger = useCallback(async (signal) => {
     if (!venueId) return;
@@ -209,7 +222,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
           )
         )
       );
-      setEntries(asArray(payload.entries));
+      setEntries(reservePoolEntries(asArray(payload.entries)));
     } catch (err) {
       if (err?.name !== 'AbortError') {
         setLoadError('Could Not Load Jackpot Pool Ledger');

@@ -59,16 +59,42 @@ Print is the exception to all of the above: under `@media print` every satin fac
 | `src/components/commander/shared/CommanderImageHeader.jsx`, `pageHeaders.js`, `headerSceneVariants.js`, `headerTitleFit.js` | Masthead markup, the route registry (title, art, seal, parent), responsive scene sizes, title fit. |
 | `public/images/smarterdesign/headers/` | `<art>-seal.webp`, `<art>-scene.webp`, `<art>-scene-640.webp`. |
 
-`pages/_app.js` imports the sheets in this order: `globals.css`, `single-field-focus.css`, `smarterdesign.css`, `commander-smarterdesign.css`, `commander-staff-relief.css`, `commander-device-materials.css`, `commander-print.css`.
+`pages/_app.js` imports the sheets in this order: `globals.css`, `single-field-focus.css`, `smarterdesign.css`, `commander-smarterdesign.css`, `commander-staff-relief.css`, `commander-device-materials.css`, `commander-satin-primitives.css`, `commander-print.css`.
 
 ## 5. Shared satin components and the flat-button ratchet (Lane B)
 
-> **Reserved for Lane B.** Lane B is adding shared satin components in `src/components/commander/shared` (and migrating ConfirmModal, PageHelp, dashboard, tables, waitlist desk, floor, tournaments and members onto them), a flat-button lint ratchet, and a route/popup registry. Their API, usage rules and the ratchet's command and allowlist are documented here by that lane when it merges. Until then this section intentionally names no component or prop: do not invent one from this file.
->
-> - Components and props: _to be filled by Lane B_
-> - When to use a component instead of the skin's class rules: _to be filled by Lane B_
-> - Flat-button ratchet (command, allowlist, how it may only shrink): _to be filled by Lane B_
-> - Route/popup registry: _to be filled by Lane B_
+Shared satin components live in `src/components/commander/shared/Satin.jsx` and are painted once by `styles/commander-satin-primitives.css`. They carry the raised edge, the lower cast shadow and a visible focus ring by construction, inside or outside the staff workspace, in portals and in dialogs. Their faces come only from the shared tokens (`--sd-cobalt`, `--sd-control`, `--sd-danger-key`, `--sd-key-light`, `--sd-blue`, `--sd-navy`, `--sd-key-depth`, `--sd-panel-depth`, `--sd-row-depth`); the primitives stylesheet defines no gradient and no blue of its own (`tests/unit/satinPrimitives.law.test.js`).
+
+**Components and props**
+- `SatinButton`: `variant` is `primary` (cobalt), `secondary` (steel, the default), `danger`, `ghost` (quiet key light over the surface) or `card` (a whole selectable navy panel, such as a table tile). `size` is `sm` (32px), `md` (40px, the default) or `lg` (44px). `pressed` (boolean) makes it a toggle with `aria-pressed`: keys light cobalt, a card takes a `--sd-blue` rim. `type` defaults to `button`. Other props, `ref`, `disabled` and `aria-*` included, pass through to the `<button>`.
+- `SatinChip`: a rounded filter or segmented choice. `selected` sets `aria-pressed`. `tone="danger"` lights a selected alert chip garnet. Its depth is the row depth, shallower than a key, as approved on Members.
+- `SatinPanel`: `as` picks the element. `depth` is `raised` (page panel), `inset` (nested panel) or `row` (list row).
+- `SatinDialog`: a scrim plus a satin sheet. The sheet owns `role="dialog"` and `aria-modal`, so the scrim is never painted. Required `id` (registered, see below), `onDismiss` (scrim click), `labelledBy` or `label`, and `tone` (`info`, `warning`, `danger`). `ConfirmModal` (`useConfirmAction`) renders its sheet (`ConfirmSheet.jsx`, loaded when a confirmation opens) with it.
+
+**When to use a component instead of the skin's class rules**
+- Any new or edited button, chip, panel or popup on a Commander staff page or shared component uses the primitives. Layout (flex, gap, padding, width, label colour) goes in `className` or `style`. The face, rim, shadow, radius and focus are the primitive's own: do not add `bg-*`, a `background` style, a border colour or a box-shadow.
+- The skin's broad class rules (section 3) remain for legacy markup until it is migrated. Do not write new markup that depends on them.
+- Room-themed device surfaces (desk colours, kiosk, table tablets, TV displays, chroma overlays) keep their own materials.
+
+**Flat-button ratchet**
+- Command: `node scripts/scan-flat-buttons.mjs` (per-file counts) or `--json`.
+- A violation is a `<button>` under `pages/commander/**` whose own `className` has an unprefixed `bg-*` face, or whose inline style sets `background`/`backgroundColor` to anything but none or transparent, and that has no satin class (`cmd-satin-btn`, `cmd-satin-chip`, `cmd-btn*`, `cmd-device-key`, `cmd-device-close`). A style held in a variable is not resolved.
+- Allowlist: `scripts/ci/flat-button-ratchet.json` (`baselineByFile`, `totalMax`). `tests/unit/satinFlatButtonRatchet.law.test.js` (blocking, `npm test`) fails when a file that is not listed has a violation, when a listed file grows, or when a listed file falls and its entry is not lowered (or deleted at zero) in the same change. It may only shrink. Members, Tables, Floor Map, Tournament Manager and Dashboard are pinned at zero.
+
+**Route/popup registry**
+- `src/components/commander/shared/staffRouteRegistry.js` lists every route under `pages/commander/**`:
+  - `PAGE_HEADERS` routes are census-covered with their masthead.
+  - `HEADLESS_STAFF_ROUTES` are CommanderLayout staff pages with no masthead. The census still visits them.
+  - `EXCLUDED_ROUTES` are not signed-in staff pages, each with its reason.
+- `CENSUS_ROUTES` is what `tests/e2e/staff-headers.spec.ts` iterates. It must visit all of them.
+- `SATIN_DIALOG_IDS` registers every `SatinDialog` id. `LEGACY_POPUPS` lists each file that still writes its own `role="dialog"` or `<dialog>`, with its exact count, and may only shrink.
+- `tests/unit/staffRouteRegistry.law.test.js` fails when:
+  - a page file is unregistered, or a registered route has no file;
+  - a route is neither covered nor excluded with a reason;
+  - a CommanderLayout page is excluded;
+  - the census stops iterating the registry;
+  - a raw popup appears or changes count;
+  - a SatinDialog id is unregistered or unused.
 
 ## 6. Required checks
 

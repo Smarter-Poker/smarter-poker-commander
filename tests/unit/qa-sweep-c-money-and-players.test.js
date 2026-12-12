@@ -87,7 +87,8 @@ describe('C-6 reports: a voided redemption does not reduce comps issued', () => 
     expect(isCompAwardReversal({ type: 'redeem', amount: -6 })).toBe(false);
   });
   it('daily, revenue, export and close-day all use it', () => {
-    for (const f of ['pages/api/reports/daily.js', 'pages/api/reports/revenue.js', 'pages/api/reports/export.js', 'pages/api/close-day.js']) {
+    // close-day.js reads comps through src/lib/commander/dayMoneySummary.js (2026-12-11).
+    for (const f of ['pages/api/reports/daily.js', 'pages/api/reports/revenue.js', 'pages/api/reports/export.js', 'src/lib/commander/dayMoneySummary.js']) {
       const s = src(f);
       expect(s).toContain('isCompAwardReversal(c)');
       expect(s).not.toContain("(c) => c.type === 'void'");
@@ -111,7 +112,9 @@ describe('C-7 Z-report: one cashier void is counted once', () => {
 describe('C-8 accounting journal: chip liability is issued for chip buy-ins only', () => {
   it('close-day and exports pass buy_ins_only, not the cage total with time and memberships', () => {
     expect(src('pages/commander/close-day.js')).toContain('cageStats.buy_ins_only');
-    expect(src('pages/commander/exports.js')).toContain('cage.buy_ins_only');
+    // exports.js maps through journalSummaryFromDayMoney (shared with the server journal post, 2026-12-11).
+    expect(src('pages/commander/exports.js')).toContain('journalSummaryFromDayMoney(');
+    expect(src('src/lib/commander/accountingExport.js')).toContain('cage.buy_ins_only');
   });
 });
 

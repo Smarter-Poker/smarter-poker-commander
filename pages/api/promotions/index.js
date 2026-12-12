@@ -15,6 +15,12 @@ import { normalizePromotionFields } from '../../../src/lib/commander/promotionFi
 import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
 import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { annotateRunningNow, onlyRunningWindowed } from '../../../src/lib/commander/promotionSchedule';
+import { canDo, reasonFor } from '../../../src/lib/commander/promotionRoles';
+import { announceBigWin, readBigWinsEnabled, BIG_WIN_SETTING_PATH } from '../../../src/lib/commander/bigWinTakeover';
+import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
+import { recordProgressiveEntry, combineWarnings, cageKeyNote } from '../../../src/lib/commander/progressiveJackpotLedger';
+import { toCents, fromCents } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 
 let _supabase = null;
 function getSupabase() {
@@ -38,6 +44,9 @@ export default async function handler(req, res) {
     const _g = await guardStaff(req, res); if (!_g) return;
 
     if (req.method === 'GET') {
+      if (req.query.resource === 'settings') {
+        return readPromotionSettings(req, res, _g);
+      }
       if (req.query.resource === 'jackpots') {
         return listJackpots(req, res, _g);
       }
@@ -45,6 +54,9 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
+      if (req.body && req.body.resource === 'settings') {
+        return savePromotionSettings(req, res, _g);
+      }
       if (req.body && req.body.resource === 'jackpot') {
         return handleJackpotMutation(req, res, _g);
       }
@@ -58,6 +70,48 @@ export default async function handler(req, res) {
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
+}
+
+/**
+ * Room settings for Promotions, kept in commander_venue_settings
+ * .desk_customization.promotions (existing JSON, no new column).
+ *   tv_big_wins: show Bad Beat Jackpot payouts and high-hand period winners
+ *                on the room TVs (default on).
+ */
+async function readPromotionSettings(req, res, staff) {
+  const venueId = req.query.venue_id || (staff && staff !== true ? staff.venue_id : null);
+  if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Required' });
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotion Settings')) return undefined;
+  const tvBigWins = await readBigWinsEnabled(getSupabase(), venueId);
+  return res.status(200).json({ success: true, data: { tv_big_wins: tvBigWins } });
+}
+
+async function savePromotionSettings(req, res, staff) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const venueId = body.venue_id || (staff && staff !== true ? staff.venue_id : null);
+  if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Required' });
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotion Settings')) return undefined;
+  if (!canDo(staff, 'promotion.settings')) {
+    return res.status(403).json({ success: false, code: 'FORBIDDEN', error: reasonFor('promotion.settings') });
+  }
+  if (typeof body.tv_big_wins !== 'boolean') {
+    return res.status(400).json({ success: false, error: 'TV Big Wins Must Be On Or Off' });
+  }
+  const { error } = await setDeskKey(getSupabase(), {
+    venueId,
+    path: BIG_WIN_SETTING_PATH,
+    value: body.tv_big_wins,
+    updatedBy: staff && staff !== true ? staff.id || null : null,
+  });
+  if (error) {
+    console.warn('[promotions] settings save failed:', error.message || error);
+    return res.status(500).json({ success: false, error: 'Could Not Save The Setting' });
+  }
+  return res.status(200).json({
+    success: true,
+    data: { tv_big_wins: body.tv_big_wins },
+    message: body.tv_big_wins ? 'Big Wins Will Show On The TVs' : 'Big Wins Will Not Show On The TVs',
+  });
 }
 
 async function listJackpots(req, res, staff) {
@@ -113,6 +167,17 @@ export function isLiveJackpot(jackpot) {
   return Boolean(jackpot) && String(jackpot.status || 'active').trim().toLowerCase() === 'active';
 }
 
+function money(n) {
+  return `$${(Number(n) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+}
+
+// The ledger row's outcome, on every money response (progressiveJackpotLedger.js).
+function ledgerFields(results) {
+  const list = (results || []).filter(Boolean);
+  const warning = combineWarnings(list);
+  return { ledger_recorded: list.every((r) => r.recorded), ledger_warning: warning };
+}
+
 async function handleJackpotMutation(req, res, staff) {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -125,7 +190,7 @@ async function handleJackpotMutation(req, res, staff) {
 
     if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Jackpot')) return;
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'jackpot.manage')) {
       return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required' });
     }
 
@@ -165,10 +230,17 @@ async function handleJackpotMutation(req, res, staff) {
         .select('*')
         .maybeSingle();
       if (error) throw error;
+      const ledger = jackpot && currentAmount > 0
+        ? ledgerFields([await recordProgressiveEntry(getSupabase(), {
+          jackpot, entryType: 'seed', amount: currentAmount, balanceAfter: jackpot.current_amount ?? currentAmount,
+          notes: `Pool Created With ${money(currentAmount)}`, staff,
+        })])
+        : { ledger_recorded: true, ledger_warning: null };
       return res.status(201).json({
         success: true,
         jackpot,
-        data: { jackpot },
+        ...ledger,
+        data: { jackpot, ...ledger },
         message: 'Progressive Jackpot Created',
       });
     }
@@ -205,10 +277,20 @@ async function handleJackpotMutation(req, res, staff) {
       if (!Number.isFinite(dropAmount) || dropAmount <= 0 || dropAmount > 100000) {
         return res.status(400).json({ success: false, error: 'Valid Drop Amount Required' });
       }
-      // Optimistic compare-and-swap loop so concurrent jackpot drops are never lost
+      // 2026-12-11: the page sends the amount it showed (expected_amount).
+      // The drop is added only onto that amount, once: a double-tapped or
+      // resent drop finds the pool already moved and is refused, so it adds
+      // no money and writes no ledger row. A caller that does not send it
+      // keeps the retry loop below (concurrent drops are never lost).
+      const expectedRaw = body.expected_amount;
+      const hasExpected = expectedRaw !== undefined && expectedRaw !== null && expectedRaw !== '';
+      const expectedAmount = Number(expectedRaw);
+      if (hasExpected && !Number.isFinite(expectedAmount)) {
+        return res.status(400).json({ success: false, error: 'Valid Expected Amount Required' });
+      }
       let updated = null;
-      let baseAmount = Number(existing.current_amount || 0);
-      for (let attempt = 0; attempt < 3; attempt++) {
+      let baseAmount = hasExpected ? expectedAmount : Number(existing.current_amount || 0);
+      for (let attempt = 0; attempt < (hasExpected ? 1 : 3); attempt++) {
         const nextAmount = baseAmount + dropAmount;
         const { data: casRow, error: casErr } = await getSupabase()
           .from('commander_progressive_jackpots')
@@ -223,6 +305,7 @@ async function handleJackpotMutation(req, res, staff) {
           updated = casRow;
           break;
         }
+        if (hasExpected) break;
         const { data: latest, error: reloadErr } = await getSupabase()
           .from('commander_progressive_jackpots')
           .select('current_amount')
@@ -232,13 +315,37 @@ async function handleJackpotMutation(req, res, staff) {
         if (!latest) break;
         baseAmount = Number(latest.current_amount || 0);
       }
+      if (!updated && hasExpected) {
+        const { data: latest, error: latestErr } = await getSupabase()
+          .from('commander_progressive_jackpots')
+          .select('*')
+          .eq('id', jackpot_id)
+          .maybeSingle();
+        // The refusal stands either way; the pool is only a convenience.
+        if (latestErr) console.warn('[promotions] refused drop: pool reload failed:', latestErr.message || latestErr);
+        return res.status(409).json({
+          success: false,
+          code: 'JACKPOT_AMOUNT_CHANGED',
+          error: 'The Pool Changed Since This Page Loaded. Nothing Was Added. Check The Amount And Try Again.',
+          jackpot: latest || null,
+        });
+      }
       if (!updated) {
         return res.status(409).json({ success: false, error: 'Jackpot Changed Concurrently - Please Retry' });
       }
+      const ledger = ledgerFields([await recordProgressiveEntry(getSupabase(), {
+        jackpot: updated,
+        entryType: 'drop',
+        amount: dropAmount,
+        balanceAfter: updated.current_amount,
+        notes: body.note ? String(body.note) : '',
+        staff,
+      })]);
       return res.status(200).json({
         success: true,
         jackpot: updated,
-        data: { jackpot: updated },
+        ...ledger,
+        data: { jackpot: updated, ...ledger },
         message: `Added $${dropAmount.toLocaleString()} Drop To Jackpot`,
       });
     }
@@ -258,18 +365,64 @@ async function handleJackpotMutation(req, res, staff) {
       if (Object.keys(updates).length === 0) {
         return res.status(400).json({ success: false, error: 'No Updates Provided' });
       }
-      const { data: updated, error } = await getSupabase()
+      const oldCents = toCents(existing.current_amount || 0);
+      const amountChanged = updates.current_amount !== undefined && toCents(updates.current_amount) !== oldCents;
+      const wasLive = isLiveJackpot(existing);
+      const statusChanged = updates.status !== undefined && (updates.status === 'active') !== wasLive;
+      let query = getSupabase()
         .from('commander_progressive_jackpots')
         .update(updates)
         .eq('id', jackpot_id)
-        .eq('venue_id', existing.venue_id)
-        .select('*')
-        .maybeSingle();
+        .eq('venue_id', existing.venue_id);
+      // 2026-12-11: an amount edit or a close is written only onto the pool
+      // that was read, so its ledger row says what really changed and a
+      // repeated close writes one close row, not two.
+      if (amountChanged) {
+        query = existing.current_amount === null || existing.current_amount === undefined
+          ? query.is('current_amount', null)
+          : query.eq('current_amount', existing.current_amount);
+      }
+      if (statusChanged) {
+        query = existing.status === null || existing.status === undefined
+          ? query.is('status', null)
+          : query.eq('status', existing.status);
+      }
+      const { data: updated, error } = await query.select('*').maybeSingle();
       if (error) throw error;
+      if (!updated) {
+        return res.status(409).json({ success: false, code: 'JACKPOT_CHANGED', error: 'The Pool Changed Since This Page Loaded. Refresh And Try Again.' });
+      }
+      const results = [];
+      if (amountChanged) {
+        const delta = fromCents(toCents(updated.current_amount || 0) - oldCents);
+        results.push(await recordProgressiveEntry(getSupabase(), {
+          jackpot: updated,
+          entryType: 'adjust',
+          amount: delta,
+          balanceAfter: updated.current_amount,
+          notes: `Amount Edited From ${money(existing.current_amount)} To ${money(updated.current_amount)}`,
+          staff,
+        }));
+      }
+      if (statusChanged) {
+        const closing = updates.status === 'closed';
+        results.push(await recordProgressiveEntry(getSupabase(), {
+          jackpot: updated,
+          entryType: closing ? 'close' : 'reopen',
+          amount: 0,
+          balanceAfter: updated.current_amount || 0,
+          notes: closing
+            ? `Pool Closed With ${money(updated.current_amount)} Left In It`
+            : `Pool Reopened With ${money(updated.current_amount)}`,
+          staff,
+        }));
+      }
+      const ledger = results.length ? ledgerFields(results) : { ledger_recorded: true, ledger_warning: null };
       return res.status(200).json({
         success: true,
         jackpot: updated,
-        data: { jackpot: updated },
+        ...ledger,
+        data: { jackpot: updated, ...ledger },
         message: 'Jackpot Updated',
       });
     }
@@ -363,12 +516,13 @@ async function handleJackpotMutation(req, res, staff) {
 
       // The jackpot is paid out of the cage: one cage row for the payout so
       // the drawer reconciles (QA 2026-12-07: BBJ payouts left no cage row).
+      const cageSourceKey = `bbj:${jackpot_id}:${Date.now()}`;
       const cagePayout = await recordPromoPayout(getSupabase(), {
         venueId: existing.venue_id,
         amount: totalPayout,
         playerName: String(body.loser_name || body.winner_name || 'Bad Beat Jackpot').trim(),
         label: `Bad Beat Jackpot${body.table_number ? ` Table ${body.table_number}` : ''}`,
-        sourceKey: `bbj:${jackpot_id}:${Date.now()}`,
+        sourceKey: cageSourceKey,
         staffId: staff.id || null,
         tableNumber: body.table_number,
       });
@@ -383,12 +537,51 @@ async function handleJackpotMutation(req, res, staff) {
         reset_amount: resetAmount,
       };
 
+      // One payout row with the split in its notes (one row per payout, not
+      // per recipient: the cage row and the award carry the people), then a
+      // reset row when the pool was set to anything but what was left.
+      const leftAfterPayout = fromCents(toCents(poolAmount) - toCents(totalPayout));
+      const ledgerResults = [await recordProgressiveEntry(getSupabase(), {
+        jackpot: updated,
+        entryType: 'payout',
+        amount: totalPayout,
+        balanceAfter: leftAfterPayout,
+        notes: [
+          `Split: Loser ${money(loserShare)} (${loserPct}%), Winner ${money(winnerShare)} (${winnerPct}%), Table ${money(tableShareTotal)} (${tablePct}% / ${tableSeats} Seats)`,
+          body.table_number ? `Table ${body.table_number}` : '',
+          cageKeyNote(cageSourceKey),
+        ].filter(Boolean).join(' | '),
+        staff,
+      })];
+      if (toCents(updated.current_amount || 0) !== toCents(leftAfterPayout)) {
+        ledgerResults.push(await recordProgressiveEntry(getSupabase(), {
+          jackpot: updated,
+          entryType: 'reset',
+          amount: fromCents(toCents(updated.current_amount || 0) - toCents(leftAfterPayout)),
+          balanceAfter: updated.current_amount || 0,
+          notes: `Reset To ${money(updated.current_amount)} After Payout (${money(leftAfterPayout)} Was Left)`,
+          staff,
+        }));
+      }
+      const ledger = ledgerFields(ledgerResults);
+
+      // The room's TVs show the hit (bigWinTakeover.js; per room, on by default).
+      const tvTakeover = await announceBigWin(req, getSupabase(), {
+        venueId: existing.venue_id,
+        kind: 'bbj',
+        winnerName: String(body.loser_name || body.winner_name || '').trim(),
+        amount: totalPayout,
+        detail: body.table_number ? `Table ${body.table_number}` : '',
+      });
+
       return res.status(200).json({
         success: true,
         jackpot: updated,
         split,
         cage_recorded: cagePayout.recorded,
-        data: { jackpot: updated, split, cage_recorded: cagePayout.recorded },
+        tv_takeover: tvTakeover,
+        ...ledger,
+        data: { jackpot: updated, split, cage_recorded: cagePayout.recorded, tv_takeover: tvTakeover, ...ledger },
         message: `Jackpot Paid Out ($${totalPayout.toLocaleString()}) And Reset To $${resetAmount.toLocaleString()}`,
       });
     }
@@ -472,10 +665,19 @@ async function listPromotions(req, res, staff) {
       });
     }
 
+    // Hours and weekdays are evaluated on read (promotionSchedule.js): every
+    // row says whether it is running now, and a list asked for with
+    // status=active (the room TVs) leaves out a windowed promotion outside
+    // its hours. Nothing is written.
+    const annotated = annotateRunningNow(data || [], now, (p) => venueTimeZone(p.poker_venues));
+    const promotions = status === 'active' && String(req.query.include_off_hours || '') !== '1'
+      ? onlyRunningWindowed(annotated)
+      : annotated;
+
     return res.status(200).json({
       success: true,
       data: {
-        promotions: data || [],
+        promotions,
         total: count ?? (data || []).length,
         limit,
         offset,
@@ -507,7 +709,7 @@ async function createPromotion(req, res, staff) {
       });
     }
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'promotion.create')) {
       return res.status(403).json({
         success: false,
         error: 'Owner Or Manager Role Required To Create Promotions',

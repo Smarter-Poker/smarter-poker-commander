@@ -27,6 +27,7 @@ vi.mock('../../src/lib/commander/socialAutoPost', () => ({ publishVenueSocialEve
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { prizePlaceTitle, prizeTextOf } from '../../src/lib/commander/leaderboardPrizes';
 import { canChangeLeaderboardEntries, LEADERBOARD_ENTRY_ROLES } from '../../src/lib/commander/leaderboardRoles';
+import { canDo, rolesFor } from '../../src/lib/commander/promotionRoles';
 import {
   rerunAnnouncementForm,
   announcementPhase,
@@ -86,7 +87,9 @@ describe('1. TV leaderboard prize place line', () => {
 
 describe('2. Drawings: Pay Winner for roles the award route refuses', () => {
   it('the award route still pays for owner and manager only', () => {
-    expect(read('pages/api/promotions/[id]/awards/[awardId].js')).toContain("if (!['owner', 'manager'].includes(staff.role)) {");
+    // Since 2026-12-11 the rule is read from promotionRoles.js (award.pay = owner, manager).
+    expect(read('pages/api/promotions/[id]/awards/[awardId].js')).toContain('award.${action}');
+    expect(rolesFor('award.pay')).toEqual(['owner', 'manager']);
   });
 
   it('the panel takes canPay and disables Pay Winner with the reason', () => {
@@ -95,10 +98,10 @@ describe('2. Drawings: Pay Winner for roles the award route refuses', () => {
     expect(panel).toContain('disabled={!!busy || !canPay}');
     expect(panel).toContain('An Owner Or Manager Pays The Winner');
     const page = read('pages/commander/promotions.js');
-    expect(page).toContain("canPay={['owner', 'manager'].includes(String(staff?.role || '').toLowerCase())}");
-    // Draw Winner: the drawing route draws for owner, manager and admin (MANAGER_ROLES).
-    expect(read('pages/api/promotions/[id]/drawing.js')).toContain("!MANAGER_ROLES.includes(String(staff.role || '').toLowerCase())");
-    expect(read('src/lib/commander/roleGuard.js')).toContain("export const MANAGER_ROLES = ['owner', 'manager', 'admin'];");
+    expect(page).toContain("canPay={canDo(staff, 'drawing.pay')}");
+    // Draw Winner: the drawing route draws for owner, manager and admin.
+    expect(read('pages/api/promotions/[id]/drawing.js')).toContain("if (!canDo(staff, 'drawing.draw')) {");
+    expect(rolesFor('drawing.draw')).toEqual(['owner', 'manager', 'admin']);
   });
 });
 
@@ -109,7 +112,7 @@ describe('3. Leaderboard Builder: entry controls follow the server roles', () =>
     expect(canChangeLeaderboardEntries('manager')).toBe(true);
     for (const role of ['floor', 'dualrate', 'admin', 'cashier', '', null]) expect(canChangeLeaderboardEntries(role)).toBe(false);
     const route = read('pages/api/leaderboards/[id]/entries.js');
-    expect(route.match(/if \(!\['owner', 'manager'\]\.includes\(staff\.role\)\) \{/g)).toHaveLength(3);
+    expect(route.match(/if \(!canDo\(staff, 'leaderboard\.(entries|finalize)'\)\) \{/g)).toHaveLength(3);
   });
 
   it('the page disables add, adjust, remove, finalize and delete with the reason', () => {
@@ -388,10 +391,11 @@ describe('10. Void Hand: a verified hand that is not paid', () => {
 describe('payout controls follow the server roles (follow-up)', () => {
   const { readFileSync } = require('node:fs');
   const { resolve } = require('node:path');
-  const page = readFileSync(resolve(__dirname, '../../pages/commander/promotions.js'), 'utf8');
+  // The page and its tab components (split 2026-12-11).
+  const page = ['pages/commander/promotions.js', 'src/components/commander/promotions/tabs/PromotionsTab.jsx', 'src/components/commander/promotions/tabs/HighHandsTab.jsx', 'src/components/commander/promotions/tabs/PromoCodesTab.jsx', 'src/components/commander/promotions/tabs/AnalyticsTab.jsx'].map((p) => readFileSync(resolve(__dirname, '../..', p), 'utf8')).join('\n');
 
   it('disables Record Award, Approve, Mark Paid and Void for roles the award routes refuse', () => {
-    expect(page).toContain("const PAYOUT_ROLES = ['owner', 'manager'];");
+    expect(page).toContain("const canPayPromotions = canDo(staff, 'award.pay');");
     expect(page.match(/disabled=\{isBusy \|\| !canPayPromotions\}/g)).toHaveLength(4);
     expect(page).toContain('disabled={!canPayPromotions}');
     expect(page).toContain('{showNewAwardForm && canPayPromotions && (');
