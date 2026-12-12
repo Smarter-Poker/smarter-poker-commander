@@ -295,14 +295,18 @@ describe('Wave C UI Integration & Lazy-Loading Contracts', () => {
 
   it('churn-prediction.js provides unified Send Win-Back Offer SatinDialog ($15/$25/$50), closed-loop churn-outreach & Offer Sent badge', () => {
     const src = read('pages/commander/churn-prediction.js');
+    const dialogSrc = read('src/components/commander/churn/WinBackOfferDialog.jsx');
     expect(src).toContain('Send Win-Back Offer');
     expect(src).toContain('Offer Sent');
-    expect(src).toContain('[15, 25, 50]');
     expect(src).toContain('/api/commander/analytics/churn-outreach');
-    expect(src).toContain('SatinDialog');
-    expect(src).toContain('id="churn-winback-offer"');
+    expect(src).toContain('WinBackOfferDialog');
     expect(src).not.toContain('role="dialog"');
     expect(src).not.toMatch(/\bfetch\s*\(/);
+    expect(dialogSrc).toContain('0, 15, 25, 50');
+    expect(dialogSrc).toContain('SatinDialog');
+    expect(dialogSrc).toContain('id="churn-winback-offer"');
+    expect(dialogSrc).toContain('/api/commander/ai/churn-winback');
+    expect(dialogSrc).not.toMatch(/\bfetch\s*\(/);
   });
 
   it('members/[id].js lazy-loads PlayerAiInsightsCard with ssr: false in Overview tab', () => {
