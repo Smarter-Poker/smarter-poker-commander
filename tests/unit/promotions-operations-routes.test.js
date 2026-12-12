@@ -26,6 +26,7 @@ vi.mock('../../src/lib/commander/promotionTotals', () => ({ recomputePromotionTo
 vi.mock('../../src/lib/commander/socialAutoPost', () => ({ publishVenueSocialEvent: vi.fn(async () => null) }));
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({
   fetchVenueTimeZone: vi.fn(async () => 'America/Chicago'),
+  fetchVenueBusinessContext: vi.fn(async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 })),
 }));
 
 const { default: highHands } = await import('../../pages/api/high-hands/index.js');

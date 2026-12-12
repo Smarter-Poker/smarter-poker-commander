@@ -6,6 +6,20 @@
  * W-2G reportable tournament payouts, cage vault/marker snapshot, and
  * SHA-256 tamper-evident audit manifest into either JSON or a downloadable
  * standard `.zip` archive with PII masked by default.
+ *
+ * 2026-12-11 (r3 sweep):
+ *  - The business day honours the venue's rollover hour, the same window as
+ *    Close Day and GET /reports/title31 (it was local midnight to midnight, so
+ *    a 4 AM-rollover room's packet counted a different day's cash).
+ *  - Cash and audit rows are read 1,000 a page until done (pagedRead). One
+ *    request of 2,000 was cut to 1,000 by PostgREST without saying, and
+ *    Title 31 was then judged on part of the day.
+ *  - Tournament payouts are read for the day itself (paid in the window, or
+ *    unpaid-stamped and eliminated in it) across every tournament of the
+ *    room. It used to take 500 unordered tournaments and 2,000 unordered paid
+ *    entries of all time, so a mature room could miss today's W-2G.
+ *  - Each W-2G row carries the winner's recorded taxpayer-ID answer from
+ *    commander_tax_events; backup withholding is stated only when refused.
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -13,7 +27,8 @@ import { guardManager } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages, sortRows, EXPORT_ROW_LIMIT } from '../../../src/lib/commander/pagedRead';
 import { createServerTimer, redactRecordPii } from '../../../src/lib/commander/concurrencyAndSchema';
 import { buildZipArchive } from '../../../src/lib/commander/zipBuilder';
 import { buildComplianceSummary, evaluateTitle31DailyCash } from '../../../src/lib/commander/complianceGuard';
@@ -27,6 +42,35 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** `ids` in groups of `size`, for `.in()` filters that must stay well under URL limits. */
+export function chunkIds(ids, size = 100) {
+  const list = Array.isArray(ids) ? ids : [];
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Every tournament entry of the room paid during [start, end), or never
+ * stamped paid and eliminated during it, deduplicated by id.
+ */
+export async function readDayPayoutEntries(supabase, tournamentIds, range) {
+  const cols = 'id, tournament_id, player_id, player_name, finish_position, payout_position, payout_amount, total_invested, paid_at, eliminated_at, payout_status';
+  const byId = new Map();
+  for (const chunk of chunkIds(tournamentIds)) {
+    const [paid, unstamped] = await Promise.all([
+      readAllPages(() => supabase.from('commander_tournament_entries').select(cols)
+        .in('tournament_id', chunk).gt('payout_amount', 0)
+        .gte('paid_at', range.start).lt('paid_at', range.end)),
+      readAllPages(() => supabase.from('commander_tournament_entries').select(cols)
+        .in('tournament_id', chunk).gt('payout_amount', 0).is('paid_at', null)
+        .gte('eliminated_at', range.start).lt('eliminated_at', range.end)),
+    ]);
+    for (const row of [...paid.rows, ...unstamped.rows]) if (row?.id) byId.set(String(row.id), row);
+  }
+  return [...byId.values()];
 }
 
 function sha256Hex(str) {
@@ -62,31 +106,32 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const timeZone = await fetchVenueTimeZone(supabase, venueId).catch(() => 'America/Chicago');
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
     const requestedDate = typeof req.query?.date === 'string' && isDateKey(req.query.date)
       ? req.query.date
-      : businessDateKey(new Date(), timeZone);
+      : businessDateKey(new Date(), timeZone, rolloverHour);
     const format = String(req.query?.format || 'json').trim().toLowerCase();
-    const range = businessDayRange(requestedDate, timeZone);
+    const range = businessDayRange(requestedDate, timeZone, rolloverHour);
+
+    // A paged read that fails is an error result, like a single read was.
+    const paged = (buildQuery) => readAllPages(buildQuery, { maxRows: EXPORT_ROW_LIMIT })
+      .then((r) => ({ data: r.rows, truncated: r.truncated, error: null }))
+      .catch((error) => ({ data: null, truncated: false, error: error || new Error('read failed') }));
 
     const [cashRes, auditRes, settingsRes, incidentRes, tournamentsRes] = await timer.time('db', () =>
       Promise.all([
-        supabase
+        paged(() => supabase
           .from('commander_cash_transactions')
           .select('id, type, amount, payment_method, player_name, table_number, notes, voided_at, created_at')
           .eq('venue_id', venueId)
           .gte('created_at', range.start)
-          .lt('created_at', range.end)
-          .order('created_at', { ascending: true })
-          .limit(2000),
-        supabase
+          .lt('created_at', range.end)),
+        paged(() => supabase
           .from('commander_audit_logs')
           .select('id, action, action_category, target_type, target_id, actor_type, staff_id, metadata, created_at')
           .eq('venue_id', venueId)
           .gte('created_at', range.start)
-          .lt('created_at', range.end)
-          .order('created_at', { ascending: true })
-          .limit(1000),
+          .lt('created_at', range.end)),
         supabase
           .from('commander_venue_settings')
           .select('venue_id, desk_customization')
@@ -99,13 +144,14 @@ export default async function handler(req, res) {
           .gte('created_at', range.start)
           .lt('created_at', range.end)
           .limit(200),
-        supabase
+        paged(() => supabase
           .from('commander_tournaments')
           .select('id, name, buyin_amount')
-          .eq('venue_id', venueId)
-          .limit(500),
+          .eq('venue_id', venueId)),
       ])
     );
+    if (cashRes.data) sortRows(cashRes.data, [['created_at', 'asc'], ['id', 'asc']]);
+    if (auditRes.data) sortRows(auditRes.data, [['created_at', 'asc'], ['id', 'asc']]);
 
     if (cashRes.error || auditRes.error || settingsRes.error || incidentRes.error || tournamentsRes.error) {
       console.error('[regulatory-packet] Core compliance query failed:', {
@@ -128,17 +174,21 @@ export default async function handler(req, res) {
 
     if (venueTournaments.length > 0) {
       const tournamentIds = venueTournaments.map((t) => t.id);
-      const { data: paidEntries, error: payoutsErr } = await timer.time('db_w2g', () =>
-        supabase
-          .from('commander_tournament_entries')
-          .select('id, tournament_id, player_id, player_name, finish_position, payout_position, payout_amount, total_invested, paid_at, eliminated_at, payout_status')
-          .in('tournament_id', tournamentIds)
-          .gt('payout_amount', 0)
-          .limit(2000)
-      );
-
-      if (payoutsErr) {
-        console.error('[regulatory-packet] Tournament payouts query failed:', payoutsErr.message || payoutsErr);
+      let paidEntries = [];
+      let tinByEntry = new Map();
+      try {
+        paidEntries = await timer.time('db_w2g', () => readDayPayoutEntries(supabase, tournamentIds, range));
+        const entryIds = paidEntries.map((e) => e.id).filter(Boolean);
+        for (const chunk of chunkIds(entryIds)) {
+          const { rows } = await readAllPages(() => supabase
+            .from('commander_tax_events')
+            .select('id, entry_id, tin_status')
+            .eq('venue_id', venueId)
+            .in('entry_id', chunk));
+          for (const evt of rows) if (evt?.entry_id) tinByEntry.set(String(evt.entry_id), evt.tin_status || null);
+        }
+      } catch (payoutsErr) {
+        console.error('[regulatory-packet] Tournament payouts query failed:', payoutsErr?.message || payoutsErr);
         timer.flush();
         return res.status(500).json({
           success: false,
@@ -161,6 +211,7 @@ export default async function handler(req, res) {
             tournament_name: tourney?.name || null,
             buy_in: row.total_invested ?? tourney?.buyin_amount ?? 0,
             finish_position: row.finish_position ?? row.payout_position ?? null,
+            tin_status: tinByEntry.get(String(row.id)) || null,
           });
         });
     }
@@ -204,6 +255,9 @@ export default async function handler(req, res) {
       venue_id: venueId,
       business_date: requestedDate,
       time_zone: timeZone,
+      business_day_rollover_hour: rolloverHour,
+      business_day_start: range.start,
+      business_day_end: range.end,
       generated_at: new Date().toISOString(),
       generated_by: staff.display_name || staff.name || 'Manager',
       pii_masked: true,
@@ -219,6 +273,7 @@ export default async function handler(req, res) {
         audit_events_count: auditRows.length,
         incidents_count: incidents.length,
       },
+      rows_truncated: Boolean(cashRes.truncated || auditRes.truncated),
     };
 
     const files = [
@@ -258,6 +313,7 @@ export default async function handler(req, res) {
         `attachment; filename="commander-regulatory-packet-${requestedDate}.zip"`
       );
       res.setHeader('X-Packet-SHA256', packetDigest);
+      res.setHeader('X-Packet-Business-Date', requestedDate);
       timer.flush();
       return res.status(200).send(zipBuffer);
     }

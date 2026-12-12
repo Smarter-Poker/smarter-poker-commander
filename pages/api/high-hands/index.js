@@ -12,7 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../src/lib/commander/businessDate';
 import { resolveHighHandIntervalStart, periodWinner, isPaidHighHand } from '../../../src/lib/commander/highHandInterval';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { normalizeHandRank, comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { highHandPeriodState, intervalMinutesOf } from '../../../src/lib/commander/highHandPeriod';
@@ -136,10 +136,11 @@ async function listHighHands(req, res, staff) {
       query = query.eq('promotion_id', promotion_id);
     }
 
-    const timeZone = await fetchVenueTimeZone(getSupabase(), resolvedVenueId);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), resolvedVenueId);
     if (date) {
-      // The venue's business day as instants, not UTC midnight to 23:59:59.
-      const day = businessDayRange(String(date), timeZone);
+      // The venue's business day as instants, rollover hour included (r3
+      // sweep 2026-12-11), not UTC midnight to 23:59:59.
+      const day = businessDayRange(String(date), timeZone, rolloverHour);
       if (day) query = query.gte('created_at', day.start).lt('created_at', day.end);
     }
 

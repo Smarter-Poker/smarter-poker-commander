@@ -28,7 +28,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyRelayTicket, RELAY_PURPOSE_WEEKLY_REPORT } from '../../../src/lib/relay/relayTicket.js';
 import { computePeriodMetrics } from '../../../src/lib/commander/periodMetrics';
-import { businessDateKey, businessDayRange, venueTimeZone } from '../../../src/lib/commander/businessDate';
+import { businessDateKey, businessDayRange, normalizeRolloverHour, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import {
   WEEKLY_EMAIL_ACTION, OWNER_EMAIL_SETTING, lastFullWeek, weekHasActivity, fetchOwnerEmails, buildWeeklyOwnerEmail,
   fetchAuditChainFingerprint,
@@ -68,16 +68,30 @@ async function recordRun(sb, { startedAt, ok, result, error }) {
   }
 }
 
+/**
+ * The last full week and the week before it, as instants on the venue's
+ * business days: its zone and its rollover hour
+ * (desk_customization.tc_config.business_day_rollover_hour, 0..12, as
+ * fetchVenueRolloverHour reads it). r3 sweep 2026-12-11: the weekly email cut
+ * its weeks at midnight while the scheduled reports beside it, Close Day and
+ * the Reports pages cut them at the rollover hour.
+ */
+export function weeklyReportWindows(venue, tcConfig, now = new Date()) {
+  const tz = venueTimeZone(venue);
+  const raw = tcConfig?.business_day_rollover_hour;
+  const h = raw === undefined || raw === null || raw === '' ? 0 : normalizeRolloverHour(raw);
+  const rolloverHour = h <= 12 ? h : 0;
+  const week = lastFullWeek(businessDateKey(now, tz, rolloverHour));
+  const span = (a, b) => ({ start: businessDayRange(a, tz, rolloverHour).start, end: businessDayRange(b, tz, rolloverHour).end });
+  return { tz, rolloverHour, week, current: span(week.start, week.end), previous: span(week.prevStart, week.prevEnd) };
+}
+
 /** Send (or, dry, describe) the last full week's email for each venue. */
 async function runVenues(sb, venues, { dry, resend }) {
   const results = [];
   for (const venue of venues || []) {
     const row = { venue_id: venue.id, sent: 0, skipped: null };
     try {
-      const tz = venueTimeZone(venue);
-      const week = lastFullWeek(businessDateKey(new Date(), tz));
-      row.week_start = week.start;
-
       const { data: settings, error: sErr } = await sb
         .from('commander_venue_settings')
         .select('desk_customization')
@@ -85,6 +99,9 @@ async function runVenues(sb, venues, { dry, resend }) {
         .maybeSingle();
       if (sErr) throw sErr;
       const ext = settings?.desk_customization?.tc_config || {};
+      const windows = weeklyReportWindows(venue, ext);
+      const { week } = windows;
+      row.week_start = week.start;
       if (ext[OWNER_EMAIL_SETTING] === false) { row.skipped = 'switched_off'; results.push(row); continue; }
 
       if (!dry && !resend) {
@@ -99,9 +116,9 @@ async function runVenues(sb, venues, { dry, resend }) {
         if (already && already.length) { row.skipped = 'already_sent'; results.push(row); continue; }
       }
 
-      const cur = await computePeriodMetrics(sb, venue.id, businessDayRange(week.start, tz).start, businessDayRange(week.end, tz).end);
+      const cur = await computePeriodMetrics(sb, venue.id, windows.current.start, windows.current.end);
       if (!weekHasActivity(cur)) { row.skipped = 'no_activity'; results.push(row); continue; }
-      const prev = await computePeriodMetrics(sb, venue.id, businessDayRange(week.prevStart, tz).start, businessDayRange(week.prevEnd, tz).end);
+      const prev = await computePeriodMetrics(sb, venue.id, windows.previous.start, windows.previous.end);
 
       const recipients = await fetchOwnerEmails(sb, venue.id, ext.owner_report_emails);
       row.recipients = recipients.length;
