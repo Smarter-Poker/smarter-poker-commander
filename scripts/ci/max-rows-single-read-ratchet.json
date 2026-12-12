@@ -15,6 +15,7 @@
     "pages/api/memberships/auto-renew.js": 1,
     "pages/api/notifications/eod-digest.js": 2,
     "pages/api/promotions/[id]/drawing.js": 1,
+    "pages/api/promotions/ledger.js": 6,
     "pages/api/reports/export.js": 4,
     "pages/api/responsible-gaming/check/[playerId].js": 1,
     "pages/api/sessions/[id]/checkout.js": 1,

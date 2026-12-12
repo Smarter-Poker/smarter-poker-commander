@@ -35,6 +35,14 @@ export function countOverCapLimits(source) {
   for (const m of code.matchAll(/\.limit\(\s*(\d[\d_]*)\s*\)/g)) {
     if (Number(m[1].replace(/_/g, '')) > 1000) n += 1;
   }
+  // A constant of the same file: const READ_LIMIT = 5000; ... .limit(READ_LIMIT)
+  const big = new Set();
+  for (const m of code.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*(\d[\d_]*)\s*;/g)) {
+    if (Number(m[2].replace(/_/g, '')) > 1000) big.add(m[1]);
+  }
+  for (const m of code.matchAll(/\.limit\(\s*([A-Z][A-Z0-9_]*)\s*\)/g)) {
+    if (big.has(m[1])) n += 1;
+  }
   return n;
 }
 
@@ -72,6 +80,7 @@ describe('single reads stay within PostgREST max_rows', () => {
       'pages/api/reports/anomaly-radar.js',
       'pages/api/reports/audit-logs.js',
       'pages/api/reports/staff-sla.js',
+      'pages/api/reports/floor-shift.js',
     ]) {
       expect(found[f] || 0, f).toBe(0);
     }
@@ -80,5 +89,6 @@ describe('single reads stay within PostgREST max_rows', () => {
   it('counts what it means to count', () => {
     expect(countOverCapLimits(".limit(5000) .limit(1000) .limit(1_001) .limit(n)")).toBe(2);
     expect(countOverCapLimits("// was .limit(5000)\n/* .limit(9000) */ q.limit(10)")).toBe(0);
+    expect(countOverCapLimits("const READ_LIMIT = 5000;\nq.limit(READ_LIMIT); const SMALL = 50; q.limit(SMALL)")).toBe(1);
   });
 });
