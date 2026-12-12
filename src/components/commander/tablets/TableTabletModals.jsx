@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
     Loader2,
     Trophy,
@@ -23,6 +23,13 @@ import { apiData } from '../../../lib/commander/apiShape';
 function isTournamentTable(table) {
     const mode = table?.mode || table?.table_purpose || 'cash';
     return mode === 'tournament';
+}
+
+function handleBackdropKey(e, onClose) {
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+    }
 }
 
 export default function TableTabletModals({
@@ -92,17 +99,50 @@ export default function TableTabletModals({
     pinLoading,
     handleUnlockAttempt,
 }) {
+    useEffect(() => {
+        const hasOpen = Boolean(
+            showPinModal || scanningTable || highHandModal || crossTableMoveFor ||
+            addTimeModal || seatScanner || restoreConfirm || tournamentNotice || showPlayerMenu
+        );
+        if (!hasOpen) return undefined;
+        const onKeyDown = (e) => {
+            if (e.key !== 'Escape') return;
+            if (showPinModal) { haptic('light'); setShowPinModal(false); }
+            else if (scanningTable) { haptic('light'); closeDealerScan(); }
+            else if (highHandModal) { setHighHandModal(false); }
+            else if (crossTableMoveFor) { setCrossTableMoveFor(null); }
+            else if (addTimeModal) { setAddTimeModal(null); }
+            else if (seatScanner) { haptic(); closeSeatScanner(); }
+            else if (restoreConfirm) { haptic('light'); setRestoreConfirm(null); }
+            else if (tournamentNotice) { haptic('light'); setTournamentNotice(null); }
+            else if (showPlayerMenu) { haptic('light'); setShowPlayerMenu(null); }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [
+        showPinModal, scanningTable, highHandModal, crossTableMoveFor, addTimeModal,
+        seatScanner, restoreConfirm, tournamentNotice, showPlayerMenu,
+        haptic, setShowPinModal, closeDealerScan, setHighHandModal, setCrossTableMoveFor,
+        setAddTimeModal, closeSeatScanner, setRestoreConfirm, setTournamentNotice, setShowPlayerMenu,
+    ]);
+
     return (
         <>
             {/* ── PLAYER ACTION MENU (fullscreen mode) ── */}
             {showPlayerMenu && (
                 <div
-                    style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 10002, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                    onClick={() => { haptic('light'); setShowPlayerMenu(null); }}
+                    style={{ position: 'fixed', inset: 0, zIndex: 10002, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                     <div
-                        onClick={e => e.stopPropagation()}
-                        style={{ background: '#0A1829', borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}
+                        role="button"
+                        tabIndex={0}
+                        aria-label="Close Player Action Menu"
+                        onClick={() => { haptic('light'); setShowPlayerMenu(null); }}
+                        onKeyDown={(e) => handleBackdropKey(e, () => { haptic('light'); setShowPlayerMenu(null); })}
+                        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.8)' }}
+                    />
+                    <div
+                        style={{ position: 'relative', background: '#0A1829', borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}
                     >
                         <div style={{ textAlign: 'center', marginBottom: 20 }}>
                             <div style={{ width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px', background: 'linear-gradient(135deg, #1981EC, #0C55C0)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 900, color: '#F2F7FF' }}>
@@ -193,9 +233,9 @@ export default function TableTabletModals({
                                         {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => (
                                             <button key={n} type="button" onClick={() => { haptic('light'); appendDigit(String(n)); }} style={kBtn}>{n}</button>
                                         ))}
-                                        <button type="button" onClick={() => { haptic('light'); clearAll(); }} style={{ ...kBtn, color: '#EF4444', fontSize: 14, fontWeight: 800 }}>CLR</button>
+                                        <button type="button" aria-label="Clear Chip Count" onClick={() => { haptic('light'); clearAll(); }} style={{ ...kBtn, color: '#EF4444', fontSize: 14, fontWeight: 800 }}>CLR</button>
                                         <button type="button" onClick={() => { haptic('light'); appendDigit('0'); }} style={kBtn}>0</button>
-                                        <button type="button" onClick={() => { haptic('light'); backspace(); }} style={{ ...kBtn, color: '#22D3EE', fontSize: 18 }}>⌫</button>
+                                        <button type="button" aria-label="Backspace" onClick={() => { haptic('light'); backspace(); }} style={{ ...kBtn, color: '#22D3EE', fontSize: 18 }}>⌫</button>
                                     </div>
                                     <button
                                         type="button"
@@ -235,12 +275,18 @@ export default function TableTabletModals({
             {/* ── TOURNAMENT NOTICE (auto-break, promoted alternate, restore) ── */}
             {tournamentNotice && (
                 <div
-                    style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 10004, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                    onClick={() => { haptic('light'); setTournamentNotice(null); }}
+                    style={{ position: 'fixed', inset: 0, zIndex: 10004, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                     <div
-                        onClick={e => e.stopPropagation()}
-                        style={{ background: '#0A1829', borderRadius: 20, padding: 24, width: '90%', maxWidth: 380, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}
+                        role="button"
+                        tabIndex={0}
+                        aria-label="Close Tournament Notice"
+                        onClick={() => { haptic('light'); setTournamentNotice(null); }}
+                        onKeyDown={(e) => handleBackdropKey(e, () => { haptic('light'); setTournamentNotice(null); })}
+                        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.8)' }}
+                    />
+                    <div
+                        style={{ position: 'relative', background: '#0A1829', borderRadius: 20, padding: 24, width: '90%', maxWidth: 380, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}
                     >
                         <h3 style={{ margin: '0 0 12px', fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>{tournamentNotice.title}</h3>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20 }}>
@@ -274,12 +320,18 @@ export default function TableTabletModals({
             {/* ── UNDO BUST CONFIRMATION (409 PAYOUT_RECORDED) ── */}
             {restoreConfirm && (
                 <div
-                    style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 10005, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                    onClick={() => { haptic('light'); setRestoreConfirm(null); }}
+                    style={{ position: 'fixed', inset: 0, zIndex: 10005, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                     <div
-                        onClick={e => e.stopPropagation()}
-                        style={{ background: '#0A1829', borderRadius: 20, padding: 24, width: '90%', maxWidth: 380, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)', textAlign: 'center' }}
+                        role="button"
+                        tabIndex={0}
+                        aria-label="Close Undo Bust Confirmation"
+                        onClick={() => { haptic('light'); setRestoreConfirm(null); }}
+                        onKeyDown={(e) => handleBackdropKey(e, () => { haptic('light'); setRestoreConfirm(null); })}
+                        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)' }}
+                    />
+                    <div
+                        style={{ position: 'relative', background: '#0A1829', borderRadius: 20, padding: 24, width: '90%', maxWidth: 380, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)', textAlign: 'center' }}
                     >
                         <div style={{ width: 56, height: 56, borderRadius: '50%', margin: '0 auto 12px', background: 'rgba(34, 211, 238,0.1)', border: '2px solid rgba(34, 211, 238,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                             <AlertTriangle size={28} color="#22D3EE" />
@@ -357,8 +409,16 @@ export default function TableTabletModals({
 
             {/* ── INLINE ADD TIME MODAL (replaces blocking window.prompt) ── */}
             {addTimeModal && (
-                <div onClick={() => setAddTimeModal(null)} style={{ position: 'fixed', inset: 0, zIndex: 10006, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                    <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 360, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={{ position: 'fixed', inset: 0, zIndex: 10006, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+                    <div
+                        role="button"
+                        tabIndex={0}
+                        aria-label="Close Add Time Modal"
+                        onClick={() => setAddTimeModal(null)}
+                        onKeyDown={(e) => handleBackdropKey(e, () => setAddTimeModal(null))}
+                        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)' }}
+                    />
+                    <div style={{ position: 'relative', background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 360, display: 'flex', flexDirection: 'column', gap: 14 }}>
                         <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Add Time - {addTimeModal.playerName}</h3>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
                             {[30, 60, 120, 180].map(m => (
@@ -399,8 +459,16 @@ export default function TableTabletModals({
 
             {/* ── CROSS-TABLE MOVE PICKER MODAL (Cash & Tournament Balancing) ── */}
             {crossTableMoveFor && (
-                <div onClick={() => setCrossTableMoveFor(null)} style={{ position: 'fixed', inset: 0, zIndex: 10006, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                    <div onClick={e => e.stopPropagation()} data-scrollable="true" style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 22, width: '100%', maxWidth: 420, maxHeight: '82vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ position: 'fixed', inset: 0, zIndex: 10006, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+                    <div
+                        role="button"
+                        tabIndex={0}
+                        aria-label="Close Move Player Modal"
+                        onClick={() => setCrossTableMoveFor(null)}
+                        onKeyDown={(e) => handleBackdropKey(e, () => setCrossTableMoveFor(null))}
+                        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)' }}
+                    />
+                    <div data-scrollable="true" style={{ position: 'relative', background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 22, width: '100%', maxWidth: 420, maxHeight: '82vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
                         <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Move {crossTableMoveFor.player_name}</h3>
                         <p style={{ margin: 0, fontSize: 13, color: '#BDD0E2' }}>Select Target Table And Open Seat</p>
                         {tables
@@ -459,8 +527,16 @@ export default function TableTabletModals({
 
             {/* ── HIGH HAND ALERT MODAL ── */}
             {highHandModal && (
-                <div onClick={() => setHighHandModal(false)} style={{ position: 'fixed', inset: 0, zIndex: 10006, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                    <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid rgba(34,211,238,0.5)', borderRadius: 18, padding: 24, width: '100%', maxWidth: 380, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ position: 'fixed', inset: 0, zIndex: 10006, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+                    <div
+                        role="button"
+                        tabIndex={0}
+                        aria-label="Close High Hand Alert Modal"
+                        onClick={() => setHighHandModal(false)}
+                        onKeyDown={(e) => handleBackdropKey(e, () => setHighHandModal(false))}
+                        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)' }}
+                    />
+                    <div style={{ position: 'relative', background: '#0A1829', border: '2px solid rgba(34,211,238,0.5)', borderRadius: 18, padding: 24, width: '100%', maxWidth: 380, display: 'flex', flexDirection: 'column', gap: 12 }}>
                         <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#22D3EE', display: 'flex', alignItems: 'center', gap: 8 }}>
                             <Trophy size={20} /> High Hand Alert
                         </h3>
@@ -496,7 +572,14 @@ export default function TableTabletModals({
             {/* ── DEALER SCAN-IN MODAL ── */}
             {scanningTable && (
                 <div style={{ position: 'fixed', inset: 0, zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <div onClick={() => { haptic('light'); closeDealerScan(); }} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.8)' }} />
+                    <div
+                        role="button"
+                        tabIndex={0}
+                        aria-label="Close Dealer Scan Modal"
+                        onClick={() => { haptic('light'); closeDealerScan(); }}
+                        onKeyDown={(e) => handleBackdropKey(e, () => { haptic('light'); closeDealerScan(); })}
+                        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.8)' }}
+                    />
                     <div style={{
                         position: 'relative',
                         background: '#0A1829',
@@ -595,7 +678,14 @@ export default function TableTabletModals({
             {/* ── PIN UNLOCK MODAL ── */}
             {showPinModal && (
                 <div style={{ position: 'fixed', inset: 0, zIndex: 20000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <div onClick={() => { haptic('light'); setShowPinModal(false); }} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)' }} />
+                    <div
+                        role="button"
+                        tabIndex={0}
+                        aria-label="Close PIN Unlock Modal"
+                        onClick={() => { haptic('light'); setShowPinModal(false); }}
+                        onKeyDown={(e) => handleBackdropKey(e, () => { haptic('light'); setShowPinModal(false); })}
+                        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)' }}
+                    />
                     <div style={{
                         position: 'relative',
                         background: '#0A1829',
@@ -670,6 +760,7 @@ export default function TableTabletModals({
                                 <button
                                     key={idx}
                                     type="button"
+                                    aria-label={key === 'del' ? 'Backspace' : undefined}
                                     onClick={() => {
                                         haptic('light');
                                         if (key === null) return;

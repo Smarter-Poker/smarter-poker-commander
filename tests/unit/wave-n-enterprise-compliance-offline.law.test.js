@@ -832,12 +832,15 @@ describe('Wave N.3 — Offline IndexedDB Reconciliation, Player Mobile Companion
     expect(onboardingPage).toContain('Certified');
 
     const sysInfoPage = read('pages/commander/system-info.js');
-    expect(sysInfoPage).toContain('HARDWARE_CHECKUP_STEPS');
-    expect(sysInfoPage).toContain('evaluateHardwareCheckup');
-    expect(sysInfoPage).toContain('getOfflineQueueStats');
-    expect(sysInfoPage).toContain('5-Minute Room Hardware Checkup');
-    expect(sysInfoPage).toContain('/api/commander/health');
-    expect(sysInfoPage).toContain('Readiness Score');
+    expect(sysInfoPage).toMatch(/SystemDiagnosticsPanels\s*=\s*dynamic\([\s\S]*?system\/SystemDiagnosticsPanels['"][\s\S]*?ssr:\s*false/);
+    expect(sysInfoPage).toContain('<SystemDiagnosticsPanels');
+    const sysDiagPanel = read('src/components/commander/system/SystemDiagnosticsPanels.jsx');
+    expect(sysDiagPanel).toContain('HARDWARE_CHECKUP_STEPS');
+    expect(sysDiagPanel).toContain('evaluateHardwareCheckup');
+    expect(sysDiagPanel).toContain('getOfflineQueueStats');
+    expect(sysDiagPanel).toContain('5-Minute Room Hardware Checkup');
+    expect(sysDiagPanel).toContain('/api/commander/health');
+    expect(sysDiagPanel).toContain('Readiness Score');
   });
 });
 

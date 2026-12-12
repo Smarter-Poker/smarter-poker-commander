@@ -28,7 +28,6 @@ import { pushUndoAction } from '../../../src/lib/commander/undoBus';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { titleCase } from '../../../src/lib/commander/formatters';
 import { lighten, darken } from '../../../src/lib/commander/colorUtils';
-import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 const SdSwatchPicker = dynamic(() => import('../../../src/components/commander/shared/SdSwatchPicker'), { ssr: false });
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
@@ -280,6 +279,8 @@ export default function WaitlistDesk() {
           const json = await setRes.json().catch(() => ({}));
           const settingsPayload = apiData(json);
           if (json.success && settingsPayload.desk_customization) {
+            const { normalizeSdColors, DESK_COLOR_KEYS } = await import('../../../src/lib/commander/sdPaletteRuntime');
+            if (controller.signal.aborted) return;
             setCustom(prev => ({
               ...prev,
               ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS)
